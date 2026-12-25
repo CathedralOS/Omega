@@ -1,0 +1,1033 @@
+// Target-adaptive counted-loop optimization coordinator over flat selected-instruction slices.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/loop_optimization.rs`
+// integrating Stage-03 disjointness, AccessFootprint cross-checks, FeatureAvailability,
+// PairedLoopWorkload + Tier-2 legality scoring, runtime versioning break-even, and rewrite planners.
+
+use {selected_analyses_dataflow}/access_footprint.omg as af;
+use {selected_analyses_dataflow}/feature_availability.omg as fa;
+use {selected_analyses_dataflow}/function_machine_context.omg as fmc;
+use {selected_analyses_dataflow}/loop_optimization/cost.omg as lc;
+use {selected_analyses_dataflow}/loop_optimization/dependence.omg as ld;
+use {selected_analyses_dataflow}/loop_optimization/diagnostic.omg as ldg;
+use {selected_analyses_dataflow}/loop_optimization/legality.omg as ll;
+use {selected_analyses_dataflow}/loop_optimization/pairing.omg as lp;
+use {selected_analyses_dataflow}/loop_optimization/versioning.omg as lv;
+use {selected_analyses_dataflow}/simd_cost.omg as sc;
+use counted_loop.omg as cl;
+use interleave.omg as ilv;
+use scalar_loop.omg as sl;
+use widening.omg as wid;
+
+public data LoopFeatureAvailability [copy] {
+    case GuaranteedAvx2;
+    case EstablishedAvx2ByBlock(block_id: u32);
+    case UnavailableAvx2;
+}
+
+public data LoopEmitActionKind [copy] {
+    case None;
+    case DirectWide;
+    case RuntimeVersioned;
+}
+
+public data LoopCandidateOutcome [copy] {
+    decision: |ldg|::LoopOptimizationDecision;
+    emit_action: LoopEmitActionKind;
+    has_winning_shape: bool8;
+    winning_shape: |lc|::LoopShape;
+    probe_feature: |fa|::CpuFeatureRef;
+    minimum_groups: u64;
+    refusal_code: u8;
+}
+
+public data LoopProgramSummary [copy] {
+    skipped_checked_assembly: bool8;
+    vector_candidates_evaluated: u64;
+    vector_direct_wide: u64;
+    vector_runtime_versioned: u64;
+    scalar_report: |sl|::ScalarLoopOptimizationReport;
+    total_rewritten: u64;
+}
+
+public machine loop_feature_availability_from_bits(
+    deployment_x86_bits: u32,
+    block_x86_bits: u32,
+    header_block: u32
+) -> LoopFeatureAvailability
+    reaches none {
+    let avx2_bit: u32 = |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX2);
+    match (block_x86_bits & avx2_bit) == 0u32 {
+        true -> LoopFeatureAvailability::UnavailableAvx2,
+        false ->
+            match (deployment_x86_bits & avx2_bit) != 0u32 {
+                true -> LoopFeatureAvailability::GuaranteedAvx2,
+                false -> LoopFeatureAvailability::EstablishedAvx2ByBlock { block_id: header_block }
+            }
+    }
+}
+
+public machine feature_allows_avx2(
+    availability: LoopFeatureAvailability
+) -> bool8
+    reaches none {
+    match availability {
+        LoopFeatureAvailability::GuaranteedAvx2 -> true,
+        LoopFeatureAvailability::EstablishedAvx2ByBlock { block_id as _ } -> true,
+        LoopFeatureAvailability::UnavailableAvx2 -> false
+    }
+}
+
+public machine feature_to_diagnostic_status(
+    availability: LoopFeatureAvailability
+) -> |ldg|::FeatureRequirementStatus
+    reaches none {
+    match availability {
+        LoopFeatureAvailability::GuaranteedAvx2 -> |ldg|::FeatureRequirementStatus::Guaranteed { feature_tag: |fa|::X86_FEAT_AVX2 },
+        LoopFeatureAvailability::EstablishedAvx2ByBlock { block_id } ->
+            |ldg|::FeatureRequirementStatus::EstablishedByBlock { feature_tag: |fa|::X86_FEAT_AVX2, block_id: block_id },
+        LoopFeatureAvailability::UnavailableAvx2 -> |ldg|::FeatureRequirementStatus::Unavailable { feature_tag: |fa|::X86_FEAT_AVX2 }
+    }
+}
+
+machine zero_eval(
+) -> |lc|::LoopCandidateEvaluation
+    reaches none {
+    |lc|::LoopCandidateEvaluation {
+        shape: |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false),
+        gpr_pressure: 0u16,
+        vector_pressure: 0u16,
+        spill_count: 0u32,
+        score: |lc|::LoopScore { quarter_cycles: 0u32, instructions: 0u32 }
+    }
+}
+
+machine empty_outcome(
+    header_block: u32,
+    iterations: |ldg|::LoopIterationKind,
+    feature_status: |ldg|::FeatureRequirementStatus,
+    independence: |ldg|::LoopIndependenceSummary,
+    topology: |ldg|::LoopMemoryTopology,
+    refusal_code: u8,
+    out_rows: @mutable [|ldg|::CandidateDiagnosticRow]
+) -> LoopCandidateOutcome
+    reaches none {
+    let empty_evals: [|lc|::LoopCandidateEvaluation; 1] = [zero_eval()];
+    let dec: |ldg|::LoopOptimizationDecision = |ldg|::build_loop_optimization_decision(
+        header_block,
+        iterations,
+        feature_status,
+        independence,
+        topology,
+        @empty_evals[..],
+        0u64,
+        out_rows,
+        false,
+        empty_evals[0u64],
+        refusal_code
+    );
+    LoopCandidateOutcome {
+        decision: dec,
+        emit_action: LoopEmitActionKind::None,
+        has_winning_shape: false,
+        winning_shape: |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false),
+        probe_feature: |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX2 },
+        minimum_groups: 0u64,
+        refusal_code: refusal_code
+    }
+}
+
+machine all_footprints_have_nonzero_stride(
+    footprints: @[|af|::AccessFootprint],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= footprints.length && index <= count
+    reaches none
+    terminates by count - index {
+    transition index < count {
+        false -> count > 0u64,
+        true -> {
+            let disp: |af|::AffineByteOffset = footprints[index].displacement;
+            let ok: bool8 = !disp.has_symbolic_stride && disp.has_stride && disp.stride != 0i64;
+            match ok {
+                false -> false,
+                true -> all_footprints_have_nonzero_stride(footprints, count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine all_specs_widen_to_512(
+    body_specs: @[|wid|::BodySpecEntry],
+    spec_count: u64,
+    body_insts: @[|wid|::WidenBodyInstRow],
+    inst_count: u64,
+    keys: @|wid|::WideningKeyAvail,
+    has_avx512dq: bool8,
+    index: u64
+) -> bool8
+    requires spec_count <= body_specs.length && inst_count <= body_insts.length && index <= spec_count
+    reaches none
+    terminates by spec_count - index {
+    transition index < spec_count {
+        false -> true,
+        true -> {
+            let entry: |wid|::BodySpecEntry = body_specs[index];
+            match entry.position < inst_count && entry.spec.valid {
+                false -> false,
+                true -> {
+                    let scale: u8 = body_insts[entry.position].scale;
+                    let spec512: |wid|::Widen512Spec = |wid|::widen_lane_equivalent_256_to_512(entry.spec.op_tag_256, scale, keys);
+                    match spec512.valid && (!spec512.requires_avx512dq || has_avx512dq) {
+                        false -> false,
+                        true -> all_specs_widen_to_512(body_specs, spec_count, body_insts, inst_count, keys, has_avx512dq, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_spec_evex_vl(
+    body_specs: @[|wid|::BodySpecEntry],
+    spec_count: u64,
+    index: u64
+) -> bool8
+    requires spec_count <= body_specs.length && index <= spec_count
+    reaches none
+    terminates by spec_count - index {
+    transition index < spec_count {
+        false -> spec_count > 0u64,
+        true ->
+            match body_specs[index].spec.supports_evex_vl {
+                false -> false,
+                true -> any_spec_evex_vl(body_specs, spec_count, index + 1u64)
+            }
+    }
+}
+
+machine make_paired_workload(
+    profile: @|lc|::LoopSimdProfile,
+    plan: @|wid|::WideningPlan,
+    spec_count: u64,
+    is_runtime_bound: bool8,
+    include_indexed_addresses: bool8
+) -> |lp|::PairedLoopWorkload
+    reaches none {
+    let zero_cost: |sc|::OpCost = |sc|::op_cost(0u32, 0u16);
+    let profile_copy: |lc|::LoopSimdProfile = |lc|::LoopSimdProfile {
+        profile_id: profile.profile_id,
+        base: profile.base,
+        frontend: profile.frontend,
+        shuffle_in_lane: profile.shuffle_in_lane,
+        permute_cross_lane: profile.permute_cross_lane,
+        lane_insert_reg: profile.lane_insert_reg,
+        lane_insert_mem: profile.lane_insert_mem,
+        lane_extract_reg: profile.lane_extract_reg,
+        lane_extract_mem: profile.lane_extract_mem,
+        shuffle_ports: profile.shuffle_ports
+    };
+    let demand: |lc|::LoopDemand = |lc|::LoopDemand {
+        x86: true,
+        wide: false,
+        profile: profile_copy,
+        loads: plan.load_count,
+        half_loads: 0u32,
+        quarter_loads: 0u32,
+        shared_extensions: 0u32,
+        reused_addresses: 0u32,
+        arithmetic: plan.arithmetic_count,
+        arithmetic_quarter_cycles: plan.arithmetic_quarter_cycles,
+        has_reduction: false,
+        reduction: zero_cost,
+        invariant_vectors: 0u16,
+        peak_vectors: plan.peak_vectors,
+        live_gprs: plan.live_gprs,
+        register_cutoff: is_runtime_bound
+    };
+    let spec_u32: u32 = match spec_count > 4294967295u64 {
+        true -> 1u32,
+        false -> spec_count as u32
+    };
+    let indexed: u32 = match include_indexed_addresses {
+        true -> plan.load_count +| 1u32,
+        false -> 0u32
+    };
+    |lp|::PairedLoopWorkload {
+        demand: demand,
+        independent32_loads: 0u32,
+        independent32_stores: 0u32,
+        indexed_addresses: indexed,
+        independent16_loads: plan.independent16_loads,
+        independent16_stores: plan.independent16_stores,
+        shared16_broadcasts: 0u32,
+        in_lane_shuffles: plan.in_lane_shuffles,
+        cross_lane_permutes: 0u32,
+        encoded_bytes_per_iteration: spec_u32 *| 6u32
+    }
+}
+
+public machine evaluate_loop_candidate(
+    candidate: @|cl|::CountedVectorLoop,
+    has_contract: bool8,
+    params: @[|ld|::StructuralParamRow],
+    param_count: u64,
+    struct_types: @[|ld|::StructuralTypeRow],
+    struct_type_count: u64,
+    declared_locals: @[u64],
+    local_count: u64,
+    source_places: @[u64],
+    source_place_total: u64,
+    footprints_complete: bool8,
+    footprints: @[|af|::AccessFootprint],
+    footprint_count: u64,
+    footprint_unresolved: u64,
+    fp_params: @[|af|::FootprintParamRow],
+    fp_param_count: u64,
+    declared_places: @[u64],
+    declared_place_count: u64,
+    body_insts: @[|wid|::WidenBodyInstRow],
+    inst_count: u64,
+    body_operands: @[|wid|::WidenOperandRow],
+    operand_total: u64,
+    widening_keys: @|wid|::WideningKeyAvail,
+    plan: @|wid|::WideningPlan,
+    body_specs: @[|wid|::BodySpecEntry],
+    spec_count: u64,
+    profile: @|lc|::LoopSimdProfile,
+    machine_context: @|fmc|::FunctionMachineContext,
+    availability: @[|fa|::BlockAvailabilityEntry],
+    block_count: u64,
+    feature: LoopFeatureAvailability,
+    scratch_evals: @mutable [|lc|::LoopCandidateEvaluation],
+    scratch_joint: @mutable [|lp|::JointShapeEvaluation],
+    out_rows: @mutable [|ldg|::CandidateDiagnosticRow]
+) -> LoopCandidateOutcome
+    requires param_count <= params.length
+        && struct_type_count <= struct_types.length
+        && local_count <= declared_locals.length
+        && source_place_total <= source_places.length
+        && footprint_count <= footprints.length
+        && fp_param_count <= fp_params.length
+        && declared_place_count <= declared_places.length
+        && inst_count <= body_insts.length
+        && operand_total <= body_operands.length
+        && spec_count <= body_specs.length
+        && block_count <= availability.length
+        && scratch_evals.length >= 4u64
+        && scratch_joint.length >= 4u64
+        && out_rows.length >= 4u64
+    reaches none {
+    let is_runtime: bool8 = match candidate.bound {
+        |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
+        |cl|::LoopBound::Constant { limit as _ } -> false
+    };
+    let max_iters: u64 = match candidate.bound {
+        |cl|::LoopBound::Runtime { limit_vreg as _ } -> 18446744073709551615u64,
+        |cl|::LoopBound::Constant { limit } ->
+            match candidate.step > 0u64 {
+                true -> limit / candidate.step,
+                false -> 0u64
+            }
+    };
+    let iterations: |ldg|::LoopIterationKind = match candidate.bound {
+        |cl|::LoopBound::Runtime { limit_vreg as _ } -> |ldg|::LoopIterationKind::Runtime,
+        |cl|::LoopBound::Constant { limit as _ } -> |ldg|::LoopIterationKind::Fixed { count: max_iters }
+    };
+    let init_topology: |ldg|::LoopMemoryTopology = match candidate.topology {
+        |cl|::LoopAccessTopology::Contiguous32 -> |ldg|::LoopMemoryTopology::Contiguous128,
+        |cl|::LoopAccessTopology::Contiguous64 -> |ldg|::LoopMemoryTopology::Contiguous256,
+        |cl|::LoopAccessTopology::Independent16 -> |ldg|::LoopMemoryTopology::Independent128Rows
+    };
+    let feat_status: |ldg|::FeatureRequirementStatus = feature_to_diagnostic_status(feature);
+    let verdict: |ld|::LoopDependenceVerdict = match candidate.has_destination_place && candidate.source_start <= source_place_total && candidate.source_count <= source_place_total - candidate.source_start
+            && candidate.source_start <= source_places.length && candidate.source_count <= source_places.length - candidate.source_start {
+        true ->
+            |ld|::classify_stage03_disjointness_range(
+                has_contract,
+                params,
+                param_count,
+                struct_types,
+                struct_type_count,
+                declared_locals,
+                local_count,
+                candidate.destination_place,
+                source_places,
+                candidate.source_start,
+                candidate.source_count
+            ),
+        false -> |ld|::LoopDependenceVerdict::Refused {
+                reason: |ld|::DependenceRefusalReason::MissingStructuralContract
+            }
+    };
+    let independence: |ldg|::LoopIndependenceSummary = match verdict {
+        |ld|::LoopDependenceVerdict::ExclusiveDestinationDisjointSources { destination_place as _, source_count as _ } ->
+            |ldg|::LoopIndependenceSummary::ExclusiveDestinationDistinctSources,
+        |ld|::LoopDependenceVerdict::Refused { reason } -> |ldg|::LoopIndependenceSummary::Refused { reason: reason }
+    };
+    match |ld|::verdict_is_disjoint(verdict) {
+        false -> empty_outcome(candidate.header_block, iterations, feat_status, independence, init_topology, |ldg|::REFUSAL_STAGE03_DISJOINTNESS, out_rows),
+        true ->
+            check_footprints_and_score(
+                candidate,
+                iterations,
+                max_iters,
+                is_runtime,
+                init_topology,
+                feat_status,
+                independence,
+                has_contract,
+                footprints_complete,
+                footprints,
+                footprint_count,
+                footprint_unresolved,
+                fp_params,
+                fp_param_count,
+                declared_places,
+                declared_place_count,
+                body_insts,
+                inst_count,
+                widening_keys,
+                plan,
+                body_specs,
+                spec_count,
+                profile,
+                machine_context,
+                availability,
+                block_count,
+                feature,
+                scratch_evals,
+                scratch_joint,
+                out_rows
+            )
+    }
+
+    machine check_footprints_and_score(
+        candidate: @|cl|::CountedVectorLoop,
+        iterations: |ldg|::LoopIterationKind,
+        max_iters: u64,
+        is_runtime: bool8,
+        init_topology: |ldg|::LoopMemoryTopology,
+        feat_status: |ldg|::FeatureRequirementStatus,
+        independence: |ldg|::LoopIndependenceSummary,
+        has_contract: bool8,
+        footprints_complete: bool8,
+        footprints: @[|af|::AccessFootprint],
+        footprint_count: u64,
+        footprint_unresolved: u64,
+        fp_params: @[|af|::FootprintParamRow],
+        fp_param_count: u64,
+        declared_places: @[u64],
+        declared_place_count: u64,
+        body_insts: @[|wid|::WidenBodyInstRow],
+        inst_count: u64,
+        widening_keys: @|wid|::WideningKeyAvail,
+        plan: @|wid|::WideningPlan,
+        body_specs: @[|wid|::BodySpecEntry],
+        spec_count: u64,
+        profile: @|lc|::LoopSimdProfile,
+        machine_context: @|fmc|::FunctionMachineContext,
+        availability: @[|fa|::BlockAvailabilityEntry],
+        block_count: u64,
+        feature: LoopFeatureAvailability,
+        scratch_evals: @mutable [|lc|::LoopCandidateEvaluation],
+        scratch_joint: @mutable [|lp|::JointShapeEvaluation],
+        out_rows: @mutable [|ldg|::CandidateDiagnosticRow]
+    ) -> LoopCandidateOutcome
+        requires footprint_count <= footprints.length
+            && fp_param_count <= fp_params.length
+            && declared_place_count <= declared_places.length
+            && inst_count <= body_insts.length
+            && spec_count <= body_specs.length
+            && block_count <= availability.length
+            && scratch_evals.length >= 4u64
+            && scratch_joint.length >= 4u64
+            && out_rows.length >= 4u64
+        reaches none {
+        let tracked_strided: bool8 = footprints_complete && all_footprints_have_nonzero_stride(footprints, footprint_count, 0u64);
+        let fp_bad: bool8 = tracked_strided && !|af|::all_write_conflicts_disjoint_across_iterations(
+            footprints,
+            footprint_count,
+            footprint_unresolved,
+            has_contract,
+            fp_params,
+            fp_param_count,
+            declared_places,
+            declared_place_count
+        );
+        match fp_bad {
+            true ->
+                empty_outcome(candidate.header_block, iterations, feat_status, independence, init_topology, |ldg|::REFUSAL_ACCESS_FOOTPRINT_OVERLAP, out_rows),
+            false ->
+                match feature_allows_avx2(feature) {
+                    false ->
+                        empty_outcome(candidate.header_block, iterations, feat_status, independence, init_topology, |ldg|::REFUSAL_AVX2_UNAVAILABLE, out_rows),
+                    true ->
+                        match max_iters < 2u64 {
+                            true ->
+                                empty_outcome(
+                                    candidate.header_block,
+                                    iterations,
+                                    feat_status,
+                                    independence,
+                                    init_topology,
+                                    |ldg|::REFUSAL_FEWER_THAN_TWO_ITERS,
+                                    out_rows
+                                ),
+                            false ->
+                                match !plan.valid {
+                                    true ->
+                                        empty_outcome(
+                                            candidate.header_block,
+                                            iterations,
+                                            feat_status,
+                                            independence,
+                                            init_topology,
+                                            |ldg|::REFUSAL_UNSUPPORTED_BODY_OP,
+                                            out_rows
+                                        ),
+                                    false ->
+                                        score_candidates(
+                                            candidate,
+                                            iterations,
+                                            max_iters,
+                                            is_runtime,
+                                            feat_status,
+                                            independence,
+                                            body_insts,
+                                            inst_count,
+                                            widening_keys,
+                                            plan,
+                                            body_specs,
+                                            spec_count,
+                                            profile,
+                                            machine_context,
+                                            availability,
+                                            block_count,
+                                            scratch_evals,
+                                            scratch_joint,
+                                            out_rows
+                                        )
+                                }
+                        }
+                }
+        }
+    }
+
+    machine score_candidates(
+        candidate: @|cl|::CountedVectorLoop,
+        iterations: |ldg|::LoopIterationKind,
+        max_iters: u64,
+        is_runtime: bool8,
+        feat_status: |ldg|::FeatureRequirementStatus,
+        independence: |ldg|::LoopIndependenceSummary,
+        body_insts: @[|wid|::WidenBodyInstRow],
+        inst_count: u64,
+        widening_keys: @|wid|::WideningKeyAvail,
+        plan: @|wid|::WideningPlan,
+        body_specs: @[|wid|::BodySpecEntry],
+        spec_count: u64,
+        profile: @|lc|::LoopSimdProfile,
+        machine_context: @|fmc|::FunctionMachineContext,
+        availability: @[|fa|::BlockAvailabilityEntry],
+        block_count: u64,
+        scratch_evals: @mutable [|lc|::LoopCandidateEvaluation],
+        scratch_joint: @mutable [|lp|::JointShapeEvaluation],
+        out_rows: @mutable [|ldg|::CandidateDiagnosticRow]
+    ) -> LoopCandidateOutcome
+        requires inst_count <= body_insts.length
+            && spec_count <= body_specs.length
+            && block_count <= availability.length
+            && scratch_evals.length >= 4u64
+            && scratch_joint.length >= 4u64
+            && out_rows.length >= 4u64
+        reaches none {
+        let workload: |lp|::PairedLoopWorkload = make_paired_workload(profile, plan, spec_count, is_runtime, true);
+        let header_bits: u32 = |fa|::x86_features_at_block(availability, block_count, candidate.header_block);
+        let has_avx512vl: bool8 = (header_bits & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512VL)) != 0u32;
+        let has_avx512dq: bool8 = (header_bits & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512DQ)) != 0u32;
+        let bank: |ll|::LoopVectorBank = match has_avx512vl && any_spec_evex_vl(body_specs, spec_count, 0u64) {
+            true -> |ll|::LoopVectorBank::ShortEvex,
+            false -> |ll|::LoopVectorBank::Baseline
+        };
+        let target: |ll|::LoopLegalityTarget = |ll|::loop_legality_target_for_block(
+            machine_context,
+            availability,
+            block_count,
+            candidate.header_block,
+            bank,
+            true
+        );
+        let constraints: |ll|::LoopRegisterConstraints = |ll|::LoopRegisterConstraints {
+            live_through_gprs: plan.live_gprs,
+            live_through_vectors: 0u16,
+            body_peak_gprs: 1u16,
+            body_peak_vectors: plan.peak_vectors,
+            early_clobber_gprs: 0u16,
+            early_clobber_vectors: 0u16,
+            constrained_gpr_vregs: 0u16,
+            min_gpr_candidate_pool: 0u16,
+            constrained_vector_vregs: 0u16,
+            min_vector_candidate_pool: 0u16,
+            backedge_transport_copies: 0u16,
+            two_address_tied_vector_ops: 0u16,
+            has_reduction: false,
+            has_empty_candidate_span: false
+        };
+        let explicit_ymm: bool8 = match candidate.topology {
+            |cl|::LoopAccessTopology::Contiguous64 -> true,
+            |cl|::LoopAccessTopology::Contiguous32 -> false,
+            |cl|::LoopAccessTopology::Independent16 -> false
+        };
+        let is_contig32: bool8 = match candidate.topology {
+            |cl|::LoopAccessTopology::Contiguous32 -> true,
+            |cl|::LoopAccessTopology::Contiguous64 -> false,
+            |cl|::LoopAccessTopology::Independent16 -> false
+        };
+        let can_wide_pair: bool8 = explicit_ymm || (is_contig32 && max_iters >= 4u64);
+        let can_zmm: bool8 = can_wide_pair && target.has_zmm_units && target.zmm_units > 0u16 && all_specs_widen_to_512(
+            body_specs,
+            spec_count,
+            body_insts,
+            inst_count,
+            widening_keys,
+            has_avx512dq,
+            0u64
+        );
+        let want_wide_pair: bool8 = can_wide_pair && !explicit_ymm;
+        let cands: [|lc|::LoopShape; 4] = [
+            match !explicit_ymm {
+                true -> |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false),
+                false -> |lc|::loop_shape_vector_group(2u32, 1u32, 1u32, false)
+            },
+            match !explicit_ymm {
+                true -> |lc|::loop_shape_vector_group(2u32, 1u32, 1u32, false),
+                false -> |lc|::loop_shape_vector_group(4u32, 1u32, 1u32, false)
+            },
+            match !explicit_ymm && want_wide_pair {
+                true -> |lc|::loop_shape_vector_group(2u32, 2u32, 1u32, false),
+                false -> |lc|::loop_shape_vector_group(4u32, 1u32, 1u32, false)
+            },
+            |lc|::loop_shape_vector_group(4u32, 1u32, 1u32, false)
+        ];
+        let final_cand_count: u64 = match !explicit_ymm {
+            true ->
+                match want_wide_pair {
+                    true ->
+                        match can_zmm {
+                            true -> 4u64,
+                            false -> 3u64
+                        },
+                    false -> 2u64
+                },
+            false ->
+                match can_zmm {
+                    true -> 2u64,
+                    false -> 1u64
+                }
+        };
+        fill_evaluations(@cands[..], final_cand_count, @workload, @target, profile, @constraints, scratch_joint, scratch_evals, 0u64);
+        let best_res: |lp|::SelectPairedResult = |lp|::select_best_paired_shape(
+            @workload,
+            @target,
+            profile,
+            @constraints,
+            @cands[..],
+            final_cand_count,
+            scratch_joint
+        );
+        finish_scored_candidate(candidate, iterations, feat_status, independence, explicit_ymm, best_res, @scratch_evals[..], final_cand_count, out_rows)
+    }
+
+    machine finish_scored_candidate(
+        candidate: @|cl|::CountedVectorLoop,
+        iterations: |ldg|::LoopIterationKind,
+        feat_status: |ldg|::FeatureRequirementStatus,
+        independence: |ldg|::LoopIndependenceSummary,
+        explicit_ymm: bool8,
+        best_res: |lp|::SelectPairedResult,
+        evals: @[|lc|::LoopCandidateEvaluation],
+        cand_count: u64,
+        out_rows: @mutable [|ldg|::CandidateDiagnosticRow]
+    ) -> LoopCandidateOutcome
+        requires cand_count <= evals.length && cand_count <= out_rows.length
+        reaches none {
+        let baseline_units: u32 = match explicit_ymm {
+            true -> 2u32,
+            false -> 1u32
+        };
+        let winner_ok: bool8 = best_res.has_selected && |lc|::loop_shape_iterations_per_group(best_res.selected.shape) > baseline_units && |ll|::verdict_is_feasible(best_res.selected.tier2);
+        let win_shape: |lc|::LoopShape = match winner_ok {
+            true -> best_res.selected.shape,
+            false -> |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false)
+        };
+        let widened_topo: |ldg|::LoopMemoryTopology = match candidate.topology {
+            |cl|::LoopAccessTopology::Independent16 -> |ldg|::LoopMemoryTopology::Independent128Rows,
+            |cl|::LoopAccessTopology::Contiguous32 ->
+                match winner_ok && win_shape.iterations_per_vector == 4u32 {
+                    true -> |ldg|::LoopMemoryTopology::Contiguous512,
+                    false -> |ldg|::LoopMemoryTopology::Contiguous256
+                },
+            |cl|::LoopAccessTopology::Contiguous64 ->
+                match winner_ok && win_shape.iterations_per_vector == 4u32 {
+                    true -> |ldg|::LoopMemoryTopology::Contiguous512,
+                    false -> |ldg|::LoopMemoryTopology::Contiguous256
+                }
+        };
+        let refusal: u8 = match winner_ok {
+            true -> |ldg|::REFUSAL_NONE,
+            false -> |ldg|::REFUSAL_NO_PROFITABLE_WIDENING
+        };
+        let dec: |ldg|::LoopOptimizationDecision = |ldg|::build_loop_optimization_decision(
+            candidate.header_block,
+            iterations,
+            feat_status,
+            independence,
+            widened_topo,
+            evals,
+            cand_count,
+            out_rows,
+            winner_ok,
+            best_res.selected.tier1,
+            refusal
+        );
+        LoopCandidateOutcome {
+            decision: dec,
+            emit_action: match winner_ok {
+                true -> LoopEmitActionKind::DirectWide,
+                false -> LoopEmitActionKind::None
+            },
+            has_winning_shape: winner_ok,
+            winning_shape: win_shape,
+            probe_feature: |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX2 },
+            minimum_groups: 0u64,
+            refusal_code: refusal
+        }
+    }
+
+    machine fill_evaluations(
+        cands: @[|lc|::LoopShape],
+        count: u64,
+        workload: @|lp|::PairedLoopWorkload,
+        target: @|ll|::LoopLegalityTarget,
+        profile: @|lc|::LoopSimdProfile,
+        constraints: @|ll|::LoopRegisterConstraints,
+        scratch_joint: @mutable [|lp|::JointShapeEvaluation],
+        scratch_evals: @mutable [|lc|::LoopCandidateEvaluation],
+        index: u64
+    )
+        requires count <= cands.length && count <= scratch_joint.length && count <= scratch_evals.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                let joint: |lp|::JointShapeEvaluation = |lp|::evaluate_paired_shape(workload, target, profile, constraints, cands[index]);
+                scratch_joint[index] = joint;
+                scratch_evals[index] = joint.tier1;
+                fill_evaluations(cands, count, workload, target, profile, constraints, scratch_joint, scratch_evals, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine evaluate_loop_candidate_with_versioning(
+    candidate: @|cl|::CountedVectorLoop,
+    has_contract: bool8,
+    params: @[|ld|::StructuralParamRow],
+    param_count: u64,
+    struct_types: @[|ld|::StructuralTypeRow],
+    struct_type_count: u64,
+    declared_locals: @[u64],
+    local_count: u64,
+    source_places: @[u64],
+    source_place_total: u64,
+    footprints_complete: bool8,
+    footprints: @[|af|::AccessFootprint],
+    footprint_count: u64,
+    footprint_unresolved: u64,
+    fp_params: @[|af|::FootprintParamRow],
+    fp_param_count: u64,
+    declared_places: @[u64],
+    declared_place_count: u64,
+    body_insts: @[|wid|::WidenBodyInstRow],
+    inst_count: u64,
+    body_operands: @[|wid|::WidenOperandRow],
+    operand_total: u64,
+    widening_keys: @|wid|::WideningKeyAvail,
+    plan: @|wid|::WideningPlan,
+    body_specs: @[|wid|::BodySpecEntry],
+    spec_count: u64,
+    profile: @|lc|::LoopSimdProfile,
+    machine_context: @|fmc|::FunctionMachineContext,
+    availability: @[|fa|::BlockAvailabilityEntry],
+    block_count: u64,
+    feature: LoopFeatureAvailability,
+    allow_runtime_versioning: bool8,
+    scratch_evals: @mutable [|lc|::LoopCandidateEvaluation],
+    scratch_joint: @mutable [|lp|::JointShapeEvaluation],
+    out_rows: @mutable [|ldg|::CandidateDiagnosticRow]
+) -> LoopCandidateOutcome
+    requires param_count <= params.length
+        && struct_type_count <= struct_types.length
+        && local_count <= declared_locals.length
+        && source_place_total <= source_places.length
+        && footprint_count <= footprints.length
+        && fp_param_count <= fp_params.length
+        && declared_place_count <= declared_places.length
+        && inst_count <= body_insts.length
+        && operand_total <= body_operands.length
+        && spec_count <= body_specs.length
+        && block_count <= availability.length
+        && scratch_evals.length >= 4u64
+        && scratch_joint.length >= 4u64
+        && out_rows.length >= 4u64
+    reaches none {
+    let is_contig64: bool8 = match candidate.topology {
+        |cl|::LoopAccessTopology::Contiguous64 -> true,
+        |cl|::LoopAccessTopology::Contiguous32 -> false,
+        |cl|::LoopAccessTopology::Independent16 -> false
+    };
+    let use_direct: bool8 = is_contig64 || !allow_runtime_versioning || feature_allows_avx2(feature);
+    match use_direct {
+        true ->
+            evaluate_loop_candidate(
+                candidate,
+                has_contract,
+                params,
+                param_count,
+                struct_types,
+                struct_type_count,
+                declared_locals,
+                local_count,
+                source_places,
+                source_place_total,
+                footprints_complete,
+                footprints,
+                footprint_count,
+                footprint_unresolved,
+                fp_params,
+                fp_param_count,
+                declared_places,
+                declared_place_count,
+                body_insts,
+                inst_count,
+                body_operands,
+                operand_total,
+                widening_keys,
+                plan,
+                body_specs,
+                spec_count,
+                profile,
+                machine_context,
+                availability,
+                block_count,
+                feature,
+                scratch_evals,
+                scratch_joint,
+                out_rows
+            ),
+        false -> {
+            let trial: LoopCandidateOutcome = evaluate_loop_candidate(
+                candidate,
+                has_contract,
+                params,
+                param_count,
+                struct_types,
+                struct_type_count,
+                declared_locals,
+                local_count,
+                source_places,
+                source_place_total,
+                footprints_complete,
+                footprints,
+                footprint_count,
+                footprint_unresolved,
+                fp_params,
+                fp_param_count,
+                declared_places,
+                declared_place_count,
+                body_insts,
+                inst_count,
+                body_operands,
+                operand_total,
+                widening_keys,
+                plan,
+                body_specs,
+                spec_count,
+                profile,
+                machine_context,
+                availability,
+                block_count,
+                LoopFeatureAvailability::GuaranteedAvx2,
+                scratch_evals,
+                scratch_joint,
+                out_rows
+            );
+            match trial.has_winning_shape {
+                false ->
+                    LoopCandidateOutcome {
+                        decision: trial.decision,
+                        emit_action: LoopEmitActionKind::None,
+                        has_winning_shape: false,
+                        winning_shape: trial.winning_shape,
+                        probe_feature: trial.probe_feature,
+                        minimum_groups: 0u64,
+                        refusal_code: trial.refusal_code
+                    },
+                true -> price_runtime_versioning(candidate, plan, spec_count, profile, machine_context, availability, block_count, trial)
+            }
+        }
+    }
+
+    machine price_runtime_versioning(
+        candidate: @|cl|::CountedVectorLoop,
+        plan: @|wid|::WideningPlan,
+        spec_count: u64,
+        profile: @|lc|::LoopSimdProfile,
+        machine_context: @|fmc|::FunctionMachineContext,
+        availability: @[|fa|::BlockAvailabilityEntry],
+        block_count: u64,
+        trial: LoopCandidateOutcome
+    ) -> LoopCandidateOutcome
+        requires block_count <= availability.length
+        reaches none {
+        let is_runtime: bool8 = match candidate.bound {
+            |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
+            |cl|::LoopBound::Constant { limit as _ } -> false
+        };
+        let workload: |lp|::PairedLoopWorkload = make_paired_workload(profile, plan, spec_count, is_runtime, false);
+        let target: |ll|::LoopLegalityTarget = |ll|::loop_legality_target_for_block(
+            machine_context,
+            availability,
+            block_count,
+            candidate.header_block,
+            |ll|::LoopVectorBank::Baseline,
+            true
+        );
+        let constraints: |ll|::LoopRegisterConstraints = |ll|::LoopRegisterConstraints {
+            live_through_gprs: plan.live_gprs,
+            live_through_vectors: 0u16,
+            body_peak_gprs: 1u16,
+            body_peak_vectors: plan.peak_vectors,
+            early_clobber_gprs: 0u16,
+            early_clobber_vectors: 0u16,
+            constrained_gpr_vregs: 0u16,
+            min_gpr_candidate_pool: 0u16,
+            constrained_vector_vregs: 0u16,
+            min_vector_candidate_pool: 0u16,
+            backedge_transport_copies: 0u16,
+            two_address_tied_vector_ops: 0u16,
+            has_reduction: false,
+            has_empty_candidate_span: false
+        };
+        let narrow_eval: |lp|::JointShapeEvaluation = |lp|::evaluate_paired_shape(
+            @workload,
+            @target,
+            profile,
+            @constraints,
+            |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false)
+        );
+        let wide_eval: |lp|::JointShapeEvaluation = |lp|::evaluate_paired_shape(
+            @workload,
+            @target,
+            profile,
+            @constraints,
+            |lc|::loop_shape_vector_group(2u32, 1u32, 1u32, false)
+        );
+        let narrow_q4: u32 = narrow_eval.total_quarter_cycles *| 2u32;
+        let has_known: bool8 = !is_runtime;
+        let known_groups: u64 = match candidate.bound {
+            |cl|::LoopBound::Runtime { limit_vreg as _ } -> 0u64,
+            |cl|::LoopBound::Constant { limit } ->
+                match candidate.step > 0u64 {
+                    true -> (limit / candidate.step) / 2u64,
+                    false -> 0u64
+                }
+        };
+        let avx2: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX2 };
+        let vplan: |lv|::VersioningDispatchPlan = |lv|::plan_loop_versioning(
+            machine_context.policies,
+            availability,
+            block_count,
+            candidate.header_block,
+            avx2,
+            narrow_q4,
+            wide_eval.total_quarter_cycles,
+            |ll|::verdict_is_feasible(wide_eval.tier2),
+            has_known,
+            known_groups,
+            |lv|::x86_avx2_default_overhead()
+        );
+        match vplan {
+            |lv|::VersioningDispatchPlan::StaticGuaranteed ->
+                LoopCandidateOutcome {
+                    decision: trial.decision,
+                    emit_action: LoopEmitActionKind::DirectWide,
+                    has_winning_shape: true,
+                    winning_shape: trial.winning_shape,
+                    probe_feature: avx2,
+                    minimum_groups: 0u64,
+                    refusal_code: |ldg|::REFUSAL_NONE
+                },
+            |lv|::VersioningDispatchPlan::ReusedDominatingGuard ->
+                LoopCandidateOutcome {
+                    decision: trial.decision,
+                    emit_action: LoopEmitActionKind::DirectWide,
+                    has_winning_shape: true,
+                    winning_shape: trial.winning_shape,
+                    probe_feature: avx2,
+                    minimum_groups: 0u64,
+                    refusal_code: |ldg|::REFUSAL_NONE
+                },
+            |lv|::VersioningDispatchPlan::RuntimeVersioned { feature, minimum_groups, overhead_quarter_cycles as _, savings_per_group_quarter_cycles as _ } ->
+                LoopCandidateOutcome {
+                    decision: trial.decision,
+                    emit_action: LoopEmitActionKind::RuntimeVersioned,
+                    has_winning_shape: true,
+                    winning_shape: trial.winning_shape,
+                    probe_feature: feature,
+                    minimum_groups: minimum_groups,
+                    refusal_code: |ldg|::REFUSAL_NONE
+                },
+            |lv|::VersioningDispatchPlan::Refused { reason as _ } ->
+                LoopCandidateOutcome {
+                    decision: trial.decision,
+                    emit_action: LoopEmitActionKind::None,
+                    has_winning_shape: false,
+                    winning_shape: trial.winning_shape,
+                    probe_feature: avx2,
+                    minimum_groups: 0u64,
+                    refusal_code: |ldg|::REFUSAL_NO_PROFITABLE_WIDENING
+                }
+        }
+    }
+}
+
+public machine dispatch_selected_loop_rewrite(
+    candidate: @|cl|::CountedVectorLoop,
+    shape: |lc|::LoopShape,
+    has_widening_plan: bool8,
+    has_fma_zmm_conversion: bool8,
+    next_block_id: u32,
+    out_displacements: @mutable [i32]
+) -> |ilv|::InterleaveCfgPlan
+    reaches none {
+    match shape.interleave > 1u32 || shape.iterations_per_vector == 4u32 {
+        true -> |ilv|::plan_interleaved_loop(candidate, shape, has_widening_plan, has_fma_zmm_conversion, next_block_id, out_displacements),
+        false ->
+            |ilv|::InterleaveCfgPlan {
+                valid: false,
+                group_iterations: 0u64,
+                group_step: 0u64,
+                bytes_per_vector: 0i32,
+                stream_count: 0u32,
+                group_guard_block: 0u32,
+                has_rem_block: false,
+                group_rem_block: 0u32,
+                group_body_block: 0u32,
+                constant_exclusive_cutoff: 0u64,
+                fma_operand_reorder_required: false
+            }
+    }
+}

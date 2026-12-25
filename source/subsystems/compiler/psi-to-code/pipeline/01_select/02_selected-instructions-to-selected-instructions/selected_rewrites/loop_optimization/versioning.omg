@@ -1,0 +1,108 @@
+// Automatic runtime loop versioning planner (`SelectedLoopVersioning`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/versioning.rs`
+// using fail-closed overflow checks and flat CFG block plan records.
+
+use {selected_analyses_dataflow}/feature_availability.omg as fa;
+use counted_loop.omg as cl;
+
+public data VersioningCfgPlan [copy] {
+    valid: bool8;
+    wide_step: u64;
+    min_span: u64;
+    emit_trip_guard: bool8;
+    trip_bound_block: u32;
+    trip_rem_block: u32;
+    probe_block: u32;
+    entry_target_block: u32;
+    wide_guard_block: u32;
+    fallback_header_block: u32;
+    probe_feature: |fa|::CpuFeatureRef;
+}
+
+machine invalid_plan(
+    feature: |fa|::CpuFeatureRef
+) -> VersioningCfgPlan
+    reaches none {
+    VersioningCfgPlan {
+        valid: false,
+        wide_step: 0u64,
+        min_span: 0u64,
+        emit_trip_guard: false,
+        trip_bound_block: 0u32,
+        trip_rem_block: 0u32,
+        probe_block: 0u32,
+        entry_target_block: 0u32,
+        wide_guard_block: 0u32,
+        fallback_header_block: 0u32,
+        probe_feature: feature
+    }
+}
+
+public machine plan_runtime_versioned_loop_cfg(
+    has_probe_constraint: bool8,
+    preheader_is_jump: bool8,
+    candidate: @|cl|::CountedVectorLoop,
+    feature: |fa|::CpuFeatureRef,
+    minimum_groups: u64,
+    wide_guard_block: u32,
+    next_block_id: u32
+) -> VersioningCfgPlan
+    reaches none {
+    match !has_probe_constraint || !preheader_is_jump || candidate.step == 0u64 {
+        true -> invalid_plan(feature),
+        false ->
+            match candidate.step > 9223372036854775807u64 {
+                true -> invalid_plan(feature),
+                false -> {
+                    let wide_step: u64 = candidate.step * 2u64;
+                    match minimum_groups > 0u64 && wide_step > 18446744073709551615u64 / minimum_groups {
+                        true -> invalid_plan(feature),
+                        false -> {
+                            let min_span: u64 = minimum_groups *| wide_step;
+                            let is_runtime_bound: bool8 = match candidate.bound {
+                                |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
+                                |cl|::LoopBound::Constant { limit as _ } -> false
+                            };
+                            let emit_trip_guard: bool8 = is_runtime_bound && minimum_groups > 1u64;
+                            let probe_block: u32 = next_block_id;
+                            match emit_trip_guard {
+                                false ->
+                                    VersioningCfgPlan {
+                                        valid: true,
+                                        wide_step: wide_step,
+                                        min_span: min_span,
+                                        emit_trip_guard: false,
+                                        trip_bound_block: 0u32,
+                                        trip_rem_block: 0u32,
+                                        probe_block: probe_block,
+                                        entry_target_block: probe_block,
+                                        wide_guard_block: wide_guard_block,
+                                        fallback_header_block: candidate.header_block,
+                                        probe_feature: feature
+                                    },
+                                true -> {
+                                    match next_block_id >= 4294967293u32 {
+                                        true -> invalid_plan(feature),
+                                        false ->
+                                            VersioningCfgPlan {
+                                                valid: true,
+                                                wide_step: wide_step,
+                                                min_span: min_span,
+                                                emit_trip_guard: true,
+                                                trip_bound_block: next_block_id + 1u32,
+                                                trip_rem_block: next_block_id + 2u32,
+                                                probe_block: probe_block,
+                                                entry_target_block: next_block_id + 1u32,
+                                                wide_guard_block: wide_guard_block,
+                                                fallback_header_block: candidate.header_block,
+                                                probe_feature: feature
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

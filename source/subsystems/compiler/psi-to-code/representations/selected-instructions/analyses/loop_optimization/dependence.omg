@@ -1,0 +1,384 @@
+// Shared Stage-03 non-aliasing and disjointness proofs for counted loops.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/dependence.rs`
+// using flat caller-owned slices and fail-closed checks on unknown tags.
+
+use access_footprint.omg as af;
+
+// Structural type shape tags for `parameter_is_exclusive`.
+public const STRUCTURAL_TYPE_OTHER: u8 = 0u8;
+public const STRUCTURAL_TYPE_ELEMENT_VIEW: u8 = 1u8;
+public const STRUCTURAL_TYPE_BYTE_SEQ_BORROWED: u8 = 2u8;
+public const STRUCTURAL_TYPE_BYTE_SEQ_BOUNDED: u8 = 3u8;
+
+public data DependenceRefusalReason [copy] {
+    case EmptySources;
+    case DestinationAliasesSource(place: u64);
+    case MissingStructuralContract;
+    case DestinationNotExclusiveParameter(place: u64);
+    case UnprovedSourcePlace(place: u64);
+}
+
+public data LoopDependenceVerdict [copy] {
+    case ExclusiveDestinationDisjointSources(destination_place: u64, source_count: u64);
+    case Refused(reason: DependenceRefusalReason);
+}
+
+public data StructuralParamRow [copy] {
+    place: u64;
+    access: u8;
+    structural_type_id: u32;
+}
+
+public data StructuralTypeRow [copy] {
+    type_id: u32;
+    shape_tag: u8;
+    has_access: bool8;
+    access: u8;
+}
+
+public data StructuralContractView [copy] {
+    param_count: u64;
+    type_count: u64;
+    local_place_count: u64;
+}
+
+public machine verdict_is_disjoint(
+    verdict: LoopDependenceVerdict
+) -> bool8
+    reaches none {
+    match verdict {
+        LoopDependenceVerdict::ExclusiveDestinationDisjointSources { destination_place as _, source_count as _ } -> true,
+        LoopDependenceVerdict::Refused { reason as _ } -> false
+    }
+}
+
+machine access_is_exclusive_direct(
+    access: u8
+) -> bool8
+    reaches none {
+    access == |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW || access == |af|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW || access == |af|::STRUCTURAL_ACCESS_OWNED
+}
+
+machine access_is_exclusive_view(
+    access: u8
+) -> bool8
+    reaches none {
+    access == |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW || access == |af|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
+}
+
+machine lookup_type_is_exclusive(
+    types: @[StructuralTypeRow],
+    type_count: u64,
+    type_id: u32,
+    index: u64
+) -> bool8
+    requires type_count <= types.length && index <= type_count
+    reaches none
+    terminates by type_count - index {
+    transition index < type_count {
+        false -> false,
+        true -> {
+            let row: StructuralTypeRow = types[index];
+            match row.type_id == type_id {
+                false -> lookup_type_is_exclusive(types, type_count, type_id, index + 1u64),
+                true -> {
+                    let is_view_shape: bool8 = row.shape_tag == STRUCTURAL_TYPE_ELEMENT_VIEW || row.shape_tag == STRUCTURAL_TYPE_BYTE_SEQ_BORROWED
+                        || row.shape_tag == STRUCTURAL_TYPE_BYTE_SEQ_BOUNDED;
+                    is_view_shape && row.has_access && access_is_exclusive_view(row.access)
+                }
+            }
+        }
+    }
+}
+
+public machine parameter_is_exclusive(
+    types: @[StructuralTypeRow],
+    type_count: u64,
+    parameter: StructuralParamRow
+) -> bool8
+    requires type_count <= types.length
+    reaches none {
+    match access_is_exclusive_direct(parameter.access) {
+        true -> true,
+        false -> lookup_type_is_exclusive(types, type_count, parameter.structural_type_id, 0u64)
+    }
+}
+
+public machine has_exclusive_structural_parameter(
+    has_contract: bool8,
+    params: @[StructuralParamRow],
+    param_count: u64,
+    types: @[StructuralTypeRow],
+    type_count: u64
+) -> bool8
+    requires param_count <= params.length && type_count <= types.length
+    reaches none {
+    match has_contract {
+        false -> false,
+        true -> scan(params, param_count, types, type_count, 0u64)
+    }
+
+    machine scan(
+        params: @[StructuralParamRow],
+        param_count: u64,
+        types: @[StructuralTypeRow],
+        type_count: u64,
+        index: u64
+    ) -> bool8
+        requires param_count <= params.length && type_count <= types.length && index <= param_count
+        reaches none
+        terminates by param_count - index {
+        transition index < param_count {
+            false -> false,
+            true ->
+                match parameter_is_exclusive(types, type_count, params[index]) {
+                    true -> true,
+                    false -> scan(params, param_count, types, type_count, index + 1u64)
+                }
+        }
+    }
+}
+
+machine sources_contain_range(
+    sources: @[u64],
+    source_start: u64,
+    source_count: u64,
+    target_place: u64,
+    offset: u64
+) -> bool8
+    requires source_start <= sources.length && source_count <= sources.length - source_start && offset <= source_count
+    reaches none
+    terminates by source_count - offset {
+    transition offset < source_count {
+        false -> false,
+        true ->
+            match sources[source_start + offset] == target_place {
+                true -> true,
+                false -> sources_contain_range(sources, source_start, source_count, target_place, offset + 1u64)
+            }
+    }
+}
+
+machine sources_contain(
+    sources: @[u64],
+    source_count: u64,
+    target_place: u64,
+    index: u64
+) -> bool8
+    requires source_count <= sources.length && index <= source_count
+    reaches none {
+    sources_contain_range(sources, 0u64, source_count, target_place, index)
+}
+
+machine find_param_index(
+    params: @[StructuralParamRow],
+    param_count: u64,
+    place: u64,
+    index: u64
+) -> u64
+    requires param_count <= params.length && index <= param_count
+    ensures result <= param_count
+    reaches none
+    terminates by param_count - index {
+    transition index < param_count {
+        false -> param_count,
+        true ->
+            match params[index].place == place {
+                true -> index,
+                false -> find_param_index(params, param_count, place, index + 1u64)
+            }
+    }
+}
+
+machine find_first_unproved_source_range(
+    sources: @[u64],
+    source_start: u64,
+    source_count: u64,
+    params: @[StructuralParamRow],
+    param_count: u64,
+    local_places: @[u64],
+    local_place_count: u64,
+    offset: u64
+) -> u64
+    requires source_start <= sources.length
+        && source_count <= sources.length - source_start
+        && param_count <= params.length
+        && local_place_count <= local_places.length
+        && offset <= source_count
+    ensures result <= source_count
+    reaches none
+    terminates by source_count - offset {
+    transition offset < source_count {
+        false -> source_count,
+        true -> {
+            let source_place: u64 = sources[source_start + offset];
+            let is_param: bool8 = find_param_index(params, param_count, source_place, 0u64) < param_count;
+            let is_local: bool8 = sources_contain(local_places, local_place_count, source_place, 0u64);
+            match is_param || is_local {
+                true ->
+                    find_first_unproved_source_range(sources, source_start, source_count, params, param_count, local_places, local_place_count, offset + 1u64),
+                false -> offset
+            }
+        }
+    }
+}
+
+public machine classify_stage03_disjointness_range(
+    has_contract: bool8,
+    params: @[StructuralParamRow],
+    param_count: u64,
+    types: @[StructuralTypeRow],
+    type_count: u64,
+    local_places: @[u64],
+    local_place_count: u64,
+    destination_place: u64,
+    source_places: @[u64],
+    source_start: u64,
+    source_count: u64
+) -> LoopDependenceVerdict
+    requires param_count <= params.length
+        && type_count <= types.length
+        && local_place_count <= local_places.length
+        && source_start <= source_places.length
+        && source_count <= source_places.length - source_start
+    reaches none {
+    match source_count == 0u64 {
+        true -> LoopDependenceVerdict::Refused { reason: DependenceRefusalReason::EmptySources },
+        false ->
+            match sources_contain_range(source_places, source_start, source_count, destination_place, 0u64) {
+                true -> LoopDependenceVerdict::Refused {
+                        reason: DependenceRefusalReason::DestinationAliasesSource { place: destination_place }
+                    },
+                false ->
+                    check_contract(
+                        has_contract,
+                        params,
+                        param_count,
+                        types,
+                        type_count,
+                        local_places,
+                        local_place_count,
+                        destination_place,
+                        source_places,
+                        source_start,
+                        source_count
+                    )
+            }
+    }
+
+    machine check_contract(
+        has_contract: bool8,
+        params: @[StructuralParamRow],
+        param_count: u64,
+        types: @[StructuralTypeRow],
+        type_count: u64,
+        local_places: @[u64],
+        local_place_count: u64,
+        destination_place: u64,
+        source_places: @[u64],
+        source_start: u64,
+        source_count: u64
+    ) -> LoopDependenceVerdict
+        requires param_count <= params.length
+            && type_count <= types.length
+            && local_place_count <= local_places.length
+            && source_start <= source_places.length
+            && source_count <= source_places.length - source_start
+        reaches none {
+        match has_contract {
+            false -> LoopDependenceVerdict::Refused { reason: DependenceRefusalReason::MissingStructuralContract },
+            true -> {
+                let dst_index: u64 = find_param_index(params, param_count, destination_place, 0u64);
+                let dst_exclusive: bool8 = match dst_index < param_count {
+                    true -> parameter_is_exclusive(types, type_count, params[dst_index]),
+                    false -> false
+                };
+                match dst_exclusive {
+                    false -> LoopDependenceVerdict::Refused {
+                            reason: DependenceRefusalReason::DestinationNotExclusiveParameter { place: destination_place }
+                        },
+                    true -> {
+                        let bad_offset: u64 = find_first_unproved_source_range(
+                            source_places,
+                            source_start,
+                            source_count,
+                            params,
+                            param_count,
+                            local_places,
+                            local_place_count,
+                            0u64
+                        );
+                        match bad_offset < source_count {
+                            true ->
+                                LoopDependenceVerdict::Refused {
+                                    reason: DependenceRefusalReason::UnprovedSourcePlace { place: source_places[source_start + bad_offset] }
+                                },
+                            false ->
+                                LoopDependenceVerdict::ExclusiveDestinationDisjointSources {
+                                    destination_place: destination_place,
+                                    source_count: source_count
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_stage03_disjointness(
+    has_contract: bool8,
+    params: @[StructuralParamRow],
+    param_count: u64,
+    types: @[StructuralTypeRow],
+    type_count: u64,
+    local_places: @[u64],
+    local_place_count: u64,
+    destination_place: u64,
+    source_places: @[u64],
+    source_count: u64
+) -> LoopDependenceVerdict
+    requires param_count <= params.length && type_count <= types.length && local_place_count <= local_places.length && source_count <= source_places.length
+    reaches none {
+    classify_stage03_disjointness_range(
+        has_contract,
+        params,
+        param_count,
+        types,
+        type_count,
+        local_places,
+        local_place_count,
+        destination_place,
+        source_places,
+        0u64,
+        source_count
+    )
+}
+
+public machine proves_stage03_disjointness(
+    has_contract: bool8,
+    params: @[StructuralParamRow],
+    param_count: u64,
+    types: @[StructuralTypeRow],
+    type_count: u64,
+    local_places: @[u64],
+    local_place_count: u64,
+    destination_place: u64,
+    source_places: @[u64],
+    source_count: u64
+) -> bool8
+    requires param_count <= params.length && type_count <= types.length && local_place_count <= local_places.length && source_count <= source_places.length
+    reaches none {
+    verdict_is_disjoint(classify_stage03_disjointness(
+        has_contract,
+        params,
+        param_count,
+        types,
+        type_count,
+        local_places,
+        local_place_count,
+        destination_place,
+        source_places,
+        source_count
+    ))
+}

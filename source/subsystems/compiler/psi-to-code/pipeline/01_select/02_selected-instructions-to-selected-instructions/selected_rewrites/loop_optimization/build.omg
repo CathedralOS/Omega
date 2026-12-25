@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use loop_optimization_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_loop_optimization" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/selected-instructions/analyses" }));
+    _ = builder.tests.group::<|test|::LoopOptimizationRewriteTests::run>();
+}

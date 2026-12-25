@@ -1,0 +1,658 @@
+// 2D strided-row lane pairing (`PairAccess`, `PairComputation`) and joint
+// width/interleave `LoopShape` pricing & selection over `LoopSimdProfile` and
+// Tier-2 constraint-aware register legality.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/pairing.rs`
+// using flat caller-owned slices and fail-closed checks on overlapping strides.
+
+use simd_cost.omg as sc;
+use simd_cost/port_model.omg as pm;
+use access_footprint.omg as af;
+use loop_optimization/cost.omg as lc;
+use loop_optimization/legality.omg as ll;
+
+const MIN_WIDENING_GAIN_NUMERATOR: u64 = 95u64;
+const MIN_WIDENING_GAIN_DENOMINATOR: u64 = 100u64;
+const I64_MIN_VAL: i64 = -9223372036854775808i64;
+const I64_MAX_VAL: i64 = 9223372036854775807i64;
+
+public data PairAccess [copy] {
+    case Contiguous32;
+    case Independent16(second_offset: |af|::AffineByteOffset);
+    case Shared16;
+}
+
+public data PairAccessResult [copy] {
+    has_access: bool8;
+    access: PairAccess;
+}
+
+public data PairComputation [copy] {
+    case Elementwise;
+    case Independent128Lanes;
+    case WidenWithin128Lanes;
+}
+
+public data PairedLoopWorkload [copy] {
+    demand: |lc|::LoopDemand;
+    independent32_loads: u32;
+    independent32_stores: u32;
+    indexed_addresses: u32;
+    independent16_loads: u32;
+    independent16_stores: u32;
+    shared16_broadcasts: u32;
+    in_lane_shuffles: u32;
+    cross_lane_permutes: u32;
+    encoded_bytes_per_iteration: u32;
+}
+
+public data JointShapeEvaluation [copy] {
+    shape: |lc|::LoopShape;
+    tier1: |lc|::LoopCandidateEvaluation;
+    tier2: |ll|::Tier2LegalityVerdict;
+    pairing_overhead_quarter_cycles: u32;
+    shuffle_pressure_quarter_cycles: u32;
+    frontend_penalty_quarter_cycles: u32;
+    encoded_bytes: u32;
+    decoded_ops: u32;
+    total_quarter_cycles: u32;
+}
+
+public data SelectPairedResult [copy] {
+    has_selected: bool8;
+    selected_index: u64;
+    selected: JointShapeEvaluation;
+}
+
+machine sat_add_u16(
+    left: u16,
+    right: u16
+) -> u16
+    reaches none {
+    match left <= 65535u16 - right {
+        true -> left + right,
+        false -> 65535u16
+    }
+}
+
+machine sat_add_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    match left <= 4294967295u32 - right {
+        true -> left + right,
+        false -> 4294967295u32
+    }
+}
+
+machine sat_sub_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    match left >= right {
+        true -> left - right,
+        false -> 0u32
+    }
+}
+
+machine sat_mul_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    let product: u64 = (left as u64) * (right as u64);
+    match product <= 4294967295u64 {
+        true -> product as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine sat_mul_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none {
+    left *| right
+}
+
+machine max_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine div_ceil_u64(
+    numerator: u64,
+    divisor: u64
+) -> u64
+    reaches none {
+    let safe_divisor: u64 = match divisor == 0u64 {
+        true -> 1u64,
+        false -> divisor
+    };
+    let rem: u64 = numerator % safe_divisor;
+    let quot: u64 = numerator / safe_divisor;
+    match rem == 0u64 || quot == 18446744073709551615u64 {
+        true -> quot,
+        false -> quot + 1u64
+    }
+}
+
+machine checked_add_i64(
+    left: i64,
+    right: i64
+) -> |af|::CheckedI64Result
+    reaches none {
+    match right > 0i64 {
+        true ->
+            match left > I64_MAX_VAL - right {
+                true -> |af|::CheckedI64Result { ok: false, value: 0i64 },
+                false -> |af|::CheckedI64Result { ok: true, value: left + right }
+            },
+        false ->
+            match right < 0i64 {
+                true ->
+                    match left < I64_MIN_VAL - right {
+                        true -> |af|::CheckedI64Result { ok: false, value: 0i64 },
+                        false -> |af|::CheckedI64Result { ok: true, value: left + right }
+                    },
+                false -> |af|::CheckedI64Result { ok: true, value: left }
+            }
+    }
+}
+
+machine abs_lt_16(
+    stride: i64
+) -> bool8
+    reaches none {
+    stride > - 16i64 && stride < 16i64
+}
+
+machine none_pair_access(
+) -> PairAccessResult
+    reaches none {
+    PairAccessResult { has_access: false, access: PairAccess::Contiguous32 }
+}
+
+public machine classify_pair_access(
+    footprint: @|af|::AccessFootprint
+) -> PairAccessResult
+    reaches none {
+    match footprint.width != 16u32 {
+        true -> none_pair_access(),
+        false ->
+            match footprint.displacement.has_stride && !footprint.displacement.has_symbolic_stride {
+                true ->
+                    match footprint.displacement.stride == 0i64 {
+                        true -> PairAccessResult { has_access: true, access: PairAccess::Shared16 },
+                        false ->
+                            match footprint.displacement.stride == 16i64 {
+                                true -> PairAccessResult { has_access: true, access: PairAccess::Contiguous32 },
+                                false -> classify_nonunit_stride(footprint.displacement.base_offset, footprint.displacement.stride)
+                            }
+                    },
+                false ->
+                    match !footprint.displacement.has_stride && footprint.displacement.has_symbolic_stride {
+                        true ->
+                            PairAccessResult {
+                                has_access: true,
+                                access: PairAccess::Independent16 {
+                                    second_offset: |af|::affine_symbolic(footprint.displacement.base_offset, footprint.displacement.symbolic_stride)
+                                }
+                            },
+                        false -> none_pair_access()
+                    }
+            }
+    }
+
+    machine classify_nonunit_stride(
+        base_offset: i64,
+        stride: i64
+    ) -> PairAccessResult
+        reaches none {
+        match abs_lt_16(stride) {
+            true -> none_pair_access(),
+            false -> {
+                let sum: |af|::CheckedI64Result = checked_add_i64(base_offset, stride);
+                match sum.ok {
+                    false -> none_pair_access(),
+                    true -> PairAccessResult {
+                            has_access: true,
+                            access: PairAccess::Independent16 { second_offset: |af|::affine_strided(sum.value, stride) }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine joint_normalized_cycles_x100(
+    evaluation: JointShapeEvaluation
+) -> u64
+    reaches none {
+    let iterations: u32 = |lc|::loop_shape_iterations_per_group(evaluation.shape);
+    let divisor: u64 = match iterations == 0u32 {
+        true -> 1u64,
+        false -> iterations as u64
+    };
+    div_ceil_u64(sat_mul_u64(evaluation.total_quarter_cycles as u64, 100u64), divisor)
+}
+
+public machine joint_is_admissible(
+    evaluation: JointShapeEvaluation
+) -> bool8
+    reaches none {
+    match evaluation.tier2.status {
+        |ll|::Tier2LegalityStatus::Feasible -> true,
+        |ll|::Tier2LegalityStatus::SpillsRequired -> true,
+        |ll|::Tier2LegalityStatus::UnsupportedWidth -> false,
+        |ll|::Tier2LegalityStatus::InfeasibleConstrainedPool -> false
+    }
+}
+
+public machine evaluate_paired_shape(
+    workload: @PairedLoopWorkload,
+    target: @|ll|::LoopLegalityTarget,
+    profile: @|lc|::LoopSimdProfile,
+    constraints: @|ll|::LoopRegisterConstraints,
+    shape: |lc|::LoopShape
+) -> JointShapeEvaluation
+    reaches none {
+    let streams: u32 = max_u32(shape.interleave, 1u32);
+    let is_zmm: bool8 = shape.iterations_per_vector == 4u32;
+    let is_paired: bool8 = shape.iterations_per_vector > 1u32;
+    let parts: u32 = |lc|::loop_shape_execution_parts(shape, target.zmm_execution);
+    let zmm_streams: u32 = match is_zmm {
+        true -> streams,
+        false -> 0u32
+    };
+    let addresses: u32 = sat_mul_u32(workload.indexed_addresses, zmm_streams);
+    let addr_gpr_extra: u16 = match addresses > 0u32 {
+        true -> 1u16,
+        false -> 0u16
+    };
+    let adjusted_constraints: |ll|::LoopRegisterConstraints = |ll|::LoopRegisterConstraints {
+        live_through_gprs: constraints.live_through_gprs,
+        live_through_vectors: constraints.live_through_vectors,
+        body_peak_gprs: sat_add_u16(constraints.body_peak_gprs, addr_gpr_extra),
+        body_peak_vectors: constraints.body_peak_vectors,
+        early_clobber_gprs: constraints.early_clobber_gprs,
+        early_clobber_vectors: constraints.early_clobber_vectors,
+        constrained_gpr_vregs: constraints.constrained_gpr_vregs,
+        min_gpr_candidate_pool: constraints.min_gpr_candidate_pool,
+        constrained_vector_vregs: constraints.constrained_vector_vregs,
+        min_vector_candidate_pool: constraints.min_vector_candidate_pool,
+        backedge_transport_copies: constraints.backedge_transport_copies,
+        two_address_tied_vector_ops: constraints.two_address_tied_vector_ops,
+        has_reduction: constraints.has_reduction,
+        has_empty_candidate_span: constraints.has_empty_candidate_span
+    };
+    let tier2: |ll|::Tier2LegalityVerdict = |ll|::validate_loop_shape_tier2(target, profile, @adjusted_constraints, shape);
+    let base_budget: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(@profile.base, workload.demand.wide || is_paired);
+    let tier1_budget: |sc|::RegisterBudget = |sc|::RegisterBudget {
+        gpr: tier2.available_gprs,
+        vector: tier2.available_vectors,
+        gpr_spill_cycles: base_budget.gpr_spill_cycles,
+        vector_spill_cycles: base_budget.vector_spill_cycles
+    };
+    let tier1: |lc|::LoopCandidateEvaluation = |lc|::evaluate_loop_shape_with_execution(@workload.demand, shape, target.zmm_execution, addresses, tier1_budget);
+    let pairs: u32 = match is_paired {
+        true -> sat_add_u32(streams, zmm_streams),
+        false -> 0u32
+    };
+    let pack_ops: u32 = sat_mul_u32(workload.independent16_loads, pairs);
+    let unpack_ops: u32 = sat_mul_u32(workload.independent16_stores, pairs);
+    let inserts: u32 = sat_mul_u32(sat_add_u32(workload.independent16_loads, workload.independent32_loads), zmm_streams);
+    let extracts: u32 = sat_mul_u32(sat_add_u32(workload.independent16_stores, workload.independent32_stores), zmm_streams);
+    let cross_permutes: u32 = sat_mul_u32(workload.cross_lane_permutes, pairs);
+    let pairing_overhead_q4: u32 = sat_add_u32(
+        sat_add_u32(
+            sat_add_u32(
+                sat_mul_u32(pack_ops, profile.lane_insert_mem.recip_throughput_q4 as u32),
+                sat_mul_u32(unpack_ops, profile.lane_extract_mem.recip_throughput_q4 as u32)
+            ),
+            sat_add_u32(
+                sat_mul_u32(inserts, profile.lane_insert_reg.recip_throughput_q4 as u32),
+                sat_mul_u32(extracts, profile.lane_extract_reg.recip_throughput_q4 as u32)
+            )
+        ),
+        sat_mul_u32(cross_permutes, profile.permute_cross_lane.recip_throughput_q4 as u32)
+    );
+    let in_lane_shuffles: u32 = sat_mul_u32(sat_mul_u32(workload.in_lane_shuffles, streams), parts);
+    let shuffle_pressure_q4: u32 = compute_shuffle_pressure(profile, in_lane_shuffles, inserts, extracts, pack_ops, unpack_ops, cross_permutes);
+    let extra_pairing_insts: u32 = sat_add_u32(
+        sat_add_u32(pack_ops, sat_mul_u32(sat_add_u32(inserts, extracts), 2u32)),
+        sat_add_u32(unpack_ops, cross_permutes)
+    );
+    let decoded_ops: u32 = sat_add_u32(tier1.score.instructions, extra_pairing_insts);
+    let byte_divisor: u32 = match is_zmm {
+        true -> 4u32,
+        false -> 8u32
+    };
+    let base_stream_bytes: u32 = match is_paired {
+        true -> sat_add_u32(workload.encoded_bytes_per_iteration, workload.encoded_bytes_per_iteration / byte_divisor),
+        false -> workload.encoded_bytes_per_iteration
+    };
+    let encoded_bytes: u32 = sat_add_u32(
+        sat_add_u32(sat_mul_u32(base_stream_bytes, streams), sat_mul_u32(extra_pairing_insts, 6u32)),
+        sat_mul_u32(addresses, 4u32)
+    );
+    let frontend_penalty_q4: u32 = |lc|::frontend_penalty_quarter_cycles(@profile.frontend, decoded_ops, encoded_bytes);
+    let tier1_flat_spills_q4: u32 = sat_mul_u32(|sc|::register_budget_spill_cycles(@tier1_budget, tier1.gpr_pressure, tier1.vector_pressure), 4u32);
+    let base_exec_q4: u32 = max_u32(sat_sub_u32(tier1.score.quarter_cycles, tier1_flat_spills_q4), shuffle_pressure_q4);
+    let total_q4: u32 = sat_add_u32(sat_add_u32(base_exec_q4, pairing_overhead_q4), sat_add_u32(frontend_penalty_q4, tier2.total_penalty_quarter_cycles));
+    JointShapeEvaluation {
+        shape: shape,
+        tier1: tier1,
+        tier2: tier2,
+        pairing_overhead_quarter_cycles: pairing_overhead_q4,
+        shuffle_pressure_quarter_cycles: shuffle_pressure_q4,
+        frontend_penalty_quarter_cycles: frontend_penalty_q4,
+        encoded_bytes: encoded_bytes,
+        decoded_ops: decoded_ops,
+        total_quarter_cycles: total_q4
+    }
+
+    machine compute_shuffle_pressure(
+        profile: @|lc|::LoopSimdProfile,
+        in_lane_shuffles: u32,
+        inserts: u32,
+        extracts: u32,
+        pack_ops: u32,
+        unpack_ops: u32,
+        cross_permutes: u32
+    ) -> u32
+        reaches none {
+        mutable pressure: |pm|::PortPressure = |pm|::port_pressure_new();
+        |pm|::port_pressure_add_entry_repeated(
+            @mutable pressure,
+            |lc|::profile_shuffle_schedule_entry(profile.profile_id, |lc|::SCHED_VEC_SHUFFLE_IN_LANE),
+            in_lane_shuffles
+        );
+        |pm|::port_pressure_add_entry_repeated(
+            @mutable pressure,
+            |lc|::profile_shuffle_schedule_entry(profile.profile_id, |lc|::SCHED_VEC_LANE_INSERT_REG),
+            inserts
+        );
+        |pm|::port_pressure_add_entry_repeated(
+            @mutable pressure,
+            |lc|::profile_shuffle_schedule_entry(profile.profile_id, |lc|::SCHED_VEC_LANE_EXTRACT_REG),
+            extracts
+        );
+        |pm|::port_pressure_add_entry_repeated(
+            @mutable pressure,
+            |lc|::profile_shuffle_schedule_entry(profile.profile_id, |lc|::SCHED_VEC_LANE_INSERT_MEM),
+            pack_ops
+        );
+        |pm|::port_pressure_add_entry_repeated(
+            @mutable pressure,
+            |lc|::profile_shuffle_schedule_entry(profile.profile_id, |lc|::SCHED_VEC_LANE_EXTRACT_MEM),
+            unpack_ops
+        );
+        |pm|::port_pressure_add_entry_repeated(
+            @mutable pressure,
+            |lc|::profile_shuffle_schedule_entry(profile.profile_id, |lc|::SCHED_VEC_PERMUTE_CROSS_LANE),
+            cross_permutes
+        );
+        |lc|::profile_port_issue_quarter_cycles(profile, @pressure)
+    }
+}
+
+public machine candidate_is_better(
+    candidate: JointShapeEvaluation,
+    candidate_ordinal: u64,
+    incumbent: JointShapeEvaluation,
+    incumbent_ordinal: u64,
+    compare_ops: bool8
+) -> bool8
+    reaches none {
+    let cand_norm: u64 = joint_normalized_cycles_x100(candidate);
+    let inc_norm: u64 = joint_normalized_cycles_x100(incumbent);
+    match cand_norm != inc_norm {
+        true -> cand_norm < inc_norm,
+        false -> {
+            let cand_spills: u16 = |ll|::verdict_total_spills(candidate.tier2);
+            let inc_spills: u16 = |ll|::verdict_total_spills(incumbent.tier2);
+            match cand_spills != inc_spills {
+                true -> cand_spills < inc_spills,
+                false -> {
+                    let cand_ops: u64 = match compare_ops {
+                        true -> sat_mul_u64(candidate.decoded_ops as u64, |lc|::loop_shape_iterations_per_group(incumbent.shape) as u64),
+                        false -> 0u64
+                    };
+                    let inc_ops: u64 = match compare_ops {
+                        true -> sat_mul_u64(incumbent.decoded_ops as u64, |lc|::loop_shape_iterations_per_group(candidate.shape) as u64),
+                        false -> 0u64
+                    };
+                    match cand_ops != inc_ops {
+                        true -> cand_ops < inc_ops,
+                        false ->
+                            match candidate.encoded_bytes != incumbent.encoded_bytes {
+                                true -> candidate.encoded_bytes < incumbent.encoded_bytes,
+                                false -> {
+                                    let cand_iters: u32 = |lc|::loop_shape_iterations_per_group(candidate.shape);
+                                    let inc_iters: u32 = |lc|::loop_shape_iterations_per_group(incumbent.shape);
+                                    match cand_iters != inc_iters {
+                                        true -> cand_iters < inc_iters,
+                                        false -> candidate_ordinal < incumbent_ordinal
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_paired_evaluation(
+    evaluated: @[JointShapeEvaluation],
+    count: u64
+) -> SelectPairedResult
+    requires count <= evaluated.length
+    reaches none {
+    match count == 0u64 {
+        true -> empty_result(),
+        false -> {
+            let has_zmm: bool8 = any_admissible_zmm(evaluated, count, 0u64);
+            let base_idx: u64 = find_baseline(evaluated, count, 0u64, count);
+            match base_idx < count {
+                false -> empty_result(),
+                true -> {
+                    let baseline: JointShapeEvaluation = evaluated[base_idx];
+                    let baseline_norm: u64 = joint_normalized_cycles_x100(baseline);
+                    let baseline_iters: u32 = |lc|::loop_shape_iterations_per_group(baseline.shape);
+                    pick_best(evaluated, count, base_idx, baseline_norm, baseline_iters, has_zmm, 0u64, base_idx, baseline)
+                }
+            }
+        }
+    }
+
+    machine empty_result(
+    ) -> SelectPairedResult
+        reaches none {
+        let zero_shape: |lc|::LoopShape = |lc|::loop_shape_unroll(1u32, false);
+        let zero_eval: JointShapeEvaluation = JointShapeEvaluation {
+            shape: zero_shape,
+            tier1: |lc|::LoopCandidateEvaluation {
+                shape: zero_shape,
+                gpr_pressure: 0u16,
+                vector_pressure: 0u16,
+                spill_count: 0u32,
+                score: |lc|::LoopScore { quarter_cycles: 0u32, instructions: 0u32 }
+            },
+            tier2: |ll|::Tier2LegalityVerdict {
+                shape: zero_shape,
+                status: |ll|::Tier2LegalityStatus::UnsupportedWidth,
+                required_gprs: 0u16,
+                available_gprs: 0u16,
+                required_vectors: 0u16,
+                available_vectors: 0u16,
+                estimated_gpr_spills: 0u16,
+                estimated_vector_spills: 0u16,
+                extra_callee_save_vectors: 0u16,
+                callee_save_cost_quarter_cycles: 0u32,
+                two_address_copy_overhead: 0u16,
+                total_penalty_quarter_cycles: 0u32
+            },
+            pairing_overhead_quarter_cycles: 0u32,
+            shuffle_pressure_quarter_cycles: 0u32,
+            frontend_penalty_quarter_cycles: 0u32,
+            encoded_bytes: 0u32,
+            decoded_ops: 0u32,
+            total_quarter_cycles: 0u32
+        };
+        SelectPairedResult {
+            has_selected: false,
+            selected_index: 0u64,
+            selected: zero_eval
+        }
+    }
+
+    machine any_admissible_zmm(
+        evaluated: @[JointShapeEvaluation],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires count <= evaluated.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> false,
+            true -> {
+                let item: JointShapeEvaluation = evaluated[index];
+                match joint_is_admissible(item) && item.shape.iterations_per_vector == 4u32 {
+                    true -> true,
+                    false -> any_admissible_zmm(evaluated, count, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_smaller_baseline(
+        candidate: JointShapeEvaluation,
+        candidate_ordinal: u64,
+        incumbent: JointShapeEvaluation,
+        incumbent_ordinal: u64
+    ) -> bool8
+        reaches none {
+        let cand_iters: u32 = |lc|::loop_shape_iterations_per_group(candidate.shape);
+        let inc_iters: u32 = |lc|::loop_shape_iterations_per_group(incumbent.shape);
+        match cand_iters != inc_iters {
+            true -> cand_iters < inc_iters,
+            false ->
+                match candidate.shape.iterations_per_vector != incumbent.shape.iterations_per_vector {
+                    true -> candidate.shape.iterations_per_vector < incumbent.shape.iterations_per_vector,
+                    false -> candidate_ordinal < incumbent_ordinal
+                }
+        }
+    }
+
+    machine find_baseline(
+        evaluated: @[JointShapeEvaluation],
+        count: u64,
+        index: u64,
+        best_idx: u64
+    ) -> u64
+        requires count <= evaluated.length && index <= count && best_idx <= count
+        ensures result <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> best_idx,
+            true -> {
+                let item: JointShapeEvaluation = evaluated[index];
+                let next_best: u64 = match joint_is_admissible(item) {
+                    false -> best_idx,
+                    true ->
+                        match best_idx == count || is_smaller_baseline(item, index, evaluated[best_idx], best_idx) {
+                            true -> index,
+                            false -> best_idx
+                        }
+                };
+                find_baseline(evaluated, count, index + 1u64, next_best)
+            }
+        }
+    }
+
+    machine pick_best(
+        evaluated: @[JointShapeEvaluation],
+        count: u64,
+        baseline_idx: u64,
+        baseline_norm: u64,
+        baseline_iters: u32,
+        compare_ops: bool8,
+        index: u64,
+        best_idx: u64,
+        best: JointShapeEvaluation
+    ) -> SelectPairedResult
+        requires count <= evaluated.length && index <= count && best_idx < count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> SelectPairedResult { has_selected: true, selected_index: best_idx, selected: best },
+            true -> {
+                let item: JointShapeEvaluation = evaluated[index];
+                let skip: bool8 = index == baseline_idx || !joint_is_admissible(item);
+                let is_wider: bool8 = |lc|::loop_shape_iterations_per_group(item.shape) > baseline_iters;
+                let too_slow: bool8 = is_wider && sat_mul_u64(joint_normalized_cycles_x100(item), MIN_WIDENING_GAIN_DENOMINATOR) > sat_mul_u64(
+                    baseline_norm,
+                    MIN_WIDENING_GAIN_NUMERATOR
+                );
+                let take: bool8 = !skip && !too_slow && candidate_is_better(item, index, best, best_idx, compare_ops);
+                let next_best_idx: u64 = match take {
+                    true -> index,
+                    false -> best_idx
+                };
+                let next_best: JointShapeEvaluation = match take {
+                    true -> item,
+                    false -> best
+                };
+                pick_best(evaluated, count, baseline_idx, baseline_norm, baseline_iters, compare_ops, index + 1u64, next_best_idx, next_best)
+            }
+        }
+    }
+}
+
+public machine select_best_paired_shape(
+    workload: @PairedLoopWorkload,
+    target: @|ll|::LoopLegalityTarget,
+    profile: @|lc|::LoopSimdProfile,
+    constraints: @|ll|::LoopRegisterConstraints,
+    candidates: @[|lc|::LoopShape],
+    candidate_count: u64,
+    scratch_evaluated: @mutable [JointShapeEvaluation]
+) -> SelectPairedResult
+    requires candidate_count <= candidates.length && candidate_count <= scratch_evaluated.length
+    reaches none {
+    eval_all(workload, target, profile, constraints, candidates, candidate_count, scratch_evaluated, 0u64);
+    select_paired_evaluation(@scratch_evaluated[..], candidate_count)
+
+    machine eval_all(
+        workload: @PairedLoopWorkload,
+        target: @|ll|::LoopLegalityTarget,
+        profile: @|lc|::LoopSimdProfile,
+        constraints: @|ll|::LoopRegisterConstraints,
+        candidates: @[|lc|::LoopShape],
+        candidate_count: u64,
+        out_evaluated: @mutable [JointShapeEvaluation],
+        index: u64
+    )
+        requires candidate_count <= candidates.length && candidate_count <= out_evaluated.length && index <= candidate_count
+        reaches none
+        terminates by candidate_count - index {
+        transition index < candidate_count {
+            false -> {},
+            true -> {
+                out_evaluated[index] = evaluate_paired_shape(workload, target, profile, constraints, candidates[index]);
+                eval_all(workload, target, profile, constraints, candidates, candidate_count, out_evaluated, index + 1u64)
+            }
+        }
+    }
+}

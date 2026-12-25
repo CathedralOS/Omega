@@ -1,0 +1,1282 @@
+// Lightweight candidate-local simplifier for widened and interleaved loop bodies.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/simplify.rs`
+// using caller-owned dynamic slices and fail-closed overflow/escaping-use checks.
+
+use widening.omg as wid;
+
+public const SIMP_OP_OTHER: u16 = 0u16;
+public const SIMP_OP_COPY_I64: u16 = 1u16;
+public const SIMP_OP_PACKED_COPY_128: u16 = 2u16;
+public const SIMP_OP_PACKED_COPY_256: u16 = 3u16;
+public const SIMP_OP_ADDRESS_OFFSET: u16 = 4u16;
+public const SIMP_OP_WRAPPING_ADD_I64_IMM: u16 = 5u16;
+public const SIMP_OP_MATERIALIZE_I64: u16 = 6u16;
+public const SIMP_OP_PACKED_ZERO_128: u16 = 7u16;
+public const SIMP_OP_PACKED_SSE_ZERO_128: u16 = 8u16;
+public const SIMP_OP_PACKED_ZERO_256: u16 = 9u16;
+public const SIMP_OP_PACKED_BROADCAST_GPR_256: u16 = 10u16;
+public const SIMP_OP_PACKED_SPLAT_F32X8: u16 = 11u16;
+public const SIMP_OP_PACKED_LOAD_128: u16 = 12u16;
+public const SIMP_OP_PACKED_STORE_128: u16 = 13u16;
+public const SIMP_OP_PACKED_LOAD_256: u16 = 14u16;
+public const SIMP_OP_PACKED_STORE_256: u16 = 15u16;
+
+const CSE_CATEGORY_NONE: u8 = 0u8;
+const CSE_CATEGORY_ADDRESS: u8 = 1u8;
+const CSE_CATEGORY_BROADCAST: u8 = 2u8;
+
+public data LoopSimplificationStats [copy] {
+    folded_shared_addresses: u64;
+    eliminated_duplicate_broadcasts: u64;
+    folded_displacements: u64;
+    eliminated_redundant_copies: u64;
+    capacity_exhausted: bool8;
+}
+
+public data SimpInstRow [copy] {
+    op_tag: u16;
+    immediate_u64: u64;
+    byte_offset: u32;
+    operand_start: u64;
+    operand_count: u64;
+    has_work_provenance: bool8;
+}
+
+public data SimpOperandRow [copy] {
+    vreg: u32;
+    access: u8;
+}
+
+public data CseEntry [copy] {
+    active: bool8;
+    op_tag: u16;
+    immediate_u64: u64;
+    byte_offset: u32;
+    input_start: u64;
+    input_count: u64;
+    result: u32;
+}
+
+public data AddressOffsetDef [copy] {
+    active: bool8;
+    base: u32;
+    byte_offset: u32;
+    result: u32;
+}
+
+public data CopyDef [copy] {
+    active: bool8;
+    source: u32;
+    destination: u32;
+}
+
+public data AliasPair [copy] {
+    active: bool8;
+    from_vreg: u32;
+    to_vreg: u32;
+}
+
+data SimpState [copy] {
+    stats: LoopSimplificationStats;
+    cse_len: u64;
+    cse_input_len: u64;
+    addr_len: u64;
+    copy_len: u64;
+    alias_len: u64;
+}
+
+data SimpleCopyMatch [copy] {
+    matched: bool8;
+    source: u32;
+    destination: u32;
+}
+
+data CseMatch [copy] {
+    category: u8;
+    result: u32;
+    input_count: u64;
+}
+
+public machine total_changes(
+    stats: LoopSimplificationStats
+) -> u64
+    reaches none {
+    stats.folded_shared_addresses +| stats.eliminated_duplicate_broadcasts +| stats.folded_displacements +| stats.eliminated_redundant_copies
+}
+
+machine u32_contains(
+    values: @[u32],
+    count: u64,
+    needle: u32,
+    index: u64
+) -> bool8
+    requires count <= values.length && index <= count
+    reaches none
+    terminates by count - index {
+    transition index < count {
+        false -> false,
+        true ->
+            match values[index] == needle {
+                true -> true,
+                false -> u32_contains(values, count, needle, index + 1u64)
+            }
+    }
+}
+
+machine resolve_alias(
+    aliases: @[AliasPair],
+    count: u64,
+    register: u32
+) -> u32
+    requires count <= aliases.length
+    reaches none {
+    follow(aliases, count, register, 0u8)
+
+    machine follow(
+        aliases: @[AliasPair],
+        count: u64,
+        current: u32,
+        depth: u8
+    ) -> u32
+        requires count <= aliases.length && depth <= 8u8
+        reaches none
+        terminates by 8u8 - depth {
+        transition depth < 8u8 {
+            false -> current,
+            true -> {
+                let next: u32 = find_latest(aliases, count, current, count);
+                match next == current {
+                    true -> current,
+                    false -> follow(aliases, count, next, depth + 1u8)
+                }
+            }
+        }
+    }
+
+    machine find_latest(
+        aliases: @[AliasPair],
+        count: u64,
+        target: u32,
+        remaining: u64
+    ) -> u32
+        requires count <= aliases.length && remaining <= count
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> target,
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let entry: AliasPair = aliases[idx];
+                match entry.active && entry.from_vreg == target {
+                    true -> entry.to_vreg,
+                    false -> find_latest(aliases, count, target, idx)
+                }
+            }
+        }
+    }
+}
+
+machine find_active_copy(
+    copies: @[CopyDef],
+    count: u64,
+    destination: u32,
+    remaining: u64
+) -> u32
+    requires count <= copies.length && remaining <= count
+    reaches none
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> destination,
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            let entry: CopyDef = copies[idx];
+            match entry.active && entry.destination == destination {
+                true -> entry.source,
+                false -> find_active_copy(copies, count, destination, idx)
+            }
+        }
+    }
+}
+
+machine rewrite_uses(
+    operands: @mutable [SimpOperandRow],
+    start: u64,
+    count: u64,
+    offset: u64,
+    aliases: @[AliasPair],
+    alias_count: u64,
+    copies: @[CopyDef],
+    copy_count: u64
+)
+    requires start <= operands.length && count <= operands.length - start && offset <= count && alias_count <= aliases.length && copy_count <= copies.length
+    reaches none
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            let op_idx: u64 = start + offset;
+            let op: SimpOperandRow = operands[op_idx];
+            match op.access == |wid|::OP_ACCESS_USE {
+                false -> {},
+                true -> {
+                    let aliased: u32 = resolve_alias(aliases, alias_count, op.vreg);
+                    let replacement: u32 = match aliased != op.vreg {
+                        true -> aliased,
+                        false -> find_active_copy(copies, copy_count, op.vreg, copy_count)
+                    };
+                    operands[op_idx] = SimpOperandRow { vreg: replacement, access: op.access };
+                }
+            };
+            rewrite_uses(operands, start, count, offset + 1u64, aliases, alias_count, copies, copy_count)
+        }
+    }
+}
+
+machine find_addr_offset(
+    offsets: @[AddressOffsetDef],
+    count: u64,
+    result_vreg: u32,
+    remaining: u64
+) -> u64
+    requires count <= offsets.length && remaining <= count
+    ensures result <= count
+    reaches none
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> count,
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            let entry: AddressOffsetDef = offsets[idx];
+            match entry.active && entry.result == result_vreg {
+                true -> idx,
+                false -> find_addr_offset(offsets, count, result_vreg, idx)
+            }
+        }
+    }
+}
+
+machine is_foldable_mem_op(
+    op_tag: u16
+) -> bool8
+    reaches none {
+    op_tag == SIMP_OP_PACKED_LOAD_128 || op_tag == SIMP_OP_PACKED_STORE_128 || op_tag == SIMP_OP_PACKED_LOAD_256 || op_tag == SIMP_OP_PACKED_STORE_256
+}
+
+machine try_fold_displacement(
+    insts: @mutable [SimpInstRow],
+    pos: u64,
+    operands: @mutable [SimpOperandRow],
+    offsets: @[AddressOffsetDef],
+    addr_count: u64
+) -> bool8
+    requires pos < insts.length && addr_count <= offsets.length
+    reaches none {
+    let inst: SimpInstRow = insts[pos];
+    match is_foldable_mem_op(inst.op_tag) && inst.operand_count >= 1u64 && inst.operand_start < operands.length {
+        false -> false,
+        true -> {
+            let base_op: SimpOperandRow = operands[inst.operand_start];
+            match base_op.access == |wid|::OP_ACCESS_USE {
+                false -> false,
+                true -> {
+                    let found: u64 = find_addr_offset(offsets, addr_count, base_op.vreg, addr_count);
+                    match found < addr_count {
+                        false -> false,
+                        true -> {
+                            let def_row: AddressOffsetDef = offsets[found];
+                            let max_u32: u32 = 4294967295u32;
+                            match inst.byte_offset <= max_u32 - def_row.byte_offset {
+                                false -> false,
+                                true -> {
+                                    insts[pos] = SimpInstRow {
+                                        op_tag: inst.op_tag,
+                                        immediate_u64: inst.immediate_u64,
+                                        byte_offset: inst.byte_offset + def_row.byte_offset,
+                                        operand_start: inst.operand_start,
+                                        operand_count: inst.operand_count,
+                                        has_work_provenance: inst.has_work_provenance
+                                    };
+                                    operands[inst.operand_start] = SimpOperandRow { vreg: def_row.base, access: base_op.access };
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine invalidate_register(
+    register: u32,
+    cse_table: @mutable [CseEntry],
+    cse_count: u64,
+    cse_inputs: @[u32],
+    cse_input_total: u64,
+    offsets: @mutable [AddressOffsetDef],
+    addr_count: u64,
+    copies: @mutable [CopyDef],
+    copy_count: u64,
+    aliases: @mutable [AliasPair],
+    alias_count: u64
+)
+    requires cse_count <= cse_table.length
+        && cse_input_total <= cse_inputs.length
+        && addr_count <= offsets.length
+        && copy_count <= copies.length
+        && alias_count <= aliases.length
+    reaches none {
+    kill_cse(register, cse_table, cse_count, cse_inputs, cse_input_total, 0u64);
+    kill_offsets(register, offsets, addr_count, 0u64);
+    kill_copies(register, copies, copy_count, 0u64);
+    kill_aliases(register, aliases, alias_count, 0u64);
+
+    machine kill_cse(
+        register: u32,
+        table: @mutable [CseEntry],
+        count: u64,
+        inputs: @[u32],
+        input_total: u64,
+        index: u64
+    )
+        requires count <= table.length && input_total <= inputs.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                let entry: CseEntry = table[index];
+                let range_ok: bool8 = entry.input_start <= input_total && entry.input_count <= input_total - entry.input_start;
+                let hits_input: bool8 = match entry.active && range_ok {
+                    true -> input_contains(inputs, input_total, entry.input_start, entry.input_count, register, 0u64),
+                    false -> false
+                };
+                match entry.active && (entry.result == register || hits_input || !range_ok) {
+                    false -> {},
+                    true -> {
+                        table[index] = CseEntry {
+                            active: false,
+                            op_tag: entry.op_tag,
+                            immediate_u64: entry.immediate_u64,
+                            byte_offset: entry.byte_offset,
+                            input_start: entry.input_start,
+                            input_count: entry.input_count,
+                            result: entry.result
+                        };
+                    }
+                };
+                kill_cse(register, table, count, inputs, input_total, index + 1u64)
+            }
+        }
+    }
+
+    machine input_contains(
+        inputs: @[u32],
+        input_total: u64,
+        start: u64,
+        count: u64,
+        needle: u32,
+        offset: u64
+    ) -> bool8
+        requires input_total <= inputs.length && start <= input_total && count <= input_total - start && offset <= count
+        reaches none
+        terminates by count - offset {
+        transition offset < count {
+            false -> false,
+            true ->
+                match inputs[start + offset] == needle {
+                    true -> true,
+                    false -> input_contains(inputs, input_total, start, count, needle, offset + 1u64)
+                }
+        }
+    }
+
+    machine kill_offsets(
+        register: u32,
+        table: @mutable [AddressOffsetDef],
+        count: u64,
+        index: u64
+    )
+        requires count <= table.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                let entry: AddressOffsetDef = table[index];
+                match entry.active && (entry.result == register || entry.base == register) {
+                    false -> {},
+                    true -> {
+                        table[index] = AddressOffsetDef {
+                            active: false,
+                            base: entry.base,
+                            byte_offset: entry.byte_offset,
+                            result: entry.result
+                        };
+                    }
+                };
+                kill_offsets(register, table, count, index + 1u64)
+            }
+        }
+    }
+
+    machine kill_copies(
+        register: u32,
+        table: @mutable [CopyDef],
+        count: u64,
+        index: u64
+    )
+        requires count <= table.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                let entry: CopyDef = table[index];
+                match entry.active && (entry.destination == register || entry.source == register) {
+                    false -> {},
+                    true -> {
+                        table[index] = CopyDef {
+                            active: false,
+                            source: entry.source,
+                            destination: entry.destination
+                        };
+                    }
+                };
+                kill_copies(register, table, count, index + 1u64)
+            }
+        }
+    }
+
+    machine kill_aliases(
+        register: u32,
+        table: @mutable [AliasPair],
+        count: u64,
+        index: u64
+    )
+        requires count <= table.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                let entry: AliasPair = table[index];
+                match entry.active && (entry.from_vreg == register || entry.to_vreg == register) {
+                    false -> {},
+                    true -> {
+                        table[index] = AliasPair {
+                            active: false,
+                            from_vreg: entry.from_vreg,
+                            to_vreg: entry.to_vreg
+                        };
+                    }
+                };
+                kill_aliases(register, table, count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine match_simple_copy(
+    inst: SimpInstRow,
+    operands: @[SimpOperandRow],
+    operand_total: u64
+) -> SimpleCopyMatch
+    requires operand_total <= operands.length
+    reaches none {
+    let is_copy: bool8 = inst.op_tag == SIMP_OP_COPY_I64 || inst.op_tag == SIMP_OP_PACKED_COPY_128 || inst.op_tag == SIMP_OP_PACKED_COPY_256;
+    match is_copy && inst.operand_count == 2u64 && inst.operand_start <= operand_total && inst.operand_count <= operand_total - inst.operand_start
+            && operands.length >= 2u64 && inst.operand_start <= operands.length - 2u64 {
+        false -> SimpleCopyMatch { matched: false, source: 0u32, destination: 0u32 },
+        true -> {
+            let src: SimpOperandRow = operands[inst.operand_start];
+            let dst: SimpOperandRow = operands[inst.operand_start + 1u64];
+            match src.access == |wid|::OP_ACCESS_USE && dst.access == |wid|::OP_ACCESS_DEF {
+                true -> SimpleCopyMatch { matched: true, source: src.vreg, destination: dst.vreg },
+                false -> SimpleCopyMatch { matched: false, source: 0u32, destination: 0u32 }
+            }
+        }
+    }
+}
+
+machine cse_category_for(
+    op_tag: u16
+) -> u8
+    reaches none {
+    match op_tag == SIMP_OP_ADDRESS_OFFSET || op_tag == SIMP_OP_WRAPPING_ADD_I64_IMM {
+        true -> CSE_CATEGORY_ADDRESS,
+        false ->
+            match op_tag == SIMP_OP_MATERIALIZE_I64 || op_tag == SIMP_OP_PACKED_ZERO_128 || op_tag == SIMP_OP_PACKED_SSE_ZERO_128 || op_tag == SIMP_OP_PACKED_ZERO_256
+                    || op_tag == SIMP_OP_PACKED_BROADCAST_GPR_256 || op_tag == SIMP_OP_PACKED_SPLAT_F32X8 {
+                true -> CSE_CATEGORY_BROADCAST,
+                false -> CSE_CATEGORY_NONE
+            }
+    }
+}
+
+machine match_cse_producer(
+    inst: SimpInstRow,
+    operands: @[SimpOperandRow],
+    operand_total: u64
+) -> CseMatch
+    requires operand_total <= operands.length
+    reaches none {
+    let category: u8 = cse_category_for(inst.op_tag);
+    match category != CSE_CATEGORY_NONE && inst.operand_start <= operand_total && inst.operand_count <= operand_total - inst.operand_start && inst.operand_start <= operands.length
+            && inst.operand_count <= operands.length - inst.operand_start {
+        false -> CseMatch { category: CSE_CATEGORY_NONE, result: 0u32, input_count: 0u64 },
+        true -> {
+            let scan_res: CseMatch = scan_ops(operands, inst.operand_start, inst.operand_count, 0u64, false, 0u32, 0u64, category);
+            match scan_res.category == CSE_CATEGORY_NONE {
+                true -> scan_res,
+                false ->
+                    match uses_contain(operands, inst.operand_start, inst.operand_count, scan_res.result, 0u64) {
+                        true -> CseMatch { category: CSE_CATEGORY_NONE, result: 0u32, input_count: 0u64 },
+                        false -> scan_res
+                    }
+            }
+        }
+    }
+
+    machine scan_ops(
+        operands: @[SimpOperandRow],
+        start: u64,
+        count: u64,
+        offset: u64,
+        has_def: bool8,
+        def_vreg: u32,
+        input_count: u64,
+        category: u8
+    ) -> CseMatch
+        requires start <= operands.length && count <= operands.length - start && offset <= count
+        reaches none
+        terminates by count - offset {
+        transition offset < count {
+            false ->
+                match has_def {
+                    true -> CseMatch {
+                            category: category,
+                            result: def_vreg,
+                            input_count: input_count
+                        },
+                    false -> CseMatch { category: CSE_CATEGORY_NONE, result: 0u32, input_count: 0u64 }
+                },
+            true -> {
+                let op: SimpOperandRow = operands[start + offset];
+                match op.access == |wid|::OP_ACCESS_USE {
+                    true -> scan_ops(operands, start, count, offset + 1u64, has_def, def_vreg, input_count +| 1u64, category),
+                    false ->
+                        match op.access == |wid|::OP_ACCESS_DEF && !has_def {
+                            true -> scan_ops(operands, start, count, offset + 1u64, true, op.vreg, input_count, category),
+                            false -> CseMatch { category: CSE_CATEGORY_NONE, result: 0u32, input_count: 0u64 }
+                        }
+                }
+            }
+        }
+    }
+
+    machine uses_contain(
+        operands: @[SimpOperandRow],
+        start: u64,
+        count: u64,
+        needle: u32,
+        offset: u64
+    ) -> bool8
+        requires start <= operands.length && count <= operands.length - start && offset <= count
+        reaches none
+        terminates by count - offset {
+        transition offset < count {
+            false -> false,
+            true -> {
+                let op: SimpOperandRow = operands[start + offset];
+                match op.access == |wid|::OP_ACCESS_USE && op.vreg == needle {
+                    true -> true,
+                    false -> uses_contain(operands, start, count, needle, offset + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_matching_cse(
+    inst: SimpInstRow,
+    operands: @[SimpOperandRow],
+    operand_total: u64,
+    input_count: u64,
+    table: @[CseEntry],
+    cse_count: u64,
+    cse_inputs: @[u32],
+    cse_input_total: u64,
+    index: u64
+) -> u64
+    requires operand_total <= operands.length
+        && inst.operand_start <= operands.length
+        && inst.operand_count <= operands.length - inst.operand_start
+        && inst.operand_start <= operand_total
+        && inst.operand_count <= operand_total - inst.operand_start
+        && cse_count <= table.length
+        && cse_input_total <= cse_inputs.length
+        && index <= cse_count
+    ensures result <= cse_count
+    reaches none
+    terminates by cse_count - index {
+    transition index < cse_count {
+        false -> cse_count,
+        true -> {
+            let entry: CseEntry = table[index];
+            let same_inputs: bool8 = match entry.active && entry.op_tag == inst.op_tag && entry.immediate_u64 == inst.immediate_u64 && entry.byte_offset == inst.byte_offset
+                    && entry.input_count == input_count && entry.input_start <= cse_input_total && entry.input_count <= cse_input_total - entry.input_start
+                    && entry.input_start <= cse_inputs.length && entry.input_count <= cse_inputs.length - entry.input_start {
+                false -> false,
+                true -> compare_uses(operands, inst.operand_start, inst.operand_count, 0u64, cse_inputs, entry.input_start, entry.input_count, 0u64)
+            };
+            match same_inputs {
+                true -> index,
+                false -> find_matching_cse(inst, operands, operand_total, input_count, table, cse_count, cse_inputs, cse_input_total, index + 1u64)
+            }
+        }
+    }
+
+    machine compare_uses(
+        operands: @[SimpOperandRow],
+        op_start: u64,
+        op_count: u64,
+        op_offset: u64,
+        cse_inputs: @[u32],
+        in_start: u64,
+        in_count: u64,
+        in_offset: u64
+    ) -> bool8
+        requires op_start <= operands.length
+            && op_count <= operands.length - op_start
+            && op_offset <= op_count
+            && in_start <= cse_inputs.length
+            && in_count <= cse_inputs.length - in_start
+            && in_offset <= in_count
+        reaches none
+        terminates by op_count - op_offset {
+        transition op_offset < op_count {
+            false -> in_offset == in_count,
+            true -> {
+                let op: SimpOperandRow = operands[op_start + op_offset];
+                match op.access == |wid|::OP_ACCESS_USE {
+                    false -> compare_uses(operands, op_start, op_count, op_offset + 1u64, cse_inputs, in_start, in_count, in_offset),
+                    true ->
+                        match in_offset < in_count && cse_inputs[in_start + in_offset] == op.vreg {
+                            true -> compare_uses(operands, op_start, op_count, op_offset + 1u64, cse_inputs, in_start, in_count, in_offset + 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine copy_uses_to_cse_inputs(
+    operands: @[SimpOperandRow],
+    op_start: u64,
+    op_count: u64,
+    op_offset: u64,
+    cse_inputs: @mutable [u32],
+    write_pos: u64
+) -> u64
+    requires op_start <= operands.length && op_count <= operands.length - op_start && op_offset <= op_count && write_pos <= cse_inputs.length
+    ensures result <= cse_inputs.length
+    reaches none
+    terminates by op_count - op_offset {
+    transition op_offset < op_count {
+        false -> write_pos,
+        true -> {
+            let op: SimpOperandRow = operands[op_start + op_offset];
+            match op.access == |wid|::OP_ACCESS_USE {
+                false -> copy_uses_to_cse_inputs(operands, op_start, op_count, op_offset + 1u64, cse_inputs, write_pos),
+                true ->
+                    match write_pos < cse_inputs.length {
+                        false -> cse_inputs.length,
+                        true -> {
+                            cse_inputs[write_pos] = op.vreg;
+                            copy_uses_to_cse_inputs(operands, op_start, op_count, op_offset + 1u64, cse_inputs, write_pos + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine invalidate_all_defs(
+    operands: @[SimpOperandRow],
+    start: u64,
+    count: u64,
+    offset: u64,
+    state: SimpState,
+    cse_table: @mutable [CseEntry],
+    cse_inputs: @[u32],
+    offsets: @mutable [AddressOffsetDef],
+    copies: @mutable [CopyDef],
+    aliases: @mutable [AliasPair]
+)
+    requires start <= operands.length
+        && count <= operands.length - start
+        && offset <= count
+        && state.cse_len <= cse_table.length
+        && state.cse_input_len <= cse_inputs.length
+        && state.addr_len <= offsets.length
+        && state.copy_len <= copies.length
+        && state.alias_len <= aliases.length
+    reaches none
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            let op: SimpOperandRow = operands[start + offset];
+            match op.access == |wid|::OP_ACCESS_DEF || op.access == |wid|::OP_ACCESS_USE_DEF {
+                false -> {},
+                true ->
+                    invalidate_register(
+                        op.vreg,
+                        cse_table,
+                        state.cse_len,
+                        cse_inputs,
+                        state.cse_input_len,
+                        offsets,
+                        state.addr_len,
+                        copies,
+                        state.copy_len,
+                        aliases,
+                        state.alias_len
+                    )
+            };
+            invalidate_all_defs(operands, start, count, offset + 1u64, state, cse_table, cse_inputs, offsets, copies, aliases)
+        }
+    }
+}
+
+public machine simplify_loop_body_block(
+    insts: @mutable [SimpInstRow],
+    inst_count: u64,
+    operands: @mutable [SimpOperandRow],
+    operand_total: u64,
+    external_uses: @[u32],
+    external_use_count: u64,
+    cse_table: @mutable [CseEntry],
+    cse_inputs: @mutable [u32],
+    offsets: @mutable [AddressOffsetDef],
+    copies: @mutable [CopyDef],
+    aliases: @mutable [AliasPair],
+    remove_flags: @mutable [bool8]
+) -> LoopSimplificationStats
+    requires inst_count <= insts.length && operand_total <= operands.length && external_use_count <= external_uses.length && inst_count <= remove_flags.length
+    reaches none {
+    clear_remove_flags(remove_flags, inst_count, 0u64);
+    let init_state: SimpState = SimpState {
+        stats: LoopSimplificationStats {
+            folded_shared_addresses: 0u64,
+            eliminated_duplicate_broadcasts: 0u64,
+            folded_displacements: 0u64,
+            eliminated_redundant_copies: 0u64,
+            capacity_exhausted: false
+        },
+        cse_len: 0u64,
+        cse_input_len: 0u64,
+        addr_len: 0u64,
+        copy_len: 0u64,
+        alias_len: 0u64
+    };
+    let final_state: SimpState = step(
+        insts,
+        inst_count,
+        operands,
+        operand_total,
+        external_uses,
+        external_use_count,
+        cse_table,
+        cse_inputs,
+        offsets,
+        copies,
+        aliases,
+        remove_flags,
+        init_state,
+        0u64
+    );
+    final_state.stats
+
+    machine clear_remove_flags(
+        flags: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= flags.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                flags[index] = false;
+                clear_remove_flags(flags, count, index + 1u64)
+            }
+        }
+    }
+
+    machine step(
+        insts: @mutable [SimpInstRow],
+        inst_count: u64,
+        operands: @mutable [SimpOperandRow],
+        operand_total: u64,
+        external_uses: @[u32],
+        external_use_count: u64,
+        cse_table: @mutable [CseEntry],
+        cse_inputs: @mutable [u32],
+        offsets: @mutable [AddressOffsetDef],
+        copies: @mutable [CopyDef],
+        aliases: @mutable [AliasPair],
+        remove_flags: @mutable [bool8],
+        state: SimpState,
+        pos: u64
+    ) -> SimpState
+        requires inst_count <= insts.length
+            && operand_total <= operands.length
+            && external_use_count <= external_uses.length
+            && inst_count <= remove_flags.length
+            && pos <= inst_count
+        reaches none
+        terminates by inst_count - pos {
+        transition pos < inst_count {
+            false -> state,
+            true -> {
+                let bounds_ok: bool8 = state.cse_len <= cse_table.length && state.cse_input_len <= cse_inputs.length && state.addr_len <= offsets.length
+                    && state.copy_len <= copies.length && state.alias_len <= aliases.length;
+                let inst_init: SimpInstRow = insts[pos];
+                let op_ok: bool8 = inst_init.operand_start <= operand_total && inst_init.operand_count <= operand_total - inst_init.operand_start
+                    && inst_init.operand_start <= operands.length && inst_init.operand_count <= operands.length - inst_init.operand_start;
+                match bounds_ok && op_ok {
+                    false ->
+                        SimpState {
+                            stats: LoopSimplificationStats {
+                                folded_shared_addresses: state.stats.folded_shared_addresses,
+                                eliminated_duplicate_broadcasts: state.stats.eliminated_duplicate_broadcasts,
+                                folded_displacements: state.stats.folded_displacements,
+                                eliminated_redundant_copies: state.stats.eliminated_redundant_copies,
+                                capacity_exhausted: true
+                            },
+                            cse_len: state.cse_len,
+                            cse_input_len: state.cse_input_len,
+                            addr_len: state.addr_len,
+                            copy_len: state.copy_len,
+                            alias_len: state.alias_len
+                        },
+                    true -> {
+                        rewrite_uses(
+                            operands,
+                            inst_init.operand_start,
+                            inst_init.operand_count,
+                            0u64,
+                            @aliases[..],
+                            state.alias_len,
+                            @copies[..],
+                            state.copy_len
+                        );
+                        let folded: bool8 = try_fold_displacement(insts, pos, operands, @offsets[..], state.addr_len);
+                        let st_after_fold: SimpState = match folded {
+                            false -> state,
+                            true ->
+                                SimpState {
+                                    stats: LoopSimplificationStats {
+                                        folded_shared_addresses: state.stats.folded_shared_addresses,
+                                        eliminated_duplicate_broadcasts: state.stats.eliminated_duplicate_broadcasts,
+                                        folded_displacements: state.stats.folded_displacements +| 1u64,
+                                        eliminated_redundant_copies: state.stats.eliminated_redundant_copies,
+                                        capacity_exhausted: state.stats.capacity_exhausted
+                                    },
+                                    cse_len: state.cse_len,
+                                    cse_input_len: state.cse_input_len,
+                                    addr_len: state.addr_len,
+                                    copy_len: state.copy_len,
+                                    alias_len: state.alias_len
+                                }
+                        };
+                        let inst_cur: SimpInstRow = insts[pos];
+                        let next_state: SimpState = match inst_cur.operand_start <= operand_total && inst_cur.operand_count <= operand_total - inst_cur.operand_start
+                                && inst_cur.operand_start <= operands.length && inst_cur.operand_count <= operands.length - inst_cur.operand_start
+                                && pos < remove_flags.length && st_after_fold.cse_len <= cse_table.length && st_after_fold.cse_input_len <= cse_inputs.length
+                                && st_after_fold.addr_len <= offsets.length && st_after_fold.copy_len <= copies.length && st_after_fold.alias_len <= aliases.length {
+                            false -> st_after_fold,
+                            true ->
+                                process_inst(
+                                    inst_cur,
+                                    pos,
+                                    operands,
+                                    operand_total,
+                                    external_uses,
+                                    external_use_count,
+                                    cse_table,
+                                    cse_inputs,
+                                    offsets,
+                                    copies,
+                                    aliases,
+                                    remove_flags,
+                                    st_after_fold
+                                )
+                        };
+                        step(
+                            insts,
+                            inst_count,
+                            operands,
+                            operand_total,
+                            external_uses,
+                            external_use_count,
+                            cse_table,
+                            cse_inputs,
+                            offsets,
+                            copies,
+                            aliases,
+                            remove_flags,
+                            next_state,
+                            pos + 1u64
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_inst(
+        inst: SimpInstRow,
+        pos: u64,
+        operands: @[SimpOperandRow],
+        operand_total: u64,
+        external_uses: @[u32],
+        external_use_count: u64,
+        cse_table: @mutable [CseEntry],
+        cse_inputs: @mutable [u32],
+        offsets: @mutable [AddressOffsetDef],
+        copies: @mutable [CopyDef],
+        aliases: @mutable [AliasPair],
+        remove_flags: @mutable [bool8],
+        state: SimpState
+    ) -> SimpState
+        requires operand_total <= operands.length
+            && inst.operand_start <= operands.length
+            && inst.operand_count <= operands.length - inst.operand_start
+            && inst.operand_start <= operand_total
+            && inst.operand_count <= operand_total - inst.operand_start
+            && external_use_count <= external_uses.length
+            && pos < remove_flags.length
+            && state.cse_len <= cse_table.length
+            && state.cse_input_len <= cse_inputs.length
+            && state.addr_len <= offsets.length
+            && state.copy_len <= copies.length
+            && state.alias_len <= aliases.length
+        reaches none {
+        let copy_m: SimpleCopyMatch = match_simple_copy(inst, operands, operand_total);
+        match copy_m.matched {
+            true ->
+                handle_copy(
+                    inst,
+                    copy_m,
+                    pos,
+                    operands,
+                    external_uses,
+                    external_use_count,
+                    cse_table,
+                    cse_inputs,
+                    offsets,
+                    copies,
+                    aliases,
+                    remove_flags,
+                    state
+                ),
+            false -> {
+                let cse_m: CseMatch = match_cse_producer(inst, operands, operand_total);
+                match cse_m.category != CSE_CATEGORY_NONE && !inst.has_work_provenance && !u32_contains(external_uses, external_use_count, cse_m.result, 0u64) {
+                    true -> handle_cse(inst, cse_m, pos, operands, operand_total, cse_table, cse_inputs, offsets, copies, aliases, remove_flags, state),
+                    false -> {
+                        invalidate_all_defs(operands, inst.operand_start, inst.operand_count, 0u64, state, cse_table, @cse_inputs[..], offsets, copies, aliases);
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_copy(
+        inst: SimpInstRow,
+        copy_m: SimpleCopyMatch,
+        pos: u64,
+        operands: @[SimpOperandRow],
+        external_uses: @[u32],
+        external_use_count: u64,
+        cse_table: @mutable [CseEntry],
+        cse_inputs: @mutable [u32],
+        offsets: @mutable [AddressOffsetDef],
+        copies: @mutable [CopyDef],
+        aliases: @mutable [AliasPair],
+        remove_flags: @mutable [bool8],
+        state: SimpState
+    ) -> SimpState
+        requires inst.operand_start <= operands.length
+            && inst.operand_count <= operands.length - inst.operand_start
+            && external_use_count <= external_uses.length
+            && pos < remove_flags.length
+            && state.cse_len <= cse_table.length
+            && state.cse_input_len <= cse_inputs.length
+            && state.addr_len <= offsets.length
+            && state.copy_len <= copies.length
+            && state.alias_len <= aliases.length
+        reaches none {
+        match copy_m.source == copy_m.destination {
+            true ->
+                match inst.has_work_provenance {
+                    true -> state,
+                    false -> {
+                        remove_flags[pos] = true;
+                        SimpState {
+                            stats: LoopSimplificationStats {
+                                folded_shared_addresses: state.stats.folded_shared_addresses,
+                                eliminated_duplicate_broadcasts: state.stats.eliminated_duplicate_broadcasts,
+                                folded_displacements: state.stats.folded_displacements,
+                                eliminated_redundant_copies: state.stats.eliminated_redundant_copies +| 1u64,
+                                capacity_exhausted: state.stats.capacity_exhausted
+                            },
+                            cse_len: state.cse_len,
+                            cse_input_len: state.cse_input_len,
+                            addr_len: state.addr_len,
+                            copy_len: state.copy_len,
+                            alias_len: state.alias_len
+                        }
+                    }
+                },
+            false ->
+                match !inst.has_work_provenance && !u32_contains(external_uses, external_use_count, copy_m.destination, 0u64) {
+                    false -> {
+                        invalidate_all_defs(operands, inst.operand_start, inst.operand_count, 0u64, state, cse_table, @cse_inputs[..], offsets, copies, aliases);
+                        state
+                    },
+                    true -> {
+                        invalidate_register(
+                            copy_m.destination,
+                            cse_table,
+                            state.cse_len,
+                            @cse_inputs[..],
+                            state.cse_input_len,
+                            offsets,
+                            state.addr_len,
+                            copies,
+                            state.copy_len,
+                            aliases,
+                            state.alias_len
+                        );
+                        match state.copy_len < copies.length {
+                            false ->
+                                SimpState {
+                                    stats: LoopSimplificationStats {
+                                        folded_shared_addresses: state.stats.folded_shared_addresses,
+                                        eliminated_duplicate_broadcasts: state.stats.eliminated_duplicate_broadcasts,
+                                        folded_displacements: state.stats.folded_displacements,
+                                        eliminated_redundant_copies: state.stats.eliminated_redundant_copies,
+                                        capacity_exhausted: true
+                                    },
+                                    cse_len: state.cse_len,
+                                    cse_input_len: state.cse_input_len,
+                                    addr_len: state.addr_len,
+                                    copy_len: state.copy_len,
+                                    alias_len: state.alias_len
+                                },
+                            true -> {
+                                copies[state.copy_len] = CopyDef {
+                                    active: true,
+                                    source: copy_m.source,
+                                    destination: copy_m.destination
+                                };
+                                remove_flags[pos] = true;
+                                SimpState {
+                                    stats: LoopSimplificationStats {
+                                        folded_shared_addresses: state.stats.folded_shared_addresses,
+                                        eliminated_duplicate_broadcasts: state.stats.eliminated_duplicate_broadcasts,
+                                        folded_displacements: state.stats.folded_displacements,
+                                        eliminated_redundant_copies: state.stats.eliminated_redundant_copies +| 1u64,
+                                        capacity_exhausted: state.stats.capacity_exhausted
+                                    },
+                                    cse_len: state.cse_len,
+                                    cse_input_len: state.cse_input_len,
+                                    addr_len: state.addr_len,
+                                    copy_len: state.copy_len + 1u64,
+                                    alias_len: state.alias_len
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine handle_cse(
+        inst: SimpInstRow,
+        cse_m: CseMatch,
+        pos: u64,
+        operands: @[SimpOperandRow],
+        operand_total: u64,
+        cse_table: @mutable [CseEntry],
+        cse_inputs: @mutable [u32],
+        offsets: @mutable [AddressOffsetDef],
+        copies: @mutable [CopyDef],
+        aliases: @mutable [AliasPair],
+        remove_flags: @mutable [bool8],
+        state: SimpState
+    ) -> SimpState
+        requires operand_total <= operands.length
+            && inst.operand_start <= operands.length
+            && inst.operand_count <= operands.length - inst.operand_start
+            && inst.operand_start <= operand_total
+            && inst.operand_count <= operand_total - inst.operand_start
+            && pos < remove_flags.length
+            && state.cse_len <= cse_table.length
+            && state.cse_input_len <= cse_inputs.length
+            && state.addr_len <= offsets.length
+            && state.copy_len <= copies.length
+            && state.alias_len <= aliases.length
+        reaches none {
+        let hit: u64 = find_matching_cse(
+            inst,
+            operands,
+            operand_total,
+            cse_m.input_count,
+            @cse_table[..],
+            state.cse_len,
+            @cse_inputs[..],
+            state.cse_input_len,
+            0u64
+        );
+        match hit < state.cse_len {
+            true -> {
+                let canonical: u32 = cse_table[hit].result;
+                invalidate_register(
+                    cse_m.result,
+                    cse_table,
+                    state.cse_len,
+                    @cse_inputs[..],
+                    state.cse_input_len,
+                    offsets,
+                    state.addr_len,
+                    copies,
+                    state.copy_len,
+                    aliases,
+                    state.alias_len
+                );
+                match state.alias_len < aliases.length {
+                    false ->
+                        SimpState {
+                            stats: LoopSimplificationStats {
+                                folded_shared_addresses: state.stats.folded_shared_addresses,
+                                eliminated_duplicate_broadcasts: state.stats.eliminated_duplicate_broadcasts,
+                                folded_displacements: state.stats.folded_displacements,
+                                eliminated_redundant_copies: state.stats.eliminated_redundant_copies,
+                                capacity_exhausted: true
+                            },
+                            cse_len: state.cse_len,
+                            cse_input_len: state.cse_input_len,
+                            addr_len: state.addr_len,
+                            copy_len: state.copy_len,
+                            alias_len: state.alias_len
+                        },
+                    true -> {
+                        aliases[state.alias_len] = AliasPair { active: true, from_vreg: cse_m.result, to_vreg: canonical };
+                        remove_flags[pos] = true;
+                        let add_addr: u64 = match cse_m.category == CSE_CATEGORY_ADDRESS {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let add_bcast: u64 = match cse_m.category == CSE_CATEGORY_BROADCAST {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        SimpState {
+                            stats: LoopSimplificationStats {
+                                folded_shared_addresses: state.stats.folded_shared_addresses +| add_addr,
+                                eliminated_duplicate_broadcasts: state.stats.eliminated_duplicate_broadcasts +| add_bcast,
+                                folded_displacements: state.stats.folded_displacements,
+                                eliminated_redundant_copies: state.stats.eliminated_redundant_copies,
+                                capacity_exhausted: state.stats.capacity_exhausted
+                            },
+                            cse_len: state.cse_len,
+                            cse_input_len: state.cse_input_len,
+                            addr_len: state.addr_len,
+                            copy_len: state.copy_len,
+                            alias_len: state.alias_len + 1u64
+                        }
+                    }
+                }
+            },
+            false -> {
+                invalidate_register(
+                    cse_m.result,
+                    cse_table,
+                    state.cse_len,
+                    @cse_inputs[..],
+                    state.cse_input_len,
+                    offsets,
+                    state.addr_len,
+                    copies,
+                    state.copy_len,
+                    aliases,
+                    state.alias_len
+                );
+                let fits_cse: bool8 = state.cse_len < cse_table.length && state.cse_input_len <= cse_inputs.length && cse_m.input_count <= cse_inputs.length - state.cse_input_len;
+                match fits_cse {
+                    false ->
+                        SimpState {
+                            stats: LoopSimplificationStats {
+                                folded_shared_addresses: state.stats.folded_shared_addresses,
+                                eliminated_duplicate_broadcasts: state.stats.eliminated_duplicate_broadcasts,
+                                folded_displacements: state.stats.folded_displacements,
+                                eliminated_redundant_copies: state.stats.eliminated_redundant_copies,
+                                capacity_exhausted: true
+                            },
+                            cse_len: state.cse_len,
+                            cse_input_len: state.cse_input_len,
+                            addr_len: state.addr_len,
+                            copy_len: state.copy_len,
+                            alias_len: state.alias_len
+                        },
+                    true -> {
+                        let new_in_end: u64 = copy_uses_to_cse_inputs(operands, inst.operand_start, inst.operand_count, 0u64, cse_inputs, state.cse_input_len);
+                        cse_table[state.cse_len] = CseEntry {
+                            active: true,
+                            op_tag: inst.op_tag,
+                            immediate_u64: inst.immediate_u64,
+                            byte_offset: inst.byte_offset,
+                            input_start: state.cse_input_len,
+                            input_count: new_in_end -| state.cse_input_len,
+                            result: cse_m.result
+                        };
+                        let next_addr_len: u64 = match inst.op_tag == SIMP_OP_ADDRESS_OFFSET && inst.operand_count == 2u64 && operands.length >= 2u64
+                            && inst.operand_start <= operands.length - 2u64 &&
+                        state.addr_len < offsets.length {
+                            false ->
+                            state.addr_len, true -> {
+                                let base_vreg: u32 = operands[inst.operand_start].vreg;
+                                let dst_vreg: u32 = operands[inst.operand_start + 1u64].vreg;
+                                offsets[state.addr_len] = AddressOffsetDef {
+                                    active: true,
+                                    base: base_vreg,
+                                    byte_offset: inst.byte_offset,
+                                    result: dst_vreg
+                                };
+                                state.addr_len + 1u64
+                            }
+                        }
+                        ;
+                        SimpState {
+                            stats: state.stats,
+                            cse_len: state.cse_len + 1u64,
+                            cse_input_len: new_in_end,
+                            addr_len: next_addr_len,
+                            copy_len: state.copy_len,
+                            alias_len: state.alias_len
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

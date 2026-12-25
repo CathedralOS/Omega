@@ -18,12 +18,12 @@ public const FMT_WASM_MODULE: u8 = 3u8;
 public const FMT_WASM_COMPONENT: u8 = 4u8;
 public const FMT_ALPHA_TAPE: u8 = 5u8;
 
-public data OpCost {
+public data OpCost [copy] {
     latency: u32;
     recip_throughput_q4: u16;
 }
 
-public data RegisterBudget {
+public data RegisterBudget [copy] {
     gpr: u16;
     vector: u16;
     gpr_spill_cycles: u32;
@@ -44,7 +44,7 @@ public data WasmSimd128Cost {
     instructions: u32;
 }
 
-public data SimdProfile {
+public data SimdProfile [copy] {
     registers: RegisterBudget;
     zero: OpCost;
     copy: OpCost;
