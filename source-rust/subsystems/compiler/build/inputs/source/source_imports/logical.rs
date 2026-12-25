@@ -3,6 +3,7 @@
 // relocate its syntax in place under the admitted `SourceId` without re-parsing.
 
 use super::frontier::RegisteredPackageRoot;
+use crate::source_assembly::RecordedPath;
 use build_consent::source_acquisition::capture::SourceFileSystem;
 use diagnostics::Diagnostic;
 use source_admission::LoadedSource;
@@ -15,14 +16,14 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct LogicalSourceInventory {
     filesystem: SourceFileSystem, // Capture snapshot this inventory was parsed from; triggers refresh if it changes.
-    excluded_paths: Vec<PathBuf>, // Sorted unique nested package roots and Build-selected files omitted from Product discovery.
+    excluded_paths: Vec<RecordedPath>, // Sorted unique nested package roots and Build-selected files omitted from Product discovery.
     units: Vec<LogicalSourceUnit>, // Capture-ordered units for deterministic operator-home selection.
     by_path: Vec<u32>, // Indices into `units`, sorted by path, for O(log n) cached-parse lookup.
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 struct LogicalSourceUnit {
-    path: PathBuf,
+    path: RecordedPath,
     declares_operator_family: bool,
     syntax: Option<Arc<RetainedSourceParse>>, // Private-coordinate parse, moved out on first admission so `ParsedUnit::into_coordinates` relocates in place.
 }
@@ -49,26 +50,26 @@ pub(crate) trait LogicalSourceDiscovery {
         .map(Option::unwrap_or_default)
     }
 
-    fn operator_family_sources_for_owner(
+    fn operator_family_sources_for_owner<P: AsRef<Path>>(
         &mut self,
         owner_index: Option<usize>,
         root: &Path,
         source: &Path,
         filesystem: &SourceFileSystem,
-        excluded_paths: &[PathBuf],
+        excluded_paths: &[P],
         shared: Option<&crate::source_assembly::SharedLogicalInventories>,
         catalogue: &mut CompilationSources,
     ) -> Result<Option<Vec<PathBuf>>, Vec<Diagnostic>>;
 }
 
 impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
-    fn operator_family_sources_for_owner(
+    fn operator_family_sources_for_owner<P: AsRef<Path>>(
         &mut self,
         owner_index: Option<usize>,
         root: &Path,
         source: &Path,
         filesystem: &SourceFileSystem,
-        excluded_paths: &[PathBuf],
+        excluded_paths: &[P],
         shared: Option<&crate::source_assembly::SharedLogicalInventories>,
         catalogue: &mut CompilationSources,
     ) -> Result<Option<Vec<PathBuf>>, Vec<Diagnostic>> {
@@ -162,7 +163,7 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
                 // unimported. Queue those units without exposing namespaces;
                 // resolution handles home and duplicate checks.
                 .filter(|unit| unit.declares_operator_family)
-                .map(|unit| unit.path.clone())
+                .map(|unit| unit.path.to_path_buf())
                 .collect(),
         ))
     }
@@ -187,12 +188,12 @@ pub(super) fn owner_inventory<'a>(
     )
 }
 
-fn owner_inventory_at<'a>(
+fn owner_inventory_at<'a, P: AsRef<Path>>(
     owners: &'a mut Vec<RegisteredPackageRoot>,
     owner_index: Option<usize>,
     root: &Path,
     filesystem: &SourceFileSystem,
-    excluded_paths: &[PathBuf],
+    excluded_paths: &[P],
     shared: Option<&crate::source_assembly::SharedLogicalInventories>,
     catalogue: &mut CompilationSources,
 ) -> Result<&'a LogicalSourceInventory, Vec<Diagnostic>> {
@@ -211,17 +212,7 @@ fn owner_inventory_at<'a>(
             .as_ref()
             .expect("owner inventory was retained"));
     }
-    let mut combined_excluded = Vec::with_capacity(excluded_paths.len() + owner.build_files.len());
-    combined_excluded.extend(excluded_paths.iter().cloned());
-    combined_excluded.extend(owner.build_files.iter().cloned());
-    if combined_excluded.len() > 1 {
-        if !combined_excluded.is_sorted() {
-            combined_excluded.sort();
-        }
-        // Ancestors sort before their descendants. Keep the outermost
-        // boundary so a single predecessor lookup answers membership.
-        combined_excluded.dedup_by(|path, previous| path.starts_with(previous));
-    }
+    let combined_excluded = build_combined_excluded(excluded_paths, &owner.build_files);
     if owner.logical_inventory.as_ref().is_none_or(|inventory| {
         inventory.filesystem != *filesystem || inventory.excluded_paths != combined_excluded
     }) {
@@ -348,12 +339,12 @@ fn owner_inventory_at<'a>(
         .expect("owner inventory was retained"))
 }
 
-pub(super) fn fast_operator_family_lookup(
+pub(super) fn fast_operator_family_lookup<P: AsRef<Path>>(
     entries: &[crate::source_assembly::SharedLogicalInventoryRecord],
     root: &Path,
     mount_root: &Path,
     tree: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
-    combined_excluded: &[PathBuf],
+    combined_excluded: &[P],
     source: &Path,
     selected_build: bool,
 ) -> Option<Option<Vec<PathBuf>>> {
@@ -393,8 +384,8 @@ pub(super) fn fast_operator_family_lookup(
 }
 
 pub(super) struct PendingSharedInventory {
-    pub(super) root: PathBuf,
-    pub(super) mount_root: PathBuf,
+    pub(super) root: Box<Path>,
+    pub(super) mount_root: Box<Path>,
     pub(super) tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
 }
 
@@ -417,18 +408,18 @@ pub(super) fn prepopulate_shared_inventories_batch(
     };
 
     struct PreparedRoot {
-        root: PathBuf,
-        mount_root: PathBuf,
+        root: Box<Path>,
+        mount_root: Box<Path>,
         tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
-        paths: Vec<(PathBuf, PathBuf)>, // (absolute, relative_to_mount_root)
+        paths: Vec<(Box<Path>, Box<Path>)>, // (absolute, relative_to_mount_root)
         depth_entries: Vec<(usize, usize)>, // (relative_depth, index into `paths`)
-        boundaries: Vec<PathBuf>,
+        boundaries: Vec<Box<Path>>,
         ordinary_parsed: Vec<(usize, Arc<RetainedSourceParse>)>, // (index into `paths`, parsed)
     }
 
     let prepare_root = |item: PendingSharedInventory| -> Option<PreparedRoot> {
         let relative_root = item.root.strip_prefix(&item.mount_root).ok()?;
-        let paths: Vec<(PathBuf, PathBuf)> = item
+        let paths: Vec<(Box<Path>, Box<Path>)> = item
             .tree
             .entries_under(relative_root)
             .filter_map(|(relative, node)| {
@@ -446,7 +437,10 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 ) {
                     return None;
                 }
-                Some((item.mount_root.join(relative), relative.to_path_buf()))
+                Some((
+                    item.mount_root.join(relative).into_boxed_path(),
+                    Box::from(relative),
+                ))
             })
             .collect();
         let root_depth = item.root.components().count();
@@ -491,7 +485,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 root_index,
                 path_index,
                 LoadedSource {
-                    path: path.clone(),
+                    path: path.to_path_buf(),
                     source,
                     origin: Some(origin_for(&state.root, path)),
                     scope: DependencyScope::Product,
@@ -557,12 +551,12 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 if is_boundary {
                     let boundary = path
                         .parent()
-                        .filter(|parent| *parent != state.root.as_path())
-                        .unwrap_or(path.as_path());
+                        .filter(|parent| *parent != state.root.as_ref())
+                        .unwrap_or(path.as_ref());
                     let slot = state
                         .boundaries
-                        .partition_point(|existing| existing.as_path() < boundary);
-                    state.boundaries.push(boundary.to_owned());
+                        .partition_point(|existing| existing.as_ref() < boundary);
+                    state.boundaries.push(Box::from(boundary));
                     state.boundaries[slot..].rotate_right(1);
                 } else {
                     state.ordinary_parsed.push((path_index, Arc::clone(unit)));
@@ -574,11 +568,11 @@ pub(super) fn prepopulate_shared_inventories_batch(
     // Filter excluded subpackage boundaries and scan remaining `.omg` files for
     // operator-family declarations across all roots.
     struct ScannedRoot {
-        root: PathBuf,
-        mount_root: PathBuf,
+        root: Box<Path>,
+        mount_root: Box<Path>,
         tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
-        boundaries: Vec<PathBuf>,
-        paths: Vec<PathBuf>,
+        boundaries: Vec<Box<Path>>,
+        paths: Vec<Box<Path>>,
         retained_by_index: Vec<Option<Arc<RetainedSourceParse>>>,
         candidates: Vec<(usize, LoadedSource)>,
     }
@@ -609,7 +603,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 candidates.push((
                     unit_index,
                     LoadedSource {
-                        path: path.clone(),
+                        path: path.to_path_buf(),
                         source: text,
                         origin: Some(origin_for(&state.root, &path)),
                         scope: DependencyScope::Product,
@@ -691,7 +685,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                         .as_ref()
                         .is_some_and(|unit| unit.declares_operator_family());
                     crate::source_assembly::SharedLogicalInventoryUnit {
-                        path: path.into_boxed_path(),
+                        path,
                         declares_operator_family,
                         syntax: maybe_unit,
                     }
@@ -710,14 +704,10 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 .map(|(index, _)| index as u32)
                 .collect();
             Some(crate::source_assembly::SharedLogicalInventoryRecord {
-                root: state.root.into_boxed_path(),
-                mount_root: state.mount_root.into_boxed_path(),
+                root: state.root,
+                mount_root: state.mount_root,
                 tree: state.tree,
-                boundaries: state
-                    .boundaries
-                    .into_iter()
-                    .map(PathBuf::into_boxed_path)
-                    .collect(),
+                boundaries: Arc::from(state.boundaries),
                 units: shared_units,
                 by_path: Arc::from(by_path),
                 operator_family_indices,
@@ -746,16 +736,20 @@ pub(super) fn prepopulate_shared_inventories_batch(
     }
 }
 
-pub(super) fn build_combined_excluded(
-    excluded_paths: &[PathBuf],
-    build_files: &[PathBuf],
+pub(super) fn build_combined_excluded<E: AsRef<Path>, B: AsRef<Path>>(
+    excluded_paths: &[E],
+    build_files: &[B],
 ) -> Vec<PathBuf> {
     if excluded_paths.is_empty() && build_files.is_empty() {
         return Vec::new();
     }
     let mut combined = Vec::with_capacity(excluded_paths.len() + build_files.len());
-    combined.extend(excluded_paths.iter().cloned());
-    combined.extend(build_files.iter().cloned());
+    combined.extend(
+        excluded_paths
+            .iter()
+            .map(|path| path.as_ref().to_path_buf()),
+    );
+    combined.extend(build_files.iter().map(|path| path.as_ref().to_path_buf()));
     if combined.len() > 1 {
         if !combined.is_sorted() {
             combined.sort();
@@ -766,11 +760,11 @@ pub(super) fn build_combined_excluded(
 }
 
 /// Sorted, disjoint subtrees occupy contiguous ranges in component order.
-fn excluded_by(roots: &[PathBuf], path: &Path) -> bool {
-    let end = roots.partition_point(|root| root.as_path() <= path);
+fn excluded_by<P: AsRef<Path>>(roots: &[P], path: &Path) -> bool {
+    let end = roots.partition_point(|root| root.as_ref() <= path);
     roots[..end]
         .last()
-        .is_some_and(|root| path.starts_with(root))
+        .is_some_and(|root| path.starts_with(root.as_ref()))
 }
 
 /// Base inventories exclude every discovered nested `build.omg` subpackage
@@ -778,10 +772,10 @@ fn excluded_by(roots: &[PathBuf], path: &Path) -> bool {
 /// `excluded_paths` excludes a nested `sub/build.omg` file without excluding
 /// its owning `sub/` directory (which can only happen for a non-root Build
 /// entry file inside a subdirectory).
-fn can_filter_base_inventory(
+fn can_filter_base_inventory<P: AsRef<Path>>(
     root: &Path,
     boundaries: &[Box<Path>],
-    excluded_paths: &[PathBuf],
+    excluded_paths: &[P],
 ) -> bool {
     if excluded_paths.is_empty() || boundaries.is_empty() {
         return true;
@@ -808,6 +802,8 @@ fn filter_shared_inventory(
     shared_units: &[crate::source_assembly::SharedLogicalInventoryUnit],
     shared_by_path: &[u32],
 ) -> LogicalSourceInventory {
+    let excluded_paths: Vec<RecordedPath> =
+        excluded_paths.into_iter().map(RecordedPath::from).collect();
     if excluded_paths.is_empty() {
         return LogicalSourceInventory {
             filesystem: filesystem.clone(),
@@ -815,7 +811,7 @@ fn filter_shared_inventory(
             units: shared_units
                 .iter()
                 .map(|unit| LogicalSourceUnit {
-                    path: unit.path.to_path_buf(),
+                    path: RecordedPath::from(unit.path.clone()),
                     declares_operator_family: unit.declares_operator_family,
                     syntax: unit.syntax.as_ref().map(Arc::clone),
                 })
@@ -832,7 +828,7 @@ fn filter_shared_inventory(
         let new_index = units.len() as u32;
         old_to_new[old_index] = Some(new_index);
         units.push(LogicalSourceUnit {
-            path: unit.path.to_path_buf(),
+            path: RecordedPath::from(unit.path.clone()),
             declares_operator_family: unit.declares_operator_family,
             syntax: unit.syntax.as_ref().map(Arc::clone),
         });
@@ -1124,7 +1120,7 @@ fn might_declare_operator_family(source: &str) -> bool {
 
 impl LogicalSourceInventory {
     pub(super) fn subject_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        self.units.iter().map(|unit| unit.path.clone())
+        self.units.iter().map(|unit| unit.path.to_path_buf())
     }
 
     fn parse(
@@ -1277,7 +1273,10 @@ impl LogicalSourceInventory {
         }
         let mut result = Self {
             filesystem: filesystem.clone(),
-            excluded_paths: excluded_paths.to_vec(),
+            excluded_paths: excluded_paths
+                .iter()
+                .map(|path| RecordedPath::from(path.as_path()))
+                .collect(),
             units: Vec::with_capacity(paths.len()),
             by_path: Vec::new(),
         };
@@ -1286,7 +1285,7 @@ impl LogicalSourceInventory {
                 .as_ref()
                 .is_some_and(|unit| unit.declares_operator_family());
             result.units.push(LogicalSourceUnit {
-                path,
+                path: path.into(),
                 declares_operator_family,
                 syntax: maybe_unit,
             });

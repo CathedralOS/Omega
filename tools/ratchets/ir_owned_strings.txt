@@ -2,12 +2,6 @@
 # source-rust/subsystems/compiler and source-rust/subsystems/interpreter.
 # Counts may only fall: use interned StrId/PathId/PropId byte-pool handles.
 # Written by `./target/release/xtask check-rules --update-ir-owned-strings`.
-4 source-rust/subsystems/compiler/build/inputs/source/source_imports/bindings.rs
-9 source-rust/subsystems/compiler/build/inputs/source/source_imports/frontier.rs
-13 source-rust/subsystems/compiler/build/inputs/source/source_imports/logical.rs
-3 source-rust/subsystems/compiler/build/inputs/source/source_imports/package_selection/package_selection.rs
-1 source-rust/subsystems/compiler/build/inputs/source/source_imports/product_queries/declaration.rs
-1 source-rust/subsystems/compiler/build/inputs/source/source_imports/product_queries/product_queries.rs
 1 source-rust/subsystems/compiler/build/inputs/trees/staged_output_tree/staged_output_tree.rs
 1 source-rust/subsystems/compiler/build/model/admission.rs
 3 source-rust/subsystems/compiler/build/model/behavior_exclusions.rs

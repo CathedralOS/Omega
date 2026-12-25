@@ -105,7 +105,7 @@ pub(crate) fn discover_imports(
             let root = contracts.root_for(&unit.path).unwrap_or(source_root);
             match file.standalone(Some(root), None, filesystem)? {
                 FileSelection::Selected(resolved) => {
-                    imports.push((resolved.path.clone(), unit.scope));
+                    imports.push((resolved.path.to_path_buf(), unit.scope));
                     retained.push(resolved);
                 }
                 FileSelection::Unbound => {}
@@ -151,7 +151,7 @@ pub(crate) fn discover_package_imports(
                 .with_build_library_files(build_library_files);
             match file.reconciled(packages, requester, purpose, contract_root, filesystem)? {
                 FileSelection::Selected(resolved) => {
-                    local_imports.push((resolved.path.clone(), parsed_source.scope));
+                    local_imports.push((resolved.path.to_path_buf(), parsed_source.scope));
                     local_retained.push(resolved);
                 }
                 FileSelection::Package(pending) => collect_package_import(
@@ -200,7 +200,7 @@ fn collect_package_import(
         }
         PackageImportPhase::FrozenView => {
             for resolved in pending.resolve_for_exact_target(packages, sources)? {
-                imports.push((resolved.path.clone(), scope));
+                imports.push((resolved.path.to_path_buf(), scope));
                 retained.push(resolved);
             }
         }

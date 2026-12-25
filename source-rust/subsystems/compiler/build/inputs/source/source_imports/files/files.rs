@@ -133,7 +133,7 @@ impl<'a> FileImport<'a> {
         };
         Ok(FileSelection::Selected(ResolvedSourceImport {
             occurrence: self.occurrence(),
-            path,
+            path: path.into(),
         }))
     }
 

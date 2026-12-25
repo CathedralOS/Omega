@@ -12,7 +12,7 @@ use std::path::PathBuf;
 pub(super) struct DeclarationLookup {
     author: SourceFile,
     span: Span,
-    alias: Option<String>, // `Some` for a file-qualified operand; `None` resolves against the successor entry.
+    alias: Option<Box<str>>, // `Some` for a file-qualified operand; `None` resolves against the successor entry.
 }
 
 impl PartialEq for DeclarationLookup {
@@ -32,7 +32,7 @@ impl ProductQueryInputs {
         if let Ok(name) = std::str::from_utf8(path) {
             let alias = semantic_vocabulary::SourceLocator::parse(name)
                 .and_then(|operand| operand.alias)
-                .map(str::to_owned);
+                .map(Box::<str>::from);
             self.declarations.push(DeclarationLookup {
                 author: author.clone(),
                 span,
@@ -48,7 +48,7 @@ impl ProductQueryInputs {
         let lookup = DeclarationLookup {
             author: author.clone(),
             span,
-            alias: Some(alias.to_owned()),
+            alias: Some(Box::from(alias)),
         };
         if !self.declarations.contains(&lookup) {
             self.declarations.push(lookup);

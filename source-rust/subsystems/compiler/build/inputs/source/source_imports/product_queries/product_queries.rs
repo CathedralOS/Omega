@@ -30,7 +30,7 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProductQueryDependency {
     pub max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
-    pub alias: String,
+    pub alias: Box<str>,
     pub inputs: PackageCompilationInputs,
     /// The package graph and sources admitted for the child's original Build, when named.
     pub child_build_source: Option<crate::PackageSourceConsumptionCommitment>,
@@ -366,7 +366,7 @@ impl ProductQueryInputs {
         };
         dependencies
             .iter()
-            .find(|dependency| dependency.alias == alias)
+            .find(|dependency| dependency.alias.as_ref() == alias)
     }
 
     pub(crate) fn original(&self) -> Option<&PackageCompilationInputs> {
@@ -432,7 +432,7 @@ impl ProductQueryInputs {
             storage.sources.retain_product_dependency_scope(
                 self.dependencies
                     .iter()
-                    .map(|dependency| (owner, dependency.alias.as_str(), dependency.inputs.root())),
+                    .map(|dependency| (owner, dependency.alias.as_ref(), dependency.inputs.root())),
             );
         }
         for graph in self.graphs() {
@@ -461,7 +461,7 @@ impl ProductQueryInputs {
                     storage.default_package_root().to_path_buf(),
                     self.dependencies
                         .iter()
-                        .map(|dependency| (dependency.alias.clone(), dependency.inputs.root())),
+                        .map(|dependency| (dependency.alias.to_string(), dependency.inputs.root())),
                 )
                 .map_err(|reason| {
                     vec![
@@ -548,7 +548,7 @@ impl ProductQueryInputs {
                     super::files::FileSelection::Unbound => continue,
                 };
                 for resolved in selected {
-                    imports.push((resolved.path.clone(), authored.scope));
+                    imports.push((resolved.path.to_path_buf(), authored.scope));
                     storage.resolved_imports.push(resolved);
                 }
             }

@@ -53,13 +53,13 @@ impl PlanningSource {
             let alias = alias
                 .map(|alias| alias.as_str())
                 .or_else(|| dependency.inputs.package_name(package));
-            if alias != Some(dependency.alias.as_str()) || dependency.generated.is_some() {
+            if alias != Some(dependency.alias.as_ref()) || dependency.generated.is_some() {
                 return Err(refusal(
                     "internal compiler error: Product query dependency does not match its source registration"
                         .into(),
                 ));
             }
-            dependency_aliases.push((Box::from(dependency.alias.as_str()), package));
+            dependency_aliases.push((dependency.alias.clone(), package));
             selections.push(BuildDependencySelection {
                 purpose: DependencyPurpose::Product,
                 request_ordinal,

@@ -64,7 +64,7 @@ impl InputBindings {
         let ordinal = self
             .libraries
             .iter()
-            .position(|library| library.dependency().alias == alias)
+            .position(|library| library.dependency().alias.as_ref() == alias)
             .ok_or_else(|| {
                 TerminalEffectRejection::new(format!(
                     "Build has no incoming package binding `{alias}`"

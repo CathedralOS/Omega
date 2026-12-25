@@ -13,6 +13,7 @@
 
 use crate::PackageCompilationInputs;
 use crate::build_declarations::DependencyPurpose;
+use crate::source_assembly::RecordedPath;
 use diagnostics::Diagnostic;
 use source_provenance::DependencyScope;
 use std::path::{Path, PathBuf};
@@ -20,10 +21,10 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct ReconciledPackageImportRequest {
     pub(super) package: semantic_vocabulary::PackageKeyIdentity, // Owning package expected to hold the resolved file.
-    pub(super) expected_root: PathBuf, // Admitted source root for `package`.
-    pub(super) relative_path: PathBuf, // Package-relative `.omg` path from the authored import.
+    pub(super) expected_root: RecordedPath, // Admitted source root for `package`.
+    pub(super) relative_path: RecordedPath, // Package-relative `.omg` path from the authored import.
     dependency_build_forbidden: bool, // True for foreign-package imports so dependency Build files cannot be loaded.
-    requesting_source: PathBuf,       // Importing file path, kept only for refusal diagnostics.
+    requesting_source: RecordedPath,  // Importing file path, kept only for refusal diagnostics.
 }
 
 impl ReconciledPackageImportRequest {
@@ -36,10 +37,10 @@ impl ReconciledPackageImportRequest {
     ) -> Self {
         Self {
             package,
-            expected_root: root.to_owned(),
-            relative_path: relative.into(),
+            expected_root: RecordedPath::from(root),
+            relative_path: RecordedPath::from(relative),
             dependency_build_forbidden: foreign,
-            requesting_source: requester.to_owned(),
+            requesting_source: RecordedPath::from(requester),
         }
     }
 

@@ -395,9 +395,9 @@ fn try_admit_core_closure_batch(
                     loaded.source_id,
                     direct.span,
                     direct.ordinal,
-                    direct.authored_path.to_string(),
-                    direct.alias.to_string(),
-                    core.file_path(direct.target).to_path_buf(),
+                    direct.authored_path.clone(),
+                    direct.alias.clone(),
+                    core.file_path(direct.target),
                 ));
         }
     }
