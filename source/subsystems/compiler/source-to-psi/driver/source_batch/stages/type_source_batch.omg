@@ -2129,15 +2129,63 @@ machine copy_min_handle(
     _ = |slice|::copy_range::<|rel|::PageHandle>(src, dst, 0u64, 0u64, count);
 }
 
-// These short columns fit together in a small frame.
+// Clear in place without staging `[T; MAX_*]` zero templates on the stack.
+machine clear_handle_span_slice(
+    items: @mutable [|rel|::PageHandleSpan]
+) {
+    let empty: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
+    clear_step(items, empty, items.length);
+
+    machine clear_step(
+        items: @mutable [|rel|::PageHandleSpan],
+        empty: |rel|::PageHandleSpan,
+        remaining: u64
+    )
+        requires remaining <= items.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let slot: u64 = remaining - 1u64;
+                items[slot] = empty;
+                clear_step(items, empty, slot)
+            }
+        }
+    }
+}
+
+machine clear_handle_slice(
+    items: @mutable [|rel|::PageHandle]
+) {
+    let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
+    clear_step(items, empty, items.length);
+
+    machine clear_step(
+        items: @mutable [|rel|::PageHandle],
+        empty: |rel|::PageHandle,
+        remaining: u64
+    )
+        requires remaining <= items.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let slot: u64 = remaining - 1u64;
+                items[slot] = empty;
+                clear_step(items, empty, slot)
+            }
+        }
+    }
+}
+
 machine clear_page_fixed_columns(
     page: @mutable TypedPage
 ) {
-    page.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-    page.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
-    page.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-    page.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-    page.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    |tside|::clear_u32_range(@mutable page.static_types[..], 0u64, page.static_types.length);
+    |tside|::clear_u32_range(@mutable page.type_ref_types[..], 0u64, page.type_ref_types.length);
+    clear_handle_span_slice(@mutable page.fact_indices[..]);
+    clear_handle_slice(@mutable page.fact_values[..]);
+    |tside|::clear_u32_range(@mutable page.fact_targets[..], 0u64, page.fact_targets.length);
 }
 
 // These short columns fit together in a small frame.
@@ -2212,56 +2260,103 @@ machine clear_typed_expr_result_routes(
 machine clear_page_expr_types(
     page: @mutable TypedPage
 ) {
-    page.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u32_range(@mutable page.expr_types[..], 0u64, page.expr_types.length);
 }
 
 machine clear_page_member_fields(
     page: @mutable TypedPage
 ) {
-    page.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-    page.initializer_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u32_range(@mutable page.member_fields[..], 0u64, page.member_fields.length);
+    |tside|::clear_u32_range(@mutable page.initializer_fields[..], 0u64, page.initializer_fields.length);
 }
 
 machine clear_page_selection_ids(
     page: @mutable TypedPage
 ) {
-    page.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u32_range(@mutable page.selection_ids[..], 0u64, page.selection_ids.length);
 }
 
 machine clear_page_call_targets(
     page: @mutable TypedPage
 ) {
-    page.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u32_range(@mutable page.call_targets[..], 0u64, page.call_targets.length);
 }
 
 machine clear_page_inferred_calls(
     page: @mutable TypedPage
 ) {
-    page.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u32_range(@mutable page.inferred_calls[..], 0u64, page.inferred_calls.length);
 }
 
 machine clear_page_default_trait_applications(
     page: @mutable TypedPage
 ) {
-    page.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u32_range(@mutable page.default_trait_applications[..], 0u64, page.default_trait_applications.length);
 }
 
 machine clear_page_membership_domains(
     page: @mutable TypedPage
 ) {
-    page.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u32_range(@mutable page.membership_domains[..], 0u64, page.membership_domains.length);
 }
 
 machine clear_page_expr_meaning_kinds(
     page: @mutable TypedPage
 ) {
-    page.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u8_range(@mutable page.expr_meaning_kinds[..], 0u64, page.expr_meaning_kinds.length);
 }
 
 machine clear_page_expr_result_routes(
     page: @mutable TypedPage
 ) {
-    page.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+    |tside|::clear_u8_range(@mutable page.expr_result_routes[..], 0u64, page.expr_result_routes.length);
+}
+
+machine clear_ranges_slice(
+    items: @mutable [TypedRange]
+) {
+    let empty: TypedRange = TypedRange { .. };
+    clear_step(items, empty, items.length);
+
+    machine clear_step(
+        items: @mutable [TypedRange],
+        empty: TypedRange,
+        remaining: u64
+    )
+        requires remaining <= items.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let slot: u64 = remaining - 1u64;
+                items[slot] = empty;
+                clear_step(items, empty, slot)
+            }
+        }
+    }
+}
+
+public machine reset_typed_page_storage(
+    page: @mutable TypedPage
+) {
+    page.syntax_extent = |rside|::SyntaxExtent::Rows { rows: |rside|::SyntaxRows { .. } };
+    page.expr_count = 0u64;
+    clear_ranges_slice(@mutable page.ranges[..]);
+    page.headers_only = false;
+    page.member_owner = 0u32;
+    page.source_id = 0u64;
+    page.generation = 0u32;
+    page.module_scope = 0u32;
+    clear_page_fixed_columns(page);
+    clear_page_expr_types(page);
+    clear_page_member_fields(page);
+    clear_page_selection_ids(page);
+    clear_page_call_targets(page);
+    clear_page_inferred_calls(page);
+    clear_page_default_trait_applications(page);
+    clear_page_membership_domains(page);
+    clear_page_expr_meaning_kinds(page);
+    clear_page_expr_result_routes(page);
 }
 
 public machine clear_typed_page(

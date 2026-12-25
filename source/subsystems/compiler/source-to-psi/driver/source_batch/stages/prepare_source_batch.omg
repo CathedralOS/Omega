@@ -892,8 +892,7 @@ public machine save_page(
     prepared: @|pside|::PreparedSyntaxSideTable,
     page: @mutable PreparedPage
 ) {
-    clear_page_expr_const(page);
-    clear_page_calls(page);
+    clear_page_all_expressions(page);
     let ec_src: @[|pside|::ConstValue] = |pside|::expr_const_slice(prepared);
     let calls_src: @[|pside|::PreparedCall] = |pside|::calls_slice(prepared);
     let ec_len: u64 = match ec_src.length <= page.expr_const.length {
@@ -947,19 +946,19 @@ machine publish_expressions(
     |pside|::clear_expression_prefix(prepared, count);
 }
 
-// A wholesale column clear stages its zero value in the frame of the machine
-// that owns it, and that frame is probed on entry whether or not the clear
-// runs. Each helper owns one column, so callers keep small frames.
-machine clear_page_expr_const(
+// Clear in place with zero-sized stack frame so callers never stage and probe
+// multi-MiB `[ConstValue; MAX_PREPARED_EXPRS]` or `[PreparedCall; MAX_PREPARED_EXPRS]`
+// zero templates on the stack.
+machine clear_page_all_expressions(
     page: @mutable PreparedPage
 ) {
-    page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
-}
-
-machine clear_page_calls(
-    page: @mutable PreparedPage
-) {
-    page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
+    let ec_len: u64 = page.expr_const.length;
+    let calls_len: u64 = page.calls.length;
+    let limit: u64 = match ec_len <= calls_len {
+        true -> ec_len,
+        false -> calls_len
+    };
+    |pside|::clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], 0u64, limit);
 }
 
 // Fresh zeroed pages (`generation == 0 && expr_count == 0`) start empty, so
@@ -974,10 +973,7 @@ machine resize_page(
         true -> {},
         false ->
             match page.generation == 0 || old > page.calls.length {
-                true -> {
-                    clear_page_expr_const(page);
-                    clear_page_calls(page);
-                },
+                true -> clear_page_all_expressions(page),
                 false -> |pside|::clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], count, old)
             }
     };

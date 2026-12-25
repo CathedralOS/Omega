@@ -31,6 +31,7 @@ use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg as types;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Plan [copy] {
@@ -1042,16 +1043,30 @@ machine callee(
 public data Shapes [linear] {
     // The provider, helper and vocabulary need separate occurrences until
     // lowering consumes them. Preparation rewrites all three before use.
-    prepared: [|preparation|::PreparedPage; 3];
+    // Backing lives in demand-zeroed OS pages so `Shapes` and
+    // `InstalledProjection` stay under 1 KiB inline instead of embedding
+    // ~43.5 MiB across call frames and stack probes.
+    prepared: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
     policy: PolicyBody;
-    binding: |bindings|::ResolvedPage;
-    types: |pages|::TypedPage;
+    binding: |vm_pages|::PageBuffer<|bindings|::ResolvedPage>;
+    types: |vm_pages|::PageBuffer<|pages|::TypedPage>;
     parsed: |syntax|::ParsedText;
 }
 
 public data ShapesCreateOutcome {
     case Ok(shapes: Shapes);
     case Failed;
+}
+
+public machine binding_module_scope(
+    shapes: @Shapes
+) -> u32
+    reaches none {
+    let binding_slice: @[|bindings|::ResolvedPage] = |vm_pages|::as_slice::<|bindings|::ResolvedPage>(@shapes.binding);
+    transition binding_slice.length == 0u64 {
+        true -> 0u32,
+        false -> binding_slice[0u64].module_scope
+    }
 }
 
 public machine shapes_create(
@@ -1065,18 +1080,69 @@ public machine shapes_create(
                     policy_body_release(move policy);
                     ShapesCreateOutcome::Failed
                 },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed } ->
-                    ShapesCreateOutcome::Ok {
-                        shapes: Shapes {
-                            prepared: zero_value::<[|preparation|::PreparedPage; 3]>(),
-                            policy: move policy,
-                            binding: zero_value::<|bindings|::ResolvedPage>(),
-                            types: zero_value::<|pages|::TypedPage>(),
-                            parsed: move parsed
-                        }
-                    }
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> shapes_create_prepared(move policy, move parsed)
             }
         }
+    }
+}
+
+machine shapes_create_prepared(
+    policy: PolicyBody,
+    parsed: |syntax|::ParsedText
+) -> ShapesCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|preparation|::PreparedPage>(3u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |syntax|::parsed_text_release(move parsed);
+            policy_body_release(move policy);
+            ShapesCreateOutcome::Failed
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as prepared } -> shapes_create_binding(move policy, move parsed, move prepared)
+    }
+}
+
+machine shapes_create_binding(
+    policy: PolicyBody,
+    parsed: |syntax|::ParsedText,
+    prepared: |vm_pages|::PageBuffer<|preparation|::PreparedPage>
+) -> ShapesCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|bindings|::ResolvedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |vm_pages|::release_plain::<|preparation|::PreparedPage>(move prepared);
+            |syntax|::parsed_text_release(move parsed);
+            policy_body_release(move policy);
+            ShapesCreateOutcome::Failed
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as binding } -> shapes_create_types(move policy, move parsed, move prepared, move binding)
+    }
+}
+
+machine shapes_create_types(
+    policy: PolicyBody,
+    parsed: |syntax|::ParsedText,
+    prepared: |vm_pages|::PageBuffer<|preparation|::PreparedPage>,
+    binding: |vm_pages|::PageBuffer<|bindings|::ResolvedPage>
+) -> ShapesCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|pages|::TypedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |vm_pages|::release_plain::<|bindings|::ResolvedPage>(move binding);
+            |vm_pages|::release_plain::<|preparation|::PreparedPage>(move prepared);
+            |syntax|::parsed_text_release(move parsed);
+            policy_body_release(move policy);
+            ShapesCreateOutcome::Failed
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as types } ->
+            ShapesCreateOutcome::Ok {
+                shapes: Shapes {
+                    prepared: move prepared,
+                    policy: move policy,
+                    binding: move binding,
+                    types: move types,
+                    parsed: move parsed
+                }
+            }
     }
 }
 
@@ -1084,7 +1150,10 @@ public machine shapes_release(
     shapes: Shapes
 )
     reaches |vm|::OsPageMemory {
-    let { prepared as _, policy, binding as _, types as _, parsed } = move shapes;
+    let { prepared, policy, binding, types, parsed } = move shapes;
+    |vm_pages|::release_plain::<|pages|::TypedPage>(move types);
+    |vm_pages|::release_plain::<|bindings|::ResolvedPage>(move binding);
+    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move prepared);
     |syntax|::parsed_text_release(move parsed);
     policy_body_release(move policy);
 }
@@ -1155,12 +1224,40 @@ machine clear_policy(
     |lowering|::clear_policy(@mutable body.lowered);
 }
 
+machine reset_binding_page_storage(
+    page: @mutable |bindings|::ResolvedPage
+) {
+    page.declarations_only = false;
+    page.headers_only = false;
+    page.member_owner = 0u32;
+    page.source_id = 0u64;
+    page.generation = 0u32;
+    page.module_scope = 0u32;
+    |typed|::clear_u32_range(@mutable page.root_syms[..], 0u64, page.root_syms.length);
+    |typed|::clear_u32_range(@mutable page.static_syms[..], 0u64, page.static_syms.length);
+    |typed|::clear_u32_range(@mutable page.type_syms[..], 0u64, page.type_syms.length);
+    |typed|::clear_u32_range(@mutable page.local_syms[..], 0u64, page.local_syms.length);
+    page.occurrence_start = 0u64;
+    page.occurrence_count = 0u64;
+    |typed|::clear_u32_range(@mutable page.scalar_guarantee_owner[..], 0u64, page.scalar_guarantee_owner.length);
+    |typed|::clear_u32_range(@mutable page.fact_syms[..], 0u64, page.fact_syms.length);
+    page.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+}
+
 public machine clear_shapes(
     page: @mutable Shapes
 ) {
     clear_policy(@mutable page.policy);
-    page.binding = |bindings|::ResolvedPage { .. };
-    page.types = |pages|::TypedPage { .. };
+    let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
+    match binding_slice.length > 0u64 {
+        true -> reset_binding_page_storage(@mutable binding_slice[0u64]),
+        false -> {}
+    };
+    let types_slice: @mutable [|pages|::TypedPage] = |vm_pages|::as_mut_slice::<|pages|::TypedPage>(@mutable page.types);
+    match types_slice.length > 0u64 {
+        true -> |pages|::reset_typed_page_storage(@mutable types_slice[0u64]),
+        false -> {}
+    };
     |parser|::clear(@mutable page.parsed.roots);
 }
 
@@ -1373,46 +1470,57 @@ machine type_shapes_in(
     };
     save_binding_prefix(table, @mutable scratch.saved_binding, prov_exprs, prov_rows);
     |pages|::save_page(typed, @mutable scratch.saved_typed);
-    match page.binding.syntax_extent {
-        |symbols|::SyntaxExtent::Unknown -> {
-            page.binding.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
-        },
-        |symbols|::SyntaxExtent::Rows { .. } -> {}
-    };
-    match page.types.syntax_extent {
-        |symbols|::SyntaxExtent::Unknown -> {
-            page.types.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
-        },
-        |symbols|::SyntaxExtent::Rows { .. } -> {}
-    };
-    |pages|::load_binding(@page.binding, table);
-    |pages|::load_page(@page.types, typed);
-    let shape_syn: |symbols|::SyntaxExtent = |bindings|::syntax_extent(@page.parsed.roots);
-    table.syntax_extent = shape_syn;
-    |typed|::begin_page(typed, clamp_u64(page.parsed.roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES), shape_syn);
-    let count: u64 = page.parsed.roots.count;
-    let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
-        source,
-        @page.parsed.roots,
-        count,
-        HelperPass::Bodies,
-        table,
-        typed,
-        0
-    );
-    match ready {
+    let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
+    let types_slice: @mutable [|pages|::TypedPage] = |vm_pages|::as_mut_slice::<|pages|::TypedPage>(@mutable page.types);
+    transition binding_slice.length == 0u64 || types_slice.length == 0u64 {
         true -> {
-            |bindings|::save_binding(table, @mutable page.binding, page.parsed.roots.tables.expressions.count);
-            page.types.source_id = page.binding.source_id;
-            page.types.generation = page.binding.generation;
-            page.types.module_scope = page.binding.module_scope;
-            |pages|::save_page(typed, @mutable page.types);
+            |pages|::load_page(@scratch.saved_typed, typed);
+            restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
+            false
         },
-        false -> {}
-    };
-    |pages|::load_page(@scratch.saved_typed, typed);
-    restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
-    ready
+        false -> {
+            match binding_slice[0u64].syntax_extent {
+                |symbols|::SyntaxExtent::Unknown -> {
+                    binding_slice[0u64].syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+                },
+                |symbols|::SyntaxExtent::Rows { .. } -> {}
+            };
+            match types_slice[0u64].syntax_extent {
+                |symbols|::SyntaxExtent::Unknown -> {
+                    types_slice[0u64].syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+                },
+                |symbols|::SyntaxExtent::Rows { .. } -> {}
+            };
+            |pages|::load_binding(@binding_slice[0u64], table);
+            |pages|::load_page(@types_slice[0u64], typed);
+            let shape_syn: |symbols|::SyntaxExtent = |bindings|::syntax_extent(@page.parsed.roots);
+            table.syntax_extent = shape_syn;
+            |typed|::begin_page(typed, clamp_u64(page.parsed.roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES), shape_syn);
+            let count: u64 = page.parsed.roots.count;
+            let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
+                source,
+                @page.parsed.roots,
+                count,
+                HelperPass::Bodies,
+                table,
+                typed,
+                0
+            );
+            match ready {
+                true -> {
+                    |bindings|::save_binding(table, @mutable binding_slice[0u64], page.parsed.roots.tables.expressions.count);
+                    types_slice[0u64].source_id = binding_slice[0u64].source_id;
+                    types_slice[0u64].generation = binding_slice[0u64].generation;
+                    types_slice[0u64].module_scope = binding_slice[0u64].module_scope;
+                    |pages|::save_page(typed, @mutable types_slice[0u64]);
+                },
+                false -> {}
+            };
+            |pages|::load_page(@scratch.saved_typed, typed);
+            restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
+            ready
+        }
+    }
 }
 
 machine type_shapes(
@@ -1421,34 +1529,41 @@ machine type_shapes(
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool8 {
-    let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
-    mutable saved: |pages|::TypedPage;
-    |pages|::save_page(typed, @mutable saved);
-    |pages|::load_binding(@page.binding, table);
-    |pages|::load_page(@page.types, typed);
-    let count: u64 = page.parsed.roots.count;
-    let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
-        source,
-        @page.parsed.roots,
-        count,
-        HelperPass::Bodies,
-        table,
-        typed,
-        0
-    );
-    match ready {
-        true -> {
-            |bindings|::save_binding(table, @mutable page.binding, page.parsed.roots.tables.expressions.count);
-            page.types.source_id = page.binding.source_id;
-            page.types.generation = page.binding.generation;
-            page.types.module_scope = page.binding.module_scope;
-            |pages|::save_page(typed, @mutable page.types);
-        },
-        false -> {}
-    };
-    |pages|::load_page(@saved, typed);
-    |pages|::restore_binding(@provider, table);
-    ready
+    let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
+    let types_slice: @mutable [|pages|::TypedPage] = |vm_pages|::as_mut_slice::<|pages|::TypedPage>(@mutable page.types);
+    transition binding_slice.length == 0u64 || types_slice.length == 0u64 {
+        true -> false,
+        false -> {
+            let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
+            mutable saved: |pages|::TypedPage;
+            |pages|::save_page(typed, @mutable saved);
+            |pages|::load_binding(@binding_slice[0u64], table);
+            |pages|::load_page(@types_slice[0u64], typed);
+            let count: u64 = page.parsed.roots.count;
+            let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
+                source,
+                @page.parsed.roots,
+                count,
+                HelperPass::Bodies,
+                table,
+                typed,
+                0
+            );
+            match ready {
+                true -> {
+                    |bindings|::save_binding(table, @mutable binding_slice[0u64], page.parsed.roots.tables.expressions.count);
+                    types_slice[0u64].source_id = binding_slice[0u64].source_id;
+                    types_slice[0u64].generation = binding_slice[0u64].generation;
+                    types_slice[0u64].module_scope = binding_slice[0u64].module_scope;
+                    |pages|::save_page(typed, @mutable types_slice[0u64]);
+                },
+                false -> {}
+            };
+            |pages|::load_page(@saved, typed);
+            |pages|::restore_binding(@provider, table);
+            ready
+        }
+    }
 }
 
 machine bind_imports(
@@ -1464,15 +1579,16 @@ machine bind_imports(
 ) -> bool8 {
     let name: u32 = |symbols|::intern_name(@mutable table.names, shapes_alias);
     let abi: u32 = |symbols|::intern_name(@mutable table.names, calling_alias);
+    let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
     transition {
-        name == 0 || abi == 0 || |symbols|::file_aliases_get(table, 0).name == name -> false,
+        name == 0 || abi == 0 || |symbols|::file_aliases_get(table, 0).name == name || binding_slice.length == 0u64 -> false,
         _ -> {
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
             let owner: u32 = table.active_module;
             table.active_module = scope;
             table.deferred_bodies = |selection|::DeferredBodies::Installed;
             |spelled_integers|::install(source, @page.parsed.roots.tables, table);
-            let indexed: bool8 = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable page.binding.root_syms[..], table, 0);
+            let indexed: bool8 = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable binding_slice[0u64].root_syms[..], table, 0);
             table.active_module = owner;
             transition scope > |symbols|::ROOT_SYMBOL && indexed {
                 false -> false,
@@ -1480,9 +1596,9 @@ machine bind_imports(
                     |symbols|::file_aliases_set(table, 1, |symbols|::FileAlias { importer: importer, name: name, scope: scope, same_instance: true,.. });
                     |symbols|::file_aliases_set(table, 2, |symbols|::FileAlias { importer: id as u64, name: abi, scope: calling_scope, same_instance: true,.. });
                     table.file_alias_count = 3;
-                    page.binding.module_scope = scope;
-                    page.binding.generation = generation;
-                    page.binding.source_id = id as u64;
+                    binding_slice[0u64].module_scope = scope;
+                    binding_slice[0u64].generation = generation;
+                    binding_slice[0u64].source_id = id as u64;
                     true
                 }
             }
@@ -1644,12 +1760,16 @@ machine prepare_policy_in(
     let root: u64 = plan.realization_index;
     let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
     let site: |rel|::PageHandle = single_call(@workspace.page.roots, declaration);
+    let binding_slice: @[|bindings|::ResolvedPage] = |vm_pages|::as_slice::<|bindings|::ResolvedPage>(@helpers.binding);
+    let types_slice: @[|pages|::TypedPage] = |vm_pages|::as_slice::<|pages|::TypedPage>(@helpers.types);
+    let prepared_slice: @mutable [|preparation|::PreparedPage] = |vm_pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable helpers.prepared);
     transition {
+        binding_slice.length == 0u64 || types_slice.length == 0u64 || prepared_slice.length < 3u64 -> false,
         site.generation != generation || site.arena_index != plan.call.arena_index -> false,
         plan.call.generation != generation || generation == 0 -> false,
-        workspace.symbols.file_alias_count != 3 || |symbols|::file_aliases_get(@workspace.symbols, 0).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 1).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 2).importer != helpers.binding.source_id ->
+        workspace.symbols.file_alias_count != 3 || |symbols|::file_aliases_get(@workspace.symbols, 0).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 1).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 2).importer != binding_slice[0u64].source_id ->
             false,
-        |symbols|::file_aliases_get(@workspace.symbols, 1).scope != helpers.binding.module_scope || |symbols|::file_aliases_get(@workspace.symbols, 2).scope != plan.scope ->
+        |symbols|::file_aliases_get(@workspace.symbols, 1).scope != binding_slice[0u64].module_scope || |symbols|::file_aliases_get(@workspace.symbols, 2).scope != plan.scope ->
             false,
         root >= plan.root_syms.length || root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
         _ -> {
@@ -1672,14 +1792,14 @@ machine prepare_policy_in(
                 plan.scope,
                 plan.vocabulary_id,
                 @helpers.parsed.roots,
-                @helpers.binding,
-                @helpers.types,
+                @binding_slice[0u64],
+                @types_slice[0u64],
                 @mutable workspace.symbols,
                 typed,
                 plan.root_syms[root],
                 plan.helper,
                 site,
-                @mutable helpers.prepared[..],
+                @mutable prepared_slice[..3u64],
                 @mutable helpers.policy.lowered.facts
             );
             transition ready && |lowering|::lower_policy(
@@ -1692,9 +1812,9 @@ machine prepare_policy_in(
                     @scratch.provider_typed,
                     helper_source,
                     @helpers.parsed,
-                    @helpers.binding,
-                    @helpers.types,
-                    @helpers.prepared[..],
+                    @binding_slice[0u64],
+                    @types_slice[0u64],
+                    @prepared_slice[..3u64],
                     @mutable workspace.symbols,
                     typed,
                     @mutable helpers.policy.lowered
@@ -1729,12 +1849,16 @@ public machine prepare_policy(
     let root: u64 = plan.realization_index;
     let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
     let site: |rel|::PageHandle = single_call(@workspace.page.roots, declaration);
+    let binding_slice: @[|bindings|::ResolvedPage] = |vm_pages|::as_slice::<|bindings|::ResolvedPage>(@helpers.binding);
+    let types_slice: @[|pages|::TypedPage] = |vm_pages|::as_slice::<|pages|::TypedPage>(@helpers.types);
+    let prepared_slice: @mutable [|preparation|::PreparedPage] = |vm_pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable helpers.prepared);
     transition {
+        binding_slice.length == 0u64 || types_slice.length == 0u64 || prepared_slice.length < 3u64 -> false,
         site.generation != generation || site.arena_index != plan.call.arena_index -> false,
         plan.call.generation != generation || generation == 0 -> false,
-        workspace.symbols.file_alias_count != 3 || |symbols|::file_aliases_get(@workspace.symbols, 0).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 1).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 2).importer != helpers.binding.source_id ->
+        workspace.symbols.file_alias_count != 3 || |symbols|::file_aliases_get(@workspace.symbols, 0).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 1).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 2).importer != binding_slice[0u64].source_id ->
             false,
-        |symbols|::file_aliases_get(@workspace.symbols, 1).scope != helpers.binding.module_scope || |symbols|::file_aliases_get(@workspace.symbols, 2).scope != plan.scope ->
+        |symbols|::file_aliases_get(@workspace.symbols, 1).scope != binding_slice[0u64].module_scope || |symbols|::file_aliases_get(@workspace.symbols, 2).scope != plan.scope ->
             false,
         root >= plan.root_syms.length || root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
         _ -> {
@@ -1758,14 +1882,14 @@ public machine prepare_policy(
                 plan.scope,
                 plan.vocabulary_id,
                 @helpers.parsed.roots,
-                @helpers.binding,
-                @helpers.types,
+                @binding_slice[0u64],
+                @types_slice[0u64],
                 @mutable workspace.symbols,
                 typed,
                 plan.root_syms[root],
                 plan.helper,
                 site,
-                @mutable helpers.prepared[..],
+                @mutable prepared_slice[..3u64],
                 @mutable helpers.policy.lowered.facts
             );
             transition ready && |lowering|::lower_policy(
@@ -1778,9 +1902,9 @@ public machine prepare_policy(
                     @provider,
                     helper_source,
                     @helpers.parsed,
-                    @helpers.binding,
-                    @helpers.types,
-                    @helpers.prepared[..],
+                    @binding_slice[0u64],
+                    @types_slice[0u64],
+                    @prepared_slice[..3u64],
                     @mutable workspace.symbols,
                     typed,
                     @mutable helpers.policy.lowered
