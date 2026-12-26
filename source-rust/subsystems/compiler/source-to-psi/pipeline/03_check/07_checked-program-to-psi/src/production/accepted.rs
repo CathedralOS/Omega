@@ -270,7 +270,7 @@ fn extract_build_companions(
                             let request = Arc::new(ProductDeclarationRequest {
                                 operation: *operation,
                                 source_span: *source_span,
-                                operands: Box::new([published_operand]),
+                                operands: Arc::from([published_operand]),
                             });
                             let shape =
                                 super::shape::declaration_query_shape(&elaboration.module, decl)?;
@@ -328,7 +328,7 @@ fn extract_build_companions(
                                     operands: operands
                                         .iter()
                                         .map(crate::build::operands::publish)
-                                        .collect::<Result<Box<[_]>, _>>()
+                                        .collect::<Result<Arc<[_]>, _>>()
                                         .map_err(&refuse)?,
                                 });
                             request.validate_shape().map_err(&refuse)?;
@@ -595,7 +595,7 @@ fn extract_build_companions(
                                     source_span: *source_span,
                                     operation:
                                         crate::declaration_selection::BuildOperation::ServiceDescription,
-                                    operands: Box::new([
+                                    operands: Arc::from([
                                         crate::declaration_selection::ProductDeclarationOperand {
                                             path: service_path.clone(),
                                             source_span: *source_span,

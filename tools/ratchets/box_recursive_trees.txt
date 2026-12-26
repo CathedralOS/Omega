@@ -4,7 +4,6 @@
 # Written by `./target/release/xtask check-rules --update-box-recursive-trees`.
 1 source-rust/subsystems/compiler/build/evaluation/evaluation.rs
 1 source-rust/subsystems/compiler/build/inputs/build_execution/execution_inputs.rs
-1 source-rust/subsystems/compiler/foundation/semantic-records/src/boundary/foreign_locator.rs
 2 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/float_integer_conversions/float_integer_conversions.rs
 13 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/integer_types/integer_types.rs
 8 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/propositions/propositions.rs
@@ -19,7 +18,6 @@
 3 source-rust/subsystems/compiler/psi/types/structural/fields.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/postfix.rs
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection/product.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constants.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/data.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/domains.rs

@@ -558,7 +558,7 @@ public data LocalCarrier { bits: u64 }",
                         application: None,
                     },
                 ]
-                .into_boxed_slice(),
+                .into(),
                 source_span: occ,
             })
         };

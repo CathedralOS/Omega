@@ -43,7 +43,7 @@ impl ForeignLocatorCandidate {
 pub enum NativeBindingLocator {
     Import(ForeignLocatorCandidate),
     Syscall { number: u64 },
-    FunctionField(Box<crate::FunctionFieldBinding>),
+    FunctionField(std::sync::Arc<crate::FunctionFieldBinding>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

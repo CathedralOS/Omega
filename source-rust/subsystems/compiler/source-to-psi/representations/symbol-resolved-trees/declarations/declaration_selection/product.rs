@@ -181,7 +181,7 @@ pub struct ExecutedEnumExclusion {
 pub struct ProductDeclarationRequest {
     pub source_span: source_text::SourceSpan,
     pub operation: super::BuildOperation,
-    pub operands: Box<[ProductDeclarationOperand]>,
+    pub operands: std::sync::Arc<[ProductDeclarationOperand]>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -208,8 +208,16 @@ impl ProductDeclarationRequest {
         mut remap: impl FnMut(source_text::SourceSpan) -> source_text::SourceSpan,
     ) {
         self.source_span = remap(self.source_span);
-        for operand in &mut self.operands {
-            operand.remap_source_spans(&mut remap);
+        if let Some(operands) = std::sync::Arc::get_mut(&mut self.operands) {
+            for operand in operands {
+                operand.remap_source_spans(&mut remap);
+            }
+        } else {
+            let mut operands: Vec<_> = self.operands.iter().cloned().collect();
+            for operand in &mut operands {
+                operand.remap_source_spans(&mut remap);
+            }
+            self.operands = std::sync::Arc::from(operands);
         }
     }
     pub fn validate_shape(&self) -> Result<(), String> {
@@ -462,7 +470,7 @@ mod native_formation_tests {
                     path: "Raw::read".into(),
                     source_span: Default::default(),
                 }]
-                .into_boxed_slice(),
+                .into(),
             }),
             author: Default::default(),
             author_package: Some(package),

@@ -297,7 +297,7 @@ machine configure(builder: @mutable BuildPlan) {
                 source_span: build_occ,
                 application: None,
             }]
-            .into_boxed_slice(),
+            .into(),
             source_span: build_occ,
         });
 
@@ -329,7 +329,7 @@ machine configure(builder: @mutable BuildPlan) {
         let missing_exec = ExecutedProductSelection {
             request: Arc::new(ProductDeclarationRequest {
                 operation: BuildOperation::ServiceExclusion,
-                operands: Vec::new().into_boxed_slice(),
+                operands: Vec::new().into(),
                 source_span: SourceSpan::new(build_id, Span::new(20, 26)),
             }),
             test_group: None,
@@ -352,7 +352,7 @@ machine configure(builder: @mutable BuildPlan) {
         // Negative twin 2: Product-scope request author refused fail-closed.
         let prod_req = Arc::new(ProductDeclarationRequest {
             operation: BuildOperation::ServiceExclusion,
-            operands: Vec::new().into_boxed_slice(),
+            operands: Vec::new().into(),
             source_span: SourceSpan::new(prod_id, Span::new(0, 6)),
         });
         let prod_err = SideTableAuthoredRequests::new_from_side_tables(

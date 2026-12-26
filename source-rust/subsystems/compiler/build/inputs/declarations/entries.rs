@@ -170,7 +170,7 @@ mod tests {
             request: Arc::new(ProductDeclarationRequest {
                 source_span: Default::default(),
                 operation: BuildOperation::TestGroupRegistration,
-                operands: Box::new([]),
+                operands: std::sync::Arc::from([]),
             }),
             selecting_machine: None,
             composition: None,

@@ -973,7 +973,7 @@ mod side_table_commitment_tests {
                 request: Arc::new(ProductDeclarationRequest {
                     operation: BuildOperation::NativeBinding,
                     source_span,
-                    operands: Box::new([ProductDeclarationOperand {
+                    operands: std::sync::Arc::from([ProductDeclarationOperand {
                         path: "|workers|::Host::start".into(),
                         source_span,
                         application: Some(Arc::new(graph)),

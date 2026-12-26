@@ -373,7 +373,7 @@ boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
                     source_span: occ,
                     application: None,
                 }]
-                .into_boxed_slice(),
+                .into(),
                 source_span: occ,
             })
         };

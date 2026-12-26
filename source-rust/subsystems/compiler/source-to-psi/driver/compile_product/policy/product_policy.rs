@@ -341,7 +341,7 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
                 source_span: build_span,
                 application: None,
             }]
-            .into_boxed_slice(),
+            .into(),
         });
         let grant_req = Arc::new(ProductDeclarationRequest {
             source_span: build_span,
@@ -351,7 +351,7 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
                 source_span: build_span,
                 application: None,
             }]
-            .into_boxed_slice(),
+            .into(),
         });
         let opaque_req = Arc::new(ProductDeclarationRequest {
             source_span: build_span,
@@ -368,7 +368,7 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
                     application: None,
                 },
             ]
-            .into_boxed_slice(),
+            .into(),
         });
         let native_req = Arc::new(ProductDeclarationRequest {
             source_span: build_span,
@@ -378,7 +378,7 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
                 source_span: build_span,
                 application: None,
             }]
-            .into_boxed_slice(),
+            .into(),
         });
 
         let declared = vec![
@@ -577,7 +577,7 @@ public machine main() -> u64 { 0u64 }";
             author: occ,
             request: Arc::new(ProductDeclarationRequest {
                 operation: BuildOperation::NativeBinding,
-                operands: Vec::new().into_boxed_slice(),
+                operands: Vec::new().into(),
                 source_span: occ,
             }),
             author_package: Some(pkg),

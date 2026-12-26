@@ -631,7 +631,7 @@ mod tests {
             request: Arc::new(ProductDeclarationRequest {
                 source_span: source_text::SourceSpan::default(),
                 operation: BuildOperation::NativeBinding,
-                operands: Box::new([]),
+                operands: std::sync::Arc::from([]),
             }),
             target,
             locator,
