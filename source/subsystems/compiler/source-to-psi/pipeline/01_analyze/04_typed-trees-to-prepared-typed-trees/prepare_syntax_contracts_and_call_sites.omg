@@ -1169,6 +1169,7 @@ machine prepare_generic_call_site(
                                     mutable wide: |static_args|::WideArguments = move columns;
                                     match |dyn|::allocate_zeroed::<|ps_cc|::PendingApplication>(column_count) {
                                         |dyn|::CreateOutcome::Failed -> {
+                                            |static_args|::release_arguments(move wide);
                                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target_sym);
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer } -> {
@@ -1201,9 +1202,9 @@ machine prepare_generic_call_site(
                                                 |dyn|::as_mut_slice::<|ps_cc|::PendingApplication>(@mutable extra_column)
                                             );
                                             |dyn|::release::<|ps_cc|::PendingApplication>(move extra_column);
+                                            |static_args|::release_arguments(move wide);
                                         }
                                     };
-                                    |static_args|::release_arguments(move wide);
                                 }
                             }
                     }

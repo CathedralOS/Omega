@@ -96,7 +96,7 @@ public machine application_hash_with_consts(
     let h1: u64 = |spec_idx|::mix_u32(|spec_idx|::FNV1A_OFFSET_BASIS, template_symbol);
     let h2: u64 = |spec_idx|::mix_u32(h1, 1u32);
     let h3: u64 = |spec_idx|::mix_u32(h2, 0u32);
-    let h4: u64 = |spec_idx|::mix_u32(h3, argument_limit as u32);
+    let h4: u64 = |spec_idx|::mix_u32(h3, (argument_limit & 4294967295u64) as u32);
     transition argument_limit == 0u64 {
         true -> h4,
         false -> hash_type_operands(h4, type_arguments, structures, has_const, const_values, argument_limit, 0u64)
