@@ -11,6 +11,7 @@
 // `policy_membership`.
 // Mirrors `source-rust/subsystems/package-manager/lockfile/{lockfile.rs,validation.rs,publication/transaction.rs}`.
 
+use {pm_subject_encoding}/subject_encoding.omg as subject;
 use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
@@ -1763,91 +1764,13 @@ machine project_after_source_verified(
 //   (with exact linear overflow check for tags >= 256);
 // - recovers the target's `decisions` section once per target.
 //
-// Callers may supply pre-derived `package_digests` indexed by `package_index`
-// or use `lockfile_project_host_target_providers_derived` to derive canonical
-// BLAKE3 `PackageKeyIdentity` digests directly from `omega-source-closure 8`.
+// Both the decision subject and the grant owners come from these exact
+// source rows. The caller supplies scratch space only.
 public machine lockfile_project_host_target_providers(
     lock_text: @[u8],
     target_record: @|lfw|::LockTargetWireRecord,
     occurrences: @[|lfw|::LockOccurrenceWireRecord],
     source_limits: |scw|::WireLimits,
-    expected_source_subject: @[u8; 32],
-    package_digests: @[[u8; 32]],
-    maximum_acceptance_rows: u64,
-    maximum_acceptance_owned: u64,
-    comp_budget: @mutable |ct|::CompBudget,
-    dec_limits: |hd|::PolicyLimits,
-    dec_maximum_owned: u64,
-    packages_out: @mutable [|scw|::WirePackageEntry],
-    authored_out: @mutable [|scw|::WireAuthoredUse],
-    services_out: @mutable [|scw|::WireSpan],
-    edges_out: @mutable [|scw|::WireEdgeEntry],
-    catalogs_out: @mutable [|scw|::WireCatalogDependency],
-    source_pool_out: @mutable [u8],
-    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
-    comp_bindings_scratch: @mutable [|cw|::CanonicalBindingRecord],
-    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
-    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
-    native_out: @mutable [u8],
-    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
-    product_present_out: @mutable [bool8]
-) -> HostLockProviderProjectionResult {
-    let occ_range_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
-    match occ_range_ok {
-        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
-        true -> {
-            let src_res: |lfw|::LockSourceCatalogVerifyResult = |lfw|::verify_recovered_target_source_with_catalog(
-                lock_text,
-                target_record,
-                source_limits,
-                packages_out,
-                authored_out,
-                services_out,
-                edges_out,
-                catalogs_out,
-                source_pool_out
-            );
-            match src_res.status != |lfw|::LOCK_WIRE_OK {
-                true -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, src_res.status),
-                false -> {
-                    let source_header: |scw|::WireSubjectHeader = src_res.header;
-                    project_after_source_verified(
-                        lock_text,
-                        target_record,
-                        occurrences,
-                        @source_header,
-                        @source_pool_out[0u64..src_res.pool_used],
-                        expected_source_subject,
-                        package_digests,
-                        maximum_acceptance_rows,
-                        maximum_acceptance_owned,
-                        comp_budget,
-                        dec_limits,
-                        dec_maximum_owned,
-                        @packages_out[..],
-                        acc_rows_out,
-                        comp_bindings_scratch,
-                        root_bindings_out,
-                        comp_perms_out,
-                        native_out,
-                        dec_rows_out,
-                        product_present_out
-                    )
-                }
-            }
-        }
-    }
-}
-
-// Same projection contract as `lockfile_project_host_target_providers`, deriving
-// every package's canonical 32-byte `PackageKeyIdentity` BLAKE3 digest directly
-// from the recovered `omega-source-closure 8` section into `digests_scratch`.
-public machine lockfile_project_host_target_providers_derived(
-    lock_text: @[u8],
-    target_record: @|lfw|::LockTargetWireRecord,
-    occurrences: @[|lfw|::LockOccurrenceWireRecord],
-    source_limits: |scw|::WireLimits,
-    expected_source_subject: @[u8; 32],
     digests_scratch: @mutable [[u8; 32]],
     maximum_acceptance_rows: u64,
     maximum_acceptance_owned: u64,
@@ -1887,22 +1810,36 @@ public machine lockfile_project_host_target_providers_derived(
                 true -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, src_res.status),
                 false -> {
                     let source_header: |scw|::WireSubjectHeader = src_res.header;
+                    mutable fingerprint: [u8; 32];
+                    let bound: bool8 = src_res.catalog_count <= catalogs_out.length && |subject|::fingerprint(
+                        @source_pool_out[0u64..src_res.pool_used],
+                        @source_header,
+                        @packages_out[..],
+                        @authored_out[..],
+                        @services_out[..],
+                        @edges_out[..],
+                        @catalogs_out[0u64..src_res.catalog_count],
+                        source_limits.maximum_record_bytes,
+                        @mutable fingerprint
+                    );
                     let derive_status: u64 = lockfile_derive_package_digests(
                         @source_pool_out[0u64..src_res.pool_used],
                         @packages_out[..],
                         source_header.package_count,
                         digests_scratch
                     );
-                    match derive_status != HOST_LOCK_PROJ_OK || source_header.package_count > digests_scratch.length {
-                        true -> provider_proj_err(derive_status, 0u64),
-                        false ->
+                    match {
+                        !bound -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, |lfw|::LOCK_WIRE_ERR_CHILD_SOURCE),
+                        derive_status != HOST_LOCK_PROJ_OK -> provider_proj_err(derive_status, 0u64),
+                        source_header.package_count > digests_scratch.length -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, 0u64),
+                        _ ->
                             project_after_source_verified(
                                 lock_text,
                                 target_record,
                                 occurrences,
                                 @source_header,
                                 @source_pool_out[0u64..src_res.pool_used],
-                                expected_source_subject,
+                                @fingerprint,
                                 @digests_scratch[0u64..source_header.package_count],
                                 maximum_acceptance_rows,
                                 maximum_acceptance_owned,
