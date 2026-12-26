@@ -1,0 +1,155 @@
+// Resolve one execution boundary using the callable preserved in its Psi
+// declaration, the selected target installation and the shared descriptor ABI.
+// A missing supply cannot confer any authority through a spelling match.
+use {admit_native_bindings}/plans.omg;
+use {backend_runtime_abi}/host/descriptor_io.omg as abi;
+use {compiler_build_model}/native_bindings.omg as native;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {backend_target}/target_profile.omg as profile;
+use {wire}/hashes/digest_encoder.omg as digest;
+use engine/indexing.omg as idx;
+use memory/storage.omg as st;
+
+public data Binding [copy] {
+    case Missing;
+    case Refused;
+    case Input;
+    case Output;
+}
+
+public machine bind(
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    target_name: @[u8],
+    storage: @[u8],
+    supplies: @[|native|::Binding]
+) -> Binding {
+    let target: u8 = |profile|::profile_from_target_name(target_name);
+    let name: u64 = row.declaration_callable as u64;
+    let service: u64 = row.service_declaration_start;
+    transition {
+        supplies.length == 0 || !row.has_declaration || row.execution.tag != |execution|::PROVIDER -> Binding::Missing,
+        name >= names.length || service > semantic.length || 32 > semantic.length - service -> Binding::Refused,
+        _ -> {
+            let identity: |prefix|::IdentitySlot = names[name];
+            transition identity.start < identity.end && identity.end <= semantic.length {
+                false -> Binding::Refused,
+                true -> {
+                    let plan: |plans|::Resolution = |plans|::resolve(
+                        @semantic[identity.start..identity.end], @semantic[service..service + 32], target, storage, supplies
+                    );
+                    match plan {
+                        |plans|::Resolution::Missing -> Binding::Missing,
+                        |plans|::Resolution::Syscall { number, .. } ->
+                            validate(semantic, types, row, |abi|::descriptor_system_call(target, number as i64)),
+                        |plans|::Resolution::Import { locator, .. } -> {
+                            mutable encoder: |digest|::DomainDigestEncoder;
+                            validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest))
+                        },
+                        _ -> Binding::Refused
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    matched: |abi|::DescriptorMatch
+) -> Binding {
+    let input: bool8 = matched.operation == |abi|::DESC_OP_READ;
+    transition {
+        !matched.some || (!input && matched.operation != |abi|::DESC_OP_WRITE) -> Binding::Refused,
+        matched.abi == |abi|::DESC_ABI_WINDOWS_CRT -> Binding::Refused,
+        row.boundary_id == 0 || row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> Binding::Refused,
+        row.has_numeric_intrinsic || row.has_attachment || !row.has_owning_service || row.declaration_suspends -> Binding::Refused,
+        row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.has_crash_routes || row.result_lifetime_count != 0 -> Binding::Refused,
+        // The codec exposes scalar predicates only when all domain, output
+        // and content lists are empty. Do not claim an unprovided guarantee.
+        row.predicates.requires_start == 0 || row.predicates.ensures_end -| row.predicates.ensures_start != 4 -> Binding::Refused,
+        row.parameter_count != 3 || row.scalar_parameter_count != 2 || row.structural_parameter_count != 1 -> Binding::Refused,
+        !ordered(bytes, row.parameter_order_start) || !scalar_signature(bytes, row) -> Binding::Refused,
+        !borrowed_scalar(bytes, row.structural_parameters_start, types, input) -> Binding::Refused,
+        input -> Binding::Input,
+        _ -> Binding::Output
+    }
+}
+
+machine ordered(
+    bytes: @[u8],
+    start: u64
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
+    let fd: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    let buffer: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    let size: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    count.status == |codec|::CODEC_OK && count.value == 3 && fd.status == |codec|::CODEC_OK && fd.value == 0
+        && buffer.status == |codec|::CODEC_OK && buffer.value == 1 && size.status == |codec|::CODEC_OK && size.value == 0
+}
+
+machine integer(
+    decoded: |places|::ReadScalarTypeResult,
+    sign: u8,
+    width: u16
+) -> bool8 {
+    decoded.status == |codec|::CODEC_OK && decoded.value.tag == |places|::SCALAR_INTEGER
+        && decoded.value.sub_tag == sign && decoded.value.width_bits == width
+}
+
+machine scalar_signature(
+    bytes: @[u8],
+    row: @|calling|::BoundaryMachineRow
+) -> bool8 {
+    mutable params: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 2);
+    mutable result: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable result, bytes);
+    transition {
+        count.status != |codec|::CODEC_OK || count.value != 2 || tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> false,
+        !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_SIGNED, 32) -> false,
+        !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_UNSIGNED, 64) -> false,
+        tag.value == |tags|::CALL_RESULT_UNIT -> true,
+        _ -> tag.value == |tags|::CALL_RESULT_SCALAR && integer(|places|::decode_scalar_type_wire(@mutable result, bytes), |places|::INT_WIRE_SIGNED, 64)
+    }
+}
+
+machine borrowed_scalar(
+    bytes: @[u8],
+    start: u64,
+    types: @[|structural|::StructuralRow],
+    input: bool8
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
+    let formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable reader, bytes, 0, true);
+    let found: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, formal.storage, 0);
+    transition {
+        count.status != |codec|::CODEC_OK || count.value != 1 || formal.status != |codec|::CODEC_OK -> false,
+        formal.access != |tags|::ACCESS_MUTABLE_BORROW && (input || formal.access != |tags|::ACCESS_SHARED_BORROW) -> false,
+        formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || formal.qualified -> false,
+        !found.found || found.index >= types.length || types[found.index].header.shape.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR -> false,
+        _ -> {
+            reader.offset = types[found.index].header.shape.offset;
+            let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
+            ty.status == |codec|::CODEC_OK && (ty.value.tag == |places|::SCALAR_BOOLEAN || ty.value.tag == |places|::SCALAR_BOOLEAN_BITS
+                || ty.value.tag == |places|::SCALAR_IEEE_FLOAT || (ty.value.tag == |places|::SCALAR_INTEGER
+                    && (ty.value.sub_tag == |places|::INT_WIRE_SIGNED || ty.value.sub_tag == |places|::INT_WIRE_UNSIGNED)
+                    && ty.value.width_bits >= 8 && ty.value.width_bits <= 128 && ty.value.width_bits % 8 == 0))
+        }
+    }
+}
