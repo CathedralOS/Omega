@@ -142,14 +142,24 @@ fn encode_fixture_row(
     address: Option<ResolvedPhysicalAddress>,
     encoded: &mut SelectedFormEncodedRowStore,
 ) -> Result<SelectedFormEncodingRow, Error> {
+    let machine_view = machine.view();
+    let foreign_calls = &selected_function().normalized_foreign_calls;
+    let mut control_forms = super::ControlFormTable::new();
+    let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
     encode_row(
-        target,
-        selected,
-        &machine.view(),
-        physical,
-        &selected_function().normalized_foreign_calls,
-        address,
-        encoded,
+        &super::RowEncodingInputs {
+            target,
+            selected,
+            machine: &machine_view,
+            physical,
+            foreign_calls,
+            address,
+        },
+        &mut super::RowEncodingScratch {
+            encoded,
+            control_forms: &mut control_forms,
+            x86_64_scratch: &mut x86_64_scratch,
+        },
     )
 }
 

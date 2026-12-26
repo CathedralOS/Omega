@@ -309,11 +309,24 @@ impl ForwardReloadBlock {
     };
 }
 
-/// Reusable scratch buffers for `forward_reloads` and `has_any_cycle`.
+/// Reusable scratch buffers for [`ForwardReloadScratch::forward_reloads`] and `has_any_cycle`.
 #[derive(Default)]
 pub(super) struct ForwardReloadScratch {
     blocks: Vec<ForwardReloadBlock>,
     queue: VecDeque<u32>,
+}
+
+impl ForwardReloadScratch {
+    pub(super) fn forward_reloads(
+        &mut self,
+        fragment: &mut FunctionFragment,
+        architecture: Architecture,
+        succs: &SuccessorGraph,
+        escape: &StackEscapeInfo,
+        foreign_sites: &mut ForeignSiteSet,
+    ) -> bool {
+        forward_reloads_into(fragment, architecture, succs, escape, foreign_sites, self)
+    }
 }
 
 /// Eliminate redundant stack-slot reloads and forward stack-slot stores to
@@ -329,17 +342,10 @@ pub(super) fn forward_reloads(
     let mut scratch = ForwardReloadScratch::default();
     let mut foreign_sites = ForeignSiteSet::default();
     let escape = StackEscapeInfo::build(fragment, architecture, frame_layout);
-    forward_reloads_with_escape(
-        fragment,
-        architecture,
-        succs,
-        &escape,
-        &mut foreign_sites,
-        &mut scratch,
-    )
+    scratch.forward_reloads(fragment, architecture, succs, &escape, &mut foreign_sites)
 }
 
-pub(super) fn forward_reloads_with_escape(
+fn forward_reloads_into(
     fragment: &mut FunctionFragment,
     architecture: Architecture,
     succs: &SuccessorGraph,
@@ -443,7 +449,7 @@ pub(super) fn forward_reloads_with_escape(
 /// Hoists each slot load once into every non-loop predecessor of the loop header
 /// (and immediately after any rare internal/foreign call inside the loop when
 /// the slot is provably non-escaping).
-pub(super) fn promote_loop_invariant_reloads_with_escape(
+pub(super) fn promote_loop_invariant_reloads(
     fragment: &mut FunctionFragment,
     succs: &SuccessorGraph,
     live_in: &[u32],

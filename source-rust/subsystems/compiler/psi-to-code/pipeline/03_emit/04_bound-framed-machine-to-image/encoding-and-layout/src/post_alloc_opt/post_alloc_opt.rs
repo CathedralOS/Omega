@@ -261,13 +261,12 @@ fn optimize_fragment_into(
             (u32::MAX, u32::MAX)
         };
     let escape = spill_reload::StackEscapeInfo::build(fragment, architecture, frame_layout);
-    let mut changed = spill_reload::forward_reloads_with_escape(
+    let mut changed = scratch.forward_reload.forward_reloads(
         fragment,
         architecture,
         &successors,
         &escape,
         &mut scratch.foreign_sites,
-        &mut scratch.forward_reload,
     );
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "forwarded");
@@ -325,12 +324,8 @@ fn optimize_fragment_into(
             .iter()
             .map(|block| block.live_in)
             .collect();
-        if spill_reload::promote_loop_invariant_reloads_with_escape(
-            fragment,
-            &successors,
-            &live_in,
-            escape_ref,
-        ) {
+        if spill_reload::promote_loop_invariant_reloads(fragment, &successors, &live_in, escape_ref)
+        {
             changed = true;
             let contracts = placement.as_ref().and_then(|context| context.contracts);
             compute_x86_64_live_in_out_into(

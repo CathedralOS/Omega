@@ -3936,7 +3936,7 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
         super::spill_reload::StackEscapeInfo::build(&frag_blocked, Architecture::X86_64, None);
     let live_in = vec![0u32, 1u32 << 7, (1u32 << 0) | (1u32 << 2)];
     assert!(
-        !super::spill_reload::promote_loop_invariant_reloads_with_escape(
+        !super::spill_reload::promote_loop_invariant_reloads(
             &mut frag_blocked,
             &succs,
             &live_in,
@@ -3957,7 +3957,7 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
     let escape_ok =
         super::spill_reload::StackEscapeInfo::build(&frag_ok, Architecture::X86_64, None);
     assert!(
-        super::spill_reload::promote_loop_invariant_reloads_with_escape(
+        super::spill_reload::promote_loop_invariant_reloads(
             &mut frag_ok,
             &succs_ok,
             &live_in,

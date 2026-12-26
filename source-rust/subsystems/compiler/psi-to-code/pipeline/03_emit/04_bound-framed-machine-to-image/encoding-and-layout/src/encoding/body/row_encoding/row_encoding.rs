@@ -65,8 +65,8 @@ use machine_code::{
 use post_allocation_machine::PostAllocationMachineInstruction;
 use register_model::{RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
-    MachineAlternativeKey, MachineEncodedEffects, SelectedInstruction, SelectedInstructionId,
-    SelectedInstructionKind, SelectedNormalizedForeignCall,
+    MachineEncodedEffects, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedNormalizedForeignCall,
 };
 use target::{Architecture, NativeTarget};
 
@@ -252,56 +252,36 @@ impl ControlFormTable {
     }
 }
 
-#[cfg(test)]
+pub(super) struct RowEncodingInputs<'a, 'm> {
+    pub(super) target: NativeTarget,
+    pub(super) selected: &'a SelectedInstruction,
+    pub(super) machine: &'a PostAllocationMachineInstruction<'m>,
+    pub(super) physical: &'a ValidatedPhysicalRegisterModel,
+    pub(super) foreign_calls: &'a [SelectedNormalizedForeignCall],
+    pub(super) address: Option<ResolvedPhysicalAddress>,
+}
+
+pub(super) struct RowEncodingScratch<'a> {
+    pub(super) encoded: &'a mut SelectedFormEncodedRowStore,
+    pub(super) control_forms: &'a mut ControlFormTable,
+    pub(super) x86_64_scratch: &'a mut isa_x86_64::X86_64SelectedFormScratch,
+}
+
 pub(super) fn encode_row(
-    target: NativeTarget,
-    selected: &SelectedInstruction,
-    machine: &PostAllocationMachineInstruction,
-    physical: &ValidatedPhysicalRegisterModel,
-    foreign_calls: &[SelectedNormalizedForeignCall],
-    address: Option<ResolvedPhysicalAddress>,
-    encoded: &mut SelectedFormEncodedRowStore,
+    inputs: &RowEncodingInputs<'_, '_>,
+    scratch: &mut RowEncodingScratch<'_>,
 ) -> Result<SelectedFormEncodingRow, Error> {
-    let mut control_forms = ControlFormTable::new();
-    let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
-    encode_row_with_control_forms(
+    let RowEncodingInputs {
         target,
         selected,
         machine,
         physical,
         foreign_calls,
         address,
-        encoded,
-        &mut control_forms,
-        &mut x86_64_scratch,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn encode_row_with_control_forms(
-    target: NativeTarget,
-    selected: &SelectedInstruction,
-    machine: &PostAllocationMachineInstruction,
-    physical: &ValidatedPhysicalRegisterModel,
-    foreign_calls: &[SelectedNormalizedForeignCall],
-    address: Option<ResolvedPhysicalAddress>,
-    encoded: &mut SelectedFormEncodedRowStore,
-    control_forms: &mut ControlFormTable,
-    x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
-) -> Result<SelectedFormEncodingRow, Error> {
+    } = *inputs;
     let alternative = machine.alternative.key;
     let outcome = match route_of(selected.kind, address)? {
-        RowRoute::ResolvedAddress(address) => encode_address_routed(
-            target,
-            selected.id,
-            selected.kind,
-            alternative,
-            machine,
-            physical,
-            address,
-            encoded,
-            x86_64_scratch,
-        )?,
+        RowRoute::ResolvedAddress(address) => encode_address_routed(inputs, address, scratch)?,
         RowRoute::InternalCallTemplate => encode_scalar_call(
             target,
             selected.constraint,
@@ -309,7 +289,7 @@ pub(super) fn encode_row_with_control_forms(
             selected.kind,
             machine,
             physical,
-            encoded,
+            scratch.encoded,
         )?,
         RowRoute::NormalizedForeignCallTemplate => encode_normalized_foreign_call(
             target,
@@ -318,32 +298,16 @@ pub(super) fn encode_row_with_control_forms(
             machine,
             physical,
             foreign_calls,
-            encoded,
+            scratch.encoded,
         )?,
-        RowRoute::ByteLiteralAddress => image_address(
-            target,
-            selected.id,
-            selected.kind,
-            machine,
-            physical,
-            encoded,
-            x86_64_scratch,
-        )?,
+        RowRoute::ByteLiteralAddress => image_address(inputs, scratch)?,
         RowRoute::DeferredControlFlow => EncodedRowOutcome::deferred(
             DeferredControlEncodingReason::RequiresResolvedBranchLayout,
-            control_forms.get_or_encode(target, selected.kind, machine, physical)?,
+            scratch
+                .control_forms
+                .get_or_encode(target, selected.kind, machine, physical)?,
         ),
-        RowRoute::Ordinary { channel } => encode_scalar(
-            target,
-            selected.id,
-            selected.kind,
-            channel,
-            alternative,
-            machine,
-            physical,
-            encoded,
-            x86_64_scratch,
-        )?,
+        RowRoute::Ordinary { channel } => encode_scalar(inputs, channel, scratch)?,
     };
     Ok(SelectedFormEncodingRow {
         instruction: selected.id,
@@ -351,7 +315,7 @@ pub(super) fn encode_row_with_control_forms(
         machine_disposition: SelectedFormMachineDisposition::RetainedV1,
         state: outcome.state,
         address: address
-            .map(|value| encoded.push_address(value))
+            .map(|value| scratch.encoded.push_address(value))
             .unwrap_or_default(),
         code: outcome.code,
         footprint: outcome.footprint,
@@ -359,34 +323,20 @@ pub(super) fn encode_row_with_control_forms(
 }
 
 fn image_address(
-    target: NativeTarget,
-    instruction: SelectedInstructionId,
-    kind: SelectedInstructionKind,
-    machine: &PostAllocationMachineInstruction,
-    physical: &ValidatedPhysicalRegisterModel,
-    encoded: &mut SelectedFormEncodedRowStore,
-    x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
+    inputs: &RowEncodingInputs<'_, '_>,
+    scratch: &mut RowEncodingScratch<'_>,
 ) -> Result<EncodedRowOutcome, Error> {
-    let SelectedInstructionKind::ImageAddress { reference } = kind else {
+    let SelectedInstructionKind::ImageAddress { reference } = inputs.selected.kind else {
         return Err(Error::ArtifactMismatch);
     };
-    encode_scalar(
-        target,
-        instruction,
-        kind,
-        HostedChannel::None,
-        machine.alternative.key,
-        machine,
-        physical,
-        encoded,
-        x86_64_scratch,
-    )?
-    .retagged(SelectedFormEncodingState::UnresolvedImageAddress {
-        fixup: Box::new(SelectedFormImageAddressFixup {
-            reference,
-            fields: image_address_fields(target.architecture)?,
-        }),
-    })
+    encode_scalar(inputs, HostedChannel::None, scratch)?.retagged(
+        SelectedFormEncodingState::UnresolvedImageAddress {
+            fixup: Box::new(SelectedFormImageAddressFixup {
+                reference,
+                fields: image_address_fields(inputs.target.architecture)?,
+            }),
+        },
+    )
 }
 
 fn image_address_fields(architecture: Architecture) -> Result<ImageAddressFields, Error> {
