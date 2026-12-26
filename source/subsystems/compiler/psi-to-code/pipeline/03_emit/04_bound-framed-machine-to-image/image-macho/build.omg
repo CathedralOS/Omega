@@ -1,3 +1,4 @@
+use tests/dynamic_storage_test.omg as scale;
 use {omega}/build/dependency.omg;
 use image_macho_test.omg as mtest;
 use dyld_linking/dyld_linking_test.omg as dtest;
@@ -9,6 +10,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/runtime-abi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = builder.tests.group::<|scale|::MachOStorageTests::run, |scale|::run_storage_test>();
     _ = builder.tests.group::<|mtest|::ImageMachoTests::run, |mtest|::with_macho_bufs>();
     _ = builder.tests.group::<|dtest|::DyldLinkingTests::run, |dtest|::run_dyld_linking_test>();
 }

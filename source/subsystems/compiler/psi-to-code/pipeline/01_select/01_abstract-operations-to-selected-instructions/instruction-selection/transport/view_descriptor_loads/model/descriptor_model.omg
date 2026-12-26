@@ -13,7 +13,8 @@ Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by
 */
 
 public const UNREACHABLE_BLOCK: u64 = 18446744073709551615u64;
-public const MAX_VDL_ITEMS: u64 = 1048576u64;
+// Descriptor and CFG tables use u32 handles with all ones reserved.
+public const INDEX_EXTENT: u64 = 4294967295u64;
 
 // Target arch & object-format tags for `callee_saved_fp_registers`.
 public const ARCH_AARCH64: u8 = 0u8;
@@ -226,11 +227,11 @@ public machine compute_dominators_and_loops(
     blocks.length <= worklist.length
     requires rpo_count <= rpo_order.length {
     init_arrays(idom, in_loop, 0u64);
-    transition entry_block < idom.length && blocks.length <= 1048576u64 {
+    transition entry_block < idom.length && blocks.length <= INDEX_EXTENT {
         false -> 0u64,
         true -> {
             idom[entry_block] = entry_block;
-            let iters: u64 = fixpoint_loop(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, 0u64, blocks.length + 2u64);
+            let iters: u64 = fixpoint_loop(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, blocks.length + 2u64);
             mark_loops_over_blocks(blocks, succ_pool, pred_pool, entry_block, rpo_num, @idom[..], in_loop, worklist, 0u64);
             iters
         }
@@ -262,7 +263,7 @@ public machine compute_dominators_and_loops(
         idom: @[u64],
         accumulator: u64
     ) -> u64
-        requires idom.length == rpo_num.length && idom.length <= 1048576u64
+        requires idom.length == rpo_num.length && idom.length <= INDEX_EXTENT
         requires pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start
         requires edge_index <= pred_count
         terminates by pred_count - edge_index {
@@ -296,7 +297,7 @@ public machine compute_dominators_and_loops(
         requires
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
-        blocks.length <= 1048576u64
+        blocks.length <= INDEX_EXTENT
         requires rpo_count <= rpo_order.length && rpo_pos <= rpo_count
         terminates by rpo_count - rpo_pos {
         transition rpo_pos < rpo_count {
@@ -336,22 +337,22 @@ public machine compute_dominators_and_loops(
         rpo_count: u64,
         rpo_num: @[u64],
         idom: @mutable [u64],
-        iters_done: u64,
         budget: u64
     ) -> u64
         requires
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
-        blocks.length <= 1048576u64
-        requires rpo_count <= rpo_order.length && iters_done <= 2097152u64
+        blocks.length <= INDEX_EXTENT
+        requires rpo_count <= rpo_order.length && budget <=
+        blocks.length + 2u64
         terminates by budget {
-        transition budget > 0u64 && rpo_count > 1u64 && iters_done < 2097152u64 {
-            false -> iters_done,
+        transition budget > 0u64 && rpo_count > 1u64 {
+            false -> (blocks.length + 2u64) - budget,
             true -> {
                 let changed: bool8 = sweep_rpo(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, 1u64, false);
                 match changed {
-                    false -> iters_done + 1u64,
-                    true -> fixpoint_loop(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, iters_done + 1u64, budget - 1u64)
+                    false -> (blocks.length + 2u64) - (budget - 1u64),
+                    true -> fixpoint_loop(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, budget - 1u64)
                 }
             }
         }
@@ -446,7 +447,7 @@ public machine compute_dominators_and_loops(
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
         blocks.length == in_loop.length &&
-        blocks.length <= 1048576u64
+        blocks.length <= INDEX_EXTENT
         requires
         blocks.length <= worklist.length
         requires source_block <
@@ -525,7 +526,7 @@ public machine compute_dominators_and_loops(
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
         blocks.length == in_loop.length &&
-        blocks.length <= 1048576u64
+        blocks.length <= INDEX_EXTENT
         requires
         blocks.length <= worklist.length
         requires block_index <=
@@ -595,7 +596,7 @@ public machine is_call_free_from_idom(
     match any_block_has_call {
         false -> true,
         true -> {
-            transition parent_block < blocks.length && child_block < blocks.length && blocks.length <= 1048576u64 {
+            transition parent_block < blocks.length && child_block < blocks.length && blocks.length <= INDEX_EXTENT {
                 false -> false,
                 true -> {
                     let child_edges: BlockEdges = blocks[child_block];
@@ -910,7 +911,7 @@ public machine build_dominator_euler_tour_from_idom(
     walk_nodes: @mutable [u64],
     walk_cursors: @mutable [u64]
 ) -> u64
-    requires idom.length <= 1048576u64
+    requires idom.length <= INDEX_EXTENT
     requires dom_child_counts.length == idom.length
     requires dom_child_offsets.length == idom.length + 1u64
     requires dom_child_targets.length >= idom.length
@@ -960,7 +961,7 @@ public machine build_dominator_euler_tour_from_idom(
         counts: @mutable [u64],
         block_index: u64
     )
-        requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
+        requires idom_slice.length == counts.length && idom_slice.length <= INDEX_EXTENT
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -970,7 +971,7 @@ public machine build_dominator_euler_tour_from_idom(
                 transition block_index != entry && dom_parent < counts.length {
                     true -> {
                         let existing_count: u64 = counts[dom_parent];
-                        transition existing_count < 1048576u64 {
+                        transition existing_count < INDEX_EXTENT {
                             true -> {
                                 counts[dom_parent] = existing_count + 1u64;
                                 count_dom_children(idom_slice, entry, counts, block_index + 1u64)
@@ -989,7 +990,7 @@ public machine build_dominator_euler_tour_from_idom(
         offsets: @mutable [u64],
         block_index: u64
     )
-        requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
+        requires counts.length <= INDEX_EXTENT && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
         terminates by counts.length - block_index {
         transition block_index < counts.length {
@@ -1016,7 +1017,7 @@ public machine build_dominator_euler_tour_from_idom(
         cursors: @mutable [u64],
         block_index: u64
     )
-        requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
+        requires cursors.length <= INDEX_EXTENT && offsets.length == cursors.length + 1u64
         requires block_index <= cursors.length
         terminates by cursors.length - block_index {
         transition block_index < cursors.length {
@@ -1035,7 +1036,7 @@ public machine build_dominator_euler_tour_from_idom(
         targets: @mutable [u64],
         block_index: u64
     )
-        requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
+        requires idom_slice.length == cursors.length && idom_slice.length <= INDEX_EXTENT
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -1071,7 +1072,7 @@ public machine build_dominator_euler_tour_from_idom(
         timer: u64,
         budget: u64
     ) -> u64
-        requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
+        requires tin.length <= INDEX_EXTENT && tin.length == tout.length && offsets.length == tin.length + 1u64
         requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
         requires timer <= 4294967295u64
         terminates by budget {
@@ -1094,7 +1095,7 @@ public machine build_dominator_euler_tour_from_idom(
                         };
                         let child_start: u64 = offsets[node];
                         let child_end: u64 = offsets[node + 1u64];
-                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 1048576u64
+                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= INDEX_EXTENT
                                 && child_start <= 18446744073709551615u64 - child_cursor {
                             true -> {
                                 let child_slot: u64 = child_start + child_cursor;
@@ -1160,7 +1161,7 @@ machine seed_base_view_worklist_loop(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires vreg_count <= MAX_VDL_ITEMS
+    requires vreg_count <= INDEX_EXTENT
     requires vreg_count <= base_views.length
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
@@ -1193,7 +1194,7 @@ machine propagate_view_copies_step(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires vreg_count <= MAX_VDL_ITEMS
+    requires vreg_count <= INDEX_EXTENT
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -1293,8 +1294,8 @@ machine propagate_view_param_watchers_step(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires vreg_count <= MAX_VDL_ITEMS
-    requires param_count <= MAX_VDL_ITEMS
+    requires vreg_count <= INDEX_EXTENT
+    requires param_count <= INDEX_EXTENT
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -1499,8 +1500,8 @@ machine drain_base_view_bfs_loop(
     queue_head: u64,
     queue_tail: u64
 )
-    requires vreg_count <= MAX_VDL_ITEMS
-    requires param_count <= MAX_VDL_ITEMS
+    requires vreg_count <= INDEX_EXTENT
+    requires param_count <= INDEX_EXTENT
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -1645,8 +1646,8 @@ public machine propagate_base_view_worklist_csr(
     base_views: @mutable [BaseViewEntry],
     worklist: @mutable [u64]
 )
-    requires vreg_count <= MAX_VDL_ITEMS
-    requires param_count <= MAX_VDL_ITEMS
+    requires vreg_count <= INDEX_EXTENT
+    requires param_count <= INDEX_EXTENT
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -1686,7 +1687,7 @@ machine seed_exit_blocks_loop(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires block_count <= MAX_VDL_ITEMS
+    requires block_count <= INDEX_EXTENT
     requires block_count <= exits.length
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= worklist.length
@@ -1716,7 +1717,7 @@ machine mark_jump_preds_step(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires block_count <= MAX_VDL_ITEMS
+    requires block_count <= INDEX_EXTENT
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= exits.length
     requires block_count <= worklist.length
@@ -1777,7 +1778,7 @@ machine drain_exit_jump_bfs_loop(
     queue_head: u64,
     queue_tail: u64
 )
-    requires block_count <= MAX_VDL_ITEMS
+    requires block_count <= INDEX_EXTENT
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= exits.length
     requires block_count <= worklist.length
@@ -1828,7 +1829,7 @@ public machine mark_exit_jump_blocks_bfs(
     exits: @mutable [bool8],
     worklist: @mutable [u64]
 )
-    requires block_count <= MAX_VDL_ITEMS
+    requires block_count <= INDEX_EXTENT
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= exits.length
     requires block_count <= worklist.length {

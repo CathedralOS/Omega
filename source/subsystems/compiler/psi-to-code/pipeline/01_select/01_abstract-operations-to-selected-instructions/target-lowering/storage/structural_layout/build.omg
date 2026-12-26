@@ -1,8 +1,10 @@
+use tests/dynamic_storage_test.omg as scale;
 use structural_layout_test.omg as structural_layout_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_target_lowering_structural_layout" };
+    _ = builder.tests.group::<|scale|::LeafStorageTests::run, |scale|::run_storage_test>();
     _ = builder.tests.group::<|structural_layout_tests|::StructuralLayoutTests::run, |structural_layout_tests|::with_structural_layout_buffers>();
 }

@@ -1,3 +1,4 @@
+use tests/dynamic_storage_test.omg as scale;
 use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 use home_assignment_test.omg as test;
@@ -9,5 +10,6 @@ machine build(
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
+    _ = builder.tests.group::<|scale|::SolverStorageTests::run, |scale|::run_storage_test>();
     _ = builder.tests.group::<|test|::HomeAssignmentTests::run, |test|::run_home_assignment_test>();
 }

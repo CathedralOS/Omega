@@ -1,0 +1,58 @@
+use origins_interrupts_and_borrows.omg as origins;
+
+public trait OriginStorageTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data StorageTest = machine() crashes? Trap;
+
+public machine run_storage_test<const Test: StorageTest>()
+    crashes? Trap {
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_lookup_at_end_of_long_input()
+    satisfies OriginStorageTests::run
+    crashes? Trap {
+    mutable operations: [|origins|::FloatOpRow; 65];
+    mutable declarations: [|origins|::BoundaryDeclRow; 65];
+    fill(@mutable operations[..], @mutable declarations[..], 0u64);
+    check(|origins|::validate_qualified_numeric_ops(@operations[..], @declarations[..]) == |origins|::ERR_OK);
+    check(|origins|::validate_qualified_numeric_ops_presorted(@operations[..], @declarations[..]) == |origins|::ERR_OK);
+    check(|origins|::validate_qualified_numeric_ops(@operations[..], @declarations[..64u64]) == |origins|::ERR_CUSTODY);
+    check(|origins|::validate_qualified_numeric_ops_presorted(@operations[..], @declarations[..64u64]) == |origins|::ERR_CUSTODY);
+}
+
+machine fill(
+    operations: @mutable [|origins|::FloatOpRow],
+    declarations: @mutable [|origins|::BoundaryDeclRow],
+    index: u64
+)
+    requires index <= operations.length && operations.length == declarations.length
+    terminates by operations.length - index {
+    transition index < operations.length {
+        false -> {},
+        true -> {
+            operations[index] = |origins|::FloatOpRow { boundary_id: index, realization_op: 7u64, execution_op: 7u64 };
+            declarations[index] = |origins|::BoundaryDeclRow {
+                boundary_id: index,
+                is_qualified_scalar: true,
+                expected_exec_op: 7u64
+            };
+            fill(operations, declarations, index + 1u64)
+        }
+    }
+}

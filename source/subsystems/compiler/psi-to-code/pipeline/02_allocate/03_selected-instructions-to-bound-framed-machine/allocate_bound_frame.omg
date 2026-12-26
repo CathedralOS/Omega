@@ -439,7 +439,7 @@ public machine allocate_and_bind_function_into(
                         true -> fail_allocation(ALLOC_ERR_CALL_PLAN_TARGET, 1u32, request),
                         false -> {
                             let domain_count: u64 = solver_problem.domain_count;
-                            match domain_count > solver_problem.domain_masks.length || domain_count > domain_register_classes.length || domain_count > invariant_homes.length
+                            match domain_count > solver.assigned_homes.length || domain_count > domain_register_classes.length || domain_count > invariant_homes.length
                                     || domain_count > preservation_homes.length || domain_count > assigned_physical_views.length || local_slots.length > placed_local_slots.length
                                     || planned_protocol_functions.length == 0u64 {
                                 true -> fail_allocation(ALLOC_ERR_CAPACITY, 1u32, request),

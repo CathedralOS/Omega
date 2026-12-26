@@ -4061,7 +4061,8 @@ machine allocate_destination_vreg(
                                 },
                                 false -> {
                                     // Fall back to an 8-byte stack spill slot.
-                                    transition state.spill_slot_count >= 1024u64 {
+                                    // Zero is reserved. Nonzero slot IDs use the full u16 range.
+                                    transition state.spill_slot_count >= 65535u64 {
                                         true -> OperandBinding {
                                                 ok: false,
                                                 preg: |bound_ir|::PHYS_REG_NONE,

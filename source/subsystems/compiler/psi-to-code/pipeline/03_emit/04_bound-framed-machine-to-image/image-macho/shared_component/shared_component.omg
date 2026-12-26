@@ -856,19 +856,19 @@ public machine emit_macho_dylib_image(
     isa: u8,
     out: @mutable [u8]
 ) -> |memit|::MachoEmitResult
-    requires text_bytes.length <= 268435456u64
-        && data_bytes.length <= 268435456u64
-        && bss_size <= 268435456u64
+    requires text_bytes.length <= |cs|::CODE_LIMIT_U32
+        && data_bytes.length <= |cs|::CODE_LIMIT_U32
+        && bss_size <= |cs|::CODE_LIMIT_U32
         && bss_alignment >= 1u64
         && bss_alignment <= 65536u64
-        && rebase_bytes.length <= 268435456u64
-        && bind_bytes.length <= 268435456u64
+        && rebase_bytes.length <= |cs|::CODE_LIMIT_U32
+        && bind_bytes.length <= |cs|::CODE_LIMIT_U32
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && install_name.length >= 1u64
         && install_name.length <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN
         && export_bytes.length >= 1u64
-        && export_bytes.length <= 268435456u64
+        && export_bytes.length <= |cs|::CODE_LIMIT_U32
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
     ensures result.bytes_written <= out.length {
@@ -912,19 +912,19 @@ public machine emit_macho_dylib_image_for_platform(
     macho_platform: u8,
     out: @mutable [u8]
 ) -> |memit|::MachoEmitResult
-    requires text_bytes.length <= 268435456u64
-        && data_bytes.length <= 268435456u64
-        && bss_size <= 268435456u64
+    requires text_bytes.length <= |cs|::CODE_LIMIT_U32
+        && data_bytes.length <= |cs|::CODE_LIMIT_U32
+        && bss_size <= |cs|::CODE_LIMIT_U32
         && bss_alignment >= 1u64
         && bss_alignment <= 65536u64
-        && rebase_bytes.length <= 268435456u64
-        && bind_bytes.length <= 268435456u64
+        && rebase_bytes.length <= |cs|::CODE_LIMIT_U32
+        && bind_bytes.length <= |cs|::CODE_LIMIT_U32
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && install_name.length >= 1u64
         && install_name.length <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN
         && export_bytes.length >= 1u64
-        && export_bytes.length <= 268435456u64
+        && export_bytes.length <= |cs|::CODE_LIMIT_U32
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
     ensures result.bytes_written <= out.length {
@@ -964,8 +964,8 @@ public machine emit_macho_dylib_image_for_platform(
             },
         false ->
             match position.code_signature_size > out.length || position.code_signature_offset > out.length - position.code_signature_size || position.code_signature_size > sig_scratch.length
-                    || position.command_count > 4294967295u64 || position.sizeofcmds > 4294967295u64 || position.text_offset > 2147483648u64 || position.data_offset > 2147483648u64
-                    || position.text_file_size > 2147483648u64 || position.rebase_offset > 4294967295u64 || position.bind_offset > 4294967295u64
+                    || position.command_count > 4294967295u64 || position.sizeofcmds > 4294967295u64 || position.text_offset > 4294967295u64 || position.data_offset > 4294967295u64
+                    || position.text_file_size > 4294967295u64 || position.rebase_offset > 4294967295u64 || position.bind_offset > 4294967295u64
                     || position.export_offset > 4294967295u64 || position.code_signature_offset > 4294967295u64 || position.code_signature_size > 4294967295u64
                     || out.length < 1024u64 {
                 true -> |memit|::MachoEmitResult {
@@ -1060,39 +1060,29 @@ public machine emit_macho_dylib_image_for_platform(
                                     _ = copy_slice_at(rebase_bytes, out, position.rebase_offset);
                                     _ = copy_slice_at(bind_bytes, out, position.bind_offset);
                                     _ = copy_slice_at(export_bytes, out, position.export_offset);
-                                    match position.code_signature_offset <= 268435456u64 {
+                                    let sig_written: u64 = |cs|::write_ad_hoc_code_signature(
+                                        sha_state,
+                                        @out[0..position.code_signature_offset],
+                                        position.text_file_size,
+                                        code_sig_identifier,
+                                        isa,
+                                        false,
+                                        sig_scratch
+                                    );
+                                    match sig_written == position.code_signature_size && sig_written <= sig_scratch.length {
+                                        true -> {
+                                            _ = copy_slice_at(@sig_scratch[0..sig_written], out, position.code_signature_offset);
+                                            |memit|::MachoEmitResult {
+                                                status: |memit|::EMIT_OK,
+                                                bytes_written: file_size,
+                                                plan: position
+                                            }
+                                        },
                                         false -> |memit|::MachoEmitResult {
                                                 status: |memit|::EMIT_ERR_SIGNATURE_FAILED,
                                                 bytes_written: 0u64,
                                                 plan: position
-                                            },
-                                        true -> {
-                                            let sig_written: u64 = |cs|::write_ad_hoc_code_signature(
-                                                sha_state,
-                                                @out[0..position.code_signature_offset],
-                                                position.text_file_size,
-                                                code_sig_identifier,
-                                                isa,
-                                                false,
-                                                sig_scratch
-                                            );
-                                            match sig_written == position.code_signature_size && sig_written <= sig_scratch.length {
-                                                true -> {
-                                                    _ = copy_slice_at(@sig_scratch[0..sig_written], out, position.code_signature_offset);
-                                                    |memit|::MachoEmitResult {
-                                                        status: |memit|::EMIT_OK,
-                                                        bytes_written: file_size,
-                                                        plan: position
-                                                    }
-                                                },
-                                                false ->
-                                                    |memit|::MachoEmitResult {
-                                                        status: |memit|::EMIT_ERR_SIGNATURE_FAILED,
-                                                        bytes_written: 0u64,
-                                                        plan: position
-                                                    }
                                             }
-                                        }
                                     }
                                 }
                             }

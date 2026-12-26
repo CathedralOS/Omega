@@ -1,0 +1,83 @@
+use traffic.omg;
+use accounting/schedule.omg;
+use accounting/spill_cost.omg as cost;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public trait TrafficStorageTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
+
+public machine run_storage_test<const Test: StorageTest>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_spill_window_growth_and_short_scratch()
+    satisfies TrafficStorageTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable rows: [|cost|::TrafficInstructionRow; 513];
+    fill(@mutable rows[..], 0u64);
+    match |traffic|::create_traffic_scratch() {
+        |traffic|::TrafficScratchOutcome::Failed -> {
+            crash Trap;
+        },
+        |traffic|::TrafficScratchOutcome::Ready { storage } -> {
+            mutable scratch: |traffic|::TrafficScratch = move storage;
+            mutable short: |traffic|::TrafficTotals = |traffic|::empty_traffic_totals();
+            mutable full: |traffic|::TrafficTotals = |traffic|::empty_traffic_totals();
+            check(|traffic|::measure_block_traffic(@rows[..512u64], @mutable scratch, @mutable full));
+            |traffic|::measure_block_traffic_with_scratch(
+                @rows[..],
+                513u64,
+                |dyn|::as_mut_slice::<|schedule|::SpillRequest>(@mutable scratch.requests),
+                |dyn|::as_mut_slice::<u32>(@mutable scratch.slots),
+                |dyn|::as_mut_slice::<|schedule|::StateEntry>(@mutable scratch.current),
+                |dyn|::as_mut_slice::<|schedule|::StateEntry>(@mutable scratch.next),
+                @mutable short
+            );
+            full = |traffic|::empty_traffic_totals();
+            check(|traffic|::measure_block_traffic(@rows[..], @mutable scratch, @mutable full));
+            |traffic|::release_traffic_scratch(move scratch);
+            check(short.unsupported == 1u64 && short.model.reloads == 0u64);
+            check(full.unsupported == 0u64 && full.windows == 1u64 && full.model.reloads == 513u64 && full.optimum.reloads == 1u64);
+        }
+    }
+}
+
+machine fill(
+    rows: @mutable [|cost|::TrafficInstructionRow],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
+        false -> {},
+        true -> {
+            mutable row: |cost|::TrafficInstructionRow = |cost|::empty_traffic_instruction();
+            row.kind = |cost|::INST_LOAD64_FRAME;
+            row.is_spill_slot = true;
+            row.direct_access_bytes = 8u64;
+            rows[index] = row;
+            fill(rows, index + 1u64)
+        }
+    }
+}
