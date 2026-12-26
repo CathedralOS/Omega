@@ -119,3 +119,23 @@ machine main() terminates? crashes? Trap {
     program.assert_psi_returns();
     program.assert_native_returns();
 }
+
+#[test]
+fn owned_record_lends_indexed_elements_from_its_view_field() {
+    // Keep bind out of line so pages arrives as an owned record parameter.
+    let program = Program(super::project::stage(
+        "element-view-field",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/native_borrows/positive/element_view_field/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/native_borrows/positive/element_view_field/main.omg"),
+            ),
+        ],
+    ));
+    program.assert_psi_returns();
+    program.assert_native_returns();
+}
