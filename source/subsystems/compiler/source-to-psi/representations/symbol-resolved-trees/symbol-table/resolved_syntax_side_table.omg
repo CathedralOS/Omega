@@ -7417,9 +7417,7 @@ machine link_symbol_decl_kind(
         bucket: u64,
         remaining: u64
     )
-        requires mask <= SYMBOL_HASH_MASK
-            && bucket < SYMBOL_HASH_BUCKETS
-            && remaining <= SYMBOL_HASH_BUCKETS
+        requires mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
         terminates by remaining {
         transition remaining == 0u64 || bucket >= resolved.parent_decl_kind_first.length {
             true -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0),
@@ -7430,9 +7428,10 @@ machine link_symbol_decl_kind(
                     true -> {},
                     false -> {
                         let existing_slot: u64 = first - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && existing_slot < MAX_SYMBOLS
-                                && symbol_parent_get(resolved, existing_slot) == parent_symbol && symbol_decl_index_get(resolved, existing_slot) == decl_index
-                                && symbol_kind_get(resolved, existing_slot) == kind {
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && existing_slot < MAX_SYMBOLS && symbol_parent_get(
+                                resolved,
+                                existing_slot
+                            ) == parent_symbol && symbol_decl_index_get(resolved, existing_slot) == decl_index && symbol_kind_get(resolved, existing_slot) == kind {
                             // Preserve first-match semantics matching forward linear scans.
                             true -> {},
                             false -> place(resolved, parent_symbol, decl_index, kind, packed, mask, (bucket + 1u64) & mask, remaining - 1u64)
@@ -7528,10 +7527,7 @@ machine link_symbol_into_index(
         bucket: u64,
         remaining: u64
     )
-        requires slot < MAX_SYMBOLS
-            && mask <= SYMBOL_HASH_MASK
-            && bucket < SYMBOL_HASH_BUCKETS
-            && remaining <= SYMBOL_HASH_BUCKETS
+        requires slot < MAX_SYMBOLS && mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
         terminates by remaining {
         transition remaining == 0u64 || bucket >= resolved.parent_name_first.length || bucket >= resolved.parent_name_last.length {
             true -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0),
@@ -7543,8 +7539,10 @@ machine link_symbol_into_index(
                     true -> parent_name_last_set(resolved, bucket, one_based),
                     false -> {
                         let head_slot: u64 = first - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && head_slot < MAX_SYMBOLS
-                                && symbol_parent_get(resolved, head_slot) == parent_symbol && symbol_name_get(resolved, head_slot) == name_id {
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && head_slot < MAX_SYMBOLS && symbol_parent_get(
+                                resolved,
+                                head_slot
+                            ) == parent_symbol && symbol_name_get(resolved, head_slot) == name_id {
                             true -> {
                                 let old_last: u32 = parent_name_last_get(resolved, bucket);
                                 match old_last > 0u32 && (old_last as u64) <= MAX_SYMBOLS {

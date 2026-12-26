@@ -1307,7 +1307,8 @@ machine batch_windows(
     let retain: bool8 = request.mode in |compile|::ProjectBuildModeKind::EmitPsi;
     transition {
         request.input.saved || !project.loaded -> BatchWindows { .. },
-        project.roots.free_build_machine_count != 0 -> BatchWindows {
+        project.roots.free_build_machine_count != 0 ->
+            BatchWindows {
                 subject_end: SUBJECT_END,
                 library_end: LIBRARY_END,
                 artifact_end: ARTIFACT_END,
@@ -1317,7 +1318,8 @@ machine batch_windows(
                 }
             },
         request.mode in |compile|::ProjectBuildModeKind::Check && !request.verify -> BatchWindows { .. },
-        _ -> BatchWindows {
+        _ ->
+            BatchWindows {
                 artifact_end: |executable|::MAX_ARTIFACT_BYTES,
                 capacity: match retain {
                     true -> |executable|::MAX_ARTIFACT_BYTES + |executable|::MAX_ARTIFACT_BYTES,
@@ -1362,8 +1364,7 @@ machine compile_batch_in_storage(
         true -> |db|::clear::<u8>(storage),
         false -> {}
     };
-    transition storage.length == capacity || (|db|::ensure_capacity_bytes_in_place(storage, capacity)
-            && |db|::resize_zeroed_in_place::<u8>(storage, capacity)) {
+    transition storage.length == capacity || (|db|::ensure_capacity_bytes_in_place(storage, capacity) && |db|::resize_zeroed_in_place::<u8>(storage, capacity)) {
         false -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()

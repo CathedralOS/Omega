@@ -508,6 +508,7 @@ public machine test_resolved_reset_clears_the_active_page(
 
             // A restored slice can extend past the last individual write.
             // Check each column and the untouched row just outside the page.
+            require_true(|side|::ensure_expr_len(@mutable symbols, 14u64));
             |side|::begin_page(@mutable symbols, 13, |side|::SyntaxExtent::Rows { rows: rows });
             |side|::expr_syms_set(@mutable symbols, 0, 7);
             require_true(|slice|::copy_range::<u32>(@restored[..], |side|::expr_syms_mut_slice(@mutable symbols), 0, 10, 3));
@@ -531,6 +532,7 @@ public machine test_resolved_reset_clears_the_active_page(
             require_true(|side|::result_owner_get(@symbols, 13) == 0);
 
             // An oversized expression extent must still clear every row.
+            require_true(|side|::ensure_expr_len(@mutable symbols, last + 1u64));
             |side|::begin_page(@mutable symbols, |side|::MAX_EXPR_SYMS + 1, |side|::SyntaxExtent::Rows { rows: rows });
             |side|::expr_syms_set(@mutable symbols, last, 7);
             |side|::init_side_table(@mutable symbols);
