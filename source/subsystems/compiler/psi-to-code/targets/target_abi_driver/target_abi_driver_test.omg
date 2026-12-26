@@ -460,8 +460,9 @@ public machine test_wired_isa_x86_64_driver_facade(
 
     mutable isa_buf: [u8; 64];
     assert_true(|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 0u8, 0u8, @mutable isa_buf[..]));
-    // Negative twin: out-of-range YMM register 16 fails closed.
-    assert_true(!|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 16u8, 0u8, @mutable isa_buf[..]));
+    assert_true(|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 16u8, 16u8, @mutable isa_buf[..]));
+    // Negative twin: out-of-range YMM register 32 fails closed (EVEX/VL covers 0..31).
+    assert_true(!|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 32u8, 0u8, @mutable isa_buf[..]));
 
     assert_true(|driver|::driver_x86_encode_saturating_f32x4_to_i32x4(0u8, @mutable isa_buf[..]));
     // Negative twin: out-of-range XMM register 16 fails closed.
