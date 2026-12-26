@@ -4102,13 +4102,8 @@ public machine set_sym_type_at(
                 false -> false,
                 true -> {
                     let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.sym_types);
-                    match slot < s.length {
-                        true -> {
-                            s[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    s[slot] = value;
+                    true
                 }
             }
         }
@@ -4139,13 +4134,8 @@ public machine set_boundary_application_at(
                 false -> false,
                 true -> {
                     let s: @mutable [BoundaryApplication] = |dyn|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications);
-                    match slot < s.length {
-                        true -> {
-                            s[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    s[slot] = value;
+                    true
                 }
             }
         }
@@ -4290,13 +4280,8 @@ public machine set_pool_length_at(
                 false -> false,
                 true -> {
                     let s: @mutable [FixedArrayLength] = |dyn|::as_mut_slice::<FixedArrayLength>(@mutable pool.lengths);
-                    match slot < s.length {
-                        true -> {
-                            s[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    s[slot] = value;
+                    true
                 }
             }
         }
@@ -4316,13 +4301,8 @@ public machine set_pool_arg_at(
                 false -> false,
                 true -> {
                     let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.args);
-                    match slot < s.length {
-                        true -> {
-                            s[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    s[slot] = value;
+                    true
                 }
             }
         }
@@ -4342,13 +4322,8 @@ public machine set_pool_standalone_at(
                 false -> false,
                 true -> {
                     let s: @mutable [PrimitiveGeometry] = |dyn|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.standalone);
-                    match slot < s.length {
-                        true -> {
-                            s[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    s[slot] = value;
+                    true
                 }
             }
         }

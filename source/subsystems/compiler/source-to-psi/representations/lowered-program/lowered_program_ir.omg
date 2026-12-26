@@ -10854,13 +10854,8 @@ public machine set_machines_at(
                 false -> false,
                 true -> {
                     let items: @mutable [LoweredMachine] = |dyn|::as_mut_slice::<LoweredMachine>(@mutable program.machines);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -10906,13 +10901,8 @@ public machine set_blocks_at(
                 false -> false,
                 true -> {
                     let items: @mutable [LoweredBlock] = |dyn|::as_mut_slice::<LoweredBlock>(@mutable program.blocks);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -10932,13 +10922,8 @@ public machine set_insts_at(
                 false -> false,
                 true -> {
                     let items: @mutable [LoweredInst] = |dyn|::as_mut_slice::<LoweredInst>(@mutable program.insts);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -10958,13 +10943,8 @@ public machine set_origins_at(
                 false -> false,
                 true -> {
                     let items: @mutable [OperationOrigin] = |dyn|::as_mut_slice::<OperationOrigin>(@mutable program.origins);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -10984,13 +10964,8 @@ public machine set_args_at(
                 false -> false,
                 true -> {
                     let items: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable program.args);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11010,13 +10985,8 @@ public machine set_literal_bytes_at(
                 false -> false,
                 true -> {
                     let items: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable program.literal_bytes);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11036,13 +11006,8 @@ public machine set_const_string_literals_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ConstStringLiteral] = |dyn|::as_mut_slice::<ConstStringLiteral>(@mutable program.const_string_literals);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11062,13 +11027,8 @@ public machine set_service_closures_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ServiceClosure] = |dyn|::as_mut_slice::<ServiceClosure>(@mutable program.service_closures);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11088,13 +11048,8 @@ public machine set_requirement_members_at(
                 false -> false,
                 true -> {
                     let items: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable program.requirement_members);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11114,13 +11069,8 @@ public machine set_result_field_identities_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ResultFieldIdentity] = |dyn|::as_mut_slice::<ResultFieldIdentity>(@mutable program.result_field_identities);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11140,13 +11090,8 @@ public machine set_cases_at(
                 false -> false,
                 true -> {
                     let items: @mutable [SourceCase] = |dyn|::as_mut_slice::<SourceCase>(@mutable program.cases);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11166,13 +11111,8 @@ public machine set_fields_at(
                 false -> false,
                 true -> {
                     let items: @mutable [SourceField] = |dyn|::as_mut_slice::<SourceField>(@mutable program.fields);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11192,13 +11132,8 @@ public machine set_field_bounds_at(
                 false -> false,
                 true -> {
                     let items: @mutable [FieldBound] = |dyn|::as_mut_slice::<FieldBound>(@mutable program.field_bounds);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11218,13 +11153,8 @@ public machine set_param_field_bounds_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ParameterFieldBound] = |dyn|::as_mut_slice::<ParameterFieldBound>(@mutable program.param_field_bounds);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11244,13 +11174,8 @@ public machine set_boundary_requires_at(
                 false -> false,
                 true -> {
                     let items: @mutable [BoundaryRequirementPrecondition] = |dyn|::as_mut_slice::<BoundaryRequirementPrecondition>(@mutable program.boundary_requires);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11270,13 +11195,8 @@ public machine set_crash_routes_at(
                 false -> false,
                 true -> {
                     let items: @mutable [LoweredCrashRoute] = |dyn|::as_mut_slice::<LoweredCrashRoute>(@mutable program.crash_routes);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11348,13 +11268,8 @@ public machine set_requirement_crash_ceilings_at(
                 false -> false,
                 true -> {
                     let items: @mutable [RequirementCrashCeiling] = |dyn|::as_mut_slice::<RequirementCrashCeiling>(@mutable program.requirement_crash_ceilings);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11374,13 +11289,8 @@ public machine set_case_type_equations_at(
                 false -> false,
                 true -> {
                     let items: @mutable [CaseTypeEquation] = |dyn|::as_mut_slice::<CaseTypeEquation>(@mutable program.case_type_equations);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11400,13 +11310,8 @@ public machine set_boundary_provider_selections_at(
                 false -> false,
                 true -> {
                     let items: @mutable [BoundaryProviderSelection] = |dyn|::as_mut_slice::<BoundaryProviderSelection>(@mutable program.boundary_provider_selections);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11426,13 +11331,8 @@ public machine set_native_bindings_at(
                 false -> false,
                 true -> {
                     let items: @mutable [NativeBinding] = |dyn|::as_mut_slice::<NativeBinding>(@mutable program.native_bindings);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11452,13 +11352,8 @@ public machine set_native_binding_bytes_at(
                 false -> false,
                 true -> {
                     let items: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable program.native_binding_bytes);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11478,13 +11373,8 @@ public machine set_callback_delegations_at(
                 false -> false,
                 true -> {
                     let items: @mutable [LoweredCallbackDelegation] = |dyn|::as_mut_slice::<LoweredCallbackDelegation>(@mutable program.callback_delegations);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11504,13 +11394,8 @@ public machine set_kernel_assumptions_at(
                 false -> false,
                 true -> {
                     let items: @mutable [LoweredKernelAssumption] = |dyn|::as_mut_slice::<LoweredKernelAssumption>(@mutable program.kernel_assumptions);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11530,13 +11415,8 @@ public machine set_assumption_closure_at(
                 false -> false,
                 true -> {
                     let items: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable program.assumption_closure);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11660,13 +11540,8 @@ public machine set_embed_equations_at(
                 false -> false,
                 true -> {
                     let items: @mutable [EmbedEquation] = |dyn|::as_mut_slice::<EmbedEquation>(@mutable program.embed_equations);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11686,13 +11561,8 @@ public machine set_domain_element_bounds_at(
                 false -> false,
                 true -> {
                     let items: @mutable [DomainElementBound] = |dyn|::as_mut_slice::<DomainElementBound>(@mutable program.domain_element_bounds);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11712,13 +11582,8 @@ public machine set_ensures_field_bounds_at(
                 false -> false,
                 true -> {
                     let items: @mutable [EnsuresFieldBound] = |dyn|::as_mut_slice::<EnsuresFieldBound>(@mutable program.ensures_field_bounds);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11738,13 +11603,8 @@ public machine set_result_excluded_variants_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ResultExcludedVariant] = |dyn|::as_mut_slice::<ResultExcludedVariant>(@mutable program.result_excluded_variants);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11764,13 +11624,8 @@ public machine set_result_case_disjunctions_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ResultCaseDisjunction] = |dyn|::as_mut_slice::<ResultCaseDisjunction>(@mutable program.result_case_disjunctions);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11790,13 +11645,8 @@ public machine set_cpu_guards_at(
                 false -> false,
                 true -> {
                     let items: @mutable [CpuFeatureGuard] = |dyn|::as_mut_slice::<CpuFeatureGuard>(@mutable program.cpu_guards);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11816,13 +11666,8 @@ public machine set_predicate_summaries_at(
                 false -> false,
                 true -> {
                     let items: @mutable [PredicateSummary] = |dyn|::as_mut_slice::<PredicateSummary>(@mutable program.predicate_summaries);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11842,13 +11687,8 @@ public machine set_predicate_conjuncts_at(
                 false -> false,
                 true -> {
                     let items: @mutable [PredicateElementConjunct] = |dyn|::as_mut_slice::<PredicateElementConjunct>(@mutable program.predicate_conjuncts);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11868,13 +11708,8 @@ public machine set_result_upper_bounds_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ResultUpperBound] = |dyn|::as_mut_slice::<ResultUpperBound>(@mutable program.result_upper_bounds);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11894,13 +11729,8 @@ public machine set_result_sum_bounds_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ResultSumBound] = |dyn|::as_mut_slice::<ResultSumBound>(@mutable program.result_sum_bounds);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11946,13 +11776,8 @@ public machine set_result_lower_bounds_at(
                 false -> false,
                 true -> {
                     let items: @mutable [ResultLowerBound] = |dyn|::as_mut_slice::<ResultLowerBound>(@mutable program.result_lower_bounds);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -11998,13 +11823,8 @@ public machine set_rank_components_at(
                 false -> false,
                 true -> {
                     let items: @mutable [RankingComponent] = |dyn|::as_mut_slice::<RankingComponent>(@mutable program.rank_components);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -12024,13 +11844,8 @@ public machine set_field_prefixes_at(
                 false -> false,
                 true -> {
                     let items: @mutable [FieldPath] = |dyn|::as_mut_slice::<FieldPath>(@mutable program.field_prefixes);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
@@ -12050,13 +11865,8 @@ public machine set_record_candidates_at(
                 false -> false,
                 true -> {
                     let items: @mutable [RecordCandidate] = |dyn|::as_mut_slice::<RecordCandidate>(@mutable program.record_candidates);
-                    match slot < items.length {
-                        true -> {
-                            items[slot] = value;
-                            true
-                        },
-                        false -> false
-                    }
+                    items[slot] = value;
+                    true
                 }
             }
         }
