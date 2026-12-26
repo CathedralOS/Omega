@@ -1315,6 +1315,7 @@ machine counts_for_ratchet<'a>(
         16 -> @all.patterns.data_layout.lock_and_atomic_ledgers,
         17 -> @all.patterns.data_layout.hot_dyn_dispatch,
         18 -> @all.fixed_capacity_arrays,
+        19 -> @all.patterns.data_layout.performance_fallbacks,
         _ -> @all.nesting_indents
     }
 }
@@ -1518,6 +1519,20 @@ public machine test_fail_open_pattern_ratchet_counts_rust_and_omega_violations()
     let omega_silent: @[u8] = "machine f(tag: u8) -> u32 {\n    // _ -> {} _ -> ERR_OK\n    match tag {\n        0u8 -> {},\n        _ -> {}\n    };\n    match tag {\n        0u8 -> ERR_BAD,\n        _ -> |tw|::PROVED\n    }\n}\n";
     require_eq_u64(|ratchet|::count_fail_open_silent_drops_omega(omega_silent), 2);
     require_eq_u64(|ratchet|::count_fail_open_silent_drops_omega("_ -> proven() _ -> PROVEN _ -> unproven()"), 2);
+}
+
+public machine test_performance_fallbacks_ratchet_positive_and_negative_cases()
+    satisfies PureSuite::run
+    terminates?
+    crashes? Trap {
+    let rust_sample: @[u8] = "fn f() {\n    let scalar_fallback = 1;\n    let slow_paths = 2;\n    let fallback_scalar = 3;\n    let SLOW_PATH = 4;\n    let fast_path = 5;\n    let fallback = 6;\n    let push_scalar = 7;\n}\n";
+    let in_scope: |layout|::DataLayoutCounts = |layout|::count_data_layout_clean(rust_sample, false, true, false);
+    require_eq_u64(in_scope.performance_fallbacks, 4);
+    let out_of_scope: |layout|::DataLayoutCounts = |layout|::count_data_layout_clean(rust_sample, true, false, true);
+    require_eq_u64(out_of_scope.performance_fallbacks, 0);
+
+    let omega_sample: @[u8] = "// push_scalar_chunks linear_fallback\n/* compress_scalar_tail_chunk */\nmachine demo<'a>(x: @'a [u8]) {\n    let msg: @[u8] = \"scalar_fallback slow_path\";\n    let ch: u8 = 'a';\n    let ok: u64 = fallback + fast_path;\n    push_scalar_chunks(x);\n    compress_scalar_tail_chunk(x);\n    linear_fallback(x);\n}\n";
+    require_eq_u64(|layout|::count_performance_fallbacks_omega(omega_sample), 3);
 }
 
 public machine test_long_win32_workspace_root_246_chars_succeeds()

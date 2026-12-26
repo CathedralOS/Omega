@@ -125,6 +125,71 @@ jobs:
               print("::error::Use omega run for interpretation and omega build --compare-tests for registered test comparisons.")
               sys.exit(1)
           PY
+      - name: Check PR diff for banned performance fallbacks
+        if: github.event_name == 'pull_request' && github.event.action != 'edited'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pr = os.environ["PR_NUMBER"]
+          out = subprocess.check_output(
+              ["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr}/files"],
+              text=True,
+          )
+          files = []
+          dec = json.JSONDecoder()
+          pos = 0
+          while pos < len(out):
+              while pos < len(out) and out[pos].isspace():
+                  pos += 1
+              if pos >= len(out):
+                  break
+              chunk, pos = dec.raw_decode(out, pos)
+              files.extend(chunk)
+
+          banned_re = re.compile(
+              r"\b(scalar_fallback|fallback_scalar|fallback_to_scalar|scalar_tail_fallback|"
+              r"perf_fallback|performance_fallback|slow_path|slow_paths|slow_fallback|"
+              r"linear_fallback|fallback_scan|fallback_linear|fallback_to_linear|"
+              r"unvectorized_fallback|push_scalar_chunks|compress_scalar_tail_chunk)\b",
+              re.IGNORECASE,
+          )
+          string_re = re.compile(r'"(?:\\.|[^"\\])*"')
+          block_comment_re = re.compile(r"/\*.*?\*/")
+          failed = False
+
+          for entry in files:
+              name = entry.get("filename", "")
+              if "test" in name.lower():
+                  continue
+              in_omega = name.startswith("source/") and name.endswith(".omg")
+              in_rust = (
+                  name.startswith("source-rust/subsystems/compiler/")
+                  or name.startswith("source-rust/subsystems/interpreter/")
+              ) and name.endswith(".rs")
+              if not (in_omega or in_rust):
+                  continue
+              patch = entry.get("patch") or ""
+              for line in patch.splitlines():
+                  if not line.startswith("+") or line.startswith("+++"):
+                      continue
+                  content = line[1:]
+                  stripped = string_re.sub('""', content)
+                  stripped = block_comment_re.sub("", stripped)
+                  stripped = stripped.split("//", 1)[0]
+                  if banned_re.search(stripped):
+                      print(f"::error file={name}::Banned performance fallback pattern: {content}")
+                      failed = True
+
+          if failed:
+              print("::error::Silent performance fallbacks are errors (AGENTS.md). Pad SIMD lanes, fix the owning stage, or fail closed.")
+              sys.exit(1)
+          PY
       - name: Verify shared specification and Wasm target library paths on main
         if: github.event_name == 'push'
         env:
