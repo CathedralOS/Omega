@@ -72,13 +72,13 @@ public machine compose_crash_goal(
         false ->
             match guard_kind == GUARD_PATH {
                 true -> {
-                    let capped_parts: u64 = match path_parts <= 1048576u64 {
-                        true -> path_parts,
-                        false -> 1048576u64
-                    };
                     let total_parts: u64 = match coverage_kind == PROP_TRUTH {
-                        true -> capped_parts,
-                        false -> capped_parts + 1u64
+                        true -> path_parts,
+                        false ->
+                            match path_parts < 18446744073709551615u64 {
+                                true -> path_parts + 1u64,
+                                false -> path_parts
+                            }
                     };
                     match total_parts == 0u64 {
                         true -> ComposedGoal {
@@ -90,7 +90,7 @@ public machine compose_crash_goal(
                         false ->
                             match total_parts == 1u64 {
                                 true ->
-                                    match capped_parts == 1u64 {
+                                    match path_parts == 1u64 {
                                         true -> ComposedGoal {
                                                 kind: guard_prop_kind,
                                                 left_id: guard_prop_id,

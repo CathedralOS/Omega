@@ -899,3 +899,94 @@ public machine test_fx_state_pool_reuse_and_worklist_dedup_twins()
     );
     require_true(r_bad.error_code == |fx|::FX_ERR_RETURN && r_bad.site_id == 13u32 && r_bad.source_fxrstor_op == 2u32);
 }
+
+public machine test_compute_machine_must_masks_stray_upper_bits()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap {
+    // 0 -> {1, 2, 3}, all rejoin at return block 4.
+    // Stray upper bits (`12u8 = 0b1100`, `13u8 = 0b1101`, `15u8 = 0b1111`, `5u8 = 0b0101`)
+    // must be masked to `MUST_BOTH` (3u8) so the worklist cannot spend extra pops or leak bits.
+    let succs: [u32; 6] = [1u32, 2u32, 3u32, 4u32, 4u32, 4u32];
+    let blocks_with_stray: [|op|::OpEffectBlock; 5] = [
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 0u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 3u32
+        },
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 15u8,
+            edge_must_mask: 0u8,
+            succ_start: 3u32,
+            succ_end: 4u32
+        },
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 5u8,
+            edge_must_mask: 0u8,
+            succ_start: 4u32,
+            succ_end: 5u32
+        },
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 1u8,
+            edge_must_mask: 8u8,
+            succ_start: 5u32,
+            succ_end: 6u32
+        },
+        |op|::OpEffectBlock {
+            is_return: true,
+            body_must_mask: 4u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    mutable reach: [bool8; 5] = [false, false, false, false, false];
+    mutable in_must: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable in_wl: [bool8; 5] = [false, false, false, false, false];
+    mutable wl: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    let masked_res: u8 = |op|::compute_machine_must(
+        5u64,
+        0u64,
+        @blocks_with_stray[..],
+        @succs[..],
+        @mutable reach[..],
+        @mutable in_must[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    );
+    require_true(masked_res == |op|::MUST_SUSPEND);
+
+    // Negative twin: only stray upper bits (`12u8`) yields MUST_NONE (0u8).
+    let stray_only_blocks: [|op|::OpEffectBlock; 2] = [
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 12u8,
+            edge_must_mask: 8u8,
+            succ_start: 0u32,
+            succ_end: 1u32
+        },
+        |op|::OpEffectBlock {
+            is_return: true,
+            body_must_mask: 4u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    let one_succ: [u32; 1] = [1u32];
+    let stray_res: u8 = |op|::compute_machine_must(
+        2u64,
+        0u64,
+        @stray_only_blocks[..],
+        @one_succ[..],
+        @mutable reach[0u64..2u64],
+        @mutable in_must[0u64..2u64],
+        @mutable in_wl[0u64..2u64],
+        @mutable wl[0u64..2u64]
+    );
+    require_true(stray_res == |op|::MUST_NONE);
+}
