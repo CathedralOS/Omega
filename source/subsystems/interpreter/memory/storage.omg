@@ -1002,6 +1002,7 @@ public data InterpreterState [linear] {
     external_completion: ExternalCompletionRecord;
 
     // Host-supplied stdin stream for Console::read_line.
+    remaining_wait_ms: u64;
     live_stdin: bool8;
     pending_read: DescriptorRead;
     stdin_buf: OptionalBuffer<u8>;
@@ -1166,6 +1167,7 @@ public machine create_interpreter_state(
                             has_process_domain: false,
                             process_domain_id: 0u64,
                             external_completion: ExternalCompletionRecord { .. },
+                            remaining_wait_ms: 0,
                             live_stdin: false,
                             pending_read: DescriptorRead { .. },
                             stdin_len: 0u64,
@@ -1294,6 +1296,7 @@ public machine release_interpreter_state(
         has_process_domain as _,
         process_domain_id as _,
         external_completion as _,
+        remaining_wait_ms as _,
         live_stdin as _,
         pending_read as _,
         stdin_len as _,
@@ -1616,6 +1619,7 @@ public machine reset_interpreter_state(
     vm.host_adapter_count = 0u64;
     vm.scalar_app_count = 0u64;
     retire_process(vm);
+    vm.remaining_wait_ms = 0;
     vm.live_stdin = false;
     vm.pending_read.count = 0;
     vm.stdin_len = 0u64;

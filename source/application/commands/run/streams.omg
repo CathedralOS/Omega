@@ -1,3 +1,4 @@
+use {system}/time/time_host.omg;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -16,10 +17,15 @@ public machine finish(
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
-    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory
+    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost
     blocks?
     terminates? {
     transition event {
+        |engine|::RunEvent::WaitTimer { milliseconds } -> {
+            blocks? |time_host|::TimeHost::sleep(milliseconds);
+            let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
+            blocks? finish(next, artifact, tables, catalog_bufs, vm)
+        },
         |engine|::RunEvent::ReadStdin { length } -> {
             // One scalar carrier is at most 128 bits.
             mutable buffer: [u8; 16];

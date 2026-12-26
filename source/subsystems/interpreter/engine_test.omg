@@ -48,6 +48,7 @@ use installed_providers.omg as providers;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use engine/indexing.omg as eng_idx;
 use engine/descriptor_io.omg as descriptor;
+use engine/timer_wait.omg;
 use engine/argument_memberships.omg as domains;
 use engine/paths_and_views.omg as eng_paths;
 use engine/structural_ops.omg as struct_ops;
@@ -8679,6 +8680,52 @@ public machine test_selected_argument_memberships(
     }
 }
 
+public machine test_finite_poll_has_one_wait_budget(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    check_waits(@mutable bufs.vm);
+
+    machine check_waits(
+        vm: @mutable |st|::InterpreterState
+    )
+        crashes? Trap {
+        |st|::reset_interpreter_state(vm);
+        vm.contained = true;
+        |eng|::begin_launch(vm);
+        require_ok(vm.remaining_wait_ms == 60000);
+        require_ok(|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 3));
+        require_ok(timer(vm, 1, 0, 1) in |eng|::RunEvent::SynchronizationRefused);
+        require_ok(timer(vm, 0, 1, 1) in |eng|::RunEvent::SynchronizationRefused);
+        require_ok(timer(vm, 0, 0, 4294967295) in |eng|::RunEvent::SynchronizationRefused);
+        require_ok(vm.remaining_wait_ms == 60000);
+        match timer(vm, 0, 0, 59999) {
+            |eng|::RunEvent::WaitTimer { milliseconds } -> require_ok(milliseconds == 59999),
+            _ -> { crash Trap; }
+        };
+        require_ok(timer(vm, 0, 0, 2) in |eng|::RunEvent::SynchronizationRefused);
+        require_ok(timer(vm, 0, 0, 1) in |eng|::RunEvent::WaitTimer);
+        require_ok(vm.remaining_wait_ms == 0 && timer(vm, 0, 0, 1) in |eng|::RunEvent::SynchronizationRefused);
+        |eng|::begin_launch(vm);
+        require_ok(vm.remaining_wait_ms == 60000);
+    }
+
+    machine timer(
+        vm: @mutable |st|::InterpreterState,
+        address: u64,
+        count: u64,
+        delay: u64
+    ) -> |eng|::RunEvent
+        crashes? Trap {
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::u64_val(address)));
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1, |vals|::int_val_from_type(scalar_u32_type(), count, 0)));
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 2, |vals|::int_val_from_type(scalar_i32_type(), delay, 0)));
+        |timer_wait|::execute(vm, 3, 0, false).event
+    }
+}
+
 public machine test_published_descriptor_uses_its_exact_boundary(
     bufs: @mutable EngineTestBufs
 )
@@ -8742,6 +8789,34 @@ public machine test_published_descriptor_uses_its_exact_boundary(
     items[0].parameter_kinds[1] = 2;
     // A read must not write through the declaration's shared loan.
     items[0].provider = |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 0 } };
+    check_install(bufs, @items[..], false);
+
+    // poll is a distinct, all-scalar ABI. Changing the number alone
+    // cannot admit a descriptor call as a wait.
+    items[0].provider = |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 7 } };
+    check_install(bufs, @items[..], false);
+    items[0].parameter_kinds[1] = 1;
+    row.structural_parameter_count = 0;
+    row.scalar_parameter_count = 3;
+    row.parameter_order_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 3);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    row.scalar_parameters_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 3);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u64_type());
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
+    let timeout_type: u64 = writer.offset;
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_i32_type());
+    row.result_start = writer.offset;
+    row.result_tag = |tags|::CALL_RESULT_UNIT;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], row.result_tag);
+    let timer_rows: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    timer_rows[0] = row;
+    check_install(bufs, @items[..], true);
+    writer.offset = timeout_type;
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
     check_install(bufs, @items[..], false);
 
     machine check_install(
