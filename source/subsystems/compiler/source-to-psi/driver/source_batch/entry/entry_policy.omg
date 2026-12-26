@@ -1,6 +1,8 @@
 // service_declarations/projection.rs::receiver_applications retains Calling
 // even though that parent contributes no methods. Its argument is the
 // verified named CallingPolicy record, including its static plan callable.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {psi_application_identity}/encoding.omg as enc;
 use driver/source_batch/entry/entry_calling.omg as calling;
 use driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
@@ -8,6 +10,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 
+// Inline compatibility storage used by the facade's zero-initialized records.
 public data Text {
     bytes: [u8; 2048];
     writer: |enc|::Writer;
@@ -51,7 +54,8 @@ public machine project(
     imported: @|parser|::ParsedRootItems,
     binding: |vocabulary|::Binding,
     receiver: @mutable Receiver
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     clear(receiver);
     transition binding {
         |vocabulary|::Binding::Bound { generation, provider, plan_index,.. } ->
@@ -73,7 +77,8 @@ machine project_provider(
     roots: @|parser|::ParsedRootItems,
     provider: |calling|::Policy,
     receiver: @mutable Receiver
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition provider {
         |calling|::Policy::Named { conformance_index, plan_index,.. } ->
             project_named(source, source_id, generation, path, roots, conformance_index, plan_index, receiver),
@@ -104,7 +109,8 @@ machine project_named(
     index: u64,
     plan: u64,
     receiver: @mutable Receiver
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         index >= roots.count || index >= roots.items.length || plan >= roots.conformances.used as u64 || plan >= roots.conformances.items.length -> false,
         _ -> {
@@ -188,26 +194,237 @@ public machine application(
     append(value, "),lifetimes())")
 }
 
-// const_value/encoding.rs::push_framed_piece counts raw bytes before
-// the containing type identity escapes the record as one atom.
-machine piece(
-    value: @mutable Text,
-    bytes: @[u8]
-) {
-    |enc|::decimal(@mutable value.bytes[..], @mutable value.writer, bytes.length);
-    append(value, ":");
-    append(value, bytes)
+public data EncodingStorage [linear] {
+    proof: |dyn|::DynamicBuffer<u8>;
+    argument: |dyn|::DynamicBuffer<u8>;
+    applied: |dyn|::DynamicBuffer<u8>;
+    scratch: |dyn|::DynamicBuffer<u8>;
 }
 
+public data StorageOutcome {
+    case Failed;
+    case Ready(storage: EncodingStorage);
+}
+
+public machine create_storage(
+) -> StorageOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u8>(0) {
+        |dyn|::CreateOutcome::Failed -> {
+            StorageOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as proof } -> {
+            transition |dyn|::allocate::<u8>(0) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move proof);
+                    StorageOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as argument } -> {
+                    transition |dyn|::allocate::<u8>(0) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move argument);
+                            |dyn|::release::<u8>(move proof);
+                            StorageOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as applied } -> {
+                            transition |dyn|::allocate::<u8>(0) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u8>(move applied);
+                                    |dyn|::release::<u8>(move argument);
+                                    |dyn|::release::<u8>(move proof);
+                                    StorageOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as scratch } -> {
+                                    StorageOutcome::Ready {
+                                        storage: EncodingStorage {
+                                            proof: move proof,
+                                            argument: move argument,
+                                            applied: move applied,
+                                            scratch: move scratch
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine release_storage(
+    storage: EncodingStorage
+)
+    reaches |vm|::OsPageMemory {
+    let { proof, argument, applied, scratch } = move storage;
+    |dyn|::release::<u8>(move scratch);
+    |dyn|::release::<u8>(move applied);
+    |dyn|::release::<u8>(move argument);
+    |dyn|::release::<u8>(move proof);
+}
+
+// Copy only complete identities into the installed facade's inline fields.
 machine encode(
     prefix: @[u8],
     alias: @[u8],
     receiver: @mutable Receiver
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition create_storage() {
+        StorageOutcome::Failed -> false,
+        StorageOutcome::Ready { storage as owned } -> {
+            mutable storage: EncodingStorage = move owned;
+            let result: Encoded = encode_growing(prefix, alias, @mutable storage);
+            let ok: bool8 = copy_receiver(@storage, result, receiver);
+            release_storage(move storage);
+            ok
+        }
+    }
+}
+
+machine copy_receiver(
+    storage: @EncodingStorage,
+    result: Encoded,
+    receiver: @mutable Receiver
 ) -> bool8 {
-    mutable path: Text;
-    start(@mutable path, prefix);
-    append(@mutable path, alias);
-    append(@mutable path, "::plan");
+    transition result.ok && storage.proof.length <= receiver.proof_declaration.bytes.length && storage.argument.length <= receiver.argument.bytes.length
+            && storage.applied.length <= receiver.application.bytes.length {
+        false -> false,
+        true -> {
+            start(@mutable receiver.proof_declaration, |dyn|::as_slice::<u8>(@storage.proof));
+            start(@mutable receiver.argument, |dyn|::as_slice::<u8>(@storage.argument));
+            start(@mutable receiver.application, |dyn|::as_slice::<u8>(@storage.applied));
+            receiver.callable_length = result.callable_length;
+            receiver.proof_declaration.writer.ok && receiver.argument.writer.ok && receiver.application.writer.ok
+        }
+    }
+}
+
+public data Encoded [copy] {
+    ok: bool8;
+    callable_length: u64;
+}
+
+data Part [copy] {
+    case Nominal;
+    case Callable;
+    case Declaration;
+    case Proof;
+    case StaticCallable;
+    case Record;
+    case Argument;
+    case Application;
+}
+
+// Each part uses the canonical encoder. A short output restarts only this
+// part, growing the borrowed destination until the complete identity fits.
+machine write_part(
+    output: @mutable |dyn|::DynamicBuffer<u8>,
+    part: Part,
+    first: @[u8],
+    second: @[u8],
+    third: @[u8],
+    width: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by 18446744073709551615u64 - width {
+    transition |dyn|::resize_zeroed_in_place::<u8>(output, width) {
+        false -> false,
+        true -> {
+            let writer: |enc|::Writer = render(|dyn|::as_mut_slice::<u8>(output), part, first, second, third);
+            transition {
+                writer.ok && writer.length <= output.length -> {
+                    |dyn|::truncate::<u8>(output, writer.length);
+                    true
+                },
+                width == 0 || width > 9223372036854775807u64 -> false,
+                _ -> write_part(output, part, first, second, third, width + width)
+            }
+        }
+    }
+}
+
+machine render(
+    bytes: @mutable [u8],
+    part: Part,
+    first: @[u8],
+    second: @[u8],
+    third: @[u8]
+) -> |enc|::Writer {
+    mutable writer: |enc|::Writer = |enc|::start();
+    match part {
+        Part::Nominal -> {
+            |enc|::append(bytes, @mutable writer, "nominal(toolchain-owner,");
+            |enc|::atom(bytes, @mutable writer, "path", first);
+            |enc|::append(bytes, @mutable writer, ")");
+        },
+        Part::Callable -> |enc|::named_callable(bytes, @mutable writer, first, second, ""),
+        Part::Declaration -> |enc|::callable_declaration_path(bytes, @mutable writer, first, second),
+        Part::Proof -> {
+            |enc|::append(bytes, @mutable writer, "toolchain-contract::");
+            |enc|::callable_declaration_path(bytes, @mutable writer, first, second);
+        },
+        Part::StaticCallable -> {
+            |enc|::append(bytes, @mutable writer, "static-callable");
+            piece(bytes, @mutable writer, first);
+            piece(bytes, @mutable writer, "");
+            piece(bytes, @mutable writer, second);
+        },
+        Part::Record -> {
+            |enc|::append(bytes, @mutable writer, "record");
+            piece(bytes, @mutable writer, first);
+            piece(bytes, @mutable writer, second);
+            piece(bytes, @mutable writer, third);
+        },
+        Part::Argument -> {
+            |enc|::append(bytes, @mutable writer, "canonical-const(");
+            |enc|::atom(bytes, @mutable writer, "type", first);
+            |enc|::append(bytes, @mutable writer, ",");
+            |enc|::atom(bytes, @mutable writer, "encoding", second);
+            |enc|::append(bytes, @mutable writer, ")");
+        },
+        Part::Application -> {
+            |enc|::append(bytes, @mutable writer, "trait-application(");
+            |enc|::atom(bytes, @mutable writer, "declaration", first);
+            |enc|::append(bytes, @mutable writer, ",arguments(");
+            |enc|::append(bytes, @mutable writer, second);
+            |enc|::append(bytes, @mutable writer, "),lifetimes())");
+        }
+    };
+    writer
+}
+
+machine piece(
+    output: @mutable [u8],
+    writer: @mutable |enc|::Writer,
+    bytes: @[u8]
+) {
+    |enc|::decimal(output, writer, bytes.length);
+    |enc|::append(output, writer, ":");
+    |enc|::append(output, writer, bytes)
+}
+
+// The inputs to the vocabulary encodings are fixed declarations. Every
+// source-dependent path, nested callable and escaped atom grows on demand.
+public machine encode_growing(
+    prefix: @[u8],
+    alias: @[u8],
+    storage: @mutable EncodingStorage
+) -> Encoded
+    reaches |vm|::OsPageMemory {
+    encode_parts(prefix, alias, @mutable storage.proof, @mutable storage.argument, @mutable storage.applied, @mutable storage.scratch)
+}
+
+machine encode_parts(
+    prefix: @[u8],
+    alias: @[u8],
+    proof: @mutable |dyn|::DynamicBuffer<u8>,
+    argument: @mutable |dyn|::DynamicBuffer<u8>,
+    applied: @mutable |dyn|::DynamicBuffer<u8>,
+    scratch: @mutable |dyn|::DynamicBuffer<u8>
+) -> Encoded
+    reaches |vm|::OsPageMemory {
     mutable arg: Text;
     nominal(@mutable arg, "BoundarySignature");
     mutable param: Text;
@@ -215,56 +432,33 @@ machine encode(
     atom(@mutable param, "name", text(@arg));
     append(@mutable param, "))");
     mutable requirement: Text;
-    mutable implementation: Text;
     mutable owner: Text;
     nominal(@mutable owner, "CallingPolicy::plan");
     start(@mutable requirement, "");
     |enc|::named_callable(@mutable requirement.bytes[..], @mutable requirement.writer, text(@owner), text(@param), "");
-    nominal(@mutable owner, text(@path));
-    start(@mutable implementation, "");
-    |enc|::named_callable(@mutable implementation.bytes[..], @mutable implementation.writer, text(@owner), text(@param), "");
-    // The proof names the source path. The receiver below uses the nominal
-    // owner instead. Both embed the same named callable.
-    start(@mutable receiver.proof_declaration, "toolchain-contract::");
-    |enc|::callable_declaration_path(
-        @mutable receiver.proof_declaration.bytes[..],
-        @mutable receiver.proof_declaration.writer,
-        text(@path),
-        text(@implementation)
-    );
-    receiver.callable_length = implementation.writer.length;
-    mutable declaration: Text;
-    start(@mutable declaration, "");
-    |enc|::callable_declaration_path(@mutable declaration.bytes[..], @mutable declaration.writer, text(@owner), text(@implementation));
-    transition receiver.proof_declaration.writer.ok && path.writer.ok && owner.writer.ok && implementation.writer.ok && declaration.writer.ok
-            && requirement.writer.ok && param.writer.ok {
-        true -> record(text(@declaration), text(@requirement), receiver),
-        false -> false
-    }
-}
-
-machine record(
-    declaration: @[u8],
-    requirement: @[u8],
-    receiver: @mutable Receiver
-) -> bool8 {
-    mutable callable: Text;
-    start(@mutable callable, "static-callable");
-    piece(@mutable callable, declaration);
-    piece(@mutable callable, "");
-    piece(@mutable callable, requirement);
     mutable policy: Text;
     application(@mutable policy, "CallingPolicy", "");
-    mutable value: Text;
-    start(@mutable value, "record");
-    piece(@mutable value, text(@policy));
-    piece(@mutable value, requirement);
-    piece(@mutable value, text(@callable));
-    start(@mutable receiver.argument, "canonical-const(");
-    atom(@mutable receiver.argument, "type", text(@policy));
-    append(@mutable receiver.argument, ",");
-    atom(@mutable receiver.argument, "encoding", text(@value));
-    append(@mutable receiver.argument, ")");
-    application(@mutable receiver.application, "Calling", text(@receiver.argument));
-    callable.writer.ok && policy.writer.ok && value.writer.ok && receiver.argument.writer.ok && receiver.application.writer.ok
+    mutable calling: Text;
+    nominal(@mutable calling, "Calling");
+    let failed: Encoded = Encoded { .. };
+    |dyn|::clear::<u8>(applied);
+    transition {
+        !arg.writer.ok || !param.writer.ok || !owner.writer.ok || !requirement.writer.ok || !policy.writer.ok || !calling.writer.ok -> failed,
+        !|dyn|::extend_bytes_in_place(applied, prefix) || !|dyn|::extend_bytes_in_place(applied, alias) || !|dyn|::extend_bytes_in_place(applied, "::plan") ->
+            failed,
+        !write_part(proof, Part::Nominal, |dyn|::as_slice::<u8>(applied), "", "", proof.run.count) -> failed,
+        !write_part(argument, Part::Callable, |dyn|::as_slice::<u8>(proof), text(@param), "", argument.run.count) -> failed,
+        !write_part(scratch, Part::Declaration, |dyn|::as_slice::<u8>(proof), |dyn|::as_slice::<u8>(argument), "", scratch.run.count) -> failed,
+        !write_part(proof, Part::Proof, |dyn|::as_slice::<u8>(applied), |dyn|::as_slice::<u8>(argument), "", proof.run.count) -> failed,
+        _ -> {
+            let callable_length: u64 = argument.length;
+            transition {
+                !write_part(applied, Part::StaticCallable, |dyn|::as_slice::<u8>(scratch), text(@requirement), "", applied.run.count) -> failed,
+                !write_part(scratch, Part::Record, text(@policy), text(@requirement), |dyn|::as_slice::<u8>(applied), scratch.run.count) -> failed,
+                !write_part(argument, Part::Argument, text(@policy), |dyn|::as_slice::<u8>(scratch), "", argument.run.count) -> failed,
+                !write_part(applied, Part::Application, text(@calling), |dyn|::as_slice::<u8>(argument), "", applied.run.count) -> failed,
+                _ -> Encoded { ok: true, callable_length: callable_length }
+            }
+        }
+    }
 }

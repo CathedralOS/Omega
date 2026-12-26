@@ -199,7 +199,7 @@ public machine collect_file_root_syms(
                 };
                 fill_loop(resolved, slot + 1u64, limit, out_syms)
             },
-            _ -> {}
+            slot == limit -> {}
         }
     }
 }
@@ -1884,7 +1884,7 @@ machine root_symbol(
 
 // The type pool and symbol-indexed information belong to the module.
 // These slots instead belong to the syntax tree of one source.
-public data TypedRange {
+public data TypedRange [copy] {
     start: u64;
     len: u64;
     headers_only: bool8;
@@ -1900,7 +1900,7 @@ public data TypedRange {
     syntax_extent: |rside|::SyntaxExtent;
 }
 
-public data TypedPage {
+public data TypedPage [copy] {
     // This covers the columns that are not indexed by an expression.
     syntax_extent: |rside|::SyntaxExtent;
     // Only unpacked pages have a file-local expression prefix. A saved
@@ -2419,7 +2419,7 @@ machine copy_min_u8(
         true -> src.length,
         false -> dst.length
     };
-    _ = |slice|::copy_range::<u8>(src, dst, 0u64, 0u64, count);
+    _ = |slice|::copy_bytes_range(src, dst, 0u64, 0u64, count);
 }
 
 machine copy_min_handle_span(
@@ -2778,8 +2778,8 @@ public machine load_page(
             _ = |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, page.fact_indices.length);
             _ = |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
             _ = |slice|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
-            _ = |slice|::copy_range::<u8>(@page.expr_meaning_kinds[..], |tside|::expr_meaning_kinds_mut_slice(typed), 0, 0, page.expr_meaning_kinds.length);
-            _ = |slice|::copy_range::<u8>(@page.expr_result_routes[..], |tside|::expr_result_routes_mut_slice(typed), 0, 0, page.expr_result_routes.length);
+            _ = |slice|::copy_bytes_range(@page.expr_meaning_kinds[..], |tside|::expr_meaning_kinds_mut_slice(typed), 0, 0, page.expr_meaning_kinds.length);
+            _ = |slice|::copy_bytes_range(@page.expr_result_routes[..], |tside|::expr_result_routes_mut_slice(typed), 0, 0, page.expr_result_routes.length);
         }
     };
 }
