@@ -1,0 +1,165 @@
+use fact_tables.omg as tables;
+use translation.omg as graph;
+use prove_combinators.omg as search;
+use {stage06_proof_ordering}/premise_order.omg as order;
+
+public trait CombinatorTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    ok: bool8
+)
+    crashes? Trap {
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine term(
+    width: u32
+) -> |graph|::Cell {
+    |graph|::Cell {
+        node: |graph|::Node { kind: |graph|::TERM, width: width, .. },
+        ..
+    }
+}
+
+machine pair(
+    kind: u64,
+    left: u32,
+    right: u32,
+    premise: bool8
+) -> |graph|::Cell {
+    |graph|::Cell {
+        premise: premise,
+        node: |graph|::Node {
+            kind: kind,
+            left: |graph|::point(left),
+            right: |graph|::point(right),
+            ..
+        },
+        ..
+    }
+}
+
+public machine equality_order_translation()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 7] = [
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_EQUAL, 1u32, 0u32, true),
+        pair(|tables|::PROP_LESS_THAN, 1u32, 2u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 2u32, 3u32, false)
+    ];
+    rows[6].node.left = |graph|::shift(|graph|::point(0u32), 7i64, true);
+    rows[6].node.right = |graph|::shift(|graph|::point(2u32), 8i64, true);
+    expect(|search|::prove_combinators(@mutable rows[..], 6u32));
+    rows[6].node.right.offset = -9i64;
+    expect(!|search|::prove_combinators(@mutable rows[..], 6u32));
+    rows[6].node.left.offset = 5i64;
+    rows[6].node.right.offset = 5i64;
+    expect(|search|::prove_combinators(@mutable rows[..], 6u32));
+    rows[4].premise = false;
+    expect(!|search|::prove_combinators(@mutable rows[..], 6u32));
+    rows[4].premise = true;
+    rows[1].node.width = 32u32;
+    expect(!|search|::prove_combinators(@mutable rows[..], 6u32));
+    let invalid: |graph|::Endpoint = |graph|::shift(|graph|::point(1u32), |order|::I64_MIN_VAL, true);
+    expect(invalid.subject == |graph|::INVALID);
+}
+
+public machine structural_implication_scope()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 9] = [
+        term(32u32),
+        term(32u32),
+        term(32u32),
+        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
+        pair(|tables|::PROP_LESS_THAN, 1u32, 2u32, false),
+        pair(|tables|::PROP_IMPLICATION, 3u32, 4u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, false),
+        pair(|tables|::PROP_CONJUNCTION, 4u32, 6u32, false),
+        pair(|tables|::PROP_IMPLICATION, 3u32, 7u32, false)
+    ];
+    expect(|search|::prove_combinators(@mutable rows[..], 8u32));
+    expect(rows[3].level == 0u64 && rows[4].level == 0u64);
+    expect(!|search|::prove_combinators(@mutable rows[..], 7u32));
+    rows[5].premise = false;
+    expect(!|search|::prove_combinators(@mutable rows[..], 8u32));
+    rows[7].premise = true;
+    expect(|search|::prove_combinators(@mutable rows[..], 4u32));
+    rows[7].node.right.subject = 7u32;
+    expect(!|search|::prove_combinators(@mutable rows[..], 4u32));
+}
+
+public machine exhaustive_arms_and_strict_cycle()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 9] = [
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
+        pair(|tables|::PROP_DISJUNCTION, 3u32, 4u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, false)
+    ];
+    expect(|search|::prove_combinators(@mutable rows[..], 7u32));
+    expect(!|search|::prove_combinators(@mutable rows[..], 8u32));
+    rows[4] = pair(|tables|::PROP_LESS_THAN, 2u32, 1u32, false);
+    expect(|search|::prove_combinators(@mutable rows[..], 8u32));
+    rows[4].node.kind = |tables|::PROP_LESS_OR_EQUAL;
+    expect(!|search|::prove_combinators(@mutable rows[..], 8u32));
+    rows[4].node.kind = 99u64;
+    expect(!|search|::prove_combinators(@mutable rows[..], 7u32));
+}
+
+public machine opposite_boolean()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 6] = [
+        term(0u32),
+        term(0u32),
+        term(0u32),
+        pair(|tables|::PROP_EQUAL, 0u32, 1u32, true),
+        pair(|tables|::PROP_EQUAL, 1u32, 0u32, true),
+        pair(|tables|::PROP_FALSEHOOD, 0u32, 0u32, false)
+    ];
+    rows[4].node.right.offset = 1i64;
+    expect(|search|::prove_combinators(@mutable rows[..], 5u32));
+    rows[4].node.right.subject = 2u32;
+    expect(!|search|::prove_combinators(@mutable rows[..], 5u32));
+}
+
+public machine modular_translation()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 4] = [
+        term(8u32),
+        term(8u32),
+        pair(|tables|::PROP_EQUAL, 0u32, 1u32, true),
+        pair(|graph|::MODULAR_EQUAL, 0u32, 1u32, false)
+    ];
+    rows[2].node.left.offset = 3i64;
+    rows[3].node.left.offset = -253i64;
+    expect(|search|::prove_combinators(@mutable rows[..], 3u32));
+    rows[3].node.left.offset = -252i64;
+    expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
+    rows[3].node.left.offset = -253i64;
+    rows[2].node.kind = |tables|::PROP_LESS_OR_EQUAL;
+    expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
+    rows[2].node.kind = |tables|::PROP_EQUAL;
+    rows[3].node.kind = |tables|::PROP_EQUAL;
+    expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
+}

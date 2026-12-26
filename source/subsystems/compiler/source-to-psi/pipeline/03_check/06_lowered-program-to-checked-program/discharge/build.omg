@@ -1,12 +1,15 @@
 use {omega}/build/dependency.omg;
 use knowledge_index_test.omg as test_mod;
 use each_custody_test.omg as each_test;
+use verification_test.omg as verification;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_discharge_knowledge_index" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/arena" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../proofs/search" }));
+    _ = builder.tests.group::<|verification|::VerificationTests::run>();
     _ = builder.tests.group::<|test_mod|::KnowledgeIndexTests::run>();
     _ = builder.tests.group::<|each_test|::EachCustodyTests::run>();
 }

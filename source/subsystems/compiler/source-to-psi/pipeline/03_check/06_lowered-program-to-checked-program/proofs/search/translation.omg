@@ -1,0 +1,199 @@
+// A term is a dense subject plus a mathematical displacement. The producer
+// may peel a machine operation only with evidence that it was exact.
+use {stage06_proof_arithmetic}/linear.omg;
+use {stage06_proof_ordering}/premise_order.omg as order;
+use fact_tables.omg as tables;
+
+public const INVALID: u32 = 4294967295u32;
+public const TERM: u64 = 11u64;
+public const MODULAR_EQUAL: u64 = 12u64;
+
+public data Endpoint [copy] {
+    subject: u32;
+    offset: i64;
+}
+
+public data TermKey [copy] {
+    origin: u8;
+    root: u32;
+    version: u32;
+    field: u32;
+}
+
+public data Node [copy] {
+    kind: u64;
+    // Terms have a carrier width (zero for Boolean). For compounds the
+    // two subjects are earlier PropIds. Only relations use displacements.
+    width: u32;
+    key: TermKey;
+    left: Endpoint;
+    right: Endpoint;
+}
+
+public data Frame [copy] {
+    goal: u32;
+    extra: u32;
+    cases: u64;
+    continuation: u8;
+}
+
+// One caller-owned slot per topologically ordered node. No branch clones.
+public data Cell [copy] {
+    node: Node;
+    frame: Frame;
+    premise: bool8;
+    eligible: bool8;
+    level: u64;
+    reached: bool8;
+    distance: i64;
+}
+
+public machine point(
+    subject: u32
+) -> Endpoint {
+    Endpoint { subject: subject, offset: 0i64 }
+}
+
+public machine shift(
+    term: Endpoint,
+    delta: i64,
+    subtract: bool8
+) -> Endpoint {
+    let translated: |linear|::OptionalI64 = match subtract {
+        true -> |linear|::checked_sub_i64(term.offset, delta),
+        false -> |linear|::checked_add_i64(term.offset, delta)
+    };
+    match translated.present {
+        true -> Endpoint { subject: term.subject, offset: translated.value },
+        false -> point(INVALID)
+    }
+}
+
+public machine relation(
+    kind: u64
+) -> bool8 {
+    kind == |tables|::PROP_EQUAL || kind == |tables|::PROP_LESS_THAN || kind == |tables|::PROP_LESS_OR_EQUAL
+}
+
+// left + a < right + b requires right - left >= a - b + 1.
+// An unrepresentable edge never supplies a bound.
+public machine required(
+    left: Endpoint,
+    right: Endpoint,
+    strict: bool8
+) -> |order|::OptI64 {
+    |order|::edge_required(
+        |order|::OrderEdge {
+            left: |order|::Endpoint { subject: left.subject as u64, offset: left.offset },
+            right: |order|::Endpoint { subject: right.subject as u64, offset: right.offset },
+            relation: match strict {
+                true -> |order|::REL_LESS_THAN,
+                false -> |order|::REL_LESS_OR_EQUAL
+            },
+            fact_index: |order|::INVALID_INDEX
+        }
+    )
+}
+
+machine relax(
+    rows: @mutable [Cell],
+    left: Endpoint,
+    right: Endpoint,
+    strict: bool8
+) -> bool8 {
+    let source: u64 = left.subject as u64;
+    let target: u64 = right.subject as u64;
+    transition {
+        source >= rows.length || target >= rows.length -> false,
+        !rows[source].reached -> false,
+        _ -> {
+            let weight: |order|::OptI64 = required(left, right, strict);
+            let step: |order|::OptI64 = |order|::checked_add_i64(rows[source].distance, weight.value);
+            match weight.present && step.present && (!rows[target].reached || step.value > rows[target].distance) {
+                false -> false,
+                true -> {
+                    rows[target].reached = true;
+                    rows[target].distance = step.value;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine clear(
+    rows: @mutable [Cell],
+    remaining: u64
+)
+    requires remaining <= rows.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            rows[remaining - 1u64].reached = false;
+            clear(rows, remaining - 1u64)
+        }
+    }
+}
+
+machine scan(
+    rows: @mutable [Cell],
+    index: u64,
+    changed: bool8
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
+        false -> changed,
+        true -> {
+            let row: Cell = rows[index];
+            let active: bool8 = row.level != 0u64 && relation(row.node.kind);
+            let forward: bool8 = active && relax(rows, row.node.left, row.node.right, row.node.kind == |tables|::PROP_LESS_THAN);
+            let reverse: bool8 = active && row.node.kind == |tables|::PROP_EQUAL && relax(rows, row.node.right, row.node.left, false);
+            scan(rows, index + 1u64, changed || forward || reverse)
+        }
+    }
+}
+
+machine close_paths(
+    rows: @mutable [Cell],
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining > 0u64 && scan(rows, 0u64, false) {
+        true -> close_paths(rows, remaining - 1u64),
+        false -> {}
+    }
+}
+
+// Every successful relaxation is a witnessed path. The pass limit is the
+// number of nodes. Exhaustion alone is never evidence of a contradiction.
+public machine distance(
+    rows: @mutable [Cell],
+    source: u32,
+    target: u32
+) -> |order|::OptI64 {
+    let start: u64 = source as u64;
+    let finish: u64 = target as u64;
+    transition start < rows.length && finish < rows.length {
+        false -> |order|::OptI64 { .. },
+        true -> {
+            clear(rows, rows.length);
+            rows[start].distance = 0i64;
+            rows[start].reached = true;
+            close_paths(rows, rows.length);
+            |order|::OptI64 { present: rows[finish].reached, value: rows[finish].distance }
+        }
+    }
+}
+
+public machine proves_order(
+    rows: @mutable [Cell],
+    left: Endpoint,
+    right: Endpoint,
+    strict: bool8
+) -> bool8 {
+    let wanted: |order|::OptI64 = required(left, right, strict);
+    let path: |order|::OptI64 = distance(rows, left.subject, right.subject);
+    wanted.present && path.present && path.value >= wanted.value
+}

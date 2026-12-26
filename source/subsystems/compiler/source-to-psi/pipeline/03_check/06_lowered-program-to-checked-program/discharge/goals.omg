@@ -1,0 +1,61 @@
+use {stage06_proof_search}/translation.omg as graph;
+use {stage06_proof_search}/fact_tables.omg as tables;
+
+// Build an acyclic proof problem in the caller's arena. A missing actual,
+// failed allocation or malformed edge poisons the entire query.
+public data Goals [copy] {
+    count: u32;
+    failed: bool8;
+}
+
+public machine append(
+    state: @mutable Goals,
+    cells: @mutable [|graph|::Cell],
+    node: |graph|::Node
+) -> u32 {
+    let id: u32 = state.count;
+    let slot: u64 = id as u64;
+    transition state.failed || slot >= cells.length || id == |graph|::INVALID {
+        true -> {
+            state.failed = true;
+            |graph|::INVALID
+        },
+        false -> {
+            cells[slot] = |graph|::Cell { node: node, .. };
+            state.count = id + 1u32;
+            id
+        }
+    }
+}
+
+public machine relation(
+    state: @mutable Goals,
+    cells: @mutable [|graph|::Cell],
+    kind: u64,
+    left: |graph|::Endpoint,
+    right: |graph|::Endpoint
+) -> u32 {
+    transition left.subject < state.count && right.subject < state.count && (|graph|::relation(kind) || kind == |graph|::MODULAR_EQUAL) {
+        true -> append(state, cells, |graph|::Node { kind: kind, left: left, right: right,.. }),
+        false -> {
+            state.failed = true;
+            |graph|::INVALID
+        }
+    }
+}
+
+public machine compound(
+    state: @mutable Goals,
+    cells: @mutable [|graph|::Cell],
+    kind: u64,
+    left: u32,
+    right: u32
+) -> u32 {
+    transition left < state.count && right < state.count && (kind == |tables|::PROP_DISJUNCTION || kind == |tables|::PROP_CONJUNCTION || kind == |tables|::PROP_IMPLICATION) {
+        true -> append(state, cells, |graph|::Node { kind: kind, left: |graph|::point(left), right: |graph|::point(right),.. }),
+        false -> {
+            state.failed = true;
+            |graph|::INVALID
+        }
+    }
+}

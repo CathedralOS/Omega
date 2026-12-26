@@ -25,6 +25,82 @@ public const NARROW_NARROWED: u8 = 1u8;
 public const NO_DEF: u32 = 4294967295u32;
 public const NO_IDOM: u64 = 18446744073709551615u64;
 
+// Packed row identity and visibility for the compositional prover. The
+// value range is a slice of the flat PropId DAG. Binary endpoints already
+// index their terms, so no second copy of the expression is required.
+public const ROW_AXIOM: u8 = 2u8;
+public const ROW_INCOMPLETE: u8 = 4u8;
+
+public data IndexedRow [copy] {
+    prop: u32;
+    block: u32;
+    position: u32;
+    edge: u32;
+    cleanup: u32;
+    kind: u8;
+    flags: u8;
+}
+
+public data SharedKnowledgeIndex [copy] {
+    count: u32;
+    failed: bool8;
+}
+
+public data UsePoint [copy] {
+    block: u32;
+    position: u32;
+    edge: u32;
+    cleanup: u32;
+    kind: u8;
+}
+
+public machine register(
+    index: @mutable SharedKnowledgeIndex,
+    rows: @mutable [IndexedRow],
+    row: IndexedRow
+) {
+    let count: u32 = index.count;
+    let slot: u64 = count as u64;
+    match count < NO_DEF && slot < rows.length && row.prop != NO_DEF && row.kind <= LOC_CLEANUP && (row.flags == 0u8 || row.flags == ROW_AXIOM) {
+        false -> {
+            index.failed = true;
+        },
+        true -> {
+            rows[slot] = row;
+            index.count = count + 1u32;
+        }
+    }
+}
+
+public machine visible(
+    row: IndexedRow,
+    point: UsePoint,
+    doms: @[DominanceInterval]
+) -> bool8 {
+    let block: u64 = point.block as u64;
+    transition {
+        point.kind > QUERY_CLEANUP_POINT || row.kind > LOC_CLEANUP || (row.flags != 0u8 && row.flags != ROW_AXIOM) -> false,
+        row.kind == LOC_BLOCK && row.block == point.block -> row.position <= point.position,
+        block >= doms.length -> false,
+        _ ->
+            row_dominates_query(
+                RowLocation {
+                    kind: row.kind,
+                    block_slot: row.block as u64,
+                    pos: row.position as u64,
+                    edge_id: row.edge as u64,
+                    cleanup_ordinal: row.cleanup as u64
+                },
+                point.kind,
+                block,
+                point.position as u64,
+                point.edge as u64,
+                point.cleanup as u64,
+                doms
+            )
+    }
+}
+
 public data DominanceInterval [copy] {
     start: u64;
     end: u64;

@@ -1,0 +1,150 @@
+use goals.omg;
+use knowledge_index.omg as knowledge;
+use {stage06_proof_search}/translation.omg as graph;
+use {stage06_proof_search}/fact_tables.omg as tables;
+use {stage06_proof_search}/prove_combinators.omg as search;
+
+machine reset(
+    cells: @mutable [|graph|::Cell],
+    remaining: u64
+)
+    requires remaining <= cells.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            cells[slot].premise = false;
+            cells[slot].eligible = false;
+            cells[slot].reached = false;
+            reset(cells, slot)
+        }
+    }
+}
+
+machine admit(
+    cells: @mutable [|graph|::Cell],
+    rows: @[|knowledge|::IndexedRow],
+    remaining: u64,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval]
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> true,
+        true -> {
+            let row: |knowledge|::IndexedRow = rows[remaining - 1u64];
+            let slot: u64 = row.prop as u64;
+            transition {
+                slot >= cells.length || row.kind > |knowledge|::LOC_CLEANUP || (row.flags != 0u8 && row.flags != |knowledge|::ROW_AXIOM) -> false,
+                cells[slot].node.kind == |graph|::TERM -> false,
+                _ -> {
+                    match |knowledge|::visible(row, point, doms) {
+                        true -> {
+                            cells[slot].eligible = true;
+                            cells[slot].premise = true;
+                        },
+                        false -> {}
+                    };
+                    admit(cells, rows, remaining - 1u64, point, doms)
+                }
+            }
+        }
+    }
+}
+
+// Propagate eligibility down the DAG. Only a dominating root can be a
+// premise. A disjunct is reachable for narrowing but remains unassumed.
+machine connect(
+    cells: @mutable [|graph|::Cell],
+    remaining: u64,
+    changed: bool8
+) -> bool8
+    requires remaining <= cells.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> changed,
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            let row: |graph|::Cell = cells[slot];
+            let left: u64 = row.node.left.subject as u64;
+            let right: u64 = row.node.right.subject as u64;
+            let added: bool8 = match row.eligible && row.node.kind != |graph|::TERM && row.node.kind != |tables|::PROP_TRUTH && row.node.kind != |tables|::PROP_FALSEHOOD
+                    && left < slot && right < slot {
+                false -> false,
+                true -> {
+                    cells[left].eligible = true;
+                    cells[right].eligible = true;
+                    let first: bool8 = cells[left].reached;
+                    let second: bool8 = cells[right].reached;
+                    let linked: bool8 = first || second || row.reached;
+                    cells[left].reached = linked;
+                    cells[right].reached = linked;
+                    cells[slot].reached = linked;
+                    linked && (!first || !second || !row.reached)
+                }
+            };
+            connect(cells, slot, changed || added)
+        }
+    }
+}
+
+machine narrow(
+    cells: @mutable [|graph|::Cell],
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining > 0u64 && connect(cells, cells.length, false) {
+        true -> narrow(cells, remaining - 1u64),
+        false -> {}
+    }
+}
+
+machine retain(
+    cells: @mutable [|graph|::Cell],
+    remaining: u64
+)
+    requires remaining <= cells.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            let row: |graph|::Cell = cells[slot];
+            cells[slot].premise = row.premise && (row.reached || row.node.kind == |tables|::PROP_FALSEHOOD);
+            retain(cells, slot)
+        }
+    }
+}
+
+public machine verify(
+    state: |goals|::Goals,
+    arena: @mutable [|graph|::Cell],
+    index: |knowledge|::SharedKnowledgeIndex,
+    rows: @[|knowledge|::IndexedRow],
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    goal: u32
+) -> bool8 {
+    let count: u64 = state.count as u64;
+    let used: u64 = index.count as u64;
+    let slot: u64 = goal as u64;
+    transition {
+        state.failed || index.failed || count > arena.length || used > rows.length || slot >= count || point.kind > |knowledge|::QUERY_CLEANUP_POINT -> false,
+        _ -> {
+            let cells: @mutable [|graph|::Cell] = @mutable arena[0u64..count];
+            reset(cells, cells.length);
+            match slot < cells.length && admit(cells, rows, used, point, doms) {
+                false -> false,
+                true -> {
+                    cells[slot].eligible = true;
+                    cells[slot].reached = true;
+                    narrow(cells, cells.length);
+                    retain(cells, cells.length);
+                    |search|::prove_combinators(cells, goal)
+                }
+            }
+        }
+    }
+}

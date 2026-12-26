@@ -1,0 +1,26 @@
+use translation.omg as graph;
+use structural.omg;
+use splitting.omg;
+
+// The slice is the used prefix, never spare arena capacity. Only the
+// verified dominating hypotheses may have their premise bit set.
+public machine prove_combinators(
+    rows: @mutable [|graph|::Cell],
+    goal: u32
+) -> bool8 {
+    let slot: u64 = goal as u64;
+    rows.length <= 4294967295u64 && slot < rows.length && rows[slot].node.kind != |graph|::TERM && |structural|::initialize(rows, rows.length)
+        && |splitting|::prove_under(
+        rows,
+        |graph|::Frame {
+            goal: goal,
+            extra: |graph|::INVALID,
+            cases: |splitting|::CASE_COMBINATION_BUDGET,
+            ..
+        },
+        0u64,
+        false,
+        false,
+        rows.length *| rows.length *| |splitting|::CASE_COMBINATION_BUDGET *| 4u64
+    )
+}

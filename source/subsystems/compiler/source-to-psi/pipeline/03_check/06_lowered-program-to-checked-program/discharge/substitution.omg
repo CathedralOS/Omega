@@ -1,0 +1,63 @@
+use goals.omg;
+use {stage06_proof_search}/translation.omg as graph;
+
+public const SSA: u8 = 1u8;
+public const PARAMETER: u8 = 2u8;
+public const FIELD: u8 = 3u8;
+public const EXTENT: u8 = 4u8;
+public const ZERO: u8 = 5u8;
+
+// Projection keys use the substituted parent handle. No path hashing,
+// name matching or conflation of a field with its enclosing record.
+machine lookup(
+    cells: @[|graph|::Cell],
+    remaining: u64,
+    key: |graph|::TermKey,
+    width: u32
+) -> u32
+    requires remaining <= cells.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> |graph|::INVALID,
+        true -> {
+            let index: u64 = remaining - 1u64;
+            let node: |graph|::Node = cells[index].node;
+            transition node.kind == |graph|::TERM && node.width == width && node.key.origin == key.origin && node.key.root == key.root && node.key.version == key.version
+                    && node.key.field == key.field && index < 4294967295u64 {
+                true -> index as u32,
+                false -> lookup(cells, index, key, width)
+            }
+        }
+    }
+}
+
+public machine bind(
+    state: @mutable |goals|::Goals,
+    cells: @mutable [|graph|::Cell],
+    key: |graph|::TermKey,
+    width: u32
+) -> |graph|::Endpoint {
+    let count: u64 = state.count as u64;
+    let parent: u64 = key.root as u64;
+    let valid: bool8 = match {
+        key.origin == SSA || key.origin == PARAMETER -> key.root != 0u32 && key.field == 0u32,
+        key.origin == ZERO -> key.root == 0u32 && key.field == 0u32 && key.version == 0u32,
+        key.origin == FIELD || key.origin == EXTENT ->
+            parent < count && parent < cells.length && cells[parent].node.kind == |graph|::TERM && cells[parent].node.key.origin != ZERO && ((key.origin == FIELD
+                && key.field > 0u32) || (key.origin == EXTENT && key.field == 0u32 && width == 64u32)),
+        _ -> false
+    };
+    transition !valid || state.failed || count > cells.length || width > 64u32 {
+        true -> {
+            state.failed = true;
+            |graph|::point(|graph|::INVALID)
+        },
+        false -> {
+            let existing: u32 = lookup(cells, count, key, width);
+            match existing == |graph|::INVALID {
+                false -> |graph|::point(existing),
+                true -> |graph|::point(|goals|::append(state, cells, |graph|::Node { kind: |graph|::TERM, key: key, width: width,.. }))
+            }
+        }
+    }
+}

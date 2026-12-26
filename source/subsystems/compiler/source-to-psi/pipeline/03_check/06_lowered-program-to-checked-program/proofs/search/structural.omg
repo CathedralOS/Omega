@@ -1,0 +1,177 @@
+use fact_tables.omg as tables;
+use reach.omg;
+use translation.omg as graph;
+use transport.omg;
+use {stage06_proof_ordering}/premise_order.omg as order;
+
+// Validate the complete prefix, including inactive arms. A malformed
+// assumption must never become a contradiction from which anything follows.
+machine valid(
+    rows: @[|graph|::Cell],
+    index: u64
+) -> bool8
+    requires index < rows.length {
+    let node: |graph|::Node = rows[index].node;
+    let left: u64 = node.left.subject as u64;
+    let right: u64 = node.right.subject as u64;
+    transition {
+        node.kind == |graph|::TERM -> !rows[index].premise && node.width <= 64u32,
+        node.kind == |tables|::PROP_TRUTH || node.kind == |tables|::PROP_FALSEHOOD -> true,
+        left >= index || right >= index -> false,
+        |graph|::relation(node.kind) || node.kind == |graph|::MODULAR_EQUAL -> |transport|::compatible(rows[left].node, rows[right].node, node.kind),
+        node.kind == |tables|::PROP_CONJUNCTION || node.kind == |tables|::PROP_DISJUNCTION || node.kind == |tables|::PROP_IMPLICATION ->
+            rows[left].node.kind != |graph|::TERM && rows[right].node.kind != |graph|::TERM && node.left.offset == 0i64 && node.right.offset == 0i64,
+        _ -> false
+    }
+}
+
+public machine initialize(
+    rows: @mutable [|graph|::Cell],
+    remaining: u64
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining {
+    transition {
+        remaining == 0u64 -> true,
+        !valid(rows, remaining - 1u64) -> false,
+        _ -> {
+            let row: |graph|::Cell = rows[remaining - 1u64];
+            rows[remaining - 1u64].level = match row.premise || row.node.kind == |tables|::PROP_TRUTH {
+                true -> 1u64,
+                false -> 0u64
+            };
+            initialize(rows, remaining - 1u64)
+        }
+    }
+}
+
+// Both directions must fix the actual difference before reduction. Never
+// turn a congruence into an order edge or erase a wrapping operation.
+machine modular_offset(
+    rows: @mutable [|graph|::Cell],
+    node: |graph|::Node
+) -> bool8 {
+    let left: u64 = node.left.subject as u64;
+    transition left < rows.length && rows[left].node.width > 0u32 && rows[left].node.width <= 64u32 {
+        false -> false,
+        true -> {
+            let width: u64 = rows[left].node.width as u64;
+            let mask: u64 = match width >= 64u64 {
+                true -> 18446744073709551615u64,
+                false -> (1u64 << width) -| 1u64
+            };
+            let forward: |order|::OptI64 = |graph|::distance(rows, node.left.subject, node.right.subject);
+            let reverse: |order|::OptI64 = |graph|::distance(rows, node.right.subject, node.left.subject);
+            let sum: |order|::OptI64 = |order|::checked_add_i64(forward.value, reverse.value);
+            let expected: |order|::OptI64 = |graph|::required(node.left, node.right, false);
+            forward.present && reverse.present && sum.present && sum.value == 0i64 && expected.present && |reach|::is_contiguous_low_bit_mask(mask)
+                && ((forward.value as i128) & (mask as i128)) == ((expected.value as i128) & (mask as i128))
+        }
+    }
+}
+
+public machine assume(
+    rows: @mutable [|graph|::Cell],
+    prop: u32,
+    level: u64
+) -> bool8 {
+    let slot: u64 = prop as u64;
+    transition slot < rows.length && rows[slot].level == 0u64 {
+        false -> false,
+        true -> {
+            rows[slot].level = level;
+            true
+        }
+    }
+}
+
+machine step(
+    rows: @mutable [|graph|::Cell],
+    index: u64,
+    level: u64
+) -> bool8
+    requires index < rows.length {
+    let row: |graph|::Cell = rows[index];
+    let node: |graph|::Node = row.node;
+    let left: u64 = node.left.subject as u64;
+    let right: u64 = node.right.subject as u64;
+    transition {
+        left >= index || right >= index -> false,
+        row.level != 0u64 && node.kind == |tables|::PROP_CONJUNCTION -> {
+            let first: bool8 = assume(rows, node.left.subject, level);
+            let second: bool8 = assume(rows, node.right.subject, level);
+            first || second
+        },
+        row.level != 0u64 && node.kind == |tables|::PROP_IMPLICATION && rows[left].level != 0u64 -> assume(rows, node.right.subject, level),
+        row.level != 0u64 -> false,
+        _ -> {
+            let proved: bool8 = match {
+                node.kind == |tables|::PROP_CONJUNCTION -> rows[left].level != 0u64 && rows[right].level != 0u64,
+                node.kind == |tables|::PROP_DISJUNCTION -> rows[left].level != 0u64 || rows[right].level != 0u64,
+                node.kind == |tables|::PROP_IMPLICATION -> rows[right].level != 0u64,
+                node.kind == |tables|::PROP_EQUAL -> |transport|::value_equality_transport(rows, node),
+                node.kind == |graph|::MODULAR_EQUAL -> modular_offset(rows, node),
+                node.kind == |tables|::PROP_LESS_THAN || node.kind == |tables|::PROP_LESS_OR_EQUAL ->
+                    |graph|::proves_order(rows, node.left, node.right, node.kind == |tables|::PROP_LESS_THAN),
+                _ -> false
+            };
+            match proved {
+                false -> false,
+                true -> {
+                    rows[index].level = level;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine pass(
+    rows: @mutable [|graph|::Cell],
+    index: u64,
+    level: u64,
+    changed: bool8
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
+        false -> changed,
+        true -> {
+            let added: bool8 = step(rows, index, level);
+            pass(rows, index + 1u64, level, changed || added)
+        }
+    }
+}
+
+public machine close(
+    rows: @mutable [|graph|::Cell],
+    level: u64,
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining > 0u64 && pass(rows, 0u64, level, false) {
+        true -> close(rows, level, remaining - 1u64),
+        false -> {}
+    }
+}
+
+public machine rewind(
+    rows: @mutable [|graph|::Cell],
+    level: u64,
+    remaining: u64
+)
+    requires remaining <= rows.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            match rows[remaining - 1u64].level == level {
+                true -> {
+                    rows[remaining - 1u64].level = 0u64;
+                },
+                false -> {}
+            };
+            rewind(rows, level, remaining - 1u64)
+        }
+    }
+}
