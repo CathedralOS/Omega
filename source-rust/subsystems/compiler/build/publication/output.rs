@@ -142,18 +142,18 @@ impl RetainedPsiProgram {
                     std::fs::write(&path, component.artifact().to_bytes()).map_err(|error| {
                         format!("cannot write temporary component Psi artifact: {error}")
                     })?;
-                    spilled_components.push((component.to_spilled(), path.into_boxed_path()));
+                    spilled_components.push((component.to_spilled(), std::sync::Arc::from(path)));
                 }
                 Some(SpilledRuntimeProvisions {
                     plan,
-                    components: spilled_components,
+                    components: std::sync::Arc::from(spilled_components),
                 })
             }
         };
 
         Ok(SpilledPsiProgram {
             _directory: directory,
-            psi_path: psi_path.into_boxed_path(),
+            psi_path: std::sync::Arc::from(psi_path),
             expected_identity,
             expected_semantic,
             provisions,
@@ -166,14 +166,19 @@ struct SpilledRuntimeProvisions {
     plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<
         published_runtime_input::RuntimeAdapterIdentity,
     >,
-    components: Vec<(published_runtime_input::SpilledRuntimeComponent, Box<Path>)>,
+    components: std::sync::Arc<
+        [(
+            published_runtime_input::SpilledRuntimeComponent,
+            std::sync::Arc<Path>,
+        )],
+    >,
 }
 
 /// Disk-spilled Psi program retaining only lightweight host execution metadata
 /// and temporary `.psi` paths until the test executes.
 pub struct SpilledPsiProgram {
     _directory: platform_custody::temporary_directory::TemporaryDirectory, // Held for RAII cleanup of the spilled `.psi` files on drop.
-    psi_path: Box<Path>, // Path to the spilled root `program.psi` inside `_directory`.
+    psi_path: std::sync::Arc<Path>, // Path to the spilled root `program.psi` inside `_directory`.
     expected_identity: terminal_codec::TerminalArtifactIdentity, // Manifest identity checked on reload to catch on-disk substitution.
     expected_semantic: terminal_codec::TerminalPsiIdentity, // Semantic module identity checked on reload alongside the manifest.
     provisions: Option<SpilledRuntimeProvisions>, // Spilled component `.psi` paths and runtime plan, if any.
@@ -243,7 +248,7 @@ impl SpilledPsiProgram {
             None => None,
             Some(provisions) => {
                 let mut components = Vec::with_capacity(provisions.components.len());
-                for (spilled, path) in &provisions.components {
+                for (spilled, path) in provisions.components.iter() {
                     let decoded = reload_psi_artifact(path, spilled.expected_identity())?;
                     let component =
                         RetainedPsiProgram::from_cohort_parts(decoded, None).into_loaded()?;
@@ -304,29 +309,29 @@ impl<Artifact> NativeProduct<Artifact> {
         self,
         executable: Receipt,
         package: Package,
-    ) -> Box<PublishedNativeProduct<Receipt, Package>> {
-        Box::new(PublishedNativeProduct {
+    ) -> PublishedNativeProduct<Receipt, Package> {
+        PublishedNativeProduct {
             runtime_provisions: self.runtime_provisions,
             executable,
             package,
             application: self.application,
-        })
+        }
     }
 }
 
 #[derive(Debug)]
 enum CompileProduct {
-    TerminalArtifact(Box<TerminalProduct>),
+    TerminalArtifact(TerminalProduct),
     PublishedPsi(std::sync::Arc<CanonicalTerminalArtifact>),
-    RetainedNativeArtifact(Box<NativeProduct<RetainedNativeArtifact>>),
-    NativeExecutable(Box<PublishedNativeProduct<ExecutablePublicationReceipt>>),
-    RetainedDynamicElfArtifact(Box<NativeProduct<RetainedDynamicElfArtifact>>),
-    DynamicElfExecutable(Box<PublishedNativeProduct<DynamicElfPublicationReceipt, ()>>),
-    RetainedAlphaTape(Box<NativeProduct<AlphaTape>>),
-    RetainedRiscv64(Box<NativeProduct<Riscv64Executable>>),
-    PublishedStandalone(Box<PublishedNativeProduct<Box<Path>, ()>>),
-    RetainedWasmArtifact(Box<NativeProduct<RetainedWasmArtifact>>),
-    WasmExecutable(Box<PublishedNativeProduct<WasmPublicationReceipt, ()>>),
+    RetainedNativeArtifact(NativeProduct<RetainedNativeArtifact>),
+    NativeExecutable(PublishedNativeProduct<ExecutablePublicationReceipt>),
+    RetainedDynamicElfArtifact(NativeProduct<RetainedDynamicElfArtifact>),
+    DynamicElfExecutable(PublishedNativeProduct<DynamicElfPublicationReceipt, ()>),
+    RetainedAlphaTape(NativeProduct<AlphaTape>),
+    RetainedRiscv64(NativeProduct<Riscv64Executable>),
+    PublishedStandalone(PublishedNativeProduct<std::sync::Arc<Path>, ()>),
+    RetainedWasmArtifact(NativeProduct<RetainedWasmArtifact>),
+    WasmExecutable(PublishedNativeProduct<WasmPublicationReceipt, ()>),
 }
 
 impl CompileProduct {
@@ -395,39 +400,39 @@ impl CompletedProduct {
         let (artifact, runtime_provisions) = image.into_parts();
         let product = match artifact {
             native_artifact::RequestedNativeArtifact::Direct(artifact) => {
-                CompileProduct::RetainedNativeArtifact(Box::new(NativeProduct {
+                CompileProduct::RetainedNativeArtifact(NativeProduct {
                     artifact: artifact.into_retained(),
                     runtime_provisions,
                     application,
-                }))
+                })
             }
             native_artifact::RequestedNativeArtifact::DynamicElf(artifact) => {
-                CompileProduct::RetainedDynamicElfArtifact(Box::new(NativeProduct {
+                CompileProduct::RetainedDynamicElfArtifact(NativeProduct {
                     artifact: artifact.into_retained(),
                     runtime_provisions,
                     application,
-                }))
+                })
             }
             native_artifact::RequestedNativeArtifact::Alpha(artifact) => {
-                CompileProduct::RetainedAlphaTape(Box::new(NativeProduct {
+                CompileProduct::RetainedAlphaTape(NativeProduct {
                     artifact,
                     runtime_provisions,
                     application,
-                }))
+                })
             }
             native_artifact::RequestedNativeArtifact::Riscv64(artifact) => {
-                CompileProduct::RetainedRiscv64(Box::new(NativeProduct {
+                CompileProduct::RetainedRiscv64(NativeProduct {
                     artifact,
                     runtime_provisions,
                     application,
-                }))
+                })
             }
             native_artifact::RequestedNativeArtifact::Wasm(artifact) => {
-                CompileProduct::RetainedWasmArtifact(Box::new(NativeProduct {
+                CompileProduct::RetainedWasmArtifact(NativeProduct {
                     artifact: artifact.into_retained(),
                     runtime_provisions,
                     application,
-                }))
+                })
             }
         };
         Self {
@@ -450,10 +455,10 @@ impl CompletedProduct {
     pub fn from_runtime(program: native_artifact::AdmittedRuntimeProgram) -> Self {
         let (artifact, runtime_provisions) = program.into_parts();
         Self {
-            product: CompileProduct::TerminalArtifact(Box::new(TerminalProduct {
+            product: CompileProduct::TerminalArtifact(TerminalProduct {
                 artifact,
                 runtime_provisions,
-            })),
+            }),
             wrote_output: false,
         }
     }
@@ -887,14 +892,14 @@ impl CompletedProduct {
             artifact,
             runtime_provisions,
             application,
-        } = *product;
+        } = product;
         artifact.parallel_drop();
-        self.product = CompileProduct::NativeExecutable(Box::new(PublishedNativeProduct {
+        self.product = CompileProduct::NativeExecutable(PublishedNativeProduct {
             runtime_provisions,
             executable: receipt,
             package,
             application,
-        }));
+        });
         self.wrote_output = true;
         Ok(self)
     }
@@ -915,14 +920,14 @@ impl CompletedProduct {
             artifact,
             runtime_provisions,
             application,
-        } = *product;
+        } = product;
         artifact.parallel_drop();
-        self.product = CompileProduct::DynamicElfExecutable(Box::new(PublishedNativeProduct {
+        self.product = CompileProduct::DynamicElfExecutable(PublishedNativeProduct {
             runtime_provisions,
             executable: receipt,
             package: (),
             application,
-        }));
+        });
         self.wrote_output = true;
         Ok(self)
     }
@@ -1085,8 +1090,9 @@ impl CompletedProduct {
         }
         if let CompileProduct::RetainedAlphaTape(product) = self.product {
             let path = crate::publish_alpha_tape(&product.artifact, build_dir)?;
-            self.product =
-                CompileProduct::PublishedStandalone(product.published(path.into_boxed_path(), ()));
+            self.product = CompileProduct::PublishedStandalone(
+                product.published(std::sync::Arc::from(path), ()),
+            );
             self.wrote_output = true;
             return Ok(self);
         }
@@ -1103,8 +1109,9 @@ impl CompletedProduct {
                 );
             }
             let path = crate::publish_riscv64(&product.artifact, build_dir)?;
-            self.product =
-                CompileProduct::PublishedStandalone(product.published(path.into_boxed_path(), ()));
+            self.product = CompileProduct::PublishedStandalone(
+                product.published(std::sync::Arc::from(path), ()),
+            );
             self.wrote_output = true;
             return Ok(self);
         }
