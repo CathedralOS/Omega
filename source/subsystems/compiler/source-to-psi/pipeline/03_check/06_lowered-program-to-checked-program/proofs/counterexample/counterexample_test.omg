@@ -1161,3 +1161,278 @@ public machine test_known_bits_binary_search_trailing_zeros_all_64_bits()
     expect(|kb|::trailing_zeros_u64(18446744073709551615u64) == 0u32);
     verify_kb_ctz_loop(0u64);
 }
+
+public machine test_known_bits_wrap_add_and_backward_shifts()
+    satisfies CounterexampleTests::run
+    crashes? Trap {
+    // 1. Forward `TERM_WRAP_ADD`: `x = ????_?100` + `y = ????_?000` => bits 0..2 known `100`.
+    let nodes_add: [|kb|::BitTermNode; 3] = [
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_VALUE,
+            width: 8u32,
+            const_val: 0u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        },
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_VALUE,
+            width: 8u32,
+            const_val: 0u64,
+            value_slot: 1u64,
+            left_node: 0u64,
+            right_node: 0u64
+        },
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_WRAP_ADD,
+            width: 8u32,
+            const_val: 0u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 1u64
+        }
+    ];
+    mutable values_add: [|kb|::KnownBits; 2] = [
+        |kb|::KnownBits { mask: 7u64, value: 4u64, width: 8u32 },
+        |kb|::KnownBits { mask: 7u64, value: 0u64, width: 8u32 }
+    ];
+    mutable bits_add: [|kb|::KnownBits; 3];
+    |kb|::eval_all_nodes(0u64, 3u64, @nodes_add[..], @values_add[..], @mutable bits_add[..]);
+    expect(bits_add[2].mask == 7u64 && bits_add[2].value == 4u64);
+
+    // Same low-zero run with matching bit 2 = 1 gives bit 2 = 0 (1 ^ 1 = 0).
+    values_add[1] = |kb|::KnownBits { mask: 7u64, value: 4u64, width: 8u32 };
+    |kb|::eval_all_nodes(0u64, 3u64, @nodes_add[..], @values_add[..], @mutable bits_add[..]);
+    expect(bits_add[2].mask == 7u64 && bits_add[2].value == 0u64);
+
+    // Negative twin: unknown bit 0 on one operand leaves sum completely unknown.
+    values_add[1] = |kb|::KnownBits { mask: 6u64, value: 4u64, width: 8u32 };
+    |kb|::eval_all_nodes(0u64, 3u64, @nodes_add[..], @values_add[..], @mutable bits_add[..]);
+    expect(bits_add[2].mask == 0u64 && bits_add[2].value == 0u64);
+
+    // 2. Backward `TERM_SHL`: `(x << 2) == 0b0101_0100` infers `x = ??01_0101`.
+    let nodes_shl: [|kb|::BitTermNode; 4] = [
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_VALUE,
+            width: 8u32,
+            const_val: 0u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        },
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_CONST,
+            width: 8u32,
+            const_val: 2u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        },
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_SHL,
+            width: 8u32,
+            const_val: 0u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 1u64
+        },
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_CONST,
+            width: 8u32,
+            const_val: 84u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        }
+    ];
+    let eqs_shift: [|kb|::BitEquality; 1] = [|kb|::BitEquality { left_node: 2u64, right_node: 3u64 }];
+    let watch_off: [u64; 2] = [0u64, 1u64];
+    let watch_eqs: [u64; 1] = [0u64];
+    mutable values_s: [|kb|::KnownBits; 1] = [|kb|::kb_unknown(8u32)];
+    mutable bits_s: [|kb|::KnownBits; 4];
+    mutable tgts_s: [|kb|::KnownBits; 4];
+    mutable evals_s: [u64; 1] = [0u64];
+    mutable in_wl_s: [bool8; 1] = [false];
+    mutable wl_s: [u64; 1] = [0u64];
+    expect(|kb|::propagate_equalities_worklist(
+        1u64,
+        4u64,
+        @eqs_shift[..],
+        @nodes_shl[..],
+        @watch_off[..],
+        @watch_eqs[..],
+        @mutable values_s[..],
+        @mutable bits_s[..],
+        @mutable tgts_s[..],
+        @mutable evals_s[..],
+        @mutable in_wl_s[..],
+        @mutable wl_s[..]
+    ));
+    expect(values_s[0].mask == 63u64 && values_s[0].value == 21u64);
+
+    // Negative twin: `(x << 2) == 0b0101_0101` is impossible (low bit 0 forced to 1).
+    let nodes_shl_bad: [|kb|::BitTermNode; 4] = [
+        nodes_shl[0],
+        nodes_shl[1],
+        nodes_shl[2],
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_CONST,
+            width: 8u32,
+            const_val: 85u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        }
+    ];
+    values_s[0] = |kb|::kb_unknown(8u32);
+    expect(!|kb|::propagate_equalities_worklist(
+        1u64,
+        4u64,
+        @eqs_shift[..],
+        @nodes_shl_bad[..],
+        @watch_off[..],
+        @watch_eqs[..],
+        @mutable values_s[..],
+        @mutable bits_s[..],
+        @mutable tgts_s[..],
+        @mutable evals_s[..],
+        @mutable in_wl_s[..],
+        @mutable wl_s[..]
+    ));
+
+    // 3. Backward `TERM_SHR_LOGICAL`: `(x >> 2) == 0b0001_0101` infers `x = 0101_01??`.
+    let nodes_shr: [|kb|::BitTermNode; 4] = [
+        nodes_shl[0],
+        nodes_shl[1],
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_SHR_LOGICAL,
+            width: 8u32,
+            const_val: 0u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 1u64
+        },
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_CONST,
+            width: 8u32,
+            const_val: 21u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        }
+    ];
+    values_s[0] = |kb|::kb_unknown(8u32);
+    expect(|kb|::propagate_equalities_worklist(
+        1u64,
+        4u64,
+        @eqs_shift[..],
+        @nodes_shr[..],
+        @watch_off[..],
+        @watch_eqs[..],
+        @mutable values_s[..],
+        @mutable bits_s[..],
+        @mutable tgts_s[..],
+        @mutable evals_s[..],
+        @mutable in_wl_s[..],
+        @mutable wl_s[..]
+    ));
+    expect(values_s[0].mask == 252u64 && values_s[0].value == 84u64);
+
+    // Negative twin: `(x >> 2) == 0x40` is impossible (top 2 bits must be 0).
+    let nodes_shr_bad: [|kb|::BitTermNode; 4] = [
+        nodes_shr[0],
+        nodes_shr[1],
+        nodes_shr[2],
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_CONST,
+            width: 8u32,
+            const_val: 64u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        }
+    ];
+    values_s[0] = |kb|::kb_unknown(8u32);
+    expect(!|kb|::propagate_equalities_worklist(
+        1u64,
+        4u64,
+        @eqs_shift[..],
+        @nodes_shr_bad[..],
+        @watch_off[..],
+        @watch_eqs[..],
+        @mutable values_s[..],
+        @mutable bits_s[..],
+        @mutable tgts_s[..],
+        @mutable evals_s[..],
+        @mutable in_wl_s[..],
+        @mutable wl_s[..]
+    ));
+
+    // 4. Backward `TERM_SHR_ARITH`: `(x >>> 2) == 0b1110_0101` infers `x = 1001_01??`.
+    let nodes_sar: [|kb|::BitTermNode; 4] = [
+        nodes_shl[0],
+        nodes_shl[1],
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_SHR_ARITH,
+            width: 8u32,
+            const_val: 0u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 1u64
+        },
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_CONST,
+            width: 8u32,
+            const_val: 229u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        }
+    ];
+    values_s[0] = |kb|::kb_unknown(8u32);
+    expect(|kb|::propagate_equalities_worklist(
+        1u64,
+        4u64,
+        @eqs_shift[..],
+        @nodes_sar[..],
+        @watch_off[..],
+        @watch_eqs[..],
+        @mutable values_s[..],
+        @mutable bits_s[..],
+        @mutable tgts_s[..],
+        @mutable evals_s[..],
+        @mutable in_wl_s[..],
+        @mutable wl_s[..]
+    ));
+    expect(values_s[0].mask == 252u64 && values_s[0].value == 148u64);
+
+    // Negative twin: `(x >>> 2) == 0b1010_0101` is impossible (top 3 sign-extended bits disagree).
+    let nodes_sar_bad: [|kb|::BitTermNode; 4] = [
+        nodes_sar[0],
+        nodes_sar[1],
+        nodes_sar[2],
+        |kb|::BitTermNode {
+            kind: |kb|::TERM_CONST,
+            width: 8u32,
+            const_val: 165u64,
+            value_slot: 0u64,
+            left_node: 0u64,
+            right_node: 0u64
+        }
+    ];
+    values_s[0] = |kb|::kb_unknown(8u32);
+    expect(!|kb|::propagate_equalities_worklist(
+        1u64,
+        4u64,
+        @eqs_shift[..],
+        @nodes_sar_bad[..],
+        @watch_off[..],
+        @watch_eqs[..],
+        @mutable values_s[..],
+        @mutable bits_s[..],
+        @mutable tgts_s[..],
+        @mutable evals_s[..],
+        @mutable in_wl_s[..],
+        @mutable wl_s[..]
+    ));
+}
