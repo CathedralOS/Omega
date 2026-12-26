@@ -124,8 +124,8 @@ machine check_parents_in_row_loop(
     row: @[u64],
     row_count: u64
 ) -> bool8
-    requires start <= 1048576u64
-    requires count <= 1048576u64
+    requires start <= parent_pool.length
+    requires count <= parent_pool.length - start
     requires offset <= count
     requires row_count <= row.length
     terminates by count - offset {
@@ -133,13 +133,9 @@ machine check_parents_in_row_loop(
         false -> true,
         true -> {
             let index: u64 = start + offset;
-            match index < parent_pool.length {
+            match binary_search_u64_loop(row, 0u64, row_count, parent_pool[index]) {
                 false -> false,
-                true ->
-                    match binary_search_u64_loop(row, 0u64, row_count, parent_pool[index]) {
-                        false -> false,
-                        true -> check_parents_in_row_loop(parent_pool, start, count, offset + 1u64, row, row_count)
-                    }
+                true -> check_parents_in_row_loop(parent_pool, start, count, offset + 1u64, row, row_count)
             }
         }
     }
@@ -169,7 +165,7 @@ machine validate_service_entries_loop(
                         false -> true,
                         true -> {
                             let decl: ServiceDeclRow = services[slot];
-                            match decl.parent_start <= 1048576u64 && decl.parent_count <= 1048576u64 {
+                            match decl.parent_start <= parent_pool.length && decl.parent_count <= parent_pool.length - decl.parent_start {
                                 true -> check_parents_in_row_loop(parent_pool, decl.parent_start, decl.parent_count, 0u64, row, row_count),
                                 false -> false
                             }
@@ -279,7 +275,11 @@ public machine check_ceiling_excess(
                 true ->
                     match contributes_count == 0u64 {
                         true -> CeilingCheckOut { ok: true, outside_count: 0u64 },
-                        false -> collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, 0u64, out_outside, 0u64, false)
+                        false ->
+                            match is_strictly_increasing_loop(ceiling, ceiling_count, 0u64) {
+                                false -> CeilingCheckOut { ok: false, outside_count: 0u64 },
+                                true -> collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, 0u64, out_outside, 0u64, false)
+                            }
                     }
             }
     }

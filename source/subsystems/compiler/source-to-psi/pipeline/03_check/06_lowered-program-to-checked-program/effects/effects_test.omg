@@ -582,3 +582,54 @@ public machine test_static_reach_into_beyond_64_pending_and_fail_closed()
     );
     fail_if(small_vis_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
 }
+
+public machine test_ceilings_unsorted_and_crashes_large_path_parts()
+    satisfies Stage06EffectsTests::run
+    crashes? Trap {
+    // Negative twin: unsorted or duplicate ceiling row must fail closed.
+    let unsorted_ceiling: [u64; 3] = [3u64, 1u64, 7u64];
+    let dup_ceiling: [u64; 2] = [2u64, 2u64];
+    let contrib: [u64; 1] = [1u64];
+    mutable outside: [u64; 2];
+    let unsorted_res: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(
+        |ceil|::AXIS_REACH,
+        false,
+        false,
+        @unsorted_ceiling[..],
+        3u64,
+        @contrib[..],
+        1u64,
+        @mutable outside[..]
+    );
+    fail_if(unsorted_res.ok);
+    let dup_res: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(
+        |ceil|::AXIS_REACH,
+        false,
+        false,
+        @dup_ceiling[..],
+        2u64,
+        @contrib[..],
+        1u64,
+        @mutable outside[..]
+    );
+    fail_if(dup_res.ok);
+
+    // Negative twin: parent span overflowing parent_pool.length fails closed as SERVICE_ROW_OMITS_PARENT.
+    let bad_services: [|ceil|::ServiceDeclRow; 1] = [|ceil|::ServiceDeclRow { id: 1u64, parent_start: 1u64, parent_count: 2u64 }];
+    let parent_pool: [u64; 2] = [1u64, 2u64];
+    let row: [u64; 1] = [1u64];
+    fail_if(|ceil|::validate_service_row(@bad_services[..], 1u64, @parent_pool[..], @row[..], 1u64, true) != |ceil|::SERVICE_ROW_OMITS_PARENT);
+
+    // Positive: `compose_crash_goal` preserves exact `part_count` above 1,048,576 without truncating.
+    let large_goal: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_PATH, |crsh|::PROP_CLAUSE, 5u64, 2000000u64, |crsh|::PROP_CLAUSE, 9u64);
+    fail_if(large_goal.kind != |crsh|::PROP_CONJUNCTION || large_goal.part_count != 2000001u64);
+    let max_goal: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(
+        |crsh|::GUARD_PATH,
+        |crsh|::PROP_CLAUSE,
+        5u64,
+        18446744073709551615u64,
+        |crsh|::PROP_CLAUSE,
+        9u64
+    );
+    fail_if(max_goal.kind != |crsh|::PROP_CONJUNCTION || max_goal.part_count != 18446744073709551615u64);
+}

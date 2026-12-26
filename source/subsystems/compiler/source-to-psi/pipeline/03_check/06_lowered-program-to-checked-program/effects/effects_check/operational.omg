@@ -195,7 +195,7 @@ machine any_block_has_must_effect(
         true -> false,
         false -> {
             let block: OpEffectBlock = blocks[block_index];
-            match block.body_must_mask != 0u8 || block.edge_must_mask != 0u8 {
+            match ((block.body_must_mask | block.edge_must_mask) & MUST_BOTH) != 0u8 {
                 true -> true,
                 false -> any_block_has_must_effect(block_index + 1u64, block_count, blocks)
             }
@@ -342,7 +342,7 @@ machine must_worklist_loop(
                         true -> {
                             in_worklist[block_index] = false;
                             let block: OpEffectBlock = blocks[block_index];
-                            let out_mask: u8 = in_must[block_index] | block.body_must_mask | block.edge_must_mask;
+                            let out_mask: u8 = in_must[block_index] | ((block.body_must_mask | block.edge_must_mask) & MUST_BOTH);
                             let successor_start: u64 = block.succ_start as u64;
                             let successor_end: u64 = block.succ_end as u64;
                             match block.is_return {
@@ -414,7 +414,7 @@ machine intersect_returns_step(
             match reachable[index] && blocks[index].is_return {
                 false -> intersect_returns_step(index + 1u64, block_count, blocks, reachable, in_must, accumulator),
                 true -> {
-                    let current: u8 = in_must[index] | blocks[index].body_must_mask;
+                    let current: u8 = in_must[index] | (blocks[index].body_must_mask & MUST_BOTH);
                     intersect_returns_step(
                         index + 1u64,
                         block_count,
