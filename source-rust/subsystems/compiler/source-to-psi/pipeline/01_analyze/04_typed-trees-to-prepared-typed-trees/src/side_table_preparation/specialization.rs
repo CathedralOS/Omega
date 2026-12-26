@@ -2822,7 +2822,7 @@ mod constrained_descendant_tests {
         let qualified_constrained = syntax.type_references.insert_unit();
         syntax.type_references.replace_type_reference(
             qualified_constrained,
-            TypeReferenceNode::StaticSelection(Box::new(StaticMachineArgument {
+            TypeReferenceNode::StaticSelection(std::sync::Arc::new(StaticMachineArgument {
                 application: Some(Box::new(StaticSymbolApplication {
                     member: Handle::invalid(),
                     lifetime_arguments: Box::new([]),
@@ -2837,7 +2837,7 @@ mod constrained_descendant_tests {
         let qualified_plain = syntax.type_references.insert_unit();
         syntax.type_references.replace_type_reference(
             qualified_plain,
-            TypeReferenceNode::StaticSelection(Box::new(StaticMachineArgument {
+            TypeReferenceNode::StaticSelection(std::sync::Arc::new(StaticMachineArgument {
                 application: Some(Box::new(StaticSymbolApplication {
                     member: Handle::invalid(),
                     lifetime_arguments: Box::new([]),

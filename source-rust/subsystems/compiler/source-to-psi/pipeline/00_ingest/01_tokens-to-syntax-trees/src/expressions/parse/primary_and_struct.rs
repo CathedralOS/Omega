@@ -478,9 +478,12 @@ impl Machine {
                 let constructor = path
                     .selected_name(syntax_trees)
                     .expect("a parsed constructor has a path");
-                let application = syntax_trees
-                    .type_references
-                    .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
+                let application =
+                    syntax_trees
+                        .type_references
+                        .insert(TypeReferenceNode::ConstructorCarrier(std::sync::Arc::new(
+                            path,
+                        )));
                 return self.begin_struct_literal(
                     syntax_trees,
                     context,

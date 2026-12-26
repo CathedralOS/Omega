@@ -794,12 +794,16 @@ impl SyntaxCopy<'_> {
             TypeReferenceNode::StaticSelection(selection) => {
                 let selection = self.copy_static_machine_argument(other, selection);
                 self.type_references
-                    .insert(TypeReferenceNode::StaticSelection(Box::new(selection)))
+                    .insert(TypeReferenceNode::StaticSelection(std::sync::Arc::new(
+                        selection,
+                    )))
             }
             TypeReferenceNode::ConstructorCarrier(selection) => {
                 let selection = self.copy_static_machine_argument(other, selection);
                 self.type_references
-                    .insert(TypeReferenceNode::ConstructorCarrier(Box::new(selection)))
+                    .insert(TypeReferenceNode::ConstructorCarrier(std::sync::Arc::new(
+                        selection,
+                    )))
             }
             TypeReferenceNode::Callable { signature } => {
                 let signature =

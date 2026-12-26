@@ -2201,7 +2201,8 @@ fn access_policy_domain_membership_refuses_direct_and_inherited_contracts_while_
                 .append_proof_fact(ProofFact::Expression(gt_zero));
             HandleSpan::from_parts(fact_h, 1)
         };
-        let access_policy = has_access_policy.then(|| Box::new(StaticMachineArgument::default()));
+        let access_policy =
+            has_access_policy.then(|| std::sync::Arc::new(StaticMachineArgument::default()));
         let domain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
             name: ident("Fair", 1),
             target_type: u64_target,

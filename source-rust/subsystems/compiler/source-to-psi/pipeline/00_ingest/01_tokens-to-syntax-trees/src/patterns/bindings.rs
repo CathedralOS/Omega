@@ -170,7 +170,9 @@ pub(crate) fn retain_applied_head(
     let span = syntax.expressions.insert_selected_members(&path);
     let carrier = syntax
         .type_references
-        .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
+        .insert(TypeReferenceNode::ConstructorCarrier(std::sync::Arc::new(
+            path,
+        )));
     (span, carrier)
 }
 

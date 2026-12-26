@@ -18,13 +18,9 @@
 3 source-rust/subsystems/compiler/psi/types/structural/fields.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/postfix.rs
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs
-2 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/data.rs
-3 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/domains.rs
-2 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/parameters.rs
 11 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/values.rs
 11 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/statements/assembly.rs
 4 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/statements/control_flow.rs
-2 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/mod.rs
 1 source-rust/subsystems/interpreter/embedding/instance/component_binding.rs
 1 source-rust/subsystems/interpreter/embedding/instance/discard.rs
 1 source-rust/subsystems/interpreter/embedding/instance/instance.rs

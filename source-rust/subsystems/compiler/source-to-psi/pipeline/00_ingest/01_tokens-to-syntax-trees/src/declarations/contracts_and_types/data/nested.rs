@@ -197,9 +197,9 @@ impl NestedData {
                     .expect("a nested type name has a nominal head");
                 let path = scope.applied_member(syntax, leaf, head.source_span(), hidden);
                 if carrier {
-                    TypeReferenceNode::ConstructorCarrier(Box::new(path))
+                    TypeReferenceNode::ConstructorCarrier(std::sync::Arc::new(path))
                 } else {
-                    TypeReferenceNode::StaticSelection(Box::new(path))
+                    TypeReferenceNode::StaticSelection(std::sync::Arc::new(path))
                 }
             } else {
                 let qualified = qualified_name(syntax, &scope.qualified, head);
@@ -211,7 +211,7 @@ impl NestedData {
                     } => *name = qualified,
                     TypeReferenceNode::ConstructorCarrier(selection)
                     | TypeReferenceNode::StaticSelection(selection) => {
-                        selection.path[0] = qualified
+                        std::sync::Arc::make_mut(selection).path[0] = qualified
                     }
                     TypeReferenceNode::Reference { .. }
                     | TypeReferenceNode::Constrained { .. }

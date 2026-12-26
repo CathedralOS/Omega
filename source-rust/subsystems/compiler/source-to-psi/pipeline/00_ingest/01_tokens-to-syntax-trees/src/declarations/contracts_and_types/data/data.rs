@@ -275,7 +275,7 @@ fn parse_data_definition<'tokens, 'source>(
                 generic_instance: None,
                 properties,
                 access_policy,
-                quotient: Some(Box::new(QuotientDefinition {
+                quotient: Some(std::sync::Arc::new(QuotientDefinition {
                     carrier,
                     relation,
                     relation_arguments,

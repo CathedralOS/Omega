@@ -9462,7 +9462,7 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
     let issued_item = syntax.push_root_item(Item::Domain(DomainDefinition {
         name: issued_name,
         target_type: u64_ref,
-        access_policy: Some(Box::new(
+        access_policy: Some(std::sync::Arc::new(
             syntax_trees::expression::StaticMachineArgument::default(),
         )),
         ..Default::default()
@@ -9967,7 +9967,9 @@ fn declared_type_renders_static_selection_and_const_expression() {
     };
     let selection_ref = syntax
         .type_references
-        .insert(TypeReferenceNode::StaticSelection(Box::new(layout_storage)));
+        .insert(TypeReferenceNode::StaticSelection(std::sync::Arc::new(
+            layout_storage,
+        )));
     let rendered = super::native_services::declared_type(&syntax, selection_ref)
         .expect("static selection with const expression must format cleanly");
     assert_eq!(rendered, "layout::LayoutStorage<Payload, PayloadLayout<7>>");

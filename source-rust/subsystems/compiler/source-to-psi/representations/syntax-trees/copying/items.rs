@@ -522,7 +522,7 @@ impl SyntaxCopy<'_> {
                     .copy_type_reference_handle_span(other, domain.index_arguments),
                 is_public: domain.is_public,
                 alias: domain.alias.as_ref().map(|alias| {
-                    Box::new(DomainAliasDefinition {
+                    std::sync::Arc::new(DomainAliasDefinition {
                         constituents: alias
                             .constituents
                             .iter()
@@ -530,10 +530,9 @@ impl SyntaxCopy<'_> {
                             .collect(),
                     })
                 }),
-                access_policy: domain
-                    .access_policy
-                    .as_ref()
-                    .map(|policy| Box::new(self.copy_static_machine_argument(other, policy))),
+                access_policy: domain.access_policy.as_ref().map(|policy| {
+                    std::sync::Arc::new(self.copy_static_machine_argument(other, policy))
+                }),
                 classification: domain.classification,
                 predicate_presence: domain.predicate_presence,
                 facts: self.copy_domain_fact_span(other, domain.facts),
@@ -581,10 +580,9 @@ impl SyntaxCopy<'_> {
         DataDefinition {
             name: data.name.clone(),
             is_public: data.is_public,
-            access_policy: data
-                .access_policy
-                .as_ref()
-                .map(|policy| Box::new(self.copy_static_machine_argument(other, policy))),
+            access_policy: data.access_policy.as_ref().map(|policy| {
+                std::sync::Arc::new(self.copy_static_machine_argument(other, policy))
+            }),
             supply_mode: data.supply_mode,
             lifetime_parameters: data.lifetime_parameters.clone(),
             type_parameters: self.copy_type_parameter_span(other, data.type_parameters),
@@ -603,7 +601,7 @@ impl SyntaxCopy<'_> {
                 .map(|origin| self.copy_type_reference_handle(other, origin)),
             properties: data.properties,
             quotient: data.quotient.as_ref().map(|quotient| {
-                Box::new(QuotientDefinition {
+                std::sync::Arc::new(QuotientDefinition {
                     carrier: self.copy_type_reference_handle(other, quotient.carrier),
                     relation: self.copy_item_identifier_span(other, quotient.relation),
                     relation_arguments: self
@@ -885,7 +883,7 @@ impl SyntaxCopy<'_> {
                         type_reference: this.copy_type_reference_handle(other, *type_reference),
                     },
                     TypeParameterKind::Proof { contract } => TypeParameterKind::Proof {
-                        contract: Box::new(this.copy_state_signature(other, contract)),
+                        contract: std::sync::Arc::new(this.copy_state_signature(other, contract)),
                     },
                     TypeParameterKind::Machine { contract } => TypeParameterKind::Machine {
                         contract: contract.as_ref().map(|contract| match contract {
@@ -896,7 +894,7 @@ impl SyntaxCopy<'_> {
                                 MachineParameterContract::RequirementIdentity
                             }
                             MachineParameterContract::Structural(signature) => {
-                                MachineParameterContract::Structural(Box::new(
+                                MachineParameterContract::Structural(std::sync::Arc::new(
                                     this.copy_state_signature(other, signature),
                                 ))
                             }
@@ -1108,7 +1106,7 @@ mod tests {
         let mut destination = SyntaxTrees::new(SourceId(3));
         let argument = source
             .type_references
-            .insert(TypeReferenceNode::StaticSelection(Box::new(
+            .insert(TypeReferenceNode::StaticSelection(std::sync::Arc::new(
                 StaticMachineArgument {
                     path: Box::new([Identifier::new("Size", second)]),
                     ..Default::default()

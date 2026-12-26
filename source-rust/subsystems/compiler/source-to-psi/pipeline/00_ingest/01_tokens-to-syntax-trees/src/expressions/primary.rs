@@ -122,7 +122,7 @@ pub(crate) fn try_applied_requirement_head<'tokens, 'source>(
             syntax
                 .type_references
                 .insert(syntax_trees::types::TypeReferenceNode::StaticSelection(
-                    Box::new(selection),
+                    std::sync::Arc::new(selection),
                 ))
         };
         let receiver = spanned(
