@@ -1,3 +1,7 @@
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 // End-to-end tests for multi-machine sealed `PSIART` v4 artifacts with direct
 // local calls (`SCALAR_CALL`) compiled through all 5 canonical `psi-to-code`
@@ -63,6 +67,16 @@ machine require_ok(
             crash Trap;
         }
     }
+}
+
+machine no_leaf_inline_request(
+    profile: u8
+) -> |psiart_bridge|::SavedPsiRequest {
+    let all: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+    let leaf_only: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING)
+    };
+    |psiart_bridge|::saved_psi_request_with_optimizations(profile, |selections|::opt_selections_partition_subtract(all, leaf_only).remaining)
 }
 
 machine direct_call_input(
@@ -961,7 +975,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
     require_ok(publication.ok && publication.written > 0 && publication.written <= artifact.length);
     let image: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @artifact[..publication.written],
-        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
+        no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
@@ -986,7 +1000,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
     require_ok(with_args.ok && with_args.written > 0 && with_args.written <= artifact.length);
     let forwarded: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @artifact[..with_args.written],
-        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
+        no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
@@ -1176,11 +1190,10 @@ public machine test_full_machine_directory_and_overflow(
     // Each machine needs its own identities in addition to the shared result type.
     check_chain_image(bufs, |canonical_publish|::CANONICAL_MAX_MACHINES);
     bufs.publish_input.machine_count = bufs.publish_input.machines.length + 1;
-    mutable artifact: [u8; |canonical_publish|::CANONICAL_MAX_MACHINES * 2048u64];
     let rejected: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
-        @mutable artifact[..]
+        @mutable bufs.psiart_bytes[..]
     );
     require_ok(!rejected.ok && rejected.written == 0);
 }
@@ -1190,26 +1203,44 @@ machine check_chain_image(
     count: u64
 )
     requires count > 0 && count <= 99999
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     direct_call_chain(@mutable bufs.publish_input, count);
-    mutable artifact: [u8; |canonical_publish|::CANONICAL_MAX_MACHINES * 2048u64];
-    let publication: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable artifact[..]
-    );
-    require_ok(publication.ok && publication.written > 0 && publication.written <= artifact.length);
-    let image: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @artifact[..publication.written],
-        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
-        @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..],
-        @mutable bufs.ids[..],
-        @mutable bufs.inspection
-    );
-    require_ok(image.admitted && image.machine_count == count && image.text_byte_length > 0);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == count - 1);
-    check_chain(bufs, image, count - 1);
+    match |vm_pages|::allocate_zeroed::<u8>(|canonical_publish|::CANONICAL_MAX_MACHINES * 2048u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_artifact } -> {
+            mutable artifact_page: |vm_pages|::PageBuffer<u8> = move raw_artifact;
+            let artifact: @mutable [u8] = |vm_pages|::as_mut_slice::<u8>(@mutable artifact_page);
+            let publication: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+                @bufs.publish_input,
+                @mutable bufs.publish_scratch,
+                artifact
+            );
+            let published: bool8 = publication.ok && publication.written > 0 && publication.written <= artifact.length;
+            match published {
+                false -> {
+                    |vm_pages|::release_plain::<u8>(move artifact_page);
+                    crash Trap;
+                },
+                true -> {
+                    let image: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+                        @artifact[..publication.written],
+                        no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_X64),
+                        @mutable bufs.bridge_workspace,
+                        @mutable bufs.image_output[..],
+                        @mutable bufs.ids[..],
+                        @mutable bufs.inspection
+                    );
+                    |vm_pages|::release_plain::<u8>(move artifact_page);
+                    require_ok(image.admitted && image.machine_count == count && image.text_byte_length > 0);
+                    require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == count - 1);
+                    check_chain(bufs, image, count - 1);
+                }
+            }
+        }
+    }
 
     machine check_chain(
         bufs: @PsiartMultifuncTestBufs,
@@ -1526,7 +1557,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
 
     let x64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub6.written],
-        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
+        no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
@@ -1540,7 +1571,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
 
     let arm64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub6.written],
-        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
+        no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
@@ -1554,7 +1585,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     // Microsoft x64 passes the last two words after the 32-byte shadow area.
     let win64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub6.written],
-        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WINDOWS_X64),
+        no_leaf_inline_request(|target_profile_mod|::PROFILE_WINDOWS_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
@@ -1805,7 +1836,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
 
     let arm64_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub8.written],
-        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
+        no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
@@ -1907,7 +1938,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         require_ok(artifact.ok && artifact.written > 0 && artifact.written <= state_bufs.psiart_bytes.length);
         let native: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @state_bufs.psiart_bytes[..artifact.written],
-            |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
+            no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_X64),
             @mutable state_bufs.bridge_workspace,
             @mutable state_bufs.image_output[..],
             @mutable state_bufs.ids[..],
@@ -1918,7 +1949,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
 
         let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @state_bufs.psiart_bytes[..artifact.written],
-            |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
+            no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
             @mutable state_bufs.bridge_workspace,
             @mutable state_bufs.image_output[..],
             @mutable state_bufs.ids[..],
@@ -4509,21 +4540,24 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
     mutable args: [u64; 5] = [33, 44, 55, 66, 77];
     mutable ops: [|scalar_body|::ScalarOperation; 6];
     // The span starts after another machine's parameter. Place 1 is
-    // owned and place 2 occupies the remaining 63 scalar positions.
+    // owned and place 2 occupies the remaining 8 shared-borrow scalar positions
+    // (the by-value shared-borrow threshold; > 8 fields pass by address).
     bufs.test_scalar_blocks.records.count = 3;
     bufs.test_record_rows[1] = |inputs|::Input { place: 1, count: 1, access: |selectors|::ACCESS_OWNED, .. };
     bufs.test_record_rows[2] = |inputs|::Input {
         place: 2,
-        count: 63,
+        count: 8,
         access: |selectors|::ACCESS_SHARED_BORROW,
         ..
     };
-    let span: |inputs|::Span = |inputs|::Span { first: 1, count: 2, fields: 64, loans: 1 };
+    require_ok(!|dense|::by_address(bufs.test_record_rows[2]));
+    require_ok(|dense|::by_address(|inputs|::Input { place: 2, count: 9, access: |selectors|::ACCESS_SHARED_BORROW,.. }));
+    let span: |inputs|::Span = |inputs|::Span { first: 1, count: 2, fields: 9, loans: 1 };
     ops[0] = |scalar_body|::ScalarOperation {
         kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
         result: |scalar_body|::ScalarValue { id: 33, scalar_type: |scalar_body|::signed_type(64) },
         left: 2,
-        constant: 62,
+        constant: 7,
         ..
     };
     ops[1] = ops[0];
@@ -4570,9 +4604,9 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
         @mutable args[..]
     ) != 0);
     require_ok(bufs.publish_input.blocks.rows[0].op_count == 4);
-    require_ok(args[0] == 64 && args[1] == 2 && args[2] == 65 && args[3] == 66 && args[4] == 67);
+    require_ok(args[0] == 9 && args[1] == 2 && args[2] == 10 && args[3] == 11 && args[4] == 12);
     require_ok(ops[0].result.scalar_type.width == 8 && ops[1].left == 1 && ops[2].obligation == 1);
-    require_ok(ops[3].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && ops[3].left == 1 && ops[3].right == 64);
+    require_ok(ops[3].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && ops[3].left == 1 && ops[3].right == 9);
 }
 
 // Both calls must forward their results. The first version still

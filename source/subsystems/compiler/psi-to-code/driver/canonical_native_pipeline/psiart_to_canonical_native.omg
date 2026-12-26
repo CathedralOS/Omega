@@ -461,6 +461,164 @@ public machine compile_saved_psi(
     }
 }
 
+public machine compile_saved_psi_with_ad(
+    artifact_bytes: @[u8],
+    request: SavedPsiRequest,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
+) -> |driver|::CanonicalNativeResult
+    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    reaches |vm|::OsPageMemory {
+    transition image_output.length == 0u64 {
+        true ->
+            |driver|::CanonicalNativeResult {
+                admitted: false,
+                failed_stage: |driver|::STAGE_EMIT,
+                status_code: |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                refusal_site: 0u64,
+                target_profile: request.selected_profile,
+                ..
+            },
+        false ->
+            match load_rows(artifact_bytes, @request, ids, scratch) {
+                RowsOutcome::Failed { code, site } -> failed_bridge(code, site, request.selected_profile),
+                RowsOutcome::Ok { rows as storage } -> {
+                    mutable rows: SavedRows = move storage;
+                    let block_literals: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable rows.blocks.slab.tree.lo.lo.b);
+                    let record_rows: @mutable [|inputs|::Input] = |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable rows.blocks.slab.tree.lo.hi.a);
+                    let proof_rows: @mutable [[u64; 4]] = |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable rows.blocks.slab.tree.lo.hi.b);
+                    let rr_rows: @mutable [|inputs|::RecordResult] = |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable rows.blocks.slab.tree.hi.lo.b);
+                    let result: |driver|::CanonicalNativeResult = emit_inspected_program_with_caller_ad(
+                        request.selected_profile,
+                        request.optimizations,
+                        request.imports,
+                        @mutable scratch.summary,
+                        |dyn|::as_slice::<|retained|::Place>(@rows.dyn_bufs.rl_places),
+                        |dyn|::as_slice::<|retained|::Field>(@rows.dyn_bufs.rl_fields),
+                        |dyn|::as_slice::<u64>(@rows.dyn_bufs.rl_key_segments),
+                        |dyn|::as_slice::<|retained|::DomainRow>(@rows.dyn_bufs.rl_domains),
+                        |dyn|::as_slice::<|conditions|::Comparison>(@rows.dyn_bufs.rl_clauses),
+                        |dyn|::as_slice::<|scalar_inspection|::MachineSummary>(@rows.machines),
+                        |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.parameters),
+                        |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable rows.operations),
+                        |dyn|::as_mut_slice::<u64>(@mutable rows.arguments),
+                        |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable rows.blocks.block_rows),
+                        |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.blocks.slab.tree.lo.lo.a),
+                        @block_literals[..],
+                        @record_rows[..],
+                        @proof_rows[..],
+                        |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable rows.blocks.slab.tree.hi.lo.a),
+                        @rr_rows[..],
+                        @mutable workspace.input_program,
+                        ad_bindings,
+                        ad_args,
+                        ad_blks,
+                        ad_ops,
+                        @mutable workspace.pipeline_workspace,
+                        image_output
+                    );
+                    release_rows(move rows);
+                    result
+                }
+            }
+    }
+}
+
+machine emit_inspected_program_with_caller_ad(
+    selected_profile: u8,
+    optimizations: |selections|::OptimizationSelections,
+    imports: ExternalImports,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    pipeline_workspace: @mutable |driver|::CanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult
+    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    reaches |vm|::OsPageMemory {
+    match ad_alloc() {
+        AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
+        AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
+            mutable ad_bufs: AdmittedInputBuffers = move ad_raw;
+            let ad_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable ad_bufs.slab.tree.lo.lo.a);
+            let ad_ev_idx: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable ad_bufs.slab.tree.lo.hi.b);
+            let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_bufs.slab.tree.hi.lo.a);
+            let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_bufs.slab.tree.hi.lo.b);
+            let outcome: |driver|::CanonicalNativeResult = match ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+                    && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+                false -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
+                true ->
+                    emit_inspected_program_with_ad(
+                        selected_profile,
+                        optimizations,
+                        imports,
+                        program,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
+                        machines,
+                        parameters,
+                        operations,
+                        arguments,
+                        block_rows,
+                        block_params,
+                        block_literals,
+                        record_rows,
+                        proof_rows,
+                        rt_rows,
+                        rr_rows,
+                        input_program,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        pipeline_workspace,
+                        image_output
+                    )
+            };
+            ad_release(move ad_bufs);
+            outcome
+        }
+    }
+}
+
 public machine compile_saved_psi_wasm(
     artifact_bytes: @[u8],
     request: SavedPsiRequest,

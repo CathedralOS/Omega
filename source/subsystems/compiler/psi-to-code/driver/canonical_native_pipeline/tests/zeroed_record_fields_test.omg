@@ -2199,6 +2199,10 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
             ..
         };
         mutable locals: |places|::LocalFields;
+        bufs.lf_homes[0] = |places|::RecordHome { .. };
+        bufs.lf_homes[1] = |places|::RecordHome { .. };
+        bufs.lf_arrays[0] = |places|::ArrayHome { .. };
+        bufs.lf_arrays[1] = |places|::ArrayHome { .. };
         locals.next_register = count +| 1;
         locals.layout.frame_required[0] = !copy;
         locals.layout.array_elements[0] = |scalar_body|::unsigned_type(64);
@@ -2798,13 +2802,17 @@ machine admit_published(
     transition published {
         false -> false,
         true -> {
-            let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+            let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_with_ad(
                 @bufs.psiart_bytes[..wire.written],
                 |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
                 @mutable bufs.bridge_workspace,
                 @mutable bufs.image_output[..],
                 @mutable bufs.ids[..],
-                @mutable bufs.inspection
+                @mutable bufs.inspection,
+                @mutable bufs.ad_bindings[..],
+                @mutable bufs.ad_arg_vals[..],
+                @mutable bufs.ad_blks[..],
+                @mutable bufs.ad_ops[..]
             );
             compiled.admitted && compiled.image_byte_length > 0
         }
