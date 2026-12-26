@@ -221,6 +221,15 @@ fn final_owner_releases_a_chain_of_descriptor_loans_without_recursing() {
     execution.settle_storage_transfers();
     assert_eq!(execution.structural_byte_descriptors.len(), 4096);
     assert_eq!(execution.storage_lifetimes.allocations.len(), 4097);
+    // A write can change the last loan without issuing any new identity.
+    assert!(!execution.has_pending_storage_transfers());
+    execution
+        .structural_byte_descriptors
+        .remove(&place(head, &[]));
+    assert!(execution.has_pending_storage_transfers());
+    execution.settle_storage_transfers();
+    assert_eq!(execution.storage_lifetimes.allocations.len(), 1);
+    assert!(execution.structural_byte_descriptors.is_empty());
     execution.structural_values.remove(&binding);
     execution.settle_storage_transfers();
     assert!(execution.structural_byte_descriptors.is_empty());

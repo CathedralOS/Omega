@@ -178,6 +178,12 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         self
     }
 
+    pub(crate) fn has_changed_owners(&self) -> bool {
+        self.changes
+            .as_ref()
+            .is_some_and(|changes| !changes.pending.is_empty())
+    }
+
     pub(crate) fn drain_changed_owners(&mut self, into: &mut Vec<u64>) {
         if let Some(changes) = &mut self.changes
             && !changes.pending.is_empty()

@@ -119,6 +119,10 @@ impl CoreResidentStorage {
         !self.regions.is_empty() || !self.cells.is_empty()
     }
 
+    pub(crate) fn has_ownership_transfers(&self) -> bool {
+        !self.transfers.is_empty()
+    }
+
     // Relocation changes addresses but keeps exactly the same owners.
     pub(crate) fn ownership_transfers(&mut self) -> impl Iterator<Item = (u64, bool)> + '_ {
         self.transfers.drain(..)

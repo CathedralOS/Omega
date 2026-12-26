@@ -494,8 +494,14 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    pub(crate) fn has_new_storage(&self) -> bool {
+    pub(crate) fn has_pending_storage_transfers(&self) -> bool {
         self.local_structural_identities.cursor() != Some(self.storage_lifetimes.issued)
+            || self.call_stack.has_changed_slots()
+            || self.core_residents.has_ownership_transfers()
+            || self.reference_referents.has_changed_owners()
+            || self.structural_element_view_fields.has_changed_owners()
+            || self.structural_byte_sequence_fields.has_changed_owners()
+            || self.structural_byte_descriptors.has_changed_owners()
     }
 
     pub(crate) fn settle_storage_transfers(&mut self) {

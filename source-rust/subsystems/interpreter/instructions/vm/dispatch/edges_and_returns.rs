@@ -644,7 +644,11 @@ impl TerminalExecution<'_> {
         }
         // A compiled edge can jump directly to its successor without resolving
         // the block again. Finish transfers after all parallel moves have landed.
-        if needs_retire || has_cleanups || !rebind_places.is_empty() || self.has_new_storage() {
+        if needs_retire
+            || has_cleanups
+            || !rebind_places.is_empty()
+            || self.has_pending_storage_transfers()
+        {
             self.settle_storage_transfers();
         }
         self.current = edge.target_id;

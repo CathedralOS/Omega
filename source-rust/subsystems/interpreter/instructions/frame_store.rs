@@ -67,6 +67,10 @@ impl<T> Frames<T> {
         }
     }
 
+    pub(crate) fn has_changed_slots(&self) -> bool {
+        !self.changed.is_empty()
+    }
+
     // Loan sets stay attached to suspended and parked frames. Only a
     // changed slot needs to publish new bindings at the next transfer.
     pub(crate) fn take_changed_slot(&mut self) -> Option<usize> {
