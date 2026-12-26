@@ -138,18 +138,23 @@ pub fn collect_product_provider_selections_from_side_tables(
         let slot_app = selection.subject.application.clone();
         let prov_app = selection.provider.application.clone();
         let selection = super::form_provider_selection_from_side_tables(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            source_provenance::DependencyScope::Product,
+            super::SideTableProviderScope {
+                syntax,
+                dense_index,
+                resolved,
+                sources,
+                scope: source_provenance::DependencyScope::Product,
+                scope_index: None,
+            },
             selection.subject,
             slot_app.as_deref(),
             selection.provider,
             prov_app.as_deref(),
-            selection.target,
-            selection.composition_mode,
-            selection.source_span,
+            super::ProviderSelectionContext {
+                target: selection.target,
+                composition_mode: selection.composition_mode,
+                source_span: selection.source_span,
+            },
         )
         .map_err(|diagnostic| vec![diagnostic])?
         .selection;

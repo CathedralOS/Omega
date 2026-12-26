@@ -21,8 +21,7 @@ pub(crate) use record::ScopeItemIndex;
 pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
 pub use retained::rejoin_provider_defaults_from_side_tables;
 pub(crate) use retained::{
-    capture_provider_selection_from_side_tables,
-    capture_provider_selection_from_side_tables_indexed, rejoin_in_scope_from_side_tables,
+    capture_provider_selection_from_side_tables, rejoin_in_scope_from_side_tables,
 };
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -146,59 +145,49 @@ pub(crate) fn operator_family_from_side_tables(
     Ok(coordinates)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SideTableProviderScope<'a> {
+    pub(crate) syntax: &'a SyntaxTrees,
+    pub(crate) dense_index: &'a DenseSyntaxIndex,
+    pub(crate) resolved: &'a ResolvedSideTable,
+    pub(crate) sources: &'a crate::source_inputs::SourceMap,
+    pub(crate) scope: source_provenance::DependencyScope,
+    pub(crate) scope_index: Option<&'a ScopeItemIndex<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ProviderSelectionContext {
+    pub(crate) target: Option<ProductTarget>,
+    pub(crate) composition_mode: CompositionMode,
+    pub(crate) source_span: source_text::SourceSpan,
+}
+
 /// Classifies the boundary slot, verifies
 /// the provider is a named conformance in `scope`, enforces generic static
 /// application requirements, and checks non-generic conformance lifetime
 /// spelling directly over frozen `SyntaxTrees` + `ResolvedSideTable` +
 /// `SourceMap`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn form_provider_selection_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
-    scope: source_provenance::DependencyScope,
+    scope_ctx: SideTableProviderScope<'_>,
     slot: SideTableProviderSelectionIdentity,
     slot_application_identity: Option<&str>,
     provider: SideTableProviderSelectionIdentity,
     provider_application_identity: Option<&str>,
-    target: Option<ProductTarget>,
-    composition_mode: CompositionMode,
-    source_span: source_text::SourceSpan,
+    selection_ctx: ProviderSelectionContext,
 ) -> Result<SideTableFormedProviderSelection, Diagnostic> {
-    form_provider_selection_from_side_tables_indexed(
+    let SideTableProviderScope {
         syntax,
         dense_index,
         resolved,
         sources,
         scope,
-        None,
-        slot,
-        slot_application_identity,
-        provider,
-        provider_application_identity,
+        scope_index,
+    } = scope_ctx;
+    let ProviderSelectionContext {
         target,
         composition_mode,
         source_span,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn form_provider_selection_from_side_tables_indexed(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
-    scope: source_provenance::DependencyScope,
-    scope_index: Option<&ScopeItemIndex<'_>>,
-    slot: SideTableProviderSelectionIdentity,
-    slot_application_identity: Option<&str>,
-    provider: SideTableProviderSelectionIdentity,
-    provider_application_identity: Option<&str>,
-    target: Option<ProductTarget>,
-    composition_mode: CompositionMode,
-    source_span: source_text::SourceSpan,
-) -> Result<SideTableFormedProviderSelection, Diagnostic> {
+    } = selection_ctx;
     let slot_item = match scope_index {
         Some(index) => index.item_in_scope(slot.symbol),
         None => record::item_in_scope(syntax, dense_index, resolved, sources, scope, slot.symbol),

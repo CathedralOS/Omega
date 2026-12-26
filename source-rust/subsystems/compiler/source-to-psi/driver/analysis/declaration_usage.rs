@@ -86,6 +86,15 @@ pub(crate) struct UsageSideTables<'a> {
     pub(crate) prepared: &'a prepared_source::side_table::PreparedSideTable,
 }
 
+/// Side tables and source map consulted when observing boundary admission claims.
+#[derive(Clone, Copy)]
+pub(crate) struct ClaimObservationTables<'a> {
+    pub(crate) syntax: &'a syntax_trees::SyntaxTrees,
+    pub(crate) dense_index: &'a syntax_trees::DenseSyntaxIndex,
+    pub(crate) resolved: &'a symbol_resolved_trees::side_table::ResolvedSideTable,
+    pub(crate) sources: &'a crate::source_inputs::SourceMap,
+}
+
 impl DeclarationUsageAdvisories {
     /// Observe package-private top-level declarations (`machine`, `const`, `data`,
     /// `domain`) directly from frozen `SyntaxTrees` + Stage 02/03/04 additive
@@ -618,18 +627,20 @@ impl DeclarationUsageAdvisories {
     /// Observe admission claims (bodyless boundary machines authoring an
     /// `ensures` fact) in `subjects` for `purpose` from frozen `SyntaxTrees`
     /// and Stage 02 [`symbol_resolved_trees::side_table::ResolvedSideTable`].
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn observe_claims_side_tables(
         &mut self,
-        syntax: &syntax_trees::SyntaxTrees,
-        dense_index: &syntax_trees::DenseSyntaxIndex,
-        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-        sources: &crate::source_inputs::SourceMap,
+        tables: ClaimObservationTables<'_>,
         subjects: &[Option<PackageKeyIdentity>],
         purpose: DependencyScope,
         granted_symbol_ids: &[u32],
     ) {
         use syntax_trees::item::{CapabilityContractKind, Item};
+        let ClaimObservationTables {
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+        } = tables;
 
         if subjects.is_empty() {
             return;
@@ -1118,11 +1129,14 @@ machine main() -> u64 {
                 subject: None,
             },
         );
+        let claim_tables = ClaimObservationTables {
+            syntax: &typed.ast,
+            dense_index: &typed.dense_index,
+            resolved: &typed.resolved,
+            sources: &sources,
+        };
         advisories.observe_claims_side_tables(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            &sources,
+            claim_tables,
             &[None],
             DependencyScope::Product,
             &[granted_sym],
@@ -1160,15 +1174,7 @@ machine main() -> u64 {
 
         // Negative twin: non-matching scope (Build) must not report Product claims.
         let mut wrong_scope = DeclarationUsageAdvisories::default();
-        wrong_scope.observe_claims_side_tables(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            &sources,
-            &[None],
-            DependencyScope::Build,
-            &[],
-        );
+        wrong_scope.observe_claims_side_tables(claim_tables, &[None], DependencyScope::Build, &[]);
         assert!(wrong_scope.warnings().is_empty());
     }
 

@@ -459,10 +459,12 @@ pub(in super::super) fn compile_product_for_extent_target(
             })
             .collect();
         usage.observe_claims_side_tables(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            &source.parsed.files,
+            crate::driver::declaration_usage::ClaimObservationTables {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                sources: &source.parsed.files,
+            },
             &[source.product.subject],
             source_provenance::DependencyScope::Product,
             &granted_symbol_ids,

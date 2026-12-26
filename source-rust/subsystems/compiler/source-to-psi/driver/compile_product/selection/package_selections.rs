@@ -420,31 +420,32 @@ impl PackageHandoffDeclarations {
                 let (slot_identity, slot_application) = provider_operand(slot, true)?;
                 let (provider_identity, provider_application) =
                     provider_operand(implementation, false)?;
-                let choice =
-                    provider_declarations::form_provider_selection_from_side_tables_indexed(
-                        syntax,
-                        dense,
-                        resolved,
-                        files,
-                        scope,
-                        Some(&scope_index),
-                        slot_identity,
-                        slot_application.as_ref().map(|(_, id)| id.as_str()),
-                        provider_identity,
-                        provider_application.as_ref().map(|(_, id)| id.as_str()),
-                        event.target,
-                        event.composition.unwrap_or(
+                let provider_scope = provider_declarations::SideTableProviderScope {
+                    syntax,
+                    dense_index: dense,
+                    resolved,
+                    sources: files,
+                    scope,
+                    scope_index: Some(&scope_index),
+                };
+                let choice = provider_declarations::form_provider_selection_from_side_tables(
+                    provider_scope,
+                    slot_identity,
+                    slot_application.as_ref().map(|(_, id)| id.as_str()),
+                    provider_identity,
+                    provider_application.as_ref().map(|(_, id)| id.as_str()),
+                    provider_declarations::ProviderSelectionContext {
+                        target: event.target,
+                        composition_mode: event.composition.unwrap_or(
                             semantic_vocabulary::source_selections::CompositionMode::Fused,
                         ),
-                        occurrence,
-                    )
-                    .map_err(|error| vec![error])?;
+                        source_span: occurrence,
+                    },
+                )
+                .map_err(|error| vec![error])?;
                 result.providers.push(
-                    provider_declarations::capture_provider_selection_from_side_tables_indexed(
-                        syntax,
-                        files,
-                        scope,
-                        &scope_index,
+                    provider_declarations::capture_provider_selection_from_side_tables(
+                        provider_scope,
                         &choice.selection,
                         slot_application,
                         provider_application,
@@ -2456,29 +2457,31 @@ impl crate::InterpretedProviderSelections {
             let (slot_identity, slot_application, slot_scope) = resolve_operand(slot, true)?;
             let (provider_identity, provider_application, _provider_scope) =
                 resolve_operand(implementation, false)?;
-            let choice = provider_declarations::form_provider_selection_from_side_tables(
+            let provider_scope = provider_declarations::SideTableProviderScope {
                 syntax,
-                dense,
+                dense_index: dense,
                 resolved,
-                files,
-                slot_scope,
+                sources: files,
+                scope: slot_scope,
+                scope_index: None,
+            };
+            let choice = provider_declarations::form_provider_selection_from_side_tables(
+                provider_scope,
                 slot_identity,
                 slot_application.as_ref().map(|(_, id)| id.as_str()),
                 provider_identity,
                 provider_application.as_ref().map(|(_, id)| id.as_str()),
-                event.target,
-                event
-                    .composition
-                    .unwrap_or(semantic_vocabulary::source_selections::CompositionMode::Fused),
-                occurrence,
+                provider_declarations::ProviderSelectionContext {
+                    target: event.target,
+                    composition_mode: event
+                        .composition
+                        .unwrap_or(semantic_vocabulary::source_selections::CompositionMode::Fused),
+                    source_span: occurrence,
+                },
             )
             .map_err(|error| vec![error])?;
             let retained = provider_declarations::capture_provider_selection_from_side_tables(
-                syntax,
-                dense,
-                resolved,
-                files,
-                slot_scope,
+                provider_scope,
                 &choice.selection,
                 slot_application,
                 provider_application,
