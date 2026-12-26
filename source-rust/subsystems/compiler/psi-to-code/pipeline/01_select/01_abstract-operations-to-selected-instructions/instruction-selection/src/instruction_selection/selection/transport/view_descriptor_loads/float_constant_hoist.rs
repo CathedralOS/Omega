@@ -85,7 +85,6 @@ pub(super) fn delete_dead_pure_materializations(
 
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
-    let edge_transported = collect_edge_transported_registers(function);
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let has_settlements = !function.boundary_settlements.is_empty();
@@ -140,7 +139,7 @@ pub(super) fn delete_dead_pure_materializations(
                 && usage.is_ssa_value(dst)
                 && !is_entry_fixed(function, dst)
                 && !origin_index.has_other(inst.id, dst)
-                && edge_transported.get(dst.0 as usize) == Some(&false)
+                && usage.is_not_edge_transported(dst)
             {
                 let next_term_prov =
                     if term_accepts_prov && has_provenance_to_merge(&inst.provenance) {
@@ -235,7 +234,7 @@ pub(super) fn hoist_loop_float_constants(
     let mut in_body = vec![false; block_count];
     let mut worklist: Vec<u32> = Vec::new();
     for h in 0..block_count {
-        if !cfg.in_loop[h] || cfg.idom[h] == super::NONE_BLOCK_IDX {
+        if !cfg.in_loop(h) || cfg.idom(h) == super::NONE_BLOCK_IDX {
             continue;
         }
         worklist.clear();
@@ -256,7 +255,7 @@ pub(super) fn hoist_loop_float_constants(
                 body.push(u_u32);
                 for &p_u32 in cfg.preds(u) {
                     let p = p_u32 as usize;
-                    if !in_body[p] && cfg.idom[p] != super::NONE_BLOCK_IDX {
+                    if !in_body[p] && cfg.idom(p) != super::NONE_BLOCK_IDX {
                         worklist.push(p_u32);
                     }
                 }
@@ -282,7 +281,6 @@ pub(super) fn hoist_loop_float_constants(
     }
     let mut inst_accesses = InstructionAccessIndex::new(function);
     let mut usage = RegisterUsage::new(function);
-    let mut edge_transported = collect_edge_transported_registers(function);
     let mut origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let has_settlements = !function.boundary_settlements.is_empty();
@@ -360,9 +358,8 @@ pub(super) fn hoist_loop_float_constants(
     for (header_u32, loop_blocks) in loops {
         let header = header_u32 as usize;
         if dirty {
-            inst_accesses = InstructionAccessIndex::new(function);
-            usage = RegisterUsage::new(function);
-            edge_transported = collect_edge_transported_registers(function);
+            inst_accesses.rebuild(function);
+            usage.rebuild(function);
             origin_index =
                 selected_instructions::compaction::OriginInstructionIndex::from_function(function);
             dirty = false;
@@ -377,7 +374,7 @@ pub(super) fn hoist_loop_float_constants(
         let mut multiple_outside_preds = false;
         for &p_u32 in cfg.preds(header) {
             let p = p_u32 as usize;
-            if block_to_loop_pos[p] == u32::MAX && cfg.idom[p] != super::NONE_BLOCK_IDX {
+            if block_to_loop_pos[p] == u32::MAX && cfg.idom(p) != super::NONE_BLOCK_IDX {
                 if unique_preheader.is_some() {
                     multiple_outside_preds = true;
                     break;
@@ -522,7 +519,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.uses_of(dst) == 1
                             && !is_entry_fixed(function, dst)
                             && !origin_index.has_other(inst.id, dst)
-                            && edge_transported.get(dst.0 as usize) == Some(&false)
+                            && usage.is_not_edge_transported(dst)
                             && !usage.has_tied_use(dst)
                             && !usage.has_fixed_operand(dst)
                         {
@@ -537,7 +534,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.uses_of(dst) > 0
                             && !is_entry_fixed(function, dst)
                             && !origin_index.has_other(inst.id, dst)
-                            && edge_transported.get(dst.0 as usize) == Some(&false)
+                            && usage.is_not_edge_transported(dst)
                             && !usage.has_tied_use(dst)
                             && !usage.has_fixed_operand(dst)
                             && let Some(vr) = function.virtual_registers.get(dst.0 as usize)
@@ -570,7 +567,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.uses_of(dst) > 0
                             && !is_entry_fixed(function, dst)
                             && !origin_index.has_other(inst.id, dst)
-                            && edge_transported.get(dst.0 as usize) == Some(&false)
+                            && usage.is_not_edge_transported(dst)
                             && !usage.has_tied_use(dst)
                             && !usage.has_fixed_operand(dst)
                             && let Some(vr) = function.virtual_registers.get(dst.0 as usize)

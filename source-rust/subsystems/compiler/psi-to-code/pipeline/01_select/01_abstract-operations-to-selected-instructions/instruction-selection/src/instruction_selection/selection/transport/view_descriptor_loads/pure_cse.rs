@@ -645,23 +645,29 @@ fn is_pure_expr_candidate_kind(kind: SelectedInstructionKind) -> bool {
     )
 }
 
+const CSE_BLOCK_HAS_CALL: u8 = 1 << 0;
+const CSE_BLOCK_VISITED: u8 = 1 << 1;
+
 #[derive(Default)]
-pub(super) struct PureCseScratch {
-    block_has_call: Vec<bool>,
-    visited: Vec<bool>,
-    substitutions: Vec<Option<VirtualRegisterId>>,
-    deleted: Vec<bool>,
-    merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
+pub(super) struct PureCseWorkScratch {
+    pub(super) substitutions: Vec<Option<VirtualRegisterId>>,
+    pub(super) deleted: Vec<bool>,
+    pub(super) merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
     reach_marks: Vec<u32>,
     reach_epoch: u32,
     reach_stack: Vec<u32>,
     local_exprs: ScopedPureExprMap,
-    dom_exprs: ScopedPureExprMap,
-    imm64_stamp: Vec<u32>,
-    imm64_val: Vec<u64>,
+    imm64: Vec<(u32, u64)>,
     imm64_epoch: u32,
     cross_call_fp_consts: Vec<((u8, u64), VirtualRegisterId, usize)>,
     extended_fp_consts: Vec<VirtualRegisterId>,
+}
+
+#[derive(Default)]
+pub(super) struct PureCseScratch {
+    pub(super) block_flags: Vec<u8>,
+    dom_exprs: ScopedPureExprMap,
+    pub(super) work: PureCseWorkScratch,
 }
 
 /// Reuse identical pure SSA expressions across call-free regions in the
@@ -692,6 +698,7 @@ pub(super) fn reuse_pure_expressions(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn reuse_pure_expressions_with_scratch(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
@@ -723,31 +730,26 @@ pub(super) fn reuse_pure_expressions_with_scratch(
     }
 
     let mut indexes = index_pool.take_or_rebuild(function);
-    let _ = indexes.edge_transported(function);
-    let _ = indexes.exact_arithmetic_operands(function);
     let _ = indexes.origin_index(function);
     let cfg = shared_cfg.get_or_insert_with(|| {
         CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
     });
 
     let block_count = function.blocks.len();
-    let block_has_call = &mut scratch.block_has_call;
-    block_has_call.clear();
-    block_has_call.reserve(block_count);
+    let block_flags = &mut scratch.block_flags;
+    block_flags.clear();
+    block_flags.reserve(block_count);
     let mut any_block_has_call = false;
     for block in &function.blocks {
         let has_call = block.instructions.iter().any(is_cse_call_barrier);
         any_block_has_call |= has_call;
-        block_has_call.push(has_call);
+        block_flags.push(if has_call { CSE_BLOCK_HAS_CALL } else { 0 });
     }
 
-    scratch.substitutions.clear();
-    scratch.deleted.clear();
-    scratch.merged_term_prov.clear();
+    scratch.work.substitutions.clear();
+    scratch.work.deleted.clear();
+    scratch.work.merged_term_prov.clear();
     let mut any_reused = false;
-    let visited = &mut scratch.visited;
-    visited.clear();
-    visited.resize(block_count, false);
     let max_cross_call_fp_consts = if callee_saved_fp_regs >= 10 {
         3
     } else if callee_saved_fp_regs > 0 {
@@ -768,34 +770,34 @@ pub(super) fn reuse_pure_expressions_with_scratch(
         // intermediate block on any path from `parent` to `child` (including
         // loop backedges into `child`) contains a call, do not keep expressions
         // from `parent` live across that call into `child`.
-        if ctx.reach_marks.len() < ctx.cfg.block_count() {
-            ctx.reach_marks.resize(ctx.cfg.block_count(), 0);
+        if ctx.work.reach_marks.len() < ctx.cfg.block_count() {
+            ctx.work.reach_marks.resize(ctx.cfg.block_count(), 0);
         }
-        *ctx.reach_epoch = ctx.reach_epoch.wrapping_add(1);
-        if *ctx.reach_epoch == 0 {
-            ctx.reach_marks.fill(0);
-            *ctx.reach_epoch = 1;
+        ctx.work.reach_epoch = ctx.work.reach_epoch.wrapping_add(1);
+        if ctx.work.reach_epoch == 0 {
+            ctx.work.reach_marks.fill(0);
+            ctx.work.reach_epoch = 1;
         }
-        let epoch = *ctx.reach_epoch;
-        ctx.reach_marks[parent] = epoch;
-        ctx.reach_stack.clear();
+        let epoch = ctx.work.reach_epoch;
+        ctx.work.reach_marks[parent] = epoch;
+        ctx.work.reach_stack.clear();
         for &p_u32 in child_preds {
             let p = p_u32 as usize;
-            if ctx.reach_marks[p] != epoch {
-                ctx.reach_marks[p] = epoch;
-                ctx.reach_stack.push(p_u32);
+            if ctx.work.reach_marks[p] != epoch {
+                ctx.work.reach_marks[p] = epoch;
+                ctx.work.reach_stack.push(p_u32);
             }
         }
-        while let Some(b_u32) = ctx.reach_stack.pop() {
+        while let Some(b_u32) = ctx.work.reach_stack.pop() {
             let b = b_u32 as usize;
-            if ctx.block_has_call[b] {
+            if ctx.block_flags[b] & CSE_BLOCK_HAS_CALL != 0 {
                 return false;
             }
             for &p_u32 in ctx.cfg.preds(b) {
                 let p = p_u32 as usize;
-                if ctx.reach_marks[p] != epoch {
-                    ctx.reach_marks[p] = epoch;
-                    ctx.reach_stack.push(p_u32);
+                if ctx.work.reach_marks[p] != epoch {
+                    ctx.work.reach_marks[p] = epoch;
+                    ctx.work.reach_stack.push(p_u32);
                 }
             }
         }
@@ -803,35 +805,37 @@ pub(super) fn reuse_pure_expressions_with_scratch(
     }
 
     fn scan_block(block_idx: usize, ctx: &mut CseContext<'_>, dom_exprs: &mut ScopedPureExprMap) {
-        ctx.local_exprs.clear_all();
+        ctx.work.local_exprs.clear_all();
         if ctx.max_cross_call_fp_consts > 0 {
-            *ctx.imm64_epoch = ctx.imm64_epoch.wrapping_add(1);
-            if *ctx.imm64_epoch == 0 {
-                ctx.imm64_stamp.fill(0);
-                *ctx.imm64_epoch = 1;
+            ctx.work.imm64_epoch = ctx.work.imm64_epoch.wrapping_add(1);
+            if ctx.work.imm64_epoch == 0 {
+                for entry in &mut ctx.work.imm64 {
+                    entry.0 = 0;
+                }
+                ctx.work.imm64_epoch = 1;
             }
         }
-        ctx.cross_call_fp_consts.clear();
-        ctx.extended_fp_consts.clear();
+        ctx.work.cross_call_fp_consts.clear();
+        ctx.work.extended_fp_consts.clear();
         let mut call_epoch = 0usize;
         let block = &ctx.function.blocks[block_idx];
-        let block_may_call = ctx.block_has_call[block_idx];
+        let block_may_call = ctx.block_flags[block_idx] & CSE_BLOCK_HAS_CALL != 0;
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
 
         for (pos, inst) in block.instructions.iter().enumerate() {
             if block_may_call && is_cse_call_barrier(inst) {
                 dom_exprs.clear_scope();
-                ctx.local_exprs.clear_all();
+                ctx.work.local_exprs.clear_all();
                 if ctx.max_cross_call_fp_consts > 0 && inst.kind.call_target().is_some() {
                     call_epoch += 1;
                 } else {
-                    ctx.cross_call_fp_consts.clear();
+                    ctx.work.cross_call_fp_consts.clear();
                 }
                 continue;
             }
 
             if ctx.inst_accesses.of(inst.id).is_empty()
-                && let Some((expr, dst)) = pure_expr_of(inst, ctx.usage, ctx.substitutions)
+                && let Some((expr, dst)) = pure_expr_of(inst, ctx.usage, &ctx.work.substitutions)
                 && !inst_in_sorted_foreign_call_ops(ctx.foreign_call_ops, inst)
                 && ctx.usage.is_ssa_value(dst)
                 && !is_entry_fixed(ctx.function, dst)
@@ -842,27 +846,27 @@ pub(super) fn reuse_pure_expressions_with_scratch(
                     && let PureExpr::MaterializeI64(bits) = expr
                 {
                     let dst_idx = dst.0 as usize;
-                    if dst_idx >= ctx.imm64_stamp.len() {
+                    if dst_idx >= ctx.work.imm64.len() {
                         let new_len = ctx.function.virtual_registers.len().max(dst_idx + 1);
-                        ctx.imm64_stamp.resize(new_len, 0);
-                        ctx.imm64_val.resize(new_len, 0);
+                        ctx.work.imm64.resize(new_len, (0, 0));
                     }
-                    ctx.imm64_stamp[dst_idx] = *ctx.imm64_epoch;
-                    ctx.imm64_val[dst_idx] = bits;
+                    ctx.work.imm64[dst_idx] = (ctx.work.imm64_epoch, bits);
                 }
                 let fp_const_key = if ctx.max_cross_call_fp_consts > 0 {
                     match expr {
                         PureExpr::MaterializeScalarFloatImm(fmt, bits) => Some((fmt, bits)),
-                        PureExpr::BitsToFloat64(src) => {
-                            let src_idx = src.0 as usize;
-                            (ctx.imm64_stamp.get(src_idx).copied() == Some(*ctx.imm64_epoch))
-                                .then(|| (1u8, ctx.imm64_val[src_idx]))
-                        }
-                        PureExpr::BitsToFloat32(src) => {
-                            let src_idx = src.0 as usize;
-                            (ctx.imm64_stamp.get(src_idx).copied() == Some(*ctx.imm64_epoch))
-                                .then(|| (0u8, ctx.imm64_val[src_idx]))
-                        }
+                        PureExpr::BitsToFloat64(src) => ctx
+                            .work
+                            .imm64
+                            .get(src.0 as usize)
+                            .filter(|&&(stamp, _)| stamp == ctx.work.imm64_epoch)
+                            .map(|&(_, bits)| (1u8, bits)),
+                        PureExpr::BitsToFloat32(src) => ctx
+                            .work
+                            .imm64
+                            .get(src.0 as usize)
+                            .filter(|&&(stamp, _)| stamp == ctx.work.imm64_epoch)
+                            .map(|&(_, bits)| (0u8, bits)),
                         PureExpr::AddI64(..)
                         | PureExpr::AddShiftedLeftI64(..)
                         | PureExpr::ShiftedAluI64(..)
@@ -896,7 +900,7 @@ pub(super) fn reuse_pure_expressions_with_scratch(
                 };
 
                 let existing = if expr.is_same_block_only() {
-                    ctx.local_exprs.find(expr)
+                    ctx.work.local_exprs.find(expr)
                 } else {
                     dom_exprs.find(expr)
                 };
@@ -904,15 +908,19 @@ pub(super) fn reuse_pure_expressions_with_scratch(
                 let (existing, crossed_call_reg) = if let Some(prev) = existing {
                     (Some(prev), None)
                 } else if let Some(fp_key) = fp_const_key {
-                    let found = ctx.cross_call_fp_consts.iter().find_map(|&(k, r, epoch)| {
-                        (k == fp_key && same_register_class_and_type(ctx.function, r, dst))
-                            .then_some((r, epoch))
-                    });
+                    let found = ctx
+                        .work
+                        .cross_call_fp_consts
+                        .iter()
+                        .find_map(|&(k, r, epoch)| {
+                            (k == fp_key && same_register_class_and_type(ctx.function, r, dst))
+                                .then_some((r, epoch))
+                        });
                     if let Some((prev, epoch)) = found {
                         let crosses = epoch < call_epoch;
                         let allowed = !crosses
-                            || ctx.extended_fp_consts.contains(&prev)
-                            || ctx.extended_fp_consts.len() < ctx.max_cross_call_fp_consts;
+                            || ctx.work.extended_fp_consts.contains(&prev)
+                            || ctx.work.extended_fp_consts.len() < ctx.max_cross_call_fp_consts;
                         if allowed {
                             (Some(prev), crosses.then_some(prev))
                         } else {
@@ -928,15 +936,10 @@ pub(super) fn reuse_pure_expressions_with_scratch(
                 let inst_has_work = !inst.provenance.work.is_empty();
                 let inst_has_obl = inst.provenance.has_any_obligations();
                 if let Some(prev_reg) = existing
-                    && ctx.edge_transported.get(dst.0 as usize) == Some(&false)
+                    && ctx.usage.is_not_edge_transported(dst)
                     && !ctx.origin_index.has_other(inst.id, dst)
                     && same_register_class_and_type(ctx.function, prev_reg, dst)
-                    && preserves_exact_arithmetic_provenance(
-                        ctx.function,
-                        ctx.exact_arithmetic_operands,
-                        dst,
-                        prev_reg,
-                    )
+                    && preserves_exact_arithmetic_provenance(ctx.function, ctx.usage, dst, prev_reg)
                     && inst.provenance.edges.is_empty()
                     && (term_accepts_prov
                         || (inst.provenance.operations.is_empty()
@@ -952,8 +955,9 @@ pub(super) fn reuse_pure_expressions_with_scratch(
                         inst_has_obl,
                     )
                 {
-                    if ctx.substitutions.is_empty() {
-                        ctx.substitutions
+                    if ctx.work.substitutions.is_empty() {
+                        ctx.work
+                            .substitutions
                             .resize(ctx.function.virtual_registers.len(), None);
                         let max_inst_id = ctx
                             .function
@@ -963,12 +967,14 @@ pub(super) fn reuse_pure_expressions_with_scratch(
                             .map(|i| i.id.0 as usize + 1)
                             .max()
                             .unwrap_or(0);
-                        ctx.deleted.resize(max_inst_id, false);
-                        ctx.merged_term_prov.resize(ctx.function.blocks.len(), None);
+                        ctx.work.deleted.resize(max_inst_id, false);
+                        ctx.work
+                            .merged_term_prov
+                            .resize(ctx.function.blocks.len(), None);
                     }
                     if term_accepts_prov
                         && !try_stage_merged_provenance(
-                            &mut ctx.merged_term_prov[block_idx],
+                            &mut ctx.work.merged_term_prov[block_idx],
                             &terminator_instruction(&block.terminator).provenance,
                             inst,
                         )
@@ -976,27 +982,29 @@ pub(super) fn reuse_pure_expressions_with_scratch(
                         continue;
                     }
                     if let Some(ext_reg) = crossed_call_reg
-                        && !ctx.extended_fp_consts.contains(&ext_reg)
+                        && !ctx.work.extended_fp_consts.contains(&ext_reg)
                     {
-                        ctx.extended_fp_consts.push(ext_reg);
+                        ctx.work.extended_fp_consts.push(ext_reg);
                     }
-                    ctx.substitutions[dst.0 as usize] = Some(prev_reg);
-                    ctx.deleted[inst.id.0 as usize] = true;
+                    ctx.work.substitutions[dst.0 as usize] = Some(prev_reg);
+                    ctx.work.deleted[inst.id.0 as usize] = true;
                     *ctx.any_reused = true;
                     continue;
                 }
 
-                if ctx.edge_transported.get(dst.0 as usize) == Some(&false) {
+                if ctx.usage.is_not_edge_transported(dst) {
                     if let Some(fp_key) = fp_const_key
-                        && !ctx.cross_call_fp_consts.iter().any(|&(k, r, _)| {
+                        && !ctx.work.cross_call_fp_consts.iter().any(|&(k, r, _)| {
                             k == fp_key && same_register_class_and_type(ctx.function, r, dst)
                         })
                     {
-                        ctx.cross_call_fp_consts.push((fp_key, dst, call_epoch));
+                        ctx.work
+                            .cross_call_fp_consts
+                            .push((fp_key, dst, call_epoch));
                     }
 
                     if expr.is_same_block_only() {
-                        ctx.local_exprs.push(expr, dst);
+                        ctx.work.local_exprs.push(expr, dst);
                     } else {
                         dom_exprs.push(expr, dst);
                     }
@@ -1009,65 +1017,51 @@ pub(super) fn reuse_pure_expressions_with_scratch(
         block_idx: usize,
         ctx: &mut CseContext<'_>,
         dom_exprs: &mut ScopedPureExprMap,
-        visited: &mut [bool],
     ) {
-        visited[block_idx] = true;
+        ctx.block_flags[block_idx] |= CSE_BLOCK_VISITED;
         let saved = dom_exprs.checkpoint();
         scan_block(block_idx, ctx, dom_exprs);
         for &child_u32 in ctx.cfg.dom_children(block_idx) {
             let child = child_u32 as usize;
             if dom_exprs.is_empty() || is_call_free_from_idom(block_idx, child, ctx) {
-                walk_dom_tree(child, ctx, dom_exprs, visited);
+                walk_dom_tree(child, ctx, dom_exprs);
             } else {
                 let child_saved = dom_exprs.checkpoint();
                 dom_exprs.clear_scope();
-                walk_dom_tree(child, ctx, dom_exprs, visited);
+                walk_dom_tree(child, ctx, dom_exprs);
                 dom_exprs.restore_scope(child_saved);
             }
         }
         dom_exprs.restore_scope(saved);
     }
 
-    scratch.local_exprs.clear_all();
+    scratch.work.local_exprs.clear_all();
     scratch.dom_exprs.clear_all();
-    scratch.cross_call_fp_consts.clear();
-    scratch.extended_fp_consts.clear();
-    scratch.reach_stack.clear();
+    scratch.work.cross_call_fp_consts.clear();
+    scratch.work.extended_fp_consts.clear();
+    scratch.work.reach_stack.clear();
     let mut ctx = CseContext {
         function,
         foreign_call_ops,
         inst_accesses: &indexes.inst_accesses,
         usage: &indexes.usage,
-        edge_transported: indexes.edge_transported_slice(),
-        exact_arithmetic_operands: indexes.exact_arithmetic_operands_slice(),
         origin_index: indexes
             .origin_index
             .as_ref()
             .expect("origin index initialized above"),
         cfg,
-        block_has_call: block_has_call.as_slice(),
+        block_flags: block_flags.as_mut_slice(),
         any_block_has_call,
         max_cross_call_fp_consts,
-        substitutions: &mut scratch.substitutions,
-        deleted: &mut scratch.deleted,
-        merged_term_prov: &mut scratch.merged_term_prov,
         any_reused: &mut any_reused,
-        reach_marks: &mut scratch.reach_marks,
-        reach_epoch: &mut scratch.reach_epoch,
-        reach_stack: &mut scratch.reach_stack,
-        local_exprs: &mut scratch.local_exprs,
-        imm64_stamp: &mut scratch.imm64_stamp,
-        imm64_val: &mut scratch.imm64_val,
-        imm64_epoch: &mut scratch.imm64_epoch,
-        cross_call_fp_consts: &mut scratch.cross_call_fp_consts,
-        extended_fp_consts: &mut scratch.extended_fp_consts,
+        work: &mut scratch.work,
     };
 
     if let Some(entry_idx) = cfg.entry_idx {
-        walk_dom_tree(entry_idx, &mut ctx, &mut scratch.dom_exprs, visited);
+        walk_dom_tree(entry_idx, &mut ctx, &mut scratch.dom_exprs);
     }
-    for (block_idx, &was_visited) in visited.iter().enumerate() {
-        if !was_visited {
+    for block_idx in 0..block_count {
+        if ctx.block_flags[block_idx] & CSE_BLOCK_VISITED == 0 {
             scratch.dom_exprs.clear_all();
             scan_block(block_idx, &mut ctx, &mut scratch.dom_exprs);
         }
@@ -1079,13 +1073,14 @@ pub(super) fn reuse_pure_expressions_with_scratch(
     }
 
     for i in 0..vreg_count {
-        if let Some(target) = scratch.substitutions[i] {
-            scratch.substitutions[i] = Some(resolve_substitution(target, &scratch.substitutions));
+        if let Some(target) = scratch.work.substitutions[i] {
+            scratch.work.substitutions[i] =
+                Some(resolve_substitution(target, &scratch.work.substitutions));
         }
     }
-    apply_substitutions(function, &scratch.substitutions);
-    flush_merged_terminator_provenance(function, &mut scratch.merged_term_prov);
-    remove_deleted_instructions(function, &scratch.deleted);
+    apply_substitutions(function, &scratch.work.substitutions);
+    flush_merged_terminator_provenance(function, &mut scratch.work.merged_term_prov);
+    remove_deleted_instructions(function, &scratch.work.deleted);
 
     // Clean up any pure `MaterializeI64` instructions that became dead after
     // reusing downstream `BitsToFloat32`/`BitsToFloat64` constants.
@@ -1109,7 +1104,7 @@ pub(super) fn resolve_substitution(
     reg
 }
 
-fn is_exact_arithmetic_instruction(kind: &SelectedInstructionKind) -> bool {
+pub(super) fn is_exact_arithmetic_instruction(kind: &SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::ExactAddI64 { .. }
@@ -1126,28 +1121,6 @@ fn is_exact_arithmetic_instruction(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ExactShiftRightI64 { .. }
             | SelectedInstructionKind::ExactShiftRightU64 { .. }
     )
-}
-
-pub(super) fn fill_exact_arithmetic_operand_registers(
-    function: &SelectedFunction,
-    used: &mut Vec<bool>,
-) {
-    used.clear();
-    used.resize(function.virtual_registers.len(), false);
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            if !is_exact_arithmetic_instruction(&inst.kind) {
-                continue;
-            }
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some(slot) = used.get_mut(op.virtual_register.0 as usize)
-                {
-                    *slot = true;
-                }
-            }
-        }
-    }
 }
 
 fn virtual_register_source_value(
@@ -1170,15 +1143,11 @@ fn virtual_register_source_value(
 
 pub(super) fn preserves_exact_arithmetic_provenance(
     function: &SelectedFunction,
-    exact_arithmetic_operands: &[bool],
+    usage: &RegisterUsage,
     replaced: VirtualRegisterId,
     replacement: VirtualRegisterId,
 ) -> bool {
-    if !exact_arithmetic_operands
-        .get(replaced.0 as usize)
-        .copied()
-        .unwrap_or(false)
-    {
+    if !usage.is_exact_arithmetic_operand(replaced) {
         return true;
     }
     let Some(replaced_source) = virtual_register_source_value(function, replaced) else {
@@ -1199,75 +1168,4 @@ pub(super) fn same_register_class_and_type(
         return false;
     };
     va.class == vb.class && va.scalar_type == vb.scalar_type
-}
-
-pub(super) fn collect_edge_transported_registers(function: &SelectedFunction) -> Vec<bool> {
-    let mut transported = Vec::new();
-    fill_edge_transported_registers(function, &mut transported);
-    transported
-}
-
-pub(super) fn fill_edge_transported_registers(
-    function: &SelectedFunction,
-    transported: &mut Vec<bool>,
-) {
-    let n = function.virtual_registers.len();
-    transported.clear();
-    transported.resize(n, false);
-    let mut mark = |reg: VirtualRegisterId| {
-        if let Some(slot) = transported.get_mut(reg.0 as usize) {
-            *slot = true;
-        }
-    };
-    for vreg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
-            mark(register);
-            mark(vreg.id);
-        }
-    }
-    for block in &function.blocks {
-        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
-            for binding in &succ.bindings {
-                if let SelectedValueTransport::Registers {
-                    argument,
-                    parameter,
-                } = binding.transport
-                {
-                    mark(argument);
-                    mark(parameter);
-                }
-            }
-            for binding in &succ.structural_bindings {
-                match binding.transport {
-                    SelectedStructuralTransport::WholeValue { argument, .. } => mark(argument),
-                    SelectedStructuralTransport::Address {
-                        base: SelectedAddressBase::Register(reg),
-                        ..
-                    }
-                    | SelectedStructuralTransport::ScalarReference {
-                        base: SelectedAddressBase::Register(reg),
-                        ..
-                    } => mark(reg),
-                    SelectedStructuralTransport::Unused
-                    | SelectedStructuralTransport::ScalarReference { .. }
-                    | SelectedStructuralTransport::Address { .. } => {}
-                }
-            }
-            if let Some(case) = &succ.structural_case {
-                if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source {
-                    mark(pointer);
-                }
-                for payload in &case.payloads {
-                    if let SelectedCasePayloadTransport::Registers {
-                        argument,
-                        parameter,
-                    } = payload.transport
-                    {
-                        mark(argument);
-                        mark(parameter);
-                    }
-                }
-            }
-        }
-    }
 }

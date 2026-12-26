@@ -389,13 +389,9 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     }
 
     let mut indexes = index_pool.take_or_rebuild(function);
-    let _ = indexes.edge_transported(function);
-    let _ = indexes.exact_arithmetic_operands(function);
     let _ = indexes.origin_index(function);
     let inst_accesses = &indexes.inst_accesses;
     let usage = &indexes.usage;
-    let edge_transported = indexes.edge_transported_slice();
-    let exact_arithmetic_operands = indexes.exact_arithmetic_operands_slice();
     let origin_index = indexes
         .origin_index
         .as_ref()
@@ -616,7 +612,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     let cfg = shared_cfg.get_or_insert_with(|| {
         CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
     });
-    let edge_pred_counts = &cfg.edge_pred_counts;
 
     let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
@@ -628,8 +623,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         function: &'a SelectedFunction,
         inst_accesses: &'a InstructionAccessIndex,
         usage: &'a RegisterUsage,
-        edge_transported: &'a [bool],
-        exact_arithmetic_operands: &'a [bool],
         origin_index: &'a selected_instructions::compaction::OriginInstructionIndex,
         known_zero_ext_bytes: &'a [u8],
         non_return_fixed: &'a [bool],
@@ -639,7 +632,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         param_ptr: &'a [bool],
         sorted_foreign_ops: &'a [semantic_vocabulary::OperationId],
         cfg: &'a CfgDominators,
-        edge_pred_counts: &'a [u32],
         substitutions: &'a mut Vec<Option<VirtualRegisterId>>,
         deleted: &'a mut Vec<bool>,
         merged_term_prov: &'a mut Vec<Option<selected_instructions::SelectedInstructionProvenance>>,
@@ -679,7 +671,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 && !is_entry_fixed(ctx.function, val)
                                 && !ctx.usage.has_tied_use(val)
                                 && !ctx.usage.has_fixed_operand(val)
-                                && ctx.edge_transported.get(val.0 as usize) == Some(&false)
+                                && ctx.usage.is_not_edge_transported(val)
                             {
                                 stored.push(TrackedLocalValue {
                                     slot,
@@ -727,7 +719,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 && !is_entry_fixed(ctx.function, val)
                                 && !ctx.usage.has_tied_use(val)
                                 && !ctx.usage.has_fixed_operand(val)
-                                && ctx.edge_transported.get(val.0 as usize) == Some(&false)
+                                && ctx.usage.is_not_edge_transported(val)
                             {
                                 stored.push(TrackedLocalValue {
                                     slot,
@@ -797,7 +789,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                         && !ctx.origin_index.has_other(inst.id, dst)
                         && !ctx.usage.has_tied_use(dst)
                         && dst_only_unfixed_or_single_return_fixed
-                        && ctx.edge_transported.get(dst.0 as usize) == Some(&false);
+                        && ctx.usage.is_not_edge_transported(dst);
                     let needs_return_fixed = dst_return_fixed_uses > 0;
                     let foreign_call_load_allowed =
                         !inst_belongs_to_foreign_call(ctx.sorted_foreign_ops, inst)
@@ -819,7 +811,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 && same_register_class_and_type(ctx.function, entry.register, dst)
                                 && preserves_exact_arithmetic_provenance(
                                     ctx.function,
-                                    ctx.exact_arithmetic_operands,
+                                    ctx.usage,
                                     dst,
                                     entry.register,
                                 )
@@ -879,7 +871,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                         && !is_entry_fixed(ctx.function, dst)
                         && !ctx.usage.has_tied_use(dst)
                         && !ctx.usage.has_fixed_operand(dst)
-                        && ctx.edge_transported.get(dst.0 as usize) == Some(&false)
+                        && ctx.usage.is_not_edge_transported(dst)
                     {
                         if !stored.is_empty() {
                             stored.retain(|entry| {
@@ -1026,7 +1018,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
             let child_stored = if can_propagate
                 && !stored.is_empty()
                 && Some(child_idx) != entry_idx
-                && ctx.edge_pred_counts[child_idx] == 1
+                && ctx.cfg.edge_pred_count(child_idx) == 1
                 && let Some(succ) = succs.iter().find(|s| s.block == child_block_id)
             {
                 let mut next = if child_pos + 1 == child_count {
@@ -1062,8 +1054,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         function,
         inst_accesses,
         usage,
-        edge_transported,
-        exact_arithmetic_operands,
         origin_index,
         known_zero_ext_bytes: &known_zero_ext_bytes,
         non_return_fixed: &non_return_fixed,
@@ -1073,7 +1063,6 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         param_ptr: &param_ptr,
         sorted_foreign_ops,
         cfg,
-        edge_pred_counts,
         substitutions: &mut substitutions,
         deleted: &mut deleted,
         merged_term_prov: &mut merged_term_prov,

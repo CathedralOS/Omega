@@ -3216,7 +3216,12 @@ fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
     assert!(!acyclic_cfg.has_any_loop);
     assert_eq!(acyclic_cfg.succs(0), &[1]);
     assert_eq!(acyclic_cfg.preds(1), &[0]);
-    assert_eq!(acyclic_cfg.edge_pred_counts, vec![0, 2]);
+    assert_eq!(
+        (0..acyclic_cfg.block_count())
+            .map(|idx| acyclic_cfg.edge_pred_count(idx))
+            .collect::<Vec<_>>(),
+        vec![0, 2]
+    );
     assert_eq!(acyclic_cfg.dom_children(0), &[1]);
     assert_eq!(acyclic_cfg.dom_children(1), &[] as &[u32]);
     assert_eq!(super::entry_block_without_predecessors(&acyclic), Some(0));
@@ -3241,7 +3246,7 @@ fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
     let cyclic_cfg = super::CfgDominators::compute(&acyclic);
     assert!(cyclic_cfg.entry_has_preds);
     assert!(cyclic_cfg.has_any_loop);
-    assert!(cyclic_cfg.in_loop[0] && cyclic_cfg.in_loop[1] && !cyclic_cfg.in_loop[2]);
+    assert!(cyclic_cfg.in_loop(0) && cyclic_cfg.in_loop(1) && !cyclic_cfg.in_loop(2));
     assert_eq!(super::entry_block_without_predecessors(&acyclic), None);
 }
 
