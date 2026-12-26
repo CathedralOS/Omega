@@ -1503,7 +1503,7 @@ fn lower_enum_exclusion(
         .signatures
         .get(encoder)
         .ok_or_else(|| invalid("missing Build exclusion encoder signature"))?;
-    if argument.result.is_none() || signature.parameters.as_slice() != argument.result.as_slice() {
+    if argument.result.is_none() || signature.parameters.as_ref() != argument.result.as_slice() {
         return Err(invalid("expected the installed Build exclusion enum"));
     }
     let code = Expression {

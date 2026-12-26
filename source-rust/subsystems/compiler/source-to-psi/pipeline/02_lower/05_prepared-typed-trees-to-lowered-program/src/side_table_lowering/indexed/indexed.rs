@@ -272,7 +272,7 @@ pub(super) fn declare(
         shape.push(CaseType {
             id: case,
             identity: std::sync::Arc::clone(&case_name_arc),
-            fields,
+            fields: std::sync::Arc::from(fields),
         });
         cases.push(FamilyCase {
             name: case_name_arc,
@@ -287,12 +287,12 @@ pub(super) fn declare(
     let subject = context.records.push(RecordType {
         declaration_identity: crate::body::RecordIdentity::Structural,
         identity: std::sync::Arc::clone(&identity),
-        shape: StorageShape::Sum(shape),
-        erased: Vec::new(),
+        shape: StorageShape::Sum(std::sync::Arc::from(shape)),
+        erased: std::sync::Arc::from([]),
         multiplicity: crate::body::source_multiplicity(data.properties.multiplicity),
         cleanup: None,
         authored_layout: None,
-        requires: Vec::new(),
+        requires: std::sync::Arc::from([]),
         has_erased_lifetimes: false,
     });
     context.record_metadata.push(metadata);

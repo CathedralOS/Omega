@@ -40,7 +40,7 @@ impl Lowering<'_> {
         contract
             .ensures
             .reserve(self.signature.content_ensures.len());
-        for equation in &self.signature.content_ensures {
+        for equation in self.signature.content_ensures.iter() {
             let left = self.content_term(&equation.algebra, &equation.left)?;
             let right = self.content_term(&equation.algebra, &equation.right)?;
             let proposition = Proposition::ContentConservation(ContentConservation::new(

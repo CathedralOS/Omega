@@ -238,7 +238,7 @@ fn intrinsic_qualifications(
                                 direct_true = true;
                                 break;
                             }
-                            for field in &case.fields {
+                            for field in case.fields.iter() {
                                 if let ValueType::Record(inner, qual, _) = field.value_type {
                                     if !qual.is_none() || types.get(inner).is_none() {
                                         direct_true = true;
@@ -376,7 +376,7 @@ pub(super) fn zero_eligibility(
         let fields = data
             .cases()
             .first()
-            .map_or_else(|| data.fields(), |case| case.fields.as_slice());
+            .map_or_else(|| data.fields(), |case| case.fields.as_ref());
         let mut children = Vec::new();
         for field in fields {
             if !field.byte_predicates.holds_for(&[]) {
@@ -799,7 +799,7 @@ pub(crate) fn declare<'a, 'b>(
                         identities.intern(&cleanup.declaration_identity),
                     ),
                     cleanup_machine: cleanup.machine,
-                    authorized_consumers: cleanup.authorized_consumers.clone(),
+                    authorized_consumers: cleanup.authorized_consumers.to_vec(),
                 });
         let nominal_decl = record.declaration_identity.declaration();
         structural_types.push(StructuralTypeDeclaration {
@@ -810,7 +810,7 @@ pub(crate) fn declare<'a, 'b>(
             } else {
                 Default::default()
             },
-            requires: record.requires.clone(),
+            requires: record.requires.to_vec(),
             quotient_carrier: None,
             id,
             identity: identities.intern(&record.identity),
@@ -829,7 +829,7 @@ pub(crate) fn declare<'a, 'b>(
     // refer to caller storage.
     let mut homes: Vec<ScalarHomeDemand<'_>> = Vec::new();
     for signature in signatures {
-        for borrowed in &signature.borrowed {
+        for borrowed in signature.borrowed.iter() {
             if !signature.is_erased(borrowed.position)
                 && let Some(value_type @ ValueType::Scalar(..)) =
                     signature.parameters.get(borrowed.position).copied()
@@ -843,7 +843,7 @@ pub(crate) fn declare<'a, 'b>(
         }
     }
     for (machine, body) in bodies.iter() {
-        for statement in &body.statements {
+        for statement in body.statements.iter() {
             statement_homes(statement, &body.slots, &mut |value_type, identity, slot| {
                 homes.push(ScalarHomeDemand {
                     value_type,
@@ -1168,7 +1168,7 @@ fn statement_homes<'b>(
             expression_homes(value, slots, homes);
         }
         Statement::RegisterAccess { inputs, .. } => {
-            for input in inputs {
+            for input in inputs.iter() {
                 expression_homes(input, slots, homes);
             }
         }
@@ -1181,7 +1181,7 @@ fn statement_homes<'b>(
             restored_registers,
             ..
         } => {
-            for operand in operands {
+            for operand in operands.iter() {
                 expression_homes(operand, slots, homes);
             }
             if let Some((frame_expr, _)) = frame {
@@ -1194,8 +1194,8 @@ fn statement_homes<'b>(
         // An uninitialized scalar local allocates its own storage.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
         Statement::AssemblyGraph { blocks, .. } => {
-            for block in blocks {
-                for statement in &block.statements {
+            for block in blocks.iter() {
+                for statement in block.statements.iter() {
                     statement_homes(statement, slots, homes);
                 }
             }
@@ -1213,7 +1213,7 @@ fn statement_homes<'b>(
             ..
         } => {
             expression_homes(subject, slots, homes);
-            for (selector, arm, _) in arms {
+            for (selector, arm, _) in arms.iter() {
                 if let Some(condition) = selector.condition.as_deref() {
                     expression_homes(condition, slots, homes);
                 }

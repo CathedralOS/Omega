@@ -379,7 +379,7 @@ fn share_rank_preserving_entries(
 
 fn rank_formal(signature: &Signature) -> Option<usize> {
     let ranking = signature.ranking.as_ref()?;
-    let [measure] = ranking.measures.as_slice() else {
+    let [measure] = ranking.measures.as_ref() else {
         return None;
     };
     let ExpressionKind::Slot(position) = measure.kind else {
@@ -853,7 +853,7 @@ fn forwarding_receiver(
     let receiver_body = terminal_check_tables::row(bodies, receiver, machine, Construct::Machine)?;
     let receiver_inputs = unchanged_inputs(receiver_body, receiving);
     let observations = calls.calls(index(receiver));
-    for formal in &receiving.borrowed {
+    for formal in receiving.borrowed.iter() {
         let position = formal.position;
         if formal.access != ReferenceAccess::Shared || receiver_inputs.get(position) != Some(&true)
         {
@@ -914,7 +914,7 @@ fn shared_argument_slot(site: &CallSite<'_>, position: usize) -> Option<usize> {
 
 fn unchanged_inputs(body: &Body, signature: &Signature) -> Vec<bool> {
     let mut unchanged = vec![true; signature.parameters.len()];
-    for statement in &body.statements {
+    for statement in body.statements.iter() {
         let slot = match statement {
             Statement::Observe { slot, .. }
             | Statement::Bind { slot, .. }
@@ -960,7 +960,7 @@ fn needs_separate_entry(
         return Ok(false);
     }
     let mut candidates = vec![false; signature.parameters.len()];
-    for borrowed in &signature.borrowed {
+    for borrowed in signature.borrowed.iter() {
         if borrowed.access == ReferenceAccess::Shared
             && let Some(candidate) = candidates.get_mut(borrowed.position)
         {
@@ -972,7 +972,7 @@ fn needs_separate_entry(
         return Ok(false);
     }
     let mut direct_allowed = true;
-    for statement in &body.statements {
+    for statement in body.statements.iter() {
         // Only an unchanged parameter still holds the caller's original borrow.
         let slot = match statement {
             Statement::CaptureReference { slot, .. } | Statement::Observe { slot, .. } => {
@@ -1121,7 +1121,7 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
                 expression: value, ..
             } => expression(value, false, sites),
             Statement::RegisterAccess { inputs, .. } => {
-                for input in inputs {
+                for input in inputs.iter() {
                     expression(input, false, sites);
                 }
             }
@@ -1135,7 +1135,7 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
                 restored_registers,
                 ..
             } => {
-                for operand in operands {
+                for operand in operands.iter() {
                     expression(operand, false, sites);
                 }
                 if let Some((frame_expr, _)) = frame {
@@ -1158,7 +1158,7 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
             | Statement::Witness { .. }
             | Statement::CaptureReference { .. } => {}
             Statement::AssemblyGraph { blocks, .. } => {
-                for block in blocks {
+                for block in blocks.iter() {
                     self::statements(&block.statements, sites);
                 }
             }
@@ -1169,7 +1169,7 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
                 ..
             } => {
                 expression(subject, false, sites);
-                for (selector, arm, _) in arms {
+                for (selector, arm, _) in arms.iter() {
                     if let Some(condition) = selector.condition.as_deref() {
                         expression(condition, false, sites);
                     }

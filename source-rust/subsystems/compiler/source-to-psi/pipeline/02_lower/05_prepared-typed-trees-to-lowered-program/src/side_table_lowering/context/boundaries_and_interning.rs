@@ -474,7 +474,7 @@ impl<'a> SideTableContext<'a> {
         if let Some(&(existing, _)) = self.numeric_boundaries.iter().find(|(id, candidate)| {
             *candidate == operation
                 && self.boundaries.row(*id).is_some_and(|row| {
-                    row.signature.parameters == parameters
+                    row.signature.parameters.as_ref() == parameters.as_slice()
                         && row.signature.result == Some(result_ty)
                 })
         }) {
@@ -488,16 +488,16 @@ impl<'a> SideTableContext<'a> {
                 must_block: false,
                 must_crash: false,
             },
-            parameters,
-            erased: Vec::new(),
-            borrowed: Vec::new(),
+            parameters: std::sync::Arc::from(parameters),
+            erased: std::sync::Arc::from([]),
+            borrowed: std::sync::Arc::from([]),
             result: Some(result_ty),
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            termination_premises: Vec::new(),
-            content_ensures: Vec::new(),
-            requires,
-            ensures: Vec::new(),
+            membership_requires: std::sync::Arc::from([]),
+            membership_ensures: std::sync::Arc::from([]),
+            termination_premises: std::sync::Arc::from([]),
+            content_ensures: std::sync::Arc::from([]),
+            requires: std::sync::Arc::from(requires),
+            ensures: std::sync::Arc::from([]),
             crashes: CrashCeiling::DeclaredNone,
             reaches: Ceiling::Authored(Vec::new()),
             invokes: Ceiling::Authored(Vec::new()),
@@ -566,10 +566,10 @@ impl<'a> SideTableContext<'a> {
                     shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                         access: Some(StructuralAccess::SharedBorrow),
                     }),
-                    requires: Vec::new(),
+                    requires: std::sync::Arc::from([]),
                     authored_layout: None,
                     has_erased_lifetimes: false,
-                    erased: Vec::new(),
+                    erased: std::sync::Arc::from([]),
                 },
                 LoweredRecordMetadata {
                     owner: None,
@@ -620,10 +620,10 @@ impl<'a> SideTableContext<'a> {
                 cleanup: None,
                 identity: std::sync::Arc::from(identity),
                 shape: target_shape,
-                requires: Vec::new(),
+                requires: std::sync::Arc::from([]),
                 authored_layout: None,
                 has_erased_lifetimes: false,
-                erased: Vec::new(),
+                erased: std::sync::Arc::from([]),
             },
             LoweredRecordMetadata {
                 owner: None,
@@ -665,10 +665,10 @@ impl<'a> SideTableContext<'a> {
                 cleanup: None,
                 identity: std::sync::Arc::from(identity),
                 shape,
-                requires: Vec::new(),
+                requires: std::sync::Arc::from([]),
                 authored_layout: None,
                 has_erased_lifetimes: false,
-                erased: Vec::new(),
+                erased: std::sync::Arc::from([]),
             },
             LoweredRecordMetadata {
                 owner: None,
@@ -729,10 +729,10 @@ impl<'a> SideTableContext<'a> {
                     qualification,
                     length,
                 },
-                requires: Vec::new(),
+                requires: std::sync::Arc::from([]),
                 authored_layout: None,
                 has_erased_lifetimes: false,
-                erased: Vec::new(),
+                erased: std::sync::Arc::from([]),
             },
             LoweredRecordMetadata {
                 owner: None,
@@ -759,10 +759,10 @@ impl<'a> SideTableContext<'a> {
                 cleanup: None,
                 identity: std::sync::Arc::from(format!("activation_backing#{capacity}")),
                 shape: target_shape,
-                requires: Vec::new(),
+                requires: std::sync::Arc::from([]),
                 authored_layout: None,
                 has_erased_lifetimes: false,
-                erased: Vec::new(),
+                erased: std::sync::Arc::from([]),
             },
             LoweredRecordMetadata {
                 owner: None,
@@ -825,10 +825,10 @@ impl<'a> SideTableContext<'a> {
                 referent: referent_record_id,
                 access,
             },
-            requires: Vec::new(),
+            requires: std::sync::Arc::from([]),
             authored_layout: None,
             has_erased_lifetimes: false,
-            erased: Vec::new(),
+            erased: std::sync::Arc::from([]),
         });
         *descriptor = Some(record_id);
         self.record_metadata.push(LoweredRecordMetadata {

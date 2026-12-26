@@ -459,7 +459,7 @@ fn contract_header(
         crash_routes: outcome.crash_routes.clone(),
         erased_scalar_formals: formals.erased,
         erased_proof_formals: formals.proofs,
-        requires: signature.requires.clone(),
+        requires: signature.requires.to_vec(),
         ensures,
         ..MachineContract::empty(id)
     }
@@ -1255,7 +1255,7 @@ impl<'a> Lowering<'a> {
                 .collect();
             if !signature.requires.is_empty() {
                 let mut clauses = Vec::with_capacity(signature.requires.len());
-                for clause in &signature.requires {
+                for clause in signature.requires.iter() {
                     clauses.push(canonical::substitute_parameters(
                         clause,
                         &clause_scalars,
@@ -1281,7 +1281,7 @@ impl<'a> Lowering<'a> {
                     Ok((source, self.exact_root(formal.place)?))
                 })
                 .collect::<Checked<Vec<_>>>()?;
-            for clause in &signature.requires {
+            for clause in signature.requires.iter() {
                 self.name_clause_contents(clause, &bindings, None)?;
             }
             // Name view extents on loop-head parameters so forwarded slice-length
@@ -1371,7 +1371,7 @@ impl<'a> Lowering<'a> {
             // Reset path facts at each head; only invariants carry facts across iterations.
             self.slot_types = match &body {
                 std::borrow::Cow::Borrowed(body) => std::borrow::Cow::Borrowed(&body.slots),
-                std::borrow::Cow::Owned(body) => std::borrow::Cow::Owned(body.slots.clone()),
+                std::borrow::Cow::Owned(body) => std::borrow::Cow::Owned(body.slots.to_vec()),
             };
             self.slots = self.heads[position].bindings.clone();
             self.slots.resize(body.slots.len(), None);
@@ -1548,7 +1548,7 @@ impl<'a> Lowering<'a> {
             return Ok(());
         }
         let mut inputs = Vec::new();
-        for clause in &self.signature.ensures {
+        for clause in self.signature.ensures.iter() {
             clause.visit_value_ids(|value| {
                 inputs.push(value);
             });

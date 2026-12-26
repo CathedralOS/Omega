@@ -1997,10 +1997,10 @@ impl<'a> SideTableContext<'a> {
                     cell,
                     crate::body::Qualification::NONE,
                 ),
-                requires: Vec::new(),
+                requires: std::sync::Arc::from([]),
                 authored_layout: None,
                 has_erased_lifetimes: false,
-                erased: Vec::new(),
+                erased: std::sync::Arc::from([]),
             },
             LoweredRecordMetadata {
                 owner: None,

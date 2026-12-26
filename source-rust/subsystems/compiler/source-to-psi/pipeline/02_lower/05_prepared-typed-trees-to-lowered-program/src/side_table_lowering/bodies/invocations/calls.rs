@@ -142,7 +142,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return None;
         }
         let formal = signature.formal_values()[slot]?;
-        let [requirement] = signature.requires.as_slice() else {
+        let [requirement] = signature.requires.as_ref() else {
             return None;
         };
         let mut pending = vec![requirement];
@@ -668,7 +668,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         });
 
         let callee_sig_info: Option<(
-            Vec<ValueType>,
+            std::sync::Arc<[ValueType]>,
             Vec<(usize, language_core::ReferenceAccess)>,
         )> = match &callee {
             CallTarget::Machine(target_id) => self.signatures.get(*target_id).map(|sig| {
@@ -921,7 +921,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         // Runtime value-generic arguments are appended below before recording call names.
         if let Some((parameters, _)) = &callee_sig_info {
-            for (argument, parameter) in arguments.iter().zip(parameters) {
+            for (argument, parameter) in arguments.iter().zip(parameters.iter()) {
                 if let (
                     Some(ValueType::Record(actual, actual_qual, _)),
                     ValueType::Record(expected, expected_qual, _),

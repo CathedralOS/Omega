@@ -769,8 +769,8 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                             _ => {}
                         }
                     }
-                    let mut requires_clauses = signature.requires.clone();
-                    let mut ensures_clauses = signature.ensures.clone();
+                    let mut requires_clauses = signature.requires.to_vec();
+                    let mut ensures_clauses = signature.ensures.to_vec();
                     let mut authored_crash_routes = match &signature.crashes {
                         crate::body::CrashCeiling::Authored(routes) => routes.clone(),
                         _ => Vec::new(),
@@ -847,18 +847,18 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                             crate::body::CrashCeiling::Authored(authored_crash_routes);
                     }
                     if !requires_clauses.is_empty() {
-                        signature.requires = crate::canonical::clauses(
+                        signature.requires = std::sync::Arc::from(crate::canonical::clauses(
                             requires_clauses,
                             crate::canonical::Repeated::Merge,
                             target_machine_id,
-                        )?;
+                        )?);
                     }
                     if !ensures_clauses.is_empty() {
-                        signature.ensures = crate::canonical::clauses(
+                        signature.ensures = std::sync::Arc::from(crate::canonical::clauses(
                             ensures_clauses,
                             crate::canonical::Repeated::Merge,
                             target_machine_id,
-                        )?;
+                        )?);
                     }
                 }
             }

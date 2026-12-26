@@ -602,7 +602,7 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         ) && !clauses.is_empty()
         {
             let mut signature = crate::Signature::unread();
-            signature.requires = clauses;
+            signature.requires = std::sync::Arc::from(clauses);
             signature.crashes = crate::body::CrashCeiling::DeclaredNone;
             signature.reaches = crate::Ceiling::Authored(Vec::new());
             signature.invokes = crate::Ceiling::Authored(Vec::new());
@@ -612,8 +612,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
             let check_id = signatures.push(signature);
             bodies.push(crate::body::Body {
                 assembly_target_requirement: Default::default(),
-                slots: Vec::new(),
-                statements: Vec::new(),
+                slots: std::sync::Arc::from([]),
+                statements: std::sync::Arc::from([]),
                 has_selected_call: false,
             });
             let short_name = input

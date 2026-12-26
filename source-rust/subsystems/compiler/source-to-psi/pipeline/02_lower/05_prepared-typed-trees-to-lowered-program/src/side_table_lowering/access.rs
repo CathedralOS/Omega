@@ -1584,8 +1584,8 @@ pub(super) fn separate_boundary_grants(
                         (Some(case_id), StorageShape::Sum(cases)) => cases
                             .iter()
                             .find(|candidate| candidate.id == case_id)
-                            .map(|candidate| candidate.fields.as_slice()),
-                        (None, StorageShape::Record(fields)) => Some(fields.as_slice()),
+                            .map(|candidate| candidate.fields.as_ref()),
+                        (None, StorageShape::Record(fields)) => Some(fields.as_ref()),
                         _ => None,
                     };
                     let Some(field) = fields
@@ -1617,7 +1617,7 @@ pub(super) fn separate_boundary_grants(
                 let signature = signatures.get_mut(body).ok_or_else(|| unsupported(body))?;
                 let result = signature.structural_result_place();
                 let result_record = signature.result.and_then(record_of);
-                signature.membership_ensures.retain(|fact| {
+                let keep = |fact: &crate::body::RuntimeMembership| {
                     fact.domain != domain.instance
                         || !matches!(
                             &fact.subject,
@@ -1636,7 +1636,15 @@ pub(super) fn separate_boundary_grants(
                                     )
                                 })
                         )
-                });
+                };
+                if !signature.membership_ensures.iter().all(keep) {
+                    signature.membership_ensures = signature
+                        .membership_ensures
+                        .iter()
+                        .filter(|fact| keep(fact))
+                        .cloned()
+                        .collect();
+                }
             }
         }
     }
@@ -1658,7 +1666,7 @@ pub(super) fn declarations(
                 domain, carrier, ..
             } => used.push((*domain, Some(ValueType::record(*carrier)))),
             ProjectedContent::Separate(terms) => {
-                for nested in terms {
+                for nested in terms.iter() {
                     projections(nested, used)
                 }
             }
@@ -1678,8 +1686,8 @@ pub(super) fn declarations(
             signature
                 .membership_requires
                 .iter()
-                .chain(&signature.membership_ensures)
-                .chain(&signature.termination_premises)
+                .chain(signature.membership_ensures.iter())
+                .chain(signature.termination_premises.iter())
                 .map(|fact| {
                     let carrier = match &fact.subject {
                         crate::body::RuntimeMembershipSubject::Structural { carrier, .. } => {
@@ -1690,7 +1698,7 @@ pub(super) fn declarations(
                     (fact.domain, carrier)
                 }),
         );
-        for equation in &signature.content_ensures {
+        for equation in signature.content_ensures.iter() {
             projections(&equation.left, &mut used);
             projections(&equation.right, &mut used);
         }

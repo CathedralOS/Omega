@@ -426,10 +426,10 @@ pub(super) fn lower_authored_assembly(
 
         lowered_blocks.push(AssemblyGraphBlock {
             label: std::sync::Arc::from(raw_labels[block_index].as_str()),
-            requires,
+            requires: std::sync::Arc::from(requires),
             ranking,
-            statements: block_stmts,
-            ensures,
+            statements: std::sync::Arc::from(block_stmts),
+            ensures: std::sync::Arc::from(ensures),
             exit,
             source: block_source,
         });
@@ -481,12 +481,12 @@ pub(super) fn lower_authored_assembly(
     };
     out.push(Statement::AssemblyGraph {
         hardware_entry,
-        scratch_slots,
-        hardware_registers,
-        scalar_clause_slots,
-        structural_clause_slots,
+        scratch_slots: std::sync::Arc::from(scratch_slots),
+        hardware_registers: std::sync::Arc::from(hardware_registers),
+        scalar_clause_slots: std::sync::Arc::from(scalar_clause_slots),
+        structural_clause_slots: std::sync::Arc::from(structural_clause_slots),
         result_type: if is_tail { lowerer.result_type } else { None },
-        blocks: lowered_blocks,
+        blocks: std::sync::Arc::from(lowered_blocks),
         source: asm_source,
     });
     Ok(())
@@ -916,7 +916,7 @@ fn lower_block_instructions(
                 };
                 out.push(Statement::RegisterAccess {
                     operation,
-                    inputs: Vec::new(),
+                    inputs: std::sync::Arc::from([]),
                     entry_target: None,
                     source_service: None,
                     service: None,
@@ -1094,7 +1094,7 @@ fn lower_block_instructions(
                 };
                 out.push(Statement::RegisterAccess {
                     operation,
-                    inputs: vec![src_expr],
+                    inputs: std::sync::Arc::from([src_expr]),
                     entry_target: None,
                     source_service,
                     service,
@@ -1294,7 +1294,7 @@ fn lower_block_instructions(
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 out.push(Statement::RegisterAccess {
                     operation,
-                    inputs: vec![port_expr, val_expr],
+                    inputs: std::sync::Arc::from([port_expr, val_expr]),
                     entry_target: None,
                     source_service,
                     service,
@@ -1400,7 +1400,7 @@ fn lower_block_instructions(
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 out.push(Statement::RegisterAccess {
                     operation: AsmRegisterOperation::SoftwareInterrupt(vector),
-                    inputs: Vec::new(),
+                    inputs: std::sync::Arc::from([]),
                     entry_target: None,
                     source_service,
                     service,
@@ -1420,7 +1420,7 @@ fn lower_block_instructions(
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 out.push(Statement::RegisterAccess {
                     operation: AsmRegisterOperation::InterruptControl(kind),
-                    inputs: Vec::new(),
+                    inputs: std::sync::Arc::from([]),
                     entry_target: None,
                     source_service,
                     service,
@@ -1440,7 +1440,7 @@ fn lower_block_instructions(
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 out.push(Statement::RegisterAccess {
                     operation: AsmRegisterOperation::ProcessorHalt,
-                    inputs: Vec::new(),
+                    inputs: std::sync::Arc::from([]),
                     entry_target: None,
                     source_service,
                     service,
@@ -1460,7 +1460,7 @@ fn lower_block_instructions(
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 out.push(Statement::RegisterAccess {
                     operation: AsmRegisterOperation::SwapGsBase,
-                    inputs: Vec::new(),
+                    inputs: std::sync::Arc::from([]),
                     entry_target: None,
                     source_service,
                     service,
@@ -1563,7 +1563,7 @@ fn lower_block_instructions(
                 if let Some(target_machine) = entry_target {
                     out.push(Statement::RegisterAccess {
                         operation: AsmRegisterOperation::ModelSpecificEntryWrite,
-                        inputs: vec![index_expr],
+                        inputs: std::sync::Arc::from([index_expr]),
                         entry_target: Some(target_machine),
                         source_service,
                         service,
@@ -1583,7 +1583,7 @@ fn lower_block_instructions(
                     }
                     out.push(Statement::RegisterAccess {
                         operation: AsmRegisterOperation::ModelSpecificWrite,
-                        inputs: vec![index_expr, val_expr],
+                        inputs: std::sync::Arc::from([index_expr, val_expr]),
                         entry_target: None,
                         source_service,
                         service,
@@ -1656,7 +1656,7 @@ fn lower_block_instructions(
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 out.push(Statement::RegisterAccess {
                     operation: AsmRegisterOperation::SystemWrite(sys_reg),
-                    inputs: vec![src_expr],
+                    inputs: std::sync::Arc::from([src_expr]),
                     entry_target: None,
                     source_service,
                     service,
@@ -1724,7 +1724,7 @@ fn lower_block_instructions(
                     resolve_asm_authority(lowerer, contract.required_authority, instr_source)?;
                 out.push(Statement::RegisterAccess {
                     operation: AsmRegisterOperation::SystemWrite(sys_reg),
-                    inputs: vec![src_expr],
+                    inputs: std::sync::Arc::from([src_expr]),
                     entry_target: None,
                     source_service,
                     service,
@@ -1947,7 +1947,7 @@ fn lower_block_instructions(
                 };
                 out.push(Statement::PrivilegeExit {
                     kind,
-                    operands,
+                    operands: std::sync::Arc::from(operands),
                     frame,
                     restored_registers,
                     source_machine_control,

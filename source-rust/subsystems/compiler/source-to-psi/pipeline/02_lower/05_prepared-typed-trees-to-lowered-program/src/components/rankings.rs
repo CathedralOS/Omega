@@ -136,7 +136,7 @@ fn carry_ranking(
             .collect::<Option<Vec<_>>>()?
     };
     let mut carried = Ranking::without_range(measures);
-    carried.fixed_bounds = fixed_bounds;
+    carried.fixed_bounds = std::sync::Arc::from(fixed_bounds);
     Some(carried)
 }
 
@@ -394,16 +394,16 @@ mod tests {
     fn signature(parameters: &[ValueType]) -> Signature {
         Signature {
             operational: Default::default(),
-            parameters: parameters.to_vec(),
-            erased: Vec::new(),
-            borrowed: Vec::new(),
+            parameters: std::sync::Arc::from(parameters),
+            erased: std::sync::Arc::from([]),
+            borrowed: std::sync::Arc::from([]),
             result: None,
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            termination_premises: Vec::new(),
-            content_ensures: Vec::new(),
-            requires: Vec::new(),
-            ensures: Vec::new(),
+            membership_requires: std::sync::Arc::from([]),
+            membership_ensures: std::sync::Arc::from([]),
+            termination_premises: std::sync::Arc::from([]),
+            content_ensures: std::sync::Arc::from([]),
+            requires: std::sync::Arc::from([]),
+            ensures: std::sync::Arc::from([]),
             reaches: crate::Ceiling::Inferred,
             invokes: crate::Ceiling::Inferred,
             crashes: crate::body::CrashCeiling::Authored(Vec::new()),

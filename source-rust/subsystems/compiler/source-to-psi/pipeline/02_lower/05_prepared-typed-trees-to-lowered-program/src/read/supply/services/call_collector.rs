@@ -132,7 +132,7 @@ impl<'a> CallCollector<'a> {
                 });
             }
         }
-        for statement in &body.statements {
+        for statement in body.statements.iter() {
             collect_statement(statement, &mut collector);
             // Evaluate the right-hand side against the old binding before replacing it.
             match statement {
@@ -319,7 +319,7 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
             if let Some(service) = source_service {
                 union_services(&mut calls.services, &[*service]);
             }
-            for input in inputs {
+            for input in inputs.iter() {
                 collect_expression(input, calls);
             }
         }
@@ -346,7 +346,7 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
                 &mut calls.services,
                 &[*source_machine_control, *source_interrupt_control],
             );
-            for operand in operands {
+            for operand in operands.iter() {
                 collect_expression(operand, calls);
             }
             if let Some((frame_expr, _)) = frame {
@@ -377,8 +377,8 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         | Statement::AssemblyAdjacent { .. }
         | Statement::Declare { .. } => {}
         Statement::AssemblyGraph { blocks, .. } => {
-            for block in blocks {
-                for statement in &block.statements {
+            for block in blocks.iter() {
+                for statement in block.statements.iter() {
                     collect_statement(statement, calls);
                 }
             }
@@ -390,7 +390,7 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
             ..
         } => {
             collect_expression(subject, calls);
-            for (selector, target, _) in arms {
+            for (selector, target, _) in arms.iter() {
                 if let Some(condition) = selector.condition.as_deref() {
                     collect_expression(condition, calls);
                 }

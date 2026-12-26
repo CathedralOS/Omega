@@ -1337,7 +1337,7 @@ impl<'a> SideTableContext<'a> {
                 }
                 let mut offset: u64 = 0;
                 let mut max_align: u64 = 1;
-                for field in fields {
+                for field in fields.iter() {
                     let (f_size, f_align) = match field.value_type {
                         ValueType::Scalar(scalar, _) => self.closed_scalar_geometry(scalar)?,
                         ValueType::Record(nested, _, _) => {
@@ -1400,13 +1400,13 @@ impl<'a> SideTableContext<'a> {
             };
             match &record.shape {
                 StorageShape::Record(fields) => {
-                    for field in fields {
+                    for field in fields.iter() {
                         add_field(field.value_type);
                     }
                 }
                 StorageShape::Sum(cases) => {
-                    for case in cases {
-                        for field in &case.fields {
+                    for case in cases.iter() {
+                        for field in case.fields.iter() {
                             add_field(field.value_type);
                         }
                     }
@@ -1691,10 +1691,10 @@ impl<'a> SideTableContext<'a> {
                 scalar_type,
                 qualification,
             },
-            requires: Vec::new(),
+            requires: std::sync::Arc::from([]),
             authored_layout: None,
             has_erased_lifetimes: false,
-            erased: Vec::new(),
+            erased: std::sync::Arc::from([]),
         });
         self.record_metadata.push(LoweredRecordMetadata {
             owner: None,

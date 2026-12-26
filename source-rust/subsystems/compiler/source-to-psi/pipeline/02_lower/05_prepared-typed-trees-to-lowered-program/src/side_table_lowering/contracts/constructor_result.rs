@@ -316,7 +316,7 @@ fn projected_identity(
     let Some(case) = cases.get(expected.1 as usize) else {
         return Ok(None);
     };
-    let [field] = case.fields.as_slice() else {
+    let [field] = case.fields.as_ref() else {
         return Ok(None);
     };
     let ValueType::Record(payload, _, _) = field.value_type else {

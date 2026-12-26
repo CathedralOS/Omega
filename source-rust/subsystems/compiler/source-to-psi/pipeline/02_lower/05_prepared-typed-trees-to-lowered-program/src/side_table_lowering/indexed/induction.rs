@@ -248,7 +248,7 @@ pub(in super::super) fn prepare(
         }
         let theorem = FamilyTheorem {
             record: record.record,
-            ensures: signature.ensures.clone(),
+            ensures: signature.ensures.to_vec(),
             ensures_text: Vec::new(),
             cases: cases
                 .into_iter()

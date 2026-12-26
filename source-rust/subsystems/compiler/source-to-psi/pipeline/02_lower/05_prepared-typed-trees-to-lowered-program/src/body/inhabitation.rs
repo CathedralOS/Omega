@@ -55,13 +55,13 @@ impl TypeContracts for SourceContracts<'_> {
         };
         match &self.record(index).shape {
             StorageShape::Record(fields) => {
-                for member in fields {
+                for member in fields.iter() {
                     field(None, member.value_type);
                 }
             }
             StorageShape::Sum(cases) => {
                 for (case, members) in cases.iter().enumerate() {
-                    for member in &members.fields {
+                    for member in members.fields.iter() {
                         field(Some(case), member.value_type);
                     }
                 }

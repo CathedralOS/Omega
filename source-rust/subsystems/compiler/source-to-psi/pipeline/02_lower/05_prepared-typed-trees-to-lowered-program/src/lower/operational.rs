@@ -62,7 +62,7 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                 ..
             } => {
                 expression(machine, subject)?;
-                for (selector, arm, _) in arms {
+                for (selector, arm, _) in arms.iter() {
                     if let Some(condition) = selector.condition.as_deref() {
                         expression(machine, condition)?;
                     }
@@ -81,7 +81,7 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                 target(machine, arm)?;
             }
             Statement::RegisterAccess { inputs, .. } => {
-                for input in inputs {
+                for input in inputs.iter() {
                     expression(machine, input)?;
                 }
             }
@@ -95,7 +95,7 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                 restored_registers,
                 ..
             } => {
-                for operand in operands {
+                for operand in operands.iter() {
                     expression(machine, operand)?;
                 }
                 if let Some((frame_expr, _)) = frame {
@@ -110,7 +110,7 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
             | Statement::Declare { .. }
             | Statement::CaptureReference { .. } => {}
             Statement::AssemblyGraph { blocks, .. } => {
-                for block in blocks {
+                for block in blocks.iter() {
                     self::statements(machine, &block.statements)?;
                 }
             }

@@ -711,7 +711,7 @@ pub(super) fn record_statement_bindings(
         }
         Statement::Arm { target, .. } => record_target_binding_spans(target, names),
         Statement::Dispatch { arms, default, .. } => {
-            for (_, target, _) in arms {
+            for (_, target, _) in arms.iter() {
                 record_target_binding_spans(target, names);
             }
             if let Some((target, _)) = default {

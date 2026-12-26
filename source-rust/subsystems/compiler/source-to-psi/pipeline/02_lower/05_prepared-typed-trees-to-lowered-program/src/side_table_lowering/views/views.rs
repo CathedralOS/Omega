@@ -80,13 +80,13 @@ fn record(
     context.records.push(RecordType {
         declaration_identity: crate::body::RecordIdentity::Structural,
         identity: std::sync::Arc::from(identity),
-        shape: StorageShape::Record(fields),
+        shape: StorageShape::Record(std::sync::Arc::from(fields)),
         multiplicity: StructuralMultiplicity::Affine,
         cleanup: None,
-        requires: Vec::new(),
+        requires: std::sync::Arc::from([]),
         authored_layout: None,
         has_erased_lifetimes: false,
-        erased: Vec::new(),
+        erased: std::sync::Arc::from([]),
     })
 }
 
@@ -293,10 +293,10 @@ pub(super) fn placed(
                     },
                     multiplicity: StructuralMultiplicity::Affine,
                     cleanup: None,
-                    requires: Vec::new(),
+                    requires: std::sync::Arc::from([]),
                     authored_layout: None,
                     has_erased_lifetimes: false,
-                    erased: Vec::new(),
+                    erased: std::sync::Arc::from([]),
                 });
                 (accessor_array, leaf, element)
             } else {

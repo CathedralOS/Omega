@@ -6882,12 +6882,12 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
 #[test]
 fn side_table_boundary_declaration_populates_non_empty_coordinates_and_empty_stays_empty() {
     let mut signature = crate::body::Signature::unread();
-    signature.parameters.push(crate::body::ValueType::from(
+    signature.parameters = std::sync::Arc::from([crate::body::ValueType::from(
         semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .unwrap(),
         ),
-    ));
+    )]);
     signature.operational.suspension = Some(false);
     signature.operational.blocking = Some(false);
     let source = crate::declare::BoundaryDeclarationSource::for_side_table_boundary(

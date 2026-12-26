@@ -1402,7 +1402,9 @@ pub(super) fn lower_signature_fact(
                 && prior.left == equation.left
                 && prior.right == equation.right
         }) {
-            signature.content_ensures.push(equation);
+            let mut items = signature.content_ensures.to_vec();
+            items.push(equation);
+            signature.content_ensures = std::sync::Arc::from(items);
         }
         return Ok(());
     }
@@ -1458,7 +1460,7 @@ pub(super) fn lower_signature_fact(
         if let Some((root, path, carrier)) = resolve_structural_place(context, scope, value) {
             RuntimeMembershipSubject::Structural {
                 root,
-                path,
+                path: std::sync::Arc::from(path),
                 carrier,
                 version: scope.place_version,
             }
@@ -1502,7 +1504,9 @@ pub(super) fn lower_signature_fact(
         &mut signature.membership_requires
     };
     if !target.contains(&membership) {
-        target.push(membership);
+        let mut items = target.to_vec();
+        items.push(membership);
+        *target = std::sync::Arc::from(items);
     }
     expand_carrier_predicates(context, scope, value, definition, out)
 }

@@ -269,7 +269,7 @@ impl<'a> Lowering<'a> {
                 // The attempt's declared outcomes are the operation's ABI:
                 // `Established(claim)` first, then the empty `Rejected`.
                 let (established_case, rejected_case) = match &self.record_type(record)?.shape {
-                    StorageShape::Sum(cases) => match cases.as_slice() {
+                    StorageShape::Sum(cases) => match cases.as_ref() {
                         [established, rejected]
                             if established.fields.len() == 1 && rejected.fields.is_empty() =>
                         {

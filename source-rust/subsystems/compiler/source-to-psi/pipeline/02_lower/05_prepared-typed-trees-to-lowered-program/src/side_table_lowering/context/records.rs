@@ -163,10 +163,10 @@ impl<'a> SideTableContext<'a> {
                     cleanup: None,
                     identity: std::sync::Arc::from(witness_identity),
                     shape: StorageShape::Opaque,
-                    requires: Vec::new(),
+                    requires: std::sync::Arc::from([]),
                     authored_layout: None,
                     has_erased_lifetimes: false,
-                    erased: Vec::new(),
+                    erased: std::sync::Arc::from([]),
                 });
                 self.record_metadata.push(LoweredRecordMetadata {
                     owner: None,
@@ -335,10 +335,10 @@ impl<'a> SideTableContext<'a> {
             cleanup: None,
             identity: std::sync::Arc::from(record_name),
             shape,
-            requires: Vec::new(),
+            requires: std::sync::Arc::from([]),
             authored_layout: None,
             has_erased_lifetimes,
-            erased,
+            erased: std::sync::Arc::from(erased),
         });
         if !erased_structural.is_empty() {
             self.erased_structural_fields
@@ -513,28 +513,34 @@ impl<'a> SideTableContext<'a> {
         let shape = match schema_record.shape {
             StorageShape::Record(fields) => {
                 let mut new_fields = Vec::with_capacity(fields.len());
-                for mut field in fields {
+                for field in fields.iter() {
+                    let mut field = field.clone();
                     let old_id = field.id;
                     let new_id = self.allocate_field_id();
                     field.id = new_id;
                     field_pairs.push((new_id, old_id));
                     new_fields.push(field);
                 }
-                StorageShape::Record(new_fields)
+                StorageShape::Record(std::sync::Arc::from(new_fields))
             }
             StorageShape::Sum(cases) => {
                 let mut new_cases = Vec::with_capacity(cases.len());
-                for mut case_ty in cases {
+                for case_ty in cases.iter() {
+                    let mut case_ty = case_ty.clone();
                     let old_case_id = case_ty.id;
                     let new_case_id = self.allocate_case_id();
                     case_ty.id = new_case_id;
                     let mut payload_field_pairs = Vec::with_capacity(case_ty.fields.len());
-                    for field in &mut case_ty.fields {
+                    let mut new_payload_fields = Vec::with_capacity(case_ty.fields.len());
+                    for field in case_ty.fields.iter() {
+                        let mut field = field.clone();
                         let old_id = field.id;
                         let new_id = self.allocate_field_id();
                         field.id = new_id;
                         payload_field_pairs.push((new_id, old_id));
+                        new_payload_fields.push(field);
                     }
+                    case_ty.fields = std::sync::Arc::from(new_payload_fields);
                     case_pairs.push(super::LoweredLayoutStorageCasePair {
                         record_case: new_case_id,
                         schema_case: old_case_id,
@@ -542,12 +548,13 @@ impl<'a> SideTableContext<'a> {
                     });
                     new_cases.push(case_ty);
                 }
-                StorageShape::Sum(new_cases)
+                StorageShape::Sum(std::sync::Arc::from(new_cases))
             }
             other => other,
         };
         let mut erased = Vec::with_capacity(schema_record.erased.len());
-        for mut ef in schema_record.erased {
+        for ef in schema_record.erased.iter() {
+            let mut ef = ef.clone();
             ef.id = self.allocate_field_id();
             erased.push(ef);
         }
@@ -606,14 +613,14 @@ impl<'a> SideTableContext<'a> {
             cleanup: None,
             identity: std::sync::Arc::from(record_name),
             shape,
-            requires: Vec::new(),
+            requires: std::sync::Arc::from([]),
             authored_layout: Some(if is_overlay {
                 crate::body::AuthoredLayout::Overlay
             } else {
                 crate::body::AuthoredLayout::SeparateFields
             }),
             has_erased_lifetimes: schema_record.has_erased_lifetimes,
-            erased,
+            erased: std::sync::Arc::from(erased),
         });
         self.record_metadata.push(LoweredRecordMetadata {
             owner: SymbolId::new(owner_symbol),
@@ -1019,7 +1026,7 @@ impl<'a> SideTableContext<'a> {
                 )?
             };
             if let Some(record_row) = self.records.get_mut(record_id) {
-                record_row.requires = data_requires;
+                record_row.requires = std::sync::Arc::from(data_requires);
             }
             Ok(record_id)
         })();
@@ -1293,7 +1300,7 @@ impl<'a> SideTableContext<'a> {
                         };
                         borrowed.push(Borrowed {
                             position,
-                            proof_fields: Vec::new(),
+                            proof_fields: std::sync::Arc::from([]),
                             access,
                             referent,
                             regions: Regions::NONE,
@@ -1365,16 +1372,16 @@ impl<'a> SideTableContext<'a> {
                     must_block: false,
                     must_crash: false,
                 },
-                parameters,
-                erased: Vec::new(),
-                borrowed,
+                parameters: std::sync::Arc::from(parameters),
+                erased: std::sync::Arc::from([]),
+                borrowed: std::sync::Arc::from(borrowed),
                 result,
-                membership_requires: Vec::new(),
-                membership_ensures: Vec::new(),
-                termination_premises: Vec::new(),
-                content_ensures: Vec::new(),
-                requires: Vec::new(),
-                ensures: Vec::new(),
+                membership_requires: std::sync::Arc::from([]),
+                membership_ensures: std::sync::Arc::from([]),
+                termination_premises: std::sync::Arc::from([]),
+                content_ensures: std::sync::Arc::from([]),
+                requires: std::sync::Arc::from([]),
+                ensures: std::sync::Arc::from([]),
                 crashes: CrashCeiling::Authored(Vec::new()),
                 reaches,
                 invokes: Ceiling::Authored(Vec::new()),
@@ -1465,11 +1472,11 @@ impl<'a> SideTableContext<'a> {
             multiplicity: StructuralMultiplicity::Unrestricted,
             cleanup: None,
             identity: trait_name.clone(),
-            shape: StorageShape::Record(fields),
-            requires: Vec::new(),
+            shape: StorageShape::Record(std::sync::Arc::from(fields)),
+            requires: std::sync::Arc::from([]),
             authored_layout: None,
             has_erased_lifetimes: !trait_def.lifetime_parameters.is_empty(),
-            erased: erased_fields,
+            erased: std::sync::Arc::from(erased_fields),
         });
         self.record_metadata.push(LoweredRecordMetadata {
             owner: None,
@@ -1491,7 +1498,7 @@ impl<'a> SideTableContext<'a> {
             if !lowered_requires.is_empty()
                 && let Some(record) = self.records.get_mut(record_id)
             {
-                record.requires = lowered_requires;
+                record.requires = std::sync::Arc::from(lowered_requires);
             }
         }
         Ok(record_id)
@@ -1633,7 +1640,7 @@ impl<'a> SideTableContext<'a> {
                 StorageShape::Sum(cases) => pending.extend(
                     cases
                         .iter()
-                        .flat_map(|case| &case.fields)
+                        .flat_map(|case| case.fields.iter())
                         .map(|field| field.value_type),
                 ),
                 StorageShape::FixedArray {
@@ -1980,12 +1987,12 @@ impl<'a> SideTableContext<'a> {
             cases.push(CaseType {
                 id: case_id,
                 identity: std::sync::Arc::from(case_name),
-                fields: payload_fields,
+                fields: std::sync::Arc::from(payload_fields),
             });
         }
 
         Ok((
-            StorageShape::Sum(cases),
+            StorageShape::Sum(std::sync::Arc::from(cases)),
             Vec::new(),
             case_names,
             case_field_names,
@@ -2097,7 +2104,7 @@ impl<'a> SideTableContext<'a> {
         }
 
         Ok((
-            StorageShape::Record(fields),
+            StorageShape::Record(std::sync::Arc::from(fields)),
             field_names,
             Vec::new(),
             CaseFieldNames::new(),
