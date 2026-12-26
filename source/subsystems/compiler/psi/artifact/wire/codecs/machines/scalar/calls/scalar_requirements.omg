@@ -1006,10 +1006,11 @@ public machine closed_comparison(
         Term::Constant { bits } ->
             match goal.right {
                 Term::Constant { bits as other } ->
-                    match goal.relation {
-                        |proposition|::EQUAL -> bits == other,
-                        |proposition|::LESS -> (bits ^ flip) < (other ^ flip),
-                        |proposition|::LESS_OR_EQUAL -> (bits ^ flip) <= (other ^ flip),
+                    match {
+                        |scalar|::is_float(goal.ty) -> ieee_closed(goal.relation, goal.ty.width, bits, other),
+                        goal.relation == |proposition|::EQUAL -> bits == other,
+                        goal.relation == |proposition|::LESS -> (bits ^ flip) < (other ^ flip),
+                        goal.relation == |proposition|::LESS_OR_EQUAL -> (bits ^ flip) <= (other ^ flip),
                         _ -> false
                     },
                 _ -> false
@@ -1117,6 +1118,46 @@ machine ieee_requirement(
                     false -> Term::Invalid
                 }
             }
+        }
+    }
+}
+
+// Compare at the declared precision. Signed zeros are equal and NaN
+// makes all three ordered predicates false, even for identical bits.
+machine ieee_closed(
+    relation: u8,
+    width: u16,
+    left: u64,
+    right: u64
+) -> bool8 {
+    transition {
+        width == 32 && left <= 4294967295u64 && right <= 4294967295u64 -> {
+            let a: f32 = |float|::from_bits(left as u32);
+            let b: f32 = |float|::from_bits(right as u32);
+            holds(relation, a == b, a < b, a <= b)
+        },
+        width == 64 -> {
+            let a: f64 = |float|::from_bits(left);
+            let b: f64 = |float|::from_bits(right);
+            holds(relation, a == b, a < b, a <= b)
+        },
+        _ -> false
+    }
+
+    machine holds(
+        relation: u8,
+        equal: bool8,
+        less: bool8,
+        at_most: bool8
+    ) -> bool8 {
+        match relation -| IEEE_BASE {
+            |paths|::IEEE_CMP_EQUAL -> equal,
+            |paths|::IEEE_CMP_NOT_EQUAL -> !equal,
+            |paths|::IEEE_CMP_LESS_THAN -> less,
+            |paths|::IEEE_CMP_LESS_OR_EQUAL -> at_most,
+            |paths|::IEEE_CMP_NOT_LESS_THAN -> !less,
+            |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL -> !at_most,
+            _ -> false
         }
     }
 }

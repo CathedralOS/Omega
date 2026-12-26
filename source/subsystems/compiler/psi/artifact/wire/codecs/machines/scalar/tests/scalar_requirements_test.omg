@@ -1323,3 +1323,135 @@ public machine test_embedded_sum_requirement_decodes_scaled_sum_and_refuses_bad_
     cursor_position.offset = 0u64;
     |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable cursor_position).relation == 0u8);
 }
+
+// The first row of a saved f64 contract, a <= 4.0. Substitution must
+// discharge the actual argument at the call, including negative values.
+machine test_ieee_bounds_use_the_typed_constant_at_the_call()
+    satisfies ScalarRequirementsTests::run
+    crashes? Trap {
+    mutable wire: [u8; 36];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        0,
+        "\x01\0\0\0\x11\x04\x02\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x02\x01\0\0\0\x25\x02\0\0\0\0\0\0\x10\x40"
+    ).ok);
+    let goal: |conditions|::Comparison = ieee_row(@wire[..]);
+    let word: |body|::ScalarType = |body|::float_type(64);
+    |fixtures|::require_true(|body|::same_type(goal.ty, word) && |conditions|::formal_id(goal.left) == 1);
+    |fixtures|::require_true(accepted(@wire[..], goal, word, 13830554455654793216u64)); // -1
+    |fixtures|::require_true(accepted(@wire[..], goal, word, 4616189618054758400u64)); // 4
+    |fixtures|::require_true(!accepted(@wire[..], goal, word, 4616189618054758401u64));
+    |fixtures|::require_true(!accepted(@wire[..], goal, word, 9221120237041090560u64)); // NaN
+    |fixtures|::require_true(!accepted(@wire[..], goal, |body|::float_type(32), 0));
+    |fixtures|::require_true(ieee_row(@wire[..35]).relation == 0);
+    wire[21] = 1;
+    |fixtures|::require_true(ieee_row(@wire[..]).relation == 0);
+    wire[21] = 2;
+    wire[27] = 1;
+    |fixtures|::require_true(ieee_row(@wire[..]).relation == 0);
+
+    machine accepted(
+        wire: @[u8],
+        goal: |conditions|::Comparison,
+        actual: |body|::ScalarType,
+        bits: u64
+    ) -> bool8 {
+        let word: |body|::ScalarType = |body|::float_type(64);
+        let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+        mutable table: |body|::ScalarBlocks;
+        mutable table_rows: [|body|::ScalarBlock; 128];
+        mutable table_params: [|body|::ScalarValue; 128];
+        mutable table_records_rows: [|inputs|::Input; 128];
+        mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+        mutable table_rr_rows: [|inputs|::RecordResult; 128];
+        |body|::reset_blocks(@mutable table);
+        table.count = 1;
+        table_rows[0] = |body|::ScalarBlock { id: 1, op_count: 2, .. };
+        let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+            ok: true,
+            entry_block: 1,
+            block_count: 1,
+            operation_count: 2,
+            argument_end: 1,
+            ..
+        };
+        mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, parameter_count: 1, .. };
+        callee.result.scalar_type = |body|::unit_result_type();
+        callee.requirements.count = 1;
+        callee.requirements.rows[0] = goal;
+        mutable ops: [|body|::ScalarOperation; 2];
+        ops[0] = |body|::ScalarOperation {
+            kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
+            constant: bits,
+            result: |body|::ScalarValue { id: 7, scalar_type: actual },
+            ..
+        };
+        ops[1] = |body|::ScalarOperation {
+            kind: |body|::UNIT_CALL,
+            argument_count: 1,
+            requirements: |conditions|::Obligations { first: 1, count: 1 },
+            ..
+        };
+        ops[1].result.scalar_type = |body|::unit_result_type();
+        let args: [u64; 1] = [7];
+        |body|::call_at(
+            wire,
+            caller,
+            callee,
+            @table,
+            @table_rows[..],
+            @table_params[..],
+            @table_records_rows[..],
+            @table_rt_rows[..],
+            @table_rr_rows[..],
+            @params[..0],
+            @ops[..],
+            @params[..],
+            @args[..],
+            1,
+            false
+        )
+    }
+}
+
+machine ieee_row(
+    wire: @[u8]
+) -> |conditions|::Comparison {
+    mutable locals: |homes|::Locals;
+    mutable cursor_position: |cursor|::Cursor;
+    |conditions|::read_entry(wire, @mutable locals, 0, @mutable cursor_position)
+}
+
+machine test_ieee_order_keeps_signed_zero_and_unordered_semantics()
+    satisfies ScalarRequirementsTests::run
+    crashes? Trap {
+    mutable wire: [u8; 27];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable wire[..], 0, "\x01\0\0\0\x11\x01\x01\x01\0\0\0\x25\x01\0\0\0\x80\x01\0\0\0\x25\x01\0\0\0\0").ok);
+    let none: |conditions|::Conditions = |conditions|::Conditions { .. };
+    mutable goal: |conditions|::Comparison = ieee_row(@wire[..]);
+    |fixtures|::require_true(|body|::same_type(goal.ty, |body|::float_type(32)) && |conditions|::proved(@none, goal));
+    goal.left = |conditions|::Term::Value { id: 1 };
+    goal.right = goal.left;
+    |fixtures|::require_true(!|conditions|::proved(@none, goal));
+    mutable caller: |conditions|::Conditions;
+    caller.count = 1;
+    caller.rows[0] = goal;
+    |fixtures|::require_true(|conditions|::proved(@caller, goal));
+    caller.rows[0].ty = |body|::float_type(64);
+    |fixtures|::require_true(!|conditions|::proved(@caller, goal));
+    wire[15] = 192;
+    wire[16] = 127;
+    |fixtures|::require_true(!|conditions|::proved(@none, ieee_row(@wire[..])));
+    wire[5] = 2;
+    |fixtures|::require_true(|conditions|::proved(@none, ieee_row(@wire[..])));
+    wire[5] = 3;
+    |fixtures|::require_true(!|conditions|::proved(@none, ieee_row(@wire[..])));
+    wire[5] = 4;
+    |fixtures|::require_true(!|conditions|::proved(@none, ieee_row(@wire[..])));
+    wire[5] = 5;
+    |fixtures|::require_true(|conditions|::proved(@none, ieee_row(@wire[..])));
+    wire[5] = 6;
+    |fixtures|::require_true(|conditions|::proved(@none, ieee_row(@wire[..])));
+    wire[5] = 7;
+    |fixtures|::require_true(ieee_row(@wire[..]).relation == 0);
+}
