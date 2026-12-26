@@ -124,6 +124,12 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     }
 
     #[inline]
+    pub(crate) fn get_key_value_mut_by(&mut self, cmp: impl FnMut(&Key) -> Ordering) -> Option<(&Key,&mut Value)> {
+        let (chunk, index) = self.find_position_by(cmp).ok()?;
+        let (key, value) = &mut self.chunks[chunk][index];
+        Some((key, value))
+    }
+
     pub(crate) fn get_key_value_by(
         &self,
         cmp: impl FnMut(&Key) -> Ordering,

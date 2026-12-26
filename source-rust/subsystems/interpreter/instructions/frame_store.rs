@@ -53,6 +53,7 @@ struct Slot<T> {
 pub(crate) struct Frames<T> {
     slots: Vec<Slot<T>>, // Arena of active, parked, and vacant slots; never shrunk so slot indices stay stable.
     current: u32,        // Slot reserved for the active frame (`0` before the first `push`).
+    changed: std::collections::VecDeque<usize>,
     vacant: u32, // Head of the intrusive free list threaded through `Slot::caller`, or `NO_SLOT`.
 }
 
@@ -61,8 +62,15 @@ impl<T> Frames<T> {
         Self {
             slots: Vec::new(),
             current: 0,
+            changed: Default::default(),
             vacant: NO_SLOT,
         }
+    }
+
+    // Loan sets stay attached to suspended and parked frames. Only a
+    // changed slot needs to publish new bindings at the next transfer.
+    pub(crate) fn changed_slots(&mut self) -> impl Iterator<Item=usize> + '_ {
+        self.changed.drain(..)
     }
 
     pub(crate) fn current(&self) -> usize {
@@ -95,7 +103,9 @@ impl<T> Frames<T> {
     }
 
     pub(crate) fn get_mut(&mut self, home: usize) -> Option<&mut T> {
-        self.slots.get_mut(home)?.saved.as_mut()
+        let saved = self.slots.get_mut(home)?.saved.as_mut()?;
+        if self.changed.back() != Some(&home) { self.changed.push_back(home); }
+        Some(saved)
     }
 
     pub(crate) fn stored(&self) -> impl Iterator<Item = (usize, &T)> {
@@ -137,6 +147,7 @@ impl<T> Frames<T> {
                 saved: None,
             });
         }
+        self.changed.push_back(self.current());
         self.slots[self.current as usize].saved = Some(caller);
         let next = Slot {
             caller: self.current,
@@ -156,6 +167,7 @@ impl<T> Frames<T> {
 
     pub(crate) fn pop(&mut self) -> Option<T> {
         let caller = self.caller_slot()?;
+        self.changed.push_back(self.current());
         let finished = self.current;
         self.current = caller;
         self.slots[finished as usize].caller = std::mem::replace(&mut self.vacant, finished);
@@ -181,6 +193,7 @@ impl<T> Frames<T> {
             root: root_slot,
             leaf: self.current,
         };
+        self.changed.push_back(self.current());
         self.slots[self.current as usize].saved = Some(leaf);
         self.slots[root].caller = NO_SLOT;
         self.current = caller;
@@ -200,6 +213,7 @@ impl<T> Frames<T> {
             return None;
         }
         let worker = self.slots.get_mut(parked.leaf as usize)?.saved.take()?;
+        self.changed.push_back(self.current());
         self.slots[self.current as usize].saved = Some(caller);
         self.slots[parked.root as usize].caller = self.current;
         self.current = parked.leaf;
