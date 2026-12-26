@@ -3,6 +3,8 @@
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_machine_forms}/entry.omg as publication;
 use integer_arithmetic.omg as arithmetic;
+use lowering/scalar/peephole.omg;
+use lowering/scalar/rotate.omg;
 use scalar_float_and_minmax.omg as float_and_minmax;
 use lowering/atomics_and_memory64.omg as atomics;
 use lowering/cfg/cfg_stackifier.omg as stackifier;
@@ -3474,6 +3476,42 @@ public machine validate_function_wasm_ops(
                             stack_vals,
                             ctrl_frames
                         ),
+                    |atomics|::OP_I32_GT_S ->
+                        check_binary_op(
+                            checker_state,
+                            |atomics|::VALTYPE_I32,
+                            |atomics|::VALTYPE_I32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I32_GT_U ->
+                        check_binary_op(
+                            checker_state,
+                            |atomics|::VALTYPE_I32,
+                            |atomics|::VALTYPE_I32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I32_GE_U ->
+                        check_binary_op(
+                            checker_state,
+                            |atomics|::VALTYPE_I32,
+                            |atomics|::VALTYPE_I32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
                     |atomics|::OP_I32_ADD ->
                         check_binary_op(
                             checker_state,
@@ -3679,6 +3717,30 @@ public machine validate_function_wasm_ops(
                             ctrl_frames
                         ),
                     |atomics|::OP_I64_LE_U ->
+                        check_binary_op(
+                            checker_state,
+                            |atomics|::VALTYPE_I64,
+                            |atomics|::VALTYPE_I32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I64_GE_S ->
+                        check_binary_op(
+                            checker_state,
+                            |atomics|::VALTYPE_I64,
+                            |atomics|::VALTYPE_I32,
+                            func_types,
+                            val_type_pool,
+                            locals_pool,
+                            ops_pool,
+                            stack_vals,
+                            ctrl_frames
+                        ),
+                    |atomics|::OP_I64_GE_U ->
                         check_binary_op(
                             checker_state,
                             |atomics|::VALTYPE_I64,
@@ -3971,6 +4033,120 @@ public machine validate_function_wasm_ops(
     }
 }
 
+machine optimize_function_wasm_ops(
+    ops_pool: @mutable [|atomics|::WasmOp],
+    ops_start: u64,
+    op_count: u64,
+    total_locals: u64,
+    rot_read_counts: @mutable [u8],
+    rot_removed_mask: @mutable [bool8]
+) -> u64
+    requires ops_start <= ops_pool.length && op_count <= ops_pool.length - ops_start
+    ensures result <= op_count {
+    transition total_locals > 0xFFFFFFFFu64 {
+        true -> op_count,
+        false -> {
+            let local_count: u32 = total_locals as u32;
+            let no_helpers: [|rotate|::RotateOp; 0] = [];
+            match op_count >= 7u64 && total_locals > 0u64 && total_locals <= rot_read_counts.length && op_count <= rot_removed_mask.length {
+                true -> {
+                    let after_rotate: u64 = |rotate|::select_rotates_in_place(
+                        @mutable ops_pool[ops_start..ops_start + op_count],
+                        op_count,
+                        local_count,
+                        0u32,
+                        @no_helpers[..],
+                        0u64,
+                        rot_read_counts,
+                        rot_removed_mask
+                    );
+                    transition after_rotate > op_count || after_rotate > ops_pool.length - ops_start {
+                        true -> op_count,
+                        false -> |peephole|::compact_wasm_body_slice_in_place(ops_pool, ops_start, after_rotate, local_count)
+                    }
+                },
+                false -> |peephole|::compact_wasm_body_slice_in_place(ops_pool, ops_start, op_count, local_count)
+            }
+        }
+    }
+}
+
+machine optimize_and_validate_function(
+    signature: |module_codec|::WasmFuncTypeSpan,
+    locals_start: u64,
+    locals: u64,
+    ops_start: u64,
+    raw_count: u64,
+    next_locals_cursor: u64,
+    function_count: u64,
+    memory: LinearMemory,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    locals_pool: @[u8],
+    ops_pool: @mutable [|atomics|::WasmOp],
+    stack_vals: @mutable [u8],
+    ctrl_frames: @mutable [|validator|::ControlFrame],
+    rot_read_counts: @mutable [u8],
+    rot_removed_mask: @mutable [bool8]
+) -> LowerFunctionResult
+    requires func_types.length >= 2u64
+        && func_types.length <= WASM_INDEX_LIMIT
+        && val_type_pool.length <= WASM_INDEX_LIMIT
+        && locals_pool.length <= WASM_INDEX_LIMIT
+        && ops_pool.length <= WASM_INDEX_LIMIT
+        && ctrl_frames.length >= ops_pool.length + 1
+        && locals_start <= locals_pool.length
+        && locals <= locals_pool.length - locals_start
+        && next_locals_cursor <= locals_pool.length
+        && ops_start <= ops_pool.length
+        && raw_count <= ops_pool.length - ops_start
+        && function_count <= func_types.length - 2u64
+    ensures result.next_locals_cursor <= locals_pool.length && result.next_ops_cursor <= ops_pool.length {
+    transition signature.param_count > WASM_INDEX_LIMIT {
+        true -> LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+        false -> {
+            let total_locals: u64 = clamped_add(signature.param_count, locals, WASM_INDEX_LIMIT);
+            let total_count: u64 = optimize_function_wasm_ops(ops_pool, ops_start, raw_count, total_locals, rot_read_counts, rot_removed_mask);
+            transition total_count > raw_count || total_count > ops_pool.length - ops_start {
+                true -> LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+                false -> {
+                    let verdict: u8 = validate_function_wasm_ops(
+                        signature,
+                        locals_start,
+                        locals,
+                        ops_start,
+                        total_count,
+                        function_count,
+                        memory,
+                        func_types,
+                        val_type_pool,
+                        locals_pool,
+                        ops_pool,
+                        stack_vals,
+                        ctrl_frames
+                    );
+                    transition verdict == |validator|::VALIDATE_OK {
+                        false -> LowerFunctionResult {
+                                status: WASM_COMPILE_ERR_STACK_VALIDATION_FAILED,
+                                validator_status: verdict,
+                                ..
+                            },
+                        true ->
+                            LowerFunctionResult {
+                                status: WASM_COMPILE_OK,
+                                next_locals_cursor: next_locals_cursor,
+                                next_ops_cursor: ops_start + total_count,
+                                ops_count: total_count,
+                                locals_count: locals,
+                                validator_status: verdict
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Determine the reachable scopes before assigning locals. Only the
 // dispatch fallback reserves a local for a program counter.
 machine lower_one_machine_to_wasm(
@@ -3995,6 +4171,8 @@ machine lower_one_machine_to_wasm(
     edge_copies: @mutable [|stackifier|::CopyPair],
     stack_vals: @mutable [u8],
     ctrl_frames: @mutable [|validator|::ControlFrame],
+    rot_read_counts: @mutable [u8],
+    rot_removed_mask: @mutable [bool8],
     flow_pos: @mutable [u64],
     flow_rows: @mutable [|structure|::Block],
     flow_scopes: @mutable [|stackifier|::ScopeOpenEntry],
@@ -4175,15 +4353,16 @@ machine lower_one_machine_to_wasm(
                         body.status != WASM_COMPILE_OK -> LowerFunctionResult { status: body.status, .. },
                         end < ops_start || end > ops_pool.length -> LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
                         _ -> {
-                            let total_count: u64 = end - ops_start;
+                            let raw_count: u64 = end - ops_start;
                             let locals: u64 = plan.next_locals_cursor - locals_start;
                             let signature: |module_codec|::WasmFuncTypeSpan = func_types[machine_index];
-                            let verdict: u8 = validate_function_wasm_ops(
+                            optimize_and_validate_function(
                                 signature,
                                 locals_start,
                                 locals,
                                 ops_start,
-                                total_count,
+                                raw_count,
+                                plan.next_locals_cursor,
                                 program.function_count,
                                 workspace.memory,
                                 func_types,
@@ -4191,24 +4370,10 @@ machine lower_one_machine_to_wasm(
                                 locals_pool,
                                 ops_pool,
                                 stack_vals,
-                                ctrl_frames
-                            );
-                            transition verdict == |validator|::VALIDATE_OK {
-                                false -> LowerFunctionResult {
-                                        status: WASM_COMPILE_ERR_STACK_VALIDATION_FAILED,
-                                        validator_status: verdict,
-                                        ..
-                                    },
-                                true ->
-                                    LowerFunctionResult {
-                                        status: WASM_COMPILE_OK,
-                                        next_locals_cursor: plan.next_locals_cursor,
-                                        next_ops_cursor: end,
-                                        ops_count: total_count,
-                                        locals_count: locals,
-                                        validator_status: verdict
-                                    }
-                            }
+                                ctrl_frames,
+                                rot_read_counts,
+                                rot_removed_mask
+                            )
                         }
                     }
                 }
@@ -6394,7 +6559,7 @@ machine emit_program_bound(
                     match wcsu_err != WASM_COMPILE_OK {
                         true -> failed_module(wcsu_err, |validator|::VALIDATE_OK),
                         false -> {
-                            let lower_all: LowerFunctionResult = lower_all_machines_loop(
+                            let lower_all: LowerFunctionResult = lower_all_machines_with_opt(
                                 summary,
                                 ab_functions,
                                 ab_blocks,
@@ -6554,6 +6719,132 @@ machine emit_program_bound(
     }
 }
 
+machine lower_all_machines_with_opt(
+    summary: @|ir|::AbstractOperationProgram,
+    ab_functions: @[|ir|::AbstractFunctionEntry],
+    ab_blocks: @[|ir|::AbstractBlockEntry],
+    ab_terminators: @[|ir|::AbstractTerminatorEntry],
+    ab_operations: @[|ir|::AbstractOperationEntry],
+    ab_bindings: @[|ir|::ScalarBinding],
+    ab_arguments: @[u32],
+    ab_types: @[u8],
+    machine_count: u64,
+    machine_index: u64,
+    locals_cursor: u64,
+    ops_cursor: u64,
+    state: @WasmWorkspace,
+    machine_func_entries: @[|wasm_ids|::FlatIdEntry],
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    functions: @mutable [|module_codec|::WasmFunctionMeta],
+    locals_pool: @mutable [u8],
+    ops_pool: @mutable [|atomics|::WasmOp],
+    bindings: @mutable [LocalBinding],
+    edge_copies: @mutable [|stackifier|::CopyPair],
+    stack_vals: @mutable [u8],
+    ctrl_frames: @mutable [|validator|::ControlFrame],
+    flow_pos: @mutable [u64],
+    flow_rows: @mutable [|structure|::Block],
+    flow_scopes: @mutable [|stackifier|::ScopeOpenEntry],
+    ord_block: @mutable [u64],
+    ord_pos: @mutable [u64],
+    ord_cond: @mutable [bool8],
+    ord_edges: @mutable [|stackifier|::CfgEdgePair],
+    g_nodes: @mutable [|graph|::Node],
+    g_frames: @mutable [|graph|::Visit],
+    g_reach: @mutable [bool8],
+    g_comp: @mutable [u64],
+    g_sizes: @mutable [u64],
+    g_members: @mutable [u64],
+    a_offsets: @mutable [u64],
+    a_preds: @mutable [u64],
+    a_loops: @mutable [|stackifier|::ScopeSpan],
+    a_forwards: @mutable [|stackifier|::ScopeSpan]
+) -> LowerFunctionResult
+    requires func_types.length >= 2u64
+        && func_types.length <= WASM_INDEX_LIMIT
+        && val_type_pool.length <= WASM_INDEX_LIMIT
+        && functions.length == func_types.length
+        && locals_pool.length <= WASM_INDEX_LIMIT
+        && ops_pool.length <= WASM_INDEX_LIMIT
+        && bindings.length == |ir|::MAX_ABSTRACT_VREGS
+        && ctrl_frames.length >= ops_pool.length + 1
+        && flow_pos.length <= 1073741820u64
+        && flow_rows.length == flow_pos.length
+        && flow_scopes.length == flow_pos.length * 2u64
+        && machine_count <= summary.function_count
+        && summary.function_count <= func_types.length - 2u64
+        && ab_functions.length >= summary.function_count
+        && machine_index <= machine_count
+        && locals_cursor <= locals_pool.length
+        && ops_cursor <= ops_pool.length
+    reaches |vm|::OsPageMemory {
+    let read_cap: u64 = clamped_add(val_type_pool.length, locals_pool.length, WASM_INDEX_LIMIT);
+    match |dyn|::allocate_zeroed::<u8>(read_cap) {
+        |dyn|::CreateOutcome::Failed -> LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+        |dyn|::CreateOutcome::Ok { buffer as read_init } ->
+            match |dyn|::allocate_zeroed::<bool8>(ops_pool.length) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move read_init);
+                    LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. }
+                },
+                |dyn|::CreateOutcome::Ok { buffer as mask_init } -> {
+                    mutable read_buf: |dyn|::DynamicBuffer<u8> = move read_init;
+                    mutable mask_buf: |dyn|::DynamicBuffer<bool8> = move mask_init;
+                    let read_counts: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable read_buf);
+                    let removed_mask: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable mask_buf);
+                    let result: LowerFunctionResult = lower_all_machines_loop(
+                        summary,
+                        ab_functions,
+                        ab_blocks,
+                        ab_terminators,
+                        ab_operations,
+                        ab_bindings,
+                        ab_arguments,
+                        ab_types,
+                        machine_count,
+                        machine_index,
+                        locals_cursor,
+                        ops_cursor,
+                        state,
+                        machine_func_entries,
+                        func_types,
+                        val_type_pool,
+                        functions,
+                        locals_pool,
+                        ops_pool,
+                        bindings,
+                        edge_copies,
+                        stack_vals,
+                        ctrl_frames,
+                        read_counts,
+                        removed_mask,
+                        flow_pos,
+                        flow_rows,
+                        flow_scopes,
+                        ord_block,
+                        ord_pos,
+                        ord_cond,
+                        ord_edges,
+                        g_nodes,
+                        g_frames,
+                        g_reach,
+                        g_comp,
+                        g_sizes,
+                        g_members,
+                        a_offsets,
+                        a_preds,
+                        a_loops,
+                        a_forwards
+                    );
+                    |dyn|::release::<bool8>(move mask_buf);
+                    |dyn|::release::<u8>(move read_buf);
+                    result
+                }
+            }
+    }
+}
+
 machine lower_all_machines_loop(
     summary: @|ir|::AbstractOperationProgram,
     ab_functions: @[|ir|::AbstractFunctionEntry],
@@ -6578,6 +6869,8 @@ machine lower_all_machines_loop(
     edge_copies: @mutable [|stackifier|::CopyPair],
     stack_vals: @mutable [u8],
     ctrl_frames: @mutable [|validator|::ControlFrame],
+    rot_read_counts: @mutable [u8],
+    rot_removed_mask: @mutable [bool8],
     flow_pos: @mutable [u64],
     flow_rows: @mutable [|structure|::Block],
     flow_scopes: @mutable [|stackifier|::ScopeOpenEntry],
@@ -6647,6 +6940,8 @@ machine lower_all_machines_loop(
                 edge_copies,
                 stack_vals,
                 ctrl_frames,
+                rot_read_counts,
+                rot_removed_mask,
                 flow_pos,
                 flow_rows,
                 flow_scopes,
@@ -6702,6 +6997,8 @@ machine lower_all_machines_loop(
                         edge_copies,
                         stack_vals,
                         ctrl_frames,
+                        rot_read_counts,
+                        rot_removed_mask,
                         flow_pos,
                         flow_rows,
                         flow_scopes,

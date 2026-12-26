@@ -18,6 +18,7 @@ use binary/memory_arena_and_validator.omg as mav;
 use lowering/memory_layout.omg as mlay;
 use lowering/operations/ops_atomic_and_bswap.omg as oab;
 use lowering/operations/ops_float_and_workers.omg as ofw;
+use lowering/scalar/peephole.omg;
 use lowering/scalar/reductions.omg as red;
 use lowering/scalar/rotate.omg as rot;
 use lowering/vectorize/vectorize_diff.omg as vdiff;
@@ -5405,6 +5406,279 @@ public machine test_emit_frame_address_utf8_and_memory64_byte_ops(
     );
     require_ok(rec_mod.status == |emit|::WASM_COMPILE_ERR_SHADOW_STACK_CYCLE);
     let _unused: u64 = bufs.ops.length;
+}
+
+public machine test_emit_live_rotate_selection_and_peephole_compaction(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable ab_functions: [|ir|::AbstractFunctionEntry; 2];
+    mutable ab_blocks: [|ir|::AbstractBlockEntry; 2];
+    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 2];
+    mutable ab_operations: [|ir|::AbstractOperationEntry; 14];
+    mutable ab_bindings: [|ir|::ScalarBinding; 1];
+    mutable ab_arguments: [u32; 4];
+    mutable ab_types: [u8; 4];
+    mutable workspace: |emit|::WasmWorkspace;
+    mutable out_bytes: [u8; 2048];
+
+    // fn0(x: u32) -> u32 computes ((x << 7) | (x >> 25)) (fuses to i32.rotl = 0x77,
+    // with local.set; local.get fused to local.tee = 0x22 by peephole).
+    // fn1(y: u64) -> u64 computes ((y << 13) | (y >> 51)) (fuses to i64.rotl = 0x89).
+    ab_types[0] = |ir|::SCALAR_TYPE_U32;
+    ab_types[1] = |ir|::SCALAR_TYPE_U64;
+    ab_functions[0].row.machine_id = 1u64;
+    ab_functions[0].row.entry_block_id = 1u32;
+    ab_functions[0].row.blocks_start = 0u32;
+    ab_functions[0].row.blocks_len = 1u32;
+    ab_functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    ab_functions[1].row.machine_id = 2u64;
+    ab_functions[1].row.entry_block_id = 2u32;
+    ab_functions[1].row.blocks_start = 1u32;
+    ab_functions[1].row.blocks_len = 1u32;
+    ab_functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
+    ab_functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ab_blocks[0].row.block_id = 1u32;
+    ab_blocks[0].operations_start = 0u32;
+    ab_blocks[0].operations_len = 5u32;
+    ab_blocks[1].row.block_id = 2u32;
+    ab_blocks[1].operations_start = 5u32;
+    ab_blocks[1].operations_len = 5u32;
+
+    ab_operations[0] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        immediate_magnitude: 7u64,
+        ..
+    };
+    ab_operations[1] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        immediate_magnitude: 25u64,
+        ..
+    };
+    // Default shift policy (kind = 0) is wrapping.
+    ab_operations[2] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SHIFT,
+        result_value_id: 4u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        shift_site: |ir|::IntegerShiftSite { count_type: |ir|::SCALAR_TYPE_U32, right: false },
+        ..
+    };
+    ab_operations[3] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SHIFT,
+        result_value_id: 5u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        left_value_id: 1u64,
+        right_value_id: 3u64,
+        shift_site: |ir|::IntegerShiftSite { count_type: |ir|::SCALAR_TYPE_U32, right: true },
+        ..
+    };
+    ab_operations[4] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_BIT_OR,
+        result_value_id: 6u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        ..
+    };
+    ab_terminators[0] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 6u32,
+        ..
+    };
+
+    ab_operations[5] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        immediate_magnitude: 13u64,
+        ..
+    };
+    ab_operations[6] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        immediate_magnitude: 51u64,
+        ..
+    };
+    ab_operations[7] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SHIFT,
+        result_value_id: 4u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        shift_site: |ir|::IntegerShiftSite { count_type: |ir|::SCALAR_TYPE_U64, right: false },
+        ..
+    };
+    ab_operations[8] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SHIFT,
+        result_value_id: 5u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        left_value_id: 1u64,
+        right_value_id: 3u64,
+        shift_site: |ir|::IntegerShiftSite { count_type: |ir|::SCALAR_TYPE_U64, right: true },
+        ..
+    };
+    ab_operations[9] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_BIT_OR,
+        result_value_id: 6u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        ..
+    };
+    ab_terminators[1] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 6u32,
+        ..
+    };
+
+    mutable program: |ir|::AbstractOperationProgram;
+    program.admitted = true;
+    program.target_arch = |ir|::TARGET_ARCH_WASM;
+    program.entry_machine_id = 1u64;
+    program.function_count = 2u64;
+    program.block_count = 2u64;
+    program.operation_count = 10u64;
+    program.scalar_types.count = 2u64;
+
+    let compiled: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "rot",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |vb|::VALIDATE_OK);
+    let fused_ok: bool8 = match compiled.wasm_byte_length <= out_bytes.length {
+        false -> false,
+        true ->
+            bytes_contain(@out_bytes[..], compiled.wasm_byte_length, 0x77u8) && bytes_contain(@out_bytes[..], compiled.wasm_byte_length, 0x89u8)
+                && bytes_contain(@out_bytes[..], compiled.wasm_byte_length, 0x22u8)
+    };
+    require_ok(fused_ok);
+
+    // Direct peephole cmp+eqz tests (integer folds, float stays intact for NaN semantics).
+    bufs.ops[0u64] = |am|::wasm_op_simple(|am|::OP_I32_LT_U);
+    bufs.ops[1u64] = |am|::wasm_op_simple(|am|::OP_I32_EQZ);
+    bufs.ops[2u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
+    bufs.ops[3u64] = |am|::wasm_op_simple(|am|::OP_I32_EQZ);
+    bufs.ops[4u64] = |am|::wasm_op_simple(|am|::OP_I32_EQ);
+    bufs.ops[5u64] = |am|::wasm_op_simple(|am|::OP_I32_EQZ);
+    bufs.ops[6u64] = |am|::wasm_op_simple(|am|::OP_F32_EQ);
+    bufs.ops[7u64] = |am|::wasm_op_simple(|am|::OP_I32_EQZ);
+    let folded_len: u64 = |peephole|::compact_wasm_body_slice_in_place(@mutable bufs.ops[..], 0u64, 8u64, 4u32);
+    require_ok(folded_len == 5u64 && bufs.ops[0u64].kind == |am|::OP_I32_GE_U && bufs.ops[1u64].kind == |am|::OP_I64_LE_U && bufs.ops[2u64].kind == |am|::OP_I32_NE
+        && bufs.ops[3u64].kind == |am|::OP_F32_EQ && bufs.ops[4u64].kind == |am|::OP_I32_EQZ);
+
+    // Direct validator check for the newly added comparison arms.
+    mutable func_types: [|mc|::WasmFuncTypeSpan; 18];
+    mutable val_type_pool: [u8; 16];
+    mutable locals_pool: [u8; 16];
+    mutable ops_pool: [|am|::WasmOp; 6];
+    mutable stack_vals: [u8; 16];
+    mutable ctrl_frames: [|vb|::ControlFrame; 7];
+    ops_pool[0u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 1u32);
+    ops_pool[1u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 2u32);
+    ops_pool[2u64] = |am|::wasm_op_simple(|am|::OP_I32_GE_U);
+    ops_pool[3u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+    let ok_ge: u8 = |emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        |emit|::LinearMemory::Absent,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    );
+    require_ok(ok_ge == |vb|::VALIDATE_OK);
+    ops_pool[2u64] = |am|::wasm_op_simple(|am|::OP_I32_GT_U);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        |emit|::LinearMemory::Absent,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) == |vb|::VALIDATE_OK);
+    ops_pool[2u64] = |am|::wasm_op_simple(|am|::OP_I32_GT_S);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        |emit|::LinearMemory::Absent,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) == |vb|::VALIDATE_OK);
+    ops_pool[0u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 1u64);
+    ops_pool[1u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 2u64);
+    ops_pool[2u64] = |am|::wasm_op_simple(|am|::OP_I64_GE_U);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        |emit|::LinearMemory::Absent,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) == |vb|::VALIDATE_OK);
+    ops_pool[2u64] = |am|::wasm_op_simple(|am|::OP_I64_GE_S);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        |emit|::LinearMemory::Absent,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) == |vb|::VALIDATE_OK);
 }
 
 machine bytes_contain(
