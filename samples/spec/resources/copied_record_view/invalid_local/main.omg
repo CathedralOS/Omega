@@ -1,0 +1,30 @@
+// The two-element window excludes index 2 even though the backing has four elements.
+use {omega}/language/core/math/math.omg;
+
+data Readings<'fields> [copy] {
+    values: @'fields [f64];
+}
+
+machine matches_reading<'fields>(
+    input: Readings<'fields>,
+    index: u64,
+    expected: f64
+) -> bool8
+    requires index < input.values.length {
+    let value: f64 = input.values[index];
+    |math|::is_finite(value) && value == expected
+}
+
+machine main()
+    crashes? Trap {
+    let fields: [f64; 4] = [19.0, 300.0, 280.0, 14.0];
+    let input: Readings = Readings { values: @fields[1..3] };
+    let first: bool8 = matches_reading(input, 0, 300.0);
+    let second: bool8 = matches_reading(input, 2, 280.0);
+    match first && second && input.values[0] == 300.0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
