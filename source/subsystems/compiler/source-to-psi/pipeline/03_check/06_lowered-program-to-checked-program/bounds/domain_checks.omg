@@ -718,9 +718,10 @@ machine check_integer_cast(
                         },
                         false -> {}
                     };
-                    let full_src: |cverdict|::Interval = match from_width <= 64 {
-                        true -> |branch_bounds|::carrier(from_width, signed),
-                        false -> |cverdict|::Interval { .. }
+                    let full_src: |cverdict|::Interval = match {
+                        from_untyped -> |scalar_facts|::untyped_integer_range(),
+                        from_width <= 64 -> |branch_bounds|::carrier(from_width, signed),
+                        _ -> |cverdict|::Interval { .. }
                     };
                     let same_seed: |cverdict|::Interval = match {
                         |cverdict|::range_known_at(verdict, slot) -> |cverdict|::value_range_at(verdict, slot),
@@ -793,7 +794,7 @@ machine check_integer_cast(
                     let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
                     let fits: bool8 = match {
                         target.known -> |integer_bounds|::within(input, target.minimum, target.maximum),
-                        to_width == 128 -> input.known && input.minimum >= 0i128 && input.minimum <= input.maximum,
+                        to_width == 128 -> input.known && input.minimum <= input.maximum && (input.minimum >= 0i128 || (from_untyped && target_signed)),
                         _ -> false
                     };
                     transition fits {

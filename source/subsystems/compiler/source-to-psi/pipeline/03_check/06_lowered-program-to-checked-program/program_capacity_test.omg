@@ -9,6 +9,8 @@ use dataflow/local_states.omg;
 use borrows/borrow_checks.omg;
 use borrows/field_restoration.omg;
 use proofs/bounds/structural/projection_bounds.omg as projections;
+use proofs/bounds/ordering/projection_order.omg;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -200,6 +202,66 @@ public machine test_machine_windows_shrink_after_a_large_machine()
     check(|workspace|::reset_machine_workspace(@mutable scratch, 33, 1, 2));
     check(|workspace|::val_def_block_at(@scratch, 65537) == 0u32);
     |workspace|::workspace_release(move scratch);
+}
+
+data CountChain [copy] {
+    predicate: u32;
+    high: u32;
+}
+
+machine append_comparisons(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    chain: CountChain,
+    remaining: u32
+) -> CountChain
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    terminates by remaining {
+    transition remaining == 0u32 {
+        true -> chain,
+        false -> {
+            let local: u32 = |ir|::append_local(program, remaining, |types|::TYPE_U64, true, false);
+            let next: u32 = |ir|::append_inst(program, block, |ir|::OP_PARAM, |types|::TYPE_U64, local, 0u32, 0u64);
+            let comparison: u32 = |ir|::append_inst(program, block, |ir|::OP_LE, |types|::TYPE_BOOL, chain.high, next, 0u64);
+            let combined: u32 = match chain.predicate == 0u32 {
+                true -> comparison,
+                false -> |ir|::append_inst(program, block, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, comparison, chain.predicate, 0u64)
+            };
+            check(local != 0u32 && next != 0u32 && comparison != 0u32 && combined != 0u32);
+            append_comparisons(program, block, CountChain { predicate: combined, high: next }, remaining - 1u32)
+        }
+    }
+}
+
+public machine test_compound_guard_establishes_each_projection_edge()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let block: u32 = |ir|::append_block(@mutable program);
+    let first: u32 = |ir|::append_local(@mutable program, 41u32, |types|::TYPE_U64, true, false);
+    let low: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_PARAM, |types|::TYPE_U64, first, 0u32, 0u64);
+    let chain: CountChain = append_comparisons(@mutable program, block, CountChain { predicate: 0u32, high: low }, 40u32);
+    let root: |ir|::LoweredInst = match chain.predicate > 0u32 {
+        true -> |ir|::insts_at(@program, (chain.predicate - 1u32) as u64),
+        false -> {
+            |ir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
+    let guard: [|bounds|::Branch; 1] = [|bounds|::Branch { op: root.op, left_value: root.arg_a, right_value: root.arg_b,.. }];
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
+    let selected: |bounds|::BlockSet = |bounds|::include(empty, 0u64);
+    mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
+    check(|workspace|::workspace_prepare_machine(@mutable scratch, 1u64, program.inst_count as u64, program.local_count as u64));
+    check(|projection_order|::at_most(@program, @scratch.history, low, chain.high, false, @guard[..], @selected, @empty));
+    check(!|projection_order|::at_most(@program, @scratch.history, chain.high, low, false, @guard[..], @selected, @empty));
+    check(!|projection_order|::at_most(@program, @scratch.history, low, chain.high, false, @guard[..], @empty, @selected));
+    |workspace|::workspace_release(move scratch);
+    |ir|::lowered_program_release(move program);
 }
 
 public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
