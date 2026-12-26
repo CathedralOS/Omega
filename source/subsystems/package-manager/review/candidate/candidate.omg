@@ -1874,28 +1874,6 @@ public machine cand_compute_bundled_review_key(
     |brs|::compute_review_store_key(handle, inputs, toolchain_root, package_name, directory, checked_target_name, execution_profile_name)
 }
 
-public machine cand_encode_bundled_review_entry(
-    handle: @mutable |sha|::Sha256,
-    key: @[u8; 32],
-    meta_bytes: @[u8],
-    policy_canonical_bytes: @[u8],
-    recorded_policy_bytes: u64,
-    recorded_policy_commitment: @[u8; 32],
-    out: @mutable [u8]
-) -> |brs|::ReviewEncodeResult {
-    |brs|::encode_verified_review_entry(handle, key, meta_bytes, policy_canonical_bytes, recorded_policy_bytes, recorded_policy_commitment, out)
-}
-
-public machine cand_decode_bundled_review_entry(
-    handle: @mutable |sha|::Sha256,
-    expected_key: @[u8; 32],
-    expected_policy_commitment: @[u8; 32],
-    verify_policy_commitment: bool8,
-    bytes: @[u8]
-) -> |brs|::ReviewDecodeResult {
-    |brs|::decode_verified_review_entry(handle, expected_key, expected_policy_commitment, verify_policy_commitment, bytes)
-}
-
 public machine cand_verify_native_operation_authority(
     name: @[u8],
     atom_mask: u8

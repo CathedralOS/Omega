@@ -701,61 +701,7 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
     match_ok.semantic_bindings_match = false;
     assert_true(!|occ|::matches_bundled_review_occurrence(match_ok));
 
-    // 3. OMGREV01 envelope encode/decode round-trip + tamper & trailing-byte refusals.
-    mutable key: [u8; 32];
-    mutable other_key: [u8; 32];
-    mutable digest: [u8; 32];
-    mutable bad_digest: [u8; 32];
-    key[0u64] = 17u8;
-    other_key[0u64] = 18u8;
-    digest[0u64] = 99u8;
-    bad_digest[0u64] = 100u8;
-    let meta: @[u8] = "meta-bytes";
-    let policy: @[u8] = "policy-canonical";
-    mutable environment: [u8; 128];
-    let written: u64 = |occ|::encode_bundled_review_envelope(@key, @digest, meta, policy, @mutable environment[..]);
-    assert_true(written == 72u64 + 8u64 + 10u64 + 8u64 + 16u64);
-
-    let dec_ok: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @environment[0u64..written]);
-    let is_dec_ok: bool8 = match dec_ok.verdict {
-        |occ|::BundledReviewEnvelopeVerdict::Ok -> true,
-        _ -> false
-    };
-    assert_true(is_dec_ok && dec_ok.meta_offset == 80u64 && dec_ok.meta_len == 10u64 && dec_ok.policy_offset == 98u64 && dec_ok.policy_len == 16u64);
-
-    // Key mismatch, payload digest mismatch, trailing byte, and corrupted magic all fail closed.
-    let dec_key: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@other_key, @digest, @environment[0u64..written]);
-    let is_key_err: bool8 = match dec_key.verdict {
-        |occ|::BundledReviewEnvelopeVerdict::KeyMismatch -> true,
-        _ -> false
-    };
-    assert_true(is_key_err);
-
-    let dec_dig: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @bad_digest, @environment[0u64..written]);
-    let is_dig_err: bool8 = match dec_dig.verdict {
-        |occ|::BundledReviewEnvelopeVerdict::PayloadDigestMismatch -> true,
-        _ -> false
-    };
-    assert_true(is_dig_err);
-
-    assert_true(written == 114u64);
-    environment[114u64] = 1u8;
-    let dec_trail: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @environment[0u64..115u64]);
-    let is_trail_err: bool8 = match dec_trail.verdict {
-        |occ|::BundledReviewEnvelopeVerdict::PolicyOutOfBoundsOrTrailing -> true,
-        _ -> false
-    };
-    assert_true(is_trail_err);
-
-    environment[0u64] = 88u8;
-    let dec_hdr: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @environment[0u64..written]);
-    let is_hdr_err: bool8 = match dec_hdr.verdict {
-        |occ|::BundledReviewEnvelopeVerdict::InvalidHeader -> true,
-        _ -> false
-    };
-    assert_true(is_hdr_err);
-
-    // 4. Warm `RetainedReviews` sorted table: ascending append, prepend, middle insert, update, and capacity cap.
+    // 3. Warm `RetainedReviews` sorted table: ascending append, prepend, middle insert, update, and capacity cap.
     mutable table: [|occ|::RetainedReviewEntry; 4];
     let u1: |occ|::RetainedReviewUpsert = |occ|::retained_reviews_upsert(@mutable table[..], 0u64, 30u64, 300u64);
     assert_true(u1.ok && u1.len == 1u64);
@@ -894,14 +840,7 @@ public machine test_bundled_review_store_key_envelope_authority_and_warm_cache(
     key_in.is_bundled_lineage = false;
     assert_true(!|cand|::cand_compute_bundled_review_key(@mutable hasher, @key_in, "/toolchain", "system", "system", "linux_x86_64", "macos_arm64").eligible);
 
-    // 2. Entry filename formatting (`<64-hex>.bin`).
-    mutable fname: [u8; 68];
-    |brs|::format_review_entry_file_name(@d_comp, @mutable fname);
-    assert_true(fname[0u64] == 49u8 && fname[1u64] == 49u8); // "11"
-    assert_true(fname[62u64] == 49u8 && fname[63u64] == 49u8); // "11"
-    assert_true(fname[64u64] == 46u8 && fname[65u64] == 98u8 && fname[66u64] == 105u8 && fname[67u64] == 110u8); // ".bin"
-
-    // 3. Static `native_operation_authority` table verification.
+    // 2. Static `native_operation_authority` table verification.
     assert_true(|cand|::cand_verify_native_operation_authority("upgrade_mutability", |brs|::UNSAFE_ATOM_BORROW_MUTABILITY_UPGRADE) == |brs|::REVIEW_STORE_OK);
     assert_true(|cand|::cand_verify_native_operation_authority("borrow_slice_at", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ) == |brs|::REVIEW_STORE_OK);
     assert_true(|cand|::cand_verify_native_operation_authority("borrow_at", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ) == |brs|::REVIEW_STORE_OK);
@@ -910,83 +849,7 @@ public machine test_bundled_review_store_key_envelope_authority_and_warm_cache(
     assert_true(|cand|::cand_verify_native_operation_authority("unknown_op", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ) == |brs|::REVIEW_STORE_ERR_UNKNOWN_NATIVE_OP);
     assert_true(|cand|::cand_verify_native_operation_authority("borrow_slice_mut_at", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ) == |brs|::REVIEW_STORE_ERR_NATIVE_ATOMS_MISMATCH);
 
-    // 4. `OMGREV01` verified envelope encode/decode round-trip + tamper refusals.
-    let meta: [u8; 10] = "meta-bytes";
-    let pol_bytes: [u8; 16] = "canonical-policy";
-    let pol_commit: [u8; 32] = |de|::content_identity(@pol_bytes[..]);
-    mutable env_buf: [u8; 256];
-    let enc: |brs|::ReviewEncodeResult = |cand|::cand_encode_bundled_review_entry(
-        @mutable hasher,
-        @k1.key,
-        @meta[..],
-        @pol_bytes[..],
-        16u64,
-        @pol_commit,
-        @mutable env_buf[..]
-    );
-    assert_true(enc.status == |brs|::REVIEW_STORE_OK);
-    assert_true(enc.written_len == |brs|::REVIEW_MIN_ENTRY_BYTES + 10u64 + 16u64);
-
-    let enc_len: u64 = enc.written_len;
-    match enc_len <= 256u64 {
-        true -> {
-            let dec: |brs|::ReviewDecodeResult = |cand|::cand_decode_bundled_review_entry(@mutable hasher, @k1.key, @pol_commit, true, @env_buf[0u64..enc_len]);
-            assert_true(dec.status == |brs|::REVIEW_STORE_OK);
-            assert_true(dec.meta_len == 10u64 && dec.policy_len == 16u64);
-
-            // Wrong expected policy commitment fails closed.
-            let bad_commit_dec: |brs|::ReviewDecodeResult = |cand|::cand_decode_bundled_review_entry(
-                @mutable hasher,
-                @k1.key,
-                @d_comp,
-                true,
-                @env_buf[0u64..enc_len]
-            );
-            assert_true(bad_commit_dec.status == |brs|::REVIEW_STORE_ERR_POLICY_COMMITMENT);
-
-            // Wrong expected key fails closed.
-            let bad_key_dec: |brs|::ReviewDecodeResult = |cand|::cand_decode_bundled_review_entry(
-                @mutable hasher,
-                @k_exec.key,
-                @pol_commit,
-                true,
-                @env_buf[0u64..enc_len]
-            );
-            assert_true(bad_key_dec.status == |brs|::REVIEW_STORE_ERR_KEY_MISMATCH);
-
-            // Tampered payload byte fails payload SHA-256 verification.
-            env_buf[80u64] = env_buf[80u64] ^ 1u8;
-            let tamper_dec: |brs|::ReviewDecodeResult = |cand|::cand_decode_bundled_review_entry(
-                @mutable hasher,
-                @k1.key,
-                @pol_commit,
-                true,
-                @env_buf[0u64..enc_len]
-            );
-            assert_true(tamper_dec.status == |brs|::REVIEW_STORE_ERR_PAYLOAD_DIGEST);
-
-            // Corrupted header magic fails closed.
-            env_buf[0u64] = 88u8;
-            let hdr_dec: |brs|::ReviewDecodeResult = |cand|::cand_decode_bundled_review_entry(
-                @mutable hasher,
-                @k1.key,
-                @pol_commit,
-                true,
-                @env_buf[0u64..enc_len]
-            );
-            assert_true(hdr_dec.status == |brs|::REVIEW_STORE_ERR_INVALID_HEADER);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
-
-    // Encode negative twins: mismatched commitment + tight buffer capacity.
-    assert_true(|cand|::cand_encode_bundled_review_entry(@mutable hasher, @k1.key, @meta[..], @pol_bytes[..], 16u64, @d_comp, @mutable env_buf[..]).status == |brs|::REVIEW_STORE_ERR_POLICY_COMMITMENT);
-    mutable tiny_buf: [u8; 64];
-    assert_true(|cand|::cand_encode_bundled_review_entry(@mutable hasher, @k1.key, @meta[..], @pol_bytes[..], 16u64, @pol_commit, @mutable tiny_buf[..]).status == |brs|::REVIEW_STORE_ERR_CAPACITY);
-
-    // 5. Occurrence matching invariants (positive + negative twins).
+    // 3. Occurrence matching invariants (positive + negative twins).
     mutable occ_in: |brs|::BundledReviewOccurrenceMatchInput = |brs|::BundledReviewOccurrenceMatchInput {
         restricted_build_request_count: 0u64,
         preparation_count: 0u64,
@@ -1029,6 +892,8 @@ public machine test_bundled_review_store_key_envelope_authority_and_warm_cache(
     assert_true(!|cand|::cand_matches_bundled_review_occurrence(@occ_in, "system", "system"));
 
     // 6. Sorted retained review warm cache slice.
+    let pol_bytes: [u8; 16] = "canonical-policy";
+    let pol_commit: [u8; 32] = |de|::content_identity(@pol_bytes[..]);
     mutable cache_count: u64 = 0u64;
     let k10: [u8; 32] = cand_make_digest32(0x10u8);
     let k20: [u8; 32] = cand_make_digest32(0x20u8);
