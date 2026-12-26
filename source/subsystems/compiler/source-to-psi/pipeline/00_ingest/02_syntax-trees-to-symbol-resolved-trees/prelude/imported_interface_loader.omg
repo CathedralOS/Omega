@@ -163,9 +163,12 @@ public machine resolve_imported_interfaces_into_side_table(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         loaded: u64,
         bindings_written: u64,
-        machines_written: u64
+        machines_written: u64,
+        table: |rside|::CapacityTable,
+        live: u64,
+        requested: u64
     ) -> ImportedInterfaceLoadResult {
-        |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+        |rside|::record_capacity(resolved, table, live, requested, 0, 0, 0, 0);
         ImportedInterfaceLoadResult {
             ok: false,
             refusal_kind: |rside|::REFUSAL_CAPACITY,
@@ -213,14 +216,36 @@ public machine resolve_imported_interfaces_into_side_table(
                 let name_bounds_ok: bool8 = decl.name_len > 0u64 && decl.name_start <= name_bytes.length && decl.name_len <= name_bytes.length - decl.name_start;
                 transition {
                     !name_bounds_ok -> fail_invalid(resolved, 0u64, bindings_written, machines_written),
-                    bindings_written >= out_bindings.length -> fail_capacity(resolved, 0u64, bindings_written, machines_written),
+                    bindings_written >= out_bindings.length ->
+                        fail_capacity(
+                            resolved,
+                            0u64,
+                            bindings_written,
+                            machines_written,
+                            |rside|::CapacityTable::ImportedBindings,
+                            bindings_written,
+                            bindings_written +| 1
+                        ),
                     _ -> {
                         let name_slice: @[u8] = @name_bytes[decl.name_start..(decl.name_start + decl.name_len)];
                         let name_id: u32 = |rside|::intern_name(@mutable resolved.names, name_slice);
+                        match name_id == 0 {
+                            true -> |rside|::record_name_capacity(resolved, 0, 0, 0, 0),
+                            false -> {}
+                        };
                         let symbol_kind: u8 = |imp|::imported_decl_kind_to_symbol_kind(decl.kind);
                         let symbol: u32 = |rside|::insert_symbol_raw(resolved, symbol_kind, |rside|::ROOT_SYMBOL, name_id, true, 0u32, 0u64, 0u64);
                         transition symbol == |rside|::SYMBOL_NONE || name_id == 0u32 {
-                            true -> fail_capacity(resolved, 0u64, bindings_written, machines_written),
+                            true ->
+                                fail_capacity(
+                                    resolved,
+                                    0u64,
+                                    bindings_written,
+                                    machines_written,
+                                    |rside|::CapacityTable::Symbols,
+                                    resolved.symbol_count as u64,
+                                    (resolved.symbol_count as u64) + 1
+                                ),
                             false -> {
                                 out_bindings[bindings_written] = |imp|::ImportedSymbolBinding {
                                     symbol: symbol,
@@ -276,7 +301,16 @@ public machine resolve_imported_interfaces_into_side_table(
                                             true -> {
                                                 let local_slot: u64 = found_machine.index - machine_start;
                                                 transition machines_written < out_machines.length && local_slot < bound_machine_flags.length {
-                                                    false -> fail_capacity(resolved, 0u64, next_bindings, machines_written),
+                                                    false ->
+                                                        fail_capacity(
+                                                            resolved,
+                                                            0u64,
+                                                            next_bindings,
+                                                            machines_written,
+                                                            |rside|::CapacityTable::ImportedMachines,
+                                                            machines_written,
+                                                            machines_written +| 1
+                                                        ),
                                                     true -> {
                                                         bound_machine_flags[local_slot] = true;
                                                         out_machines[machines_written] = |imp|::ResolvedImportedMachine {
@@ -363,7 +397,16 @@ public machine resolve_imported_interfaces_into_side_table(
                         ),
                     false -> {
                         transition machines_written < out_machines.length {
-                            false -> fail_capacity(resolved, 0u64, bindings_written, machines_written),
+                            false ->
+                                fail_capacity(
+                                    resolved,
+                                    0u64,
+                                    bindings_written,
+                                    machines_written,
+                                    |rside|::CapacityTable::ImportedMachines,
+                                    machines_written,
+                                    machines_written +| 1
+                                ),
                             true -> {
                                 let symbol: u32 = |rside|::insert_symbol_raw(
                                     resolved,
@@ -376,7 +419,16 @@ public machine resolve_imported_interfaces_into_side_table(
                                     0u64
                                 );
                                 transition symbol == |rside|::SYMBOL_NONE {
-                                    true -> fail_capacity(resolved, 0u64, bindings_written, machines_written),
+                                    true ->
+                                        fail_capacity(
+                                            resolved,
+                                            0u64,
+                                            bindings_written,
+                                            machines_written,
+                                            |rside|::CapacityTable::Symbols,
+                                            resolved.symbol_count as u64,
+                                            (resolved.symbol_count as u64) + 1
+                                        ),
                                     false -> {
                                         out_machines[machines_written] = |imp|::ResolvedImportedMachine {
                                             symbol: symbol,
@@ -442,7 +494,16 @@ public machine resolve_imported_interfaces_into_side_table(
                 transition {
                     !index_fits_u32 || !commitments_ok || !decl_span_ok || !machine_span_ok ->
                         fail_invalid(resolved, loaded_count, bindings_written, machines_written),
-                    header.machine_count > bound_machine_flags.length -> fail_capacity(resolved, loaded_count, bindings_written, machines_written),
+                    header.machine_count > bound_machine_flags.length ->
+                        fail_capacity(
+                            resolved,
+                            loaded_count,
+                            bindings_written,
+                            machines_written,
+                            |rside|::CapacityTable::BoundMachineFlags,
+                            bound_machine_flags.length,
+                            header.machine_count
+                        ),
                     _ -> {
                         let decl_end: u64 = header.decl_start + header.decl_count;
                         let machine_end: u64 = header.machine_start + header.machine_count;

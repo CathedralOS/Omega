@@ -287,7 +287,7 @@ public machine test_service_reach_table_slots_and_cow_guards(
     require_true(|st|::canonical_id_needs_write(5u32, true, 2u32, 5u32));
 }
 
-public machine test_name_slots_and_bytes_exhaust_independently(
+public machine test_name_slots_and_bytes_grow_independently(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
@@ -336,22 +336,14 @@ public machine test_name_slots_and_bytes_exhaust_independently(
             require_true(names.count == firmware && names.byte_len as u64 == 31743 + domain_name.length);
 
             |side|::name_pool_clear(@mutable names);
-            names.byte_len = (|side|::MAX_NAME_BYTES - 2) as u32;
-            require_true(|side|::intern_name(@mutable names, "ab") == 1);
-            require_true(|side|::intern_name(@mutable names, "c") == 0);
-            require_true(names.byte_len as u64 == |side|::MAX_NAME_BYTES && names.count == 1);
-            require_true(|side|::intern_name(@mutable names, "ab") == 1);
-
-            |side|::name_pool_clear(@mutable names);
-            names.count = (|side|::MAX_NAMES - 1) as u32;
-            names.indexed_count = names.count;
+            names.byte_len = 4194302;
+            require_true(|side|::intern_name(@mutable names, "abcd") == 1);
+            require_true(names.byte_len == 4194306 && names.count == 1);
+            require_true(|side|::intern_name(@mutable names, "abcd") == 1);
+            names.byte_len = 4294967295;
             names.indexed_byte_len = names.byte_len;
-            names.epoch = 1;
-            let last: u32 = |side|::intern_name(@mutable names, "tail");
-            require_true(last as u64 == |side|::MAX_NAMES);
-            require_true(|side|::intern_name(@mutable names, "x") == 0);
-            require_true(names.count == last && names.byte_len == 4);
-            require_true(|side|::intern_name(@mutable names, "tail") == last);
+            require_true(|side|::intern_name(@mutable names, "c") == 0);
+            require_true(names.failure.table in |side|::CapacityTable::NameBytes && names.failure.requested == 4294967296u64);
             |side|::name_pool_release(move names);
         }
     };
@@ -429,22 +421,22 @@ public machine test_sync_symbol_index_preserves_and_reindexes_file_aliases(
             symbols.file_alias_count = 3u64;
 
             |side|::sync_symbol_index(@mutable symbols);
-            require_true(symbols.first_file_alias.length >= |side|::MAX_IMPORTED_FILES);
+            require_true(symbols.first_file_alias.length >= 4u64);
             require_true(symbols.indexed_file_alias_count == 3u64);
-            require_true(|side|::first_file_alias_get(@symbols, 0u64) == 1u16);
-            require_true(|side|::next_file_alias_get(@symbols, 0u64) == 3u16);
-            require_true(|side|::next_file_alias_get(@symbols, 2u64) == 0u16);
-            require_true(|side|::first_file_alias_get(@symbols, 3u64) == 2u16);
-            require_true(|side|::first_file_alias_get(@symbols, 1u64) == 0u16);
+            require_true(|side|::first_file_alias_get(@symbols, 0u64) == 1u32);
+            require_true(|side|::next_file_alias_get(@symbols, 0u64) == 3u32);
+            require_true(|side|::next_file_alias_get(@symbols, 2u64) == 0u32);
+            require_true(|side|::first_file_alias_get(@symbols, 3u64) == 2u32);
+            require_true(|side|::first_file_alias_get(@symbols, 1u64) == 0u32);
 
             // Negative twin: shrinking `file_alias_count` clears stale bucket 3.
             symbols.file_alias_count = 1u64;
             |side|::sync_symbol_index(@mutable symbols);
-            require_true(symbols.first_file_alias.length >= |side|::MAX_IMPORTED_FILES);
+            require_true(symbols.first_file_alias.length >= 4u64);
             require_true(symbols.indexed_file_alias_count == 1u64);
-            require_true(|side|::first_file_alias_get(@symbols, 0u64) == 1u16);
-            require_true(|side|::next_file_alias_get(@symbols, 0u64) == 0u16);
-            require_true(|side|::first_file_alias_get(@symbols, 3u64) == 0u16);
+            require_true(|side|::first_file_alias_get(@symbols, 0u64) == 1u32);
+            require_true(|side|::next_file_alias_get(@symbols, 0u64) == 0u32);
+            require_true(|side|::first_file_alias_get(@symbols, 3u64) == 0u32);
             |side|::resolved_syntax_side_table_release(move symbols);
         }
     };
@@ -1567,4 +1559,118 @@ public machine test_sealed_core_each_primitives_and_intrinsic_decls(
     require_primitive_match(@bindings, 234u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_BORROW_ONE_MUT);
     require_primitive_match(@bindings, 243u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_BORROW_ONE_MUT);
     require_no_primitive_match(@bindings, 999u32);
+}
+
+public machine test_growing_indexes_preserve_aliases_domains_and_declarations(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move created;
+            |side|::init_side_table(@mutable symbols);
+            require_true(|side|::ensure_file_alias_len(@mutable symbols, 65537));
+            |side|::file_aliases_set(@mutable symbols, 0, |side|::FileAlias { importer: 9001, name: 7, scope: 5,.. });
+            |side|::file_aliases_set(@mutable symbols, 65536, |side|::FileAlias { importer: 9001, name: 9, scope: 6,.. });
+            |side|::file_aliases_set(@mutable symbols, 65535, |side|::FileAlias { importer: 9002, name: 8, scope: 6,.. });
+            symbols.file_alias_count = 65537;
+            |side|::sync_symbol_index(@mutable symbols);
+            require_true(|side|::first_file_alias_get(@symbols, 9002) == 65536);
+            require_true(|side|::next_file_alias_get(@symbols, 0) == 65537);
+            let first: u32 = symbols.symbol_count +| 1;
+            grow(@mutable symbols, 0);
+            require_true(symbols.domain_count == 5000 && symbols.domains.length >= 5000);
+            require_true(symbols.names.buckets.length == 16384 && symbols.parent_name_first.length == 16384);
+            require_true(symbols.parent_decl_kind_first.length == 16384 && symbols.parent_name_last.length == 16384);
+            let key: [u8; 3] = [120u8, 0u8, 0u8];
+            let name: u32 = |side|::lookup_name_id(@symbols.names, @key[..]);
+            require_true(name != 0 && |side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, name, |side|::KIND_DATA) == first);
+            require_true(|side|::find_child_by_decl_and_kind(@symbols, |side|::ROOT_SYMBOL, 4999, |side|::KIND_DATA) == symbols.symbol_count);
+            require_true(|side|::is_ok(@symbols));
+            require_true(!|side|::ensure_file_alias_len(@mutable symbols, 4294967296u64));
+            |side|::record_capacity(@mutable symbols, |side|::CapacityTable::Names, 10, 11, 0, 0, 0, 0);
+            require_true(symbols.refusal.kind == |side|::REFUSAL_CAPACITY && symbols.refusal.capacity.table in |side|::CapacityTable::FileAliases);
+            require_true(symbols.refusal.capacity.live == 65537 && symbols.refusal.capacity.requested == 4294967296u64);
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+
+    machine grow(
+        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        index: u64
+    )
+        requires index <= 5000
+        reaches |vm|::OsPageMemory
+        terminates by 5000 - index
+        crashes? Trap {
+        transition index < 5000 {
+            false -> {},
+            true -> {
+                let key: [u8; 3] = [120u8, (index / 256) as u8, (index % 256) as u8];
+                let name: u32 = |side|::intern_name(@mutable symbols.names, @key[..]);
+                let item: u32 = |side|::insert_symbol_raw(symbols, |side|::KIND_DATA, |side|::ROOT_SYMBOL, name, true, index as u32, 0, 0);
+                require_true(item != 0 && name != 0 && |side|::domain_push(symbols, |side|::MembershipDomain { symbol: item,.. }));
+                grow(symbols, index + 1)
+            }
+        }
+    }
+}
+
+public machine test_selection_rows_grow_past_4096_files(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |ssel|::create_selection() {
+        |ssel|::SelectionCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ssel|::SelectionCreateOutcome::Ok { rows as created } -> {
+            mutable rows: |ssel|::SelectionRows = move created;
+            require_true(|ssel|::ensure_selection(@mutable rows, 2, 1));
+            set_rows(@mutable rows, 0);
+            require_true(|ssel|::ensure_selection(@mutable rows, 8193, 8193));
+            set_rows(@mutable rows, 8192);
+            verify_rows(@rows);
+            |ssel|::release_selection(move rows);
+        }
+    };
+
+    machine verify_rows(
+        rows: @|ssel|::SelectionRows
+    )
+        crashes? Trap {
+        let view: |ssel|::RootView = |ssel|::selected_roots(rows, |ssel|::DeferredBodies::Installed, 0, 0);
+        require_true(view.namespace_count == 8193 && view.namespaces.length > 8192 && view.namespaces[8192].source_id == 8192);
+        require_true(view.implementations.length > 8192 && view.implementations[0] && !view.implementations[4096] && view.implementations[8192]);
+        let flags: @[bool8] = |dyn|::as_slice::<bool8>(@rows.flags);
+        require_true(|ssel|::source_selection_includes_slice(|ssel|::SEL_EXPLICIT, flags, flags.length, 8192));
+        require_true(!|ssel|::source_selection_includes_slice(|ssel|::SEL_EXPLICIT, flags, flags.length, 8193));
+    }
+
+    machine set_rows(
+        rows: @mutable |ssel|::SelectionRows,
+        index: u64
+    )
+        crashes? Trap {
+        let flags: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable rows.flags);
+        let implementations: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable rows.implementations);
+        let namespaces: @mutable [|ssel|::SourceNamespace] = |dyn|::as_mut_slice::<|ssel|::SourceNamespace>(@mutable rows.namespaces);
+        match index < flags.length && index < namespaces.length && index < implementations.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                flags[index] = true;
+                implementations[index] = true;
+                namespaces[index] = |ssel|::SourceNamespace { source_id: index, .. };
+            }
+        }
+    }
 }

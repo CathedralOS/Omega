@@ -2145,7 +2145,15 @@ machine finish_lower_product_resolution(
                             |plan_core|::finished(
                                 source,
                                 |frontend|::ParseThroughCheckResult::ResolveRefused {
-                                    refusal: |symbols|::ResolveRefusal { kind: |symbols|::REFUSAL_CAPACITY, .. }
+                                    refusal: |symbols|::ResolveRefusal {
+                                        kind: |symbols|::REFUSAL_CAPACITY,
+                                        capacity: |symbols|::CapacityDetail {
+                                            table: |symbols|::CapacityTable::RetainedFiles,
+                                            live: inputs.prepared.file_count,
+                                            requested: inputs.prepared.file_count +| 1
+                                        },
+                                        ..
+                                    }
                                 },
                                 @workspace.lowered
                             ),
@@ -2519,15 +2527,36 @@ machine warn_pages_loop<'a>(
     }
 }
 
+machine report_resolution_capacity(
+    refusal: |symbols|::ResolveRefusal,
+    path: @[u8]
+) -> bool8
+    reaches |process|::StandardError {
+    mutable message: [u8; 192];
+    let label: u64 = |src|::append_bytes(@mutable message[..], 0, resolve_refusal_label(refusal));
+    let live: u64 = |src|::append_bytes(@mutable message[..], label, " live=");
+    let count: u64 = |src|::append_u64_decimal(@mutable message[..], live, refusal.capacity.live);
+    let requested: u64 = |src|::append_bytes(@mutable message[..], count, " requested=");
+    let end: u64 = |src|::append_u64_decimal(@mutable message[..], requested, refusal.capacity.requested);
+    match path.length != 0 {
+        true -> {
+            |err|::ErrorConsole::write(path);
+            |err|::ErrorConsole::write(": ");
+        },
+        false -> {}
+    };
+    failure(@message[..end])
+}
+
 machine resolve_refusal_label(
-    kind: u8
+    refusal: |symbols|::ResolveRefusal
 ) -> @[u8] {
-    match kind {
+    match refusal.kind {
         |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "omega: source name resolution failed (REFUSAL_DUPLICATE_DECLARATION)",
         |symbols|::REFUSAL_UNDECLARED_TYPE -> "omega: source name resolution failed (REFUSAL_UNDECLARED_TYPE)",
         |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "omega: source name resolution failed (REFUSAL_UNDECLARED_IDENTIFIER)",
         |symbols|::REFUSAL_AMBIGUOUS_NAME -> "omega: source name resolution failed (REFUSAL_AMBIGUOUS_NAME)",
-        |symbols|::REFUSAL_CAPACITY -> "omega: source name resolution failed (REFUSAL_CAPACITY)",
+        |symbols|::REFUSAL_CAPACITY -> |symbols|::capacity_label(refusal.capacity.table),
         |symbols|::REFUSAL_INVALID_HANDLE -> "omega: source name resolution failed (REFUSAL_INVALID_HANDLE)",
         |symbols|::REFUSAL_DEPTH_LIMIT -> "omega: source name resolution failed (REFUSAL_DEPTH_LIMIT)",
         |symbols|::REFUSAL_BINDING_NAME_CONFLICT -> "omega: source name resolution failed (REFUSAL_BINDING_NAME_CONFLICT)",
@@ -2554,7 +2583,7 @@ machine source_check_error(
     match outcome {
         |frontend|::ParseThroughCheckResult::Complete -> "",
         |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> "omega: source parsing failed",
-        |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> resolve_refusal_label(refusal.kind),
+        |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> resolve_refusal_label(refusal),
         |frontend|::ParseThroughCheckResult::TypeRefused { refusal } ->
             match refusal.kind {
                 |types|::TYPE_REFUSAL_TYPE_MISMATCH -> "omega: source type checking failed (TYPE_MISMATCH)",
@@ -2674,7 +2703,7 @@ machine report_imported_resolution(
 ) -> bool8
     reaches |process|::StandardError {
     let used: u64 = inputs.prepared.byte_count;
-    let reason: @[u8] = resolve_refusal_label(refusal.kind);
+    let reason: @[u8] = resolve_refusal_label(refusal);
     transition {
         id == 0 || id >= inputs.prepared.file_count || id >= inputs.files.length || used > inputs_pool.length -> failure(reason),
         _ -> {
@@ -2699,6 +2728,7 @@ machine report_imported_resolution(
                     let position: |source_pos|::Position = |source_pos|::position(source, outcome, @workspace.lowered);
                     transition {
                         end == 0 || end > path.length -> failure(reason),
+                        refusal.kind == |symbols|::REFUSAL_CAPACITY -> report_resolution_capacity(refusal, @path[..end]),
                         position.length == 0 || position.length > position.bytes.length -> {
                             source_error(command, "", @path[..end], "", ": ", reason);
                             false
@@ -2754,9 +2784,10 @@ machine report_check_failure(
         |plan_core|::SourceCheck::Finished { outcome, position } ->
             match outcome {
                 |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } ->
-                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, path, package_name, position) {
-                        true -> false,
-                        false -> failure(fallback)
+                    match {
+                        refusal.kind == |symbols|::REFUSAL_CAPACITY -> report_resolution_capacity(refusal, path),
+                        |diagnostics|::report_resolution(@workspace.resolved, refusal, path, package_name, position) -> false,
+                        _ -> failure(fallback)
                     },
                 |frontend|::ParseThroughCheckResult::TypeRefused { refusal } ->
                     match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, path, package_name, position) {
@@ -3914,7 +3945,7 @@ machine build_input_error(
                 |resolver|::ModuleResult::Capacity -> "Build declarations exceed name resolution storage",
                 |resolver|::ModuleResult::Refused { refusal,.. } -> {
                     transition {
-                        refusal.kind == |symbols|::REFUSAL_CAPACITY -> "Build name table is full",
+                        refusal.kind == |symbols|::REFUSAL_CAPACITY -> resolve_refusal_label(refusal),
                         refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in Build scope",
                         refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in Build scope",
                         refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in Build scope",
@@ -4945,7 +4976,7 @@ machine report_child(
     transition child.query.resolution {
         |resolver|::ModuleResult::Refused { source_id, refusal } -> {
             let reason: @[u8] = match {
-                refusal.kind == |symbols|::REFUSAL_CAPACITY -> "queried Product name table is full",
+                refusal.kind == |symbols|::REFUSAL_CAPACITY -> resolve_refusal_label(refusal),
                 refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in queried Product",
                 refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in queried Product",
                 refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in queried Product",
@@ -6279,7 +6310,7 @@ machine check_named_product(
                         |page_slabs|::slice_bytes(@child_slabs.product_pool),
                         source_id,
                         refusal.span_start,
-                        resolve_refusal_label(refusal.kind)
+                        resolve_refusal_label(refusal)
                     );
                     false
                 },
@@ -8851,7 +8882,7 @@ public machine plan_target(
         |plan_core|::SourceCheck::PageCapacity -> "omega: Product sources exceed hosted storage",
         |plan_core|::SourceCheck::PageAllocationFailed { .. } -> "omega: cannot allocate Product source pages",
         |plan_core|::SourceCheck::InvalidImports -> "omega: cannot resolve the selected local Product sources",
-        |plan_core|::SourceCheck::ImportedResolution { refusal,.. } -> resolve_refusal_label(refusal.kind),
+        |plan_core|::SourceCheck::ImportedResolution { refusal,.. } -> resolve_refusal_label(refusal),
         |plan_core|::SourceCheck::Reported -> "omega: source name resolution failed",
         |plan_core|::SourceCheck::Finished { outcome,.. } -> source_check_error(outcome)
     };
@@ -10079,9 +10110,12 @@ public machine report_check_refusal(
         |plan_core|::SourceCheck::Finished { outcome, position } ->
             match outcome {
                 |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
-                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
+                    match {
+                        refusal.kind == |symbols|::REFUSAL_CAPACITY -> {
+                            _ = report_resolution_capacity(refusal, display_path);
+                        },
+                        |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) -> {},
+                        _ -> |diagnostics|::report_error(fallback, verbose)
                     };
                 },
                 |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {

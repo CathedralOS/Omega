@@ -328,7 +328,15 @@ public machine test_duplicate_roots_and_invalid_module_pages()
                             crash Trap;
                         }
                     };
-                    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[0..1], @mutable symbols) in |resolve_batch|::ModuleResult::Capacity);
+                    match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[0..1], @mutable symbols) {
+                        |resolve_batch|::ModuleResult::Refused { refusal,.. } -> {
+                            check(refusal.kind == |side|::REFUSAL_CAPACITY && refusal.capacity.table in |side|::CapacityTable::SourcePages);
+                            check(refusal.capacity.live == 1 && refusal.capacity.requested == 2);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                     check(|resolve_batch|::resolve_module_pages(@bytes[0..27], |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
                     let _e_gen: @mutable [|packed|::DirectoryEntry] = |dyn|::as_mut_slice::<|packed|::DirectoryEntry>(@mutable pages.entries);
                     check(1 < _e_gen.length);

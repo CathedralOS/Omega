@@ -46,8 +46,6 @@ public const MAX_TYPE_SYMS: u64 = |rside|::MAX_TYPE_SYMS;
 
 public const MAX_EXPR_SYMS: u64 = |rside|::MAX_EXPR_SYMS;
 
-public const MAX_WALK_DEPTH: u64 = |rside|::MAX_WALK_DEPTH;
-
 public const SYMBOL_NONE: u32 = |rside|::SYMBOL_NONE;
 
 public const ROOT_SYMBOL: u32 = |rside|::ROOT_SYMBOL;
@@ -376,7 +374,7 @@ public machine resolve_measure(
 )
     reaches |vm|::OsPageMemory {
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, owner, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             transition !declaration.lexicographic {
@@ -453,7 +451,7 @@ public machine resolve_mathematical_definition(
     match binders.count != 0 {
         true -> {
             transition work_stack_create() {
-                WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, owner, 0u32),
+                WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
                 WorkStackCreateOutcome::Ok { stack as created_stack } -> {
                     mutable stack: WorkStack = move created_stack;
                     |enqueue|::enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
@@ -661,7 +659,7 @@ machine resolve_name_expression(
                                                 name.source_span.source_id as u64,
                                                 |declarations|::PathRole::StaticType
                                             );
-                                            |declarations|::membership_variant(resolved, head, leaf, |rside|::MAX_WALK_DEPTH)
+                                            |declarations|::membership_variant(resolved, head, leaf, resolved.symbol_count as u64)
                                         },
                                         _ -> local_case(resolved, scope_symbol, head_name, leaf)
                                     };
@@ -976,7 +974,7 @@ machine resolve_name_expression(
                             direct_child != SYMBOL_NONE -> direct_child,
                             current_symbol == 0 || (current_symbol as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
                             |rside|::symbol_kind_get(resolved, (current_symbol - 1) as u64) == KIND_TYPE_ALIAS ->
-                                |declarations|::membership_variant(resolved, current_symbol, member_name, |rside|::MAX_WALK_DEPTH),
+                                |declarations|::membership_variant(resolved, current_symbol, member_name, resolved.symbol_count as u64),
                             |rside|::symbol_kind_get(resolved, (current_symbol - 1) as u64) == |rside|::KIND_CONFORMANCE ->
                                 |decl_index|::supplied_requirement(resolved, current_symbol, member_name),
                             |rside|::symbol_kind_get(resolved, (current_symbol - 1) as u64) == |rside|::KIND_DATA || |rside|::symbol_kind_get(resolved, (current_symbol - 1) as u64) == |rside|::KIND_BUILTIN_TYPE ->
@@ -1872,7 +1870,7 @@ machine drain_worklist(
                                                                                 resolved,
                                                                                 member_owner,
                                                                                 leaf,
-                                                                                |rside|::MAX_WALK_DEPTH
+                                                                                resolved.symbol_count as u64
                                                                             )
                                                                         }
                                                                     }
@@ -2365,8 +2363,8 @@ public machine resolve_type_reference(
     reaches |vm|::OsPageMemory {
     ensure_tables_rows(tables, resolved);
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> {
-            |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, scope_symbol, 0u32);
+        WorkStackCreateOutcome::Failed { table, requested } -> {
+            |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, scope_symbol, 0u32);
             SYMBOL_NONE
         },
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -2390,8 +2388,8 @@ public machine resolve_expression(
     reaches |vm|::OsPageMemory {
     ensure_tables_rows(tables, resolved);
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> {
-            |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, scope_symbol, 0u32);
+        WorkStackCreateOutcome::Failed { table, requested } -> {
+            |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, scope_symbol, 0u32);
             SYMBOL_NONE
         },
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
@@ -2425,7 +2423,7 @@ public machine resolve_data_types(
 )
     reaches |vm|::OsPageMemory {
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, data_sym, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, data_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             resolve_data_types_with_stack(source, tables, signatures, parameters, clauses, definition, data_sym, @mutable stack, resolved);
@@ -2697,7 +2695,7 @@ public machine resolve_type_alias_types(
 )
     reaches |vm|::OsPageMemory {
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, alias_sym, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, alias_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             resolve_type_alias_types_with_stack(source, tables, signatures, parameters, clauses, definition, alias_sym, @mutable stack, resolved);
@@ -2780,7 +2778,7 @@ public machine resolve_boundary_parents(
     transition start.generation == tables.text.sources[0].generation {
         true -> {
             transition work_stack_create() {
-                WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, owner, 0u32),
+                WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
                 WorkStackCreateOutcome::Ok { stack as created_stack } -> {
                     mutable stack: WorkStack = move created_stack;
                     bind_parents(source, tables, declaration, owner, first, start.arena_index as u64, declaration.parents.count, @mutable stack, resolved);
@@ -2846,9 +2844,27 @@ public machine resolve_boundary_parents(
                         },
                     already_bound(|dyn|::as_slice::<|rside|::BoundaryParent>(@resolved.boundary_parents), first, next, parent) -> {},
                     next == 18446744073709551615u64 ->
-                        |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, span.start as u64, span.end as u64, parent, owner),
+                        |rside|::record_capacity(
+                            resolved,
+                            |rside|::CapacityTable::BoundaryParents,
+                            next,
+                            next +| 1,
+                            span.start as u64,
+                            span.end as u64,
+                            parent,
+                            owner
+                        ),
                     !|dyn|::ensure_len_zeroed_in_place::<|rside|::BoundaryParent>(@mutable resolved.boundary_parents, next + 1u64) ->
-                        |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, span.start as u64, span.end as u64, parent, owner),
+                        |rside|::record_capacity(
+                            resolved,
+                            |rside|::CapacityTable::BoundaryParents,
+                            next,
+                            next +| 1,
+                            span.start as u64,
+                            span.end as u64,
+                            parent,
+                            owner
+                        ),
                     _ -> {
                         let bp_mut: @mutable [|rside|::BoundaryParent] = |dyn|::as_mut_slice::<|rside|::BoundaryParent>(@mutable resolved.boundary_parents);
                         bp_mut[next] = |rside|::BoundaryParent { child: owner, parent: parent };
@@ -2886,7 +2902,7 @@ public machine resolve_trait_parameters(
 )
     reaches |vm|::OsPageMemory {
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, owner, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
@@ -2926,7 +2942,7 @@ public machine resolve_conformance_header(
 )
     reaches |vm|::OsPageMemory {
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, owner, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, owner, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             let selected_trait: u32 = |enqueue|::bind_trait_reference(
@@ -2981,7 +2997,7 @@ public machine resolve_domain_declaration(
         false -> {
             // Push in reverse so const annotations resolve before the carrier and indices.
             transition work_stack_create() {
-                WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, sym, 0u32),
+                WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, sym, 0u32),
                 WorkStackCreateOutcome::Ok { stack as created_stack } -> {
                     mutable stack: WorkStack = move created_stack;
                     |enqueue|::enqueue_handle_slice(
@@ -3099,7 +3115,7 @@ public machine resolve_const_body(
     };
     ensure_tables_rows(tables, resolved);
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, module_scope, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, module_scope, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             _ = resolve_type_reference_with_stack(source, tables, signatures, parameters, declaration.type_reference, module_scope, @mutable stack, resolved);
@@ -3125,7 +3141,7 @@ public machine resolve_machine_header(
 )
     reaches |vm|::OsPageMemory {
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, machine_sym, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, machine_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             resolve_machine_header_with_stack(source, tables, signatures, parameters, clauses, declaration, machine_sym, @mutable stack, resolved);
@@ -3536,7 +3552,7 @@ public machine resolve_machine_body(
 )
     reaches |vm|::OsPageMemory {
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, machine_sym, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, machine_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             resolve_machine_body_with_stack(source, tables, signatures, parameters, clauses, members, declaration, machine_sym, @mutable stack, resolved);
@@ -3576,7 +3592,7 @@ public machine resolve_body_after_header(
 )
     reaches |vm|::OsPageMemory {
     transition work_stack_create() {
-        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, machine_sym, 0u32),
+        WorkStackCreateOutcome::Failed { table, requested } -> |rside|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, machine_sym, 0u32),
         WorkStackCreateOutcome::Ok { stack as created_stack } -> {
             mutable stack: WorkStack = move created_stack;
             resolve_body_after_header_with_stack(source, tables, signatures, parameters, clauses, members, declaration, machine_sym, @mutable stack, resolved);

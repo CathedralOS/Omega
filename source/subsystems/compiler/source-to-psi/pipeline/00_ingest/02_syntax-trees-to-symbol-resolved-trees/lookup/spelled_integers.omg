@@ -19,7 +19,7 @@ machine builtin(
     let known: u32 = |side|::find_direct_child_in_namespace(resolved, |side|::ROOT_SYMBOL, name, |side|::NS_TYPE);
     transition {
         name == 0 -> {
-            |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0);
+            |side|::record_name_capacity(resolved, 0, 0, 0, 0);
             |side|::SYMBOL_NONE
         },
         known != |side|::SYMBOL_NONE -> known,
@@ -157,7 +157,7 @@ public machine install_types_and_static_args(
     let used: u64 = tables.type_references.used;
     match used <= tables.type_references.names.length {
         true -> names(source, @tables.type_references.generated_names, @|types|::tref_names_slice(@tables.type_references)[0..used], 0, resolved),
-        false -> |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0)
+        false -> |side|::record_capacity(resolved, |side|::CapacityTable::TypeReferenceNames, tables.type_references.names.length, used, 0, 0, 0, 0)
     };
     let arg_count: u64 = tables.expressions.static_count as u64;
     let arg_limit: u64 = match arg_count < tables.expressions.static_arguments.length {
@@ -204,7 +204,7 @@ public machine install(
     let used: u64 = tables.type_references.used;
     match used <= tables.type_references.names.length {
         true -> names(source, @tables.type_references.generated_names, @|types|::tref_names_slice(@tables.type_references)[0..used], 0, resolved),
-        false -> |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0)
+        false -> |side|::record_capacity(resolved, |side|::CapacityTable::TypeReferenceNames, tables.type_references.names.length, used, 0, 0, 0, 0)
     };
     let expr_limit: u64 = match tables.expressions.count < tables.expressions.nodes.length {
         true -> tables.expressions.count,
@@ -346,7 +346,16 @@ public machine literal_application(
                     transition {
                         width == 0 || (!integer && !|side|::spelling_equals(family, "bool")) -> 0,
                         integer && width >(|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) -> {
-                            |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, start, end, 0, 0);
+                            |side|::record_capacity(
+                                resolved,
+                                |side|::CapacityTable::FixedIntegerWidth,
+                                |scalars|::MAX_CLOSED_FIXED_WIDTH as u64,
+                                width,
+                                start,
+                                end,
+                                0,
+                                0
+                            );
                             0
                         },
                         _ -> {

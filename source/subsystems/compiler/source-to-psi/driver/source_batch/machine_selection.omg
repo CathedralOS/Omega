@@ -25,8 +25,7 @@ public machine pack_display_names(
     transition count <= program.machines.length && count <= starts.length && count <= lengths.length {
         false -> false,
         true -> {
-            mutable segments: [u32; |symbols|::MAX_WALK_DEPTH];
-            pack(resolved, program, bytes, starts, lengths, @mutable segments[..], count, 0u64, 0u64)
+            pack(resolved, program, bytes, starts, lengths, count, 0u64, 0u64)
         }
     }
 }
@@ -37,7 +36,6 @@ machine pack(
     bytes: @mutable [u8],
     starts: @mutable [u64],
     lengths: @mutable [u64],
-    segments: @mutable [u32],
     count: u64,
     slot: u64,
     cursor: u64
@@ -51,41 +49,88 @@ machine pack(
             // A comparison reuses these slots for the candidate.
             lengths[slot] = 0u64;
             let symbol: u32 = |lowered|::machines_at(program, slot).sym_id;
-            let depth: u64 = collect(resolved, symbol, false, |symbols|::MAX_WALK_DEPTH, segments, 0u64);
-            let path: |wire|::WriteResult = write_path(@resolved.names, @segments[..], depth, bytes, cursor);
-            transition path.ok && path.next_pos >= cursor && path.next_pos <= bytes.length {
+            let remaining: u64 = resolved.symbol_count as u64;
+            let length: u64 = path_length(resolved, symbol, remaining, 0);
+            transition length <= bytes.length - cursor && write_path(resolved, symbol, remaining, @mutable bytes[cursor..cursor + length], length) {
                 false -> false,
                 true -> {
                     starts[slot] = cursor;
-                    lengths[slot] = path.next_pos - cursor;
-                    pack(resolved, program, bytes, starts, lengths, segments, count, slot + 1u64, path.next_pos)
+                    lengths[slot] = length;
+                    pack(resolved, program, bytes, starts, lengths, count, slot + 1u64, cursor + length)
                 }
             }
         }
     }
 }
 
-machine write_path(
-    pool: @|symbols|::NamePool,
-    segments: @[u32],
-    count: u64,
-    bytes: @mutable [u8],
-    cursor: u64
-) -> |wire|::WriteResult
-    requires count <= segments.length && cursor <= bytes.length
-    terminates by count {
-    transition count == 0u64 {
-        true -> |wire|::WriteResult { ok: true, next_pos: cursor },
-        false -> {
-            let part: |wire|::WriteResult = append_name(pool, segments[count - 1u64], bytes, cursor);
+// Count the bytes on the parent chain, then emit from the leaf backwards.
+// The live row count bounds cycles even when every scope is anonymous.
+machine path_length(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    current: u32,
+    remaining: u64,
+    length: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        current == 0 || current == |symbols|::ROOT_SYMBOL -> length,
+        remaining == 0 || current > resolved.symbol_count -> 0,
+        _ -> {
+            let slot: u64 = (current - 1) as u64;
+            let name: u32 = |symbols|::symbol_name_get(resolved, slot);
+            let parent: u32 = |symbols|::symbol_parent_get(resolved, slot);
+            let separator: u64 = match length == 0 {
+                true -> 0,
+                false -> 2
+            };
             transition {
-                !part.ok || count == 1u64 -> part,
-                part.next_pos > bytes.length -> |wire|::WriteResult { ok: false, next_pos: cursor },
+                |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_ROOT -> length,
+                name == 0 -> path_length(resolved, parent, remaining - 1, length),
+                name > resolved.names.count -> 0,
+                _ ->
+                    path_length(
+                        resolved,
+                        parent,
+                        remaining - 1,
+                        length +| separator +| (|symbols|::name_lengths_get(@resolved.names, (name - 1) as u64) as u64)
+                    )
+            }
+        }
+    }
+}
+
+machine write_path(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    current: u32,
+    remaining: u64,
+    bytes: @mutable [u8],
+    end: u64
+) -> bool8
+    requires end <= bytes.length
+    terminates by remaining {
+    transition {
+        end == 0 -> true,
+        remaining == 0 || current == 0 || current > resolved.symbol_count -> false,
+        _ -> {
+            let slot: u64 = (current - 1) as u64;
+            let name: u32 = |symbols|::symbol_name_get(resolved, slot);
+            let parent: u32 = |symbols|::symbol_parent_get(resolved, slot);
+            let length: u64 = |symbols|::name_lengths_get(@resolved.names, (name as u64) -| 1) as u64;
+            transition {
+                name == 0 -> write_path(resolved, parent, remaining - 1, bytes, end),
+                length > end -> false,
                 _ -> {
-                    let separator: |wire|::WriteResult = |wire|::write_bytes(bytes, part.next_pos, "::");
-                    transition separator.ok && separator.next_pos <= bytes.length {
-                        false -> |wire|::WriteResult { ok: false, next_pos: cursor },
-                        true -> write_path(pool, segments, count - 1u64, bytes, separator.next_pos)
+                    let start: u64 = end - length;
+                    let part: |wire|::WriteResult = append_name(@resolved.names, name, bytes, start);
+                    transition {
+                        !part.ok || part.next_pos != end -> false,
+                        start == 0 -> true,
+                        start < 2 -> false,
+                        _ -> {
+                            bytes[start - 1] = 58u8;
+                            bytes[start - 2] = 58u8;
+                            write_path(resolved, parent, remaining - 1, bytes, start - 2)
+                        }
                     }
                 }
             }
@@ -116,69 +161,40 @@ machine append_name(
     }
 }
 
-machine collect(
+machine matches_path(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     current: u32,
-    product_only: bool8,
     remaining: u64,
-    segments: @mutable [u32],
-    count: u64
-) -> u64
-    requires count <= segments.length
-    ensures result <= segments.length
+    requested: @[u8],
+    named: bool8,
+    seen: bool8
+) -> bool8
     terminates by remaining {
     transition {
-        current == 0u32 || current == |symbols|::ROOT_SYMBOL -> count,
-        remaining == 0u64 || current > resolved.symbol_count -> 0u64,
+        current == 0 || current == |symbols|::ROOT_SYMBOL -> seen && requested.length == 0,
+        remaining == 0 || current > resolved.symbol_count -> false,
         _ -> {
-            let slot: u64 = (current - 1u32) as u64;
-            transition slot >= |symbols|::MAX_SYMBOLS {
-                true -> 0u64,
-                false -> {
-                    let kind: u8 = |symbols|::symbol_kind_get(resolved, slot);
-                    let name: u32 = |symbols|::symbol_name_get(resolved, slot);
-                    let parent: u32 = |symbols|::symbol_parent_get(resolved, slot);
-                    transition {
-                        kind == |symbols|::KIND_ROOT -> count,
-                        product_only && kind == |symbols|::KIND_MODULE && (|symbols|::module_is_toolchain_get(resolved, slot) || |symbols|::module_is_foundation_get(resolved, slot)) ->
-                            0u64,
-                        name == 0u32 -> collect(resolved, parent, product_only, remaining - 1u64, segments, count),
-                        count < segments.length -> {
-                            segments[count] = name;
-                            collect(resolved, parent, product_only, remaining - 1u64, segments, count + 1u64)
-                        },
-                        _ -> 0u64
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine matches_path(
-    pool: @|symbols|::NamePool,
-    segments: @[u32],
-    count: u64,
-    requested: @[u8]
-) -> bool8
-    requires count <= segments.length
-    terminates by count {
-    transition count == 0u64 {
-        true -> false,
-        false -> {
-            let name: u32 = segments[count - 1u64];
-            let slot: u64 = (name as u64) -| 1u64;
+            let slot: u64 = (current - 1) as u64;
+            let kind: u8 = |symbols|::symbol_kind_get(resolved, slot);
+            let name: u32 = |symbols|::symbol_name_get(resolved, slot);
+            let parent: u32 = |symbols|::symbol_parent_get(resolved, slot);
             transition {
-                name == 0u32 || name > pool.count || slot >= |symbols|::MAX_NAMES -> false,
-                count == 1u64 -> |symbols|::name_equals(pool, name, requested) == true,
+                kind == |symbols|::KIND_ROOT -> seen && requested.length == 0,
+                kind == |symbols|::KIND_MODULE && (|symbols|::module_is_toolchain_get(resolved, slot) || |symbols|::module_is_foundation_get(resolved, slot)) ->
+                    false,
+                name == 0 -> matches_path(resolved, parent, remaining - 1, requested, named, seen),
+                name > resolved.names.count -> false,
+                !named -> matches_path(resolved, parent, remaining - 1, requested, named, true),
                 _ -> {
-                    let length: u64 = |symbols|::name_lengths_get(pool, slot) as u64;
-                    let next: u64 = length + 2u64;
+                    let length: u64 = |symbols|::name_lengths_get(@resolved.names, (name - 1) as u64) as u64;
+                    let end: u64 = match seen {
+                        true -> requested.length -| 2,
+                        false -> requested.length
+                    };
                     transition {
-                        next > requested.length || length >= requested.length || length + 1u64 >= requested.length -> false,
-                        requested[length] != 58u8 || requested[length + 1u64] != 58u8 -> false,
-                        !|symbols|::name_equals(pool, name, @requested[..length]) -> false,
-                        _ -> matches_path(pool, segments, count - 1u64, @requested[next..])
+                        seen && (requested.length < 2 || requested[requested.length - 1] != 58u8 || requested[requested.length - 2] != 58u8) -> false,
+                        end > requested.length || length > end || !|symbols|::name_equals(@resolved.names, name, @requested[end - length..end]) -> false,
+                        _ -> matches_path(resolved, parent, remaining - 1, @requested[..end - length], named, true)
                     }
                 }
             }
@@ -213,8 +229,7 @@ machine select(
     transition count <= program.machines.length && count <= 4294967295u64 && |lowered|::is_ok(program) {
         false -> Selection::NotFound,
         true -> {
-            mutable segments: [u32; |symbols|::MAX_WALK_DEPTH];
-            scan(resolved, program, requested, @mutable segments[..], 0u64, count, 0u32, 0u32)
+            scan(resolved, program, requested, 0u64, count, 0u32, 0u32)
         }
     }
 }
@@ -223,7 +238,6 @@ machine scan(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     program: @|lowered|::LoweredProgram,
     requested: @[u8],
-    segments: @mutable [u32],
     slot: u64,
     count: u64,
     found_id: u32,
@@ -243,18 +257,12 @@ machine scan(
             let index: u64 = (symbol as u64) -| 1u64;
             let candidate: bool8 = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && index < |symbols|::MAX_SYMBOLS
                 && |symbols|::symbol_kind_get(resolved, index) == |symbols|::KIND_MACHINE;
-            let depth: u64 = match candidate {
-                true -> collect(resolved, symbol, true, |symbols|::MAX_WALK_DEPTH, segments, 0u64),
-                false -> 0u64
-            };
             transition {
-                depth == 0u64 || depth > segments.length || symbol == found_symbol ->
-                    scan(resolved, program, requested, segments, slot + 1u64, count, found_id, found_symbol),
+                !candidate || symbol == found_symbol || !matches_path(resolved, symbol, resolved.symbol_count as u64, requested, requested.length != 0, false) ->
+                    scan(resolved, program, requested, slot + 1u64, count, found_id, found_symbol),
                 requested.length == 0u64 -> Selection::Found { machine_id: (slot + 1u64) as u32, symbol: symbol },
-                !matches_path(@resolved.names, @segments[..], depth, requested) ->
-                    scan(resolved, program, requested, segments, slot + 1u64, count, found_id, found_symbol),
                 found_id != 0u32 -> Selection::Ambiguous,
-                _ -> scan(resolved, program, requested, segments, slot + 1u64, count, (slot + 1u64) as u32, symbol)
+                _ -> scan(resolved, program, requested, slot + 1u64, count, (slot + 1u64) as u32, symbol)
             }
         }
     }

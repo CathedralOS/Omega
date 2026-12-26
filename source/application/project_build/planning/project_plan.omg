@@ -212,7 +212,7 @@ public machine resolve_retained_product(
                             product_pool,
                             resolved
                         ) {
-                        false -> finished(|resolver|::ModuleResult::Capacity),
+                        false -> provider_failure(resolved),
                         true -> finish_bodies(result, inputs, additional, additional_bindings, scratch, product_pool, resolved)
                     }
             }
@@ -345,8 +345,17 @@ machine prepare_providers(
             },
         extras.rows.length > previous -> ProviderStep::Stop { pass: ProductPass::RetainMore },
         retained_children.providers.length != 0 && !|child_selections|::request_providers(retained_children, inputs, packages_bufs, additional_bindings, product_pool, resolved) ->
-            ProviderStep::Stop { pass: finished(|resolver|::ModuleResult::Capacity) },
+            ProviderStep::Stop { pass: provider_failure(resolved) },
         _ -> ProviderStep::Ready
+    }
+}
+
+machine provider_failure(
+    resolved: @|symbols|::ResolvedSyntaxSideTable
+) -> ProductPass {
+    match |symbols|::is_ok(resolved) {
+        true -> ProductPass::Finished { result: ProductResolution::MissingProviders },
+        false -> finished(|resolver|::ModuleResult::Refused { source_id: 0, refusal: resolved.refusal })
     }
 }
 

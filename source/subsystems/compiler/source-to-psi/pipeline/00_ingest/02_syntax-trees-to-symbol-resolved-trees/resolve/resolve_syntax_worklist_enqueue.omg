@@ -28,7 +28,10 @@ public machine enqueue_application(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let id: u64 = target as u64;
-    transition id > 0 && id <= |primitives|::MAX_SYMBOLS && arguments.count <= |rside|::type_parameters_get(resolved, id - 1).count && !|rside|::generic_binders_get(resolved, id - 1).plain_types {
+    transition id > 0 && id <= |primitives|::MAX_SYMBOLS && arguments.count <= |rside|::type_parameters_get(resolved, id - 1).count && !|rside|::generic_binders_get(
+            resolved,
+            id - 1
+        ).plain_types {
         true -> push_arguments(source, tables, target, |rside|::type_parameters_get(resolved, id - 1), arguments, scope, stack, resolved, arguments.count),
         false -> enqueue_handle_slice(|types|::tref_arguments_slice(@tables.type_references), arguments, |primitives|::WORK_TYPE, scope, stack, resolved)
     }
@@ -596,7 +599,14 @@ public machine enqueue_dispatch(
                 true -> {
                     let dispatch: |flow|::TableDispatch = |flow|::disp_items_get(@tables.statements.dispatches, slot);
                     enqueue_rows(stack, dispatch.arms, tables.statements.dispatches.used.arms, |primitives|::WORK_DISPATCH_ARM, scope_symbol, resolved);
-                    enqueue_handle_slice(|flow|::disp_subjects_slice(@tables.statements.dispatches), dispatch.subjects, |primitives|::WORK_EXPR, scope_symbol, stack, resolved);
+                    enqueue_handle_slice(
+                        |flow|::disp_subjects_slice(@tables.statements.dispatches),
+                        dispatch.subjects,
+                        |primitives|::WORK_EXPR,
+                        scope_symbol,
+                        stack,
+                        resolved
+                    );
                 }
             }
         },
@@ -777,7 +787,14 @@ public machine enqueue_domain_constraints(
                     },
                     false -> {}
                 };
-                enqueue_handle_slice(|types|::tref_arguments_slice(@tables.type_references), constraint.arguments, |primitives|::WORK_TYPE, scope_symbol, stack, resolved);
+                enqueue_handle_slice(
+                    |types|::tref_arguments_slice(@tables.type_references),
+                    constraint.arguments,
+                    |primitives|::WORK_TYPE,
+                    scope_symbol,
+                    stack,
+                    resolved
+                );
                 walk_constraints(source, tables, base_type, structural, owner, type_slot, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
             },
             false -> {}
@@ -813,7 +830,7 @@ public machine build_record_owner(
                                 false -> {
                                     let schema: u32 = |declarations|::simple_type_name(source, tables, type_reference, resolved);
                                     let symbol: u32 = |primitives|::lookup_lexical(resolved, scope, schema, |primitives|::NS_TYPE);
-                                    is_trait(resolved, symbol, |primitives|::MAX_WALK_DEPTH)
+                                    is_trait(resolved, symbol, resolved.symbol_count as u64)
                                 }
                             }
                         },

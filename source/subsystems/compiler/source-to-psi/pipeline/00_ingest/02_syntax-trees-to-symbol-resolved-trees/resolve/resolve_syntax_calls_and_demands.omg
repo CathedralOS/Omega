@@ -361,7 +361,7 @@ public machine resolve_callback_relation(
                             true -> |rside|::type_syms_get(resolved, at - 1),
                             false -> |primitives|::SYMBOL_NONE
                         };
-                        callable(resolved, bound, |primitives|::MAX_WALK_DEPTH)
+                        callable(resolved, bound, resolved.symbol_count as u64)
                     },
                     _ -> false
                 }

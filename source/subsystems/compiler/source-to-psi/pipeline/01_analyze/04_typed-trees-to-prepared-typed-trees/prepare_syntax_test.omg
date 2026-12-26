@@ -1270,7 +1270,7 @@ public machine test_const_projection_substitution_and_folding()
 public machine test_prepare_data_layout_and_specs()
     satisfies PrepareSyntaxTests::run
     crashes? Trap {
-    // Put the second field at the final ID the resolver can issue.
+    // Put the second field just past the previous symbol ceiling.
     match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1278,7 +1278,7 @@ public machine test_prepare_data_layout_and_specs()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             init_test_resolved(@mutable resolved);
-            resolved.symbol_count = (|rside|::MAX_SYMBOLS - 3) as u32;
+            resolved.symbol_count = 1310718u32;
             let point_name: u32 = |rside|::intern_name(@mutable resolved.names, "Point");
             let field_x_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
             let field_y_name: u32 = |rside|::intern_name(@mutable resolved.names, "y");
@@ -1286,7 +1286,7 @@ public machine test_prepare_data_layout_and_specs()
             let field_x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, point_sym, field_x_name, true, 0u32, 6u64, 7u64);
             let field_y_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, point_sym, field_y_name, true, 1u32, 8u64, 9u64);
 
-            require_ok(field_y_sym as u64 == |rside|::MAX_SYMBOLS && |rside|::is_ok(@resolved));
+            require_ok(field_y_sym == 1310721u32 && |rside|::is_ok(@resolved));
             match |trees|::syntax_tree_tables_create() {
                 |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
                     crash Trap;
@@ -1340,11 +1340,11 @@ public machine test_prepare_data_layout_and_specs()
     };
 }
 
-public machine test_prepared_symbols_reset_and_refuse_past_the_resolved_page()
+public machine test_prepared_symbols_reset_across_the_previous_resolved_page_limit()
     satisfies PrepareSyntaxTests::run
     crashes? Trap {
-    let last: u32 = |rside|::MAX_SYMBOLS as u32;
-    let extra: u32 = (|rside|::MAX_SYMBOLS + 1) as u32;
+    let last: u32 = 1310720;
+    let extra: u32 = last + 1;
     match |pside|::prepared_syntax_side_table_create() {
         |pside|::PreparedCreateOutcome::Failed -> {
             crash Trap;
