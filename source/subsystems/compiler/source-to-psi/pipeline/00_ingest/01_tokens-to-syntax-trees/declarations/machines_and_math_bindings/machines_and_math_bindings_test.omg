@@ -2,6 +2,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use clauses/effects.omg;
 use machines_and_math_bindings.omg as bindings;
@@ -29,29 +30,42 @@ public machine test_effect_rows_reserve_both_spans_before_publication()
     satisfies Stage01MachinesAndMathBindingsTests::run
     crashes? Trap {
     match |trees|::syntax_tree_tables_create() {
-        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as table_init } -> {
             mutable table: |trees|::SyntaxTreeTables = move table_init;
-    mutable item: |declarations|::Machine;
-    item.path.start.generation = 7u32;
-    mutable handles: [|spans|::PageHandle; 4];
-    mutable state: |effects|::ServiceState;
-    let capacity: u64 = table.type_references.arguments.length;
-    handles[0] = |spans|::PageHandle { arena_index: 1u32, generation: 7u32 };
-    state.reaches_count = 1;
-    handles[3] = |spans|::PageHandle { arena_index: 2u32, generation: 7u32 };
-    state.invoke_count = 1;
-    table.type_references.argument_count = capacity - 1;
-    assert_true(!|effects|::publish_slice(@mutable handles[..], @mutable state, @mutable item, @mutable table));
-    assert_true(table.type_references.argument_count == capacity - 1 && table.type_references.arguments[capacity - 1].arena_index == 0);
-    assert_true(item.service_reaches.count == 0 && item.invokes.count == 0);
-    assert_true(state.reaches_count == 1 && state.invoke_count == 1);
-    table.type_references.argument_count = capacity - 2;
-    assert_true(|bindings|::machines_math_publish_effects(@mutable handles[..], @mutable state, @mutable item, @mutable table));
-    assert_true(table.type_references.argument_count == capacity && state.reaches_count == 0 && state.invoke_count == 0);
-    assert_true(item.service_reaches.count == 1 && item.invokes.count == 1);
-    assert_true(table.type_references.arguments[capacity - 2].arena_index == 1 && table.type_references.arguments[capacity - 1].arena_index == 2);
-            |trees|::syntax_tree_tables_release(move table);
+            mutable item: |declarations|::Machine;
+            item.path.start.generation = 7u32;
+            mutable handles: [|spans|::PageHandle; 4];
+            mutable state: |effects|::ServiceState;
+            let capacity: u64 = table.type_references.arguments.length;
+            match capacity >= 2u64 {
+                false -> {
+                    |trees|::syntax_tree_tables_release(move table);
+                    crash Trap;
+                },
+                true -> {
+                    handles[0] = |spans|::PageHandle { arena_index: 1u32, generation: 7u32 };
+                    state.reaches_count = 1;
+                    handles[3] = |spans|::PageHandle { arena_index: 2u32, generation: 7u32 };
+                    state.invoke_count = 1;
+                    table.type_references.argument_count = capacity - 1;
+                    assert_true(!|effects|::publish_slice(@mutable handles[..], @mutable state, @mutable item, @mutable table));
+                    assert_true(table.type_references.argument_count == capacity - 1 && |types|::tref_arguments_get(@table.type_references, capacity - 1).arena_index == 0);
+                    assert_true(item.service_reaches.count == 0 && item.invokes.count == 0);
+                    assert_true(state.reaches_count == 1 && state.invoke_count == 1);
+                    table.type_references.argument_count = capacity - 2;
+                    assert_true(|bindings|::machines_math_publish_effects(@mutable handles[..], @mutable state, @mutable item, @mutable table));
+                    assert_true(table.type_references.argument_count == capacity && state.reaches_count == 0 && state.invoke_count == 0);
+                    assert_true(item.service_reaches.count == 1 && item.invokes.count == 1);
+                    assert_true(|types|::tref_arguments_get(@table.type_references, capacity - 2).arena_index == 1 && |types|::tref_arguments_get(
+                        @table.type_references,
+                        capacity - 1
+                    ).arena_index == 2);
+                    |trees|::syntax_tree_tables_release(move table);
+                }
+            };
         }
     };
 }
@@ -130,10 +144,10 @@ public machine test_wired_all_machines_and_math_bindings_entrypoints()
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    stream.finished = true;
-    let empty_src: [u8; 0] = [];
-    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    assert_true(!|bindings|::machines_math_facts_assembly_clause(@empty_src[..], @stream, cursor));
+            stream.finished = true;
+            let empty_src: [u8; 0] = [];
+            let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+            assert_true(!|bindings|::machines_math_facts_assembly_clause(@empty_src[..], @stream, cursor));
             |tokens|::compact_token_stream_release(move stream);
         }
     };
