@@ -721,10 +721,8 @@ machine check_host_packages_for_targets(
     blocks?
     terminates? {
     match targets {
-        |compile|::RequestedTargets::Host ->
-            blocks? |host_packages|::check_native_host_packages(windows, |hosted|::HostTarget::profile()),
-        |compile|::RequestedTargets::Single { profile } ->
-            blocks? |host_packages|::check_native_host_packages(windows, profile),
+        |compile|::RequestedTargets::Host -> blocks? |host_packages|::check_native_host_packages(windows, |hosted|::HostTarget::profile()),
+        |compile|::RequestedTargets::Single { profile } -> blocks? |host_packages|::check_native_host_packages(windows, profile),
         |compile|::RequestedTargets::Batch { count, profiles } ->
             match count <= profiles.length {
                 true -> blocks? check_host_packages_batch(windows, @profiles[..], count, 0u64),
