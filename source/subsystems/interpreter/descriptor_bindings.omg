@@ -1,5 +1,6 @@
 use {compiler_foundation}/semantic-records/source/source_selections.omg as products;
 use boundaries.omg as bounds;
+use {storage_allocation}/clock_admission.omg as clock;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 // Resolve one execution boundary using the callable preserved in its Psi
 // declaration, the selected target installation and the shared descriptor ABI.
@@ -25,6 +26,7 @@ use memory/storage.omg as st;
 public data Binding [copy] {
     case Missing;
     case Refused;
+    case Timer;
     case Input;
     case Output;
 }
@@ -69,15 +71,26 @@ machine from_plan(
     target: u8,
     plan: |plans|::Resolution
 ) -> Binding {
-    match plan {
-        |plans|::Resolution::Missing -> Binding::Missing,
-        |plans|::Resolution::Syscall { number, .. } ->
-            validate(semantic, types, row, |abi|::descriptor_system_call(target, number as i64)),
-        |plans|::Resolution::Import { locator, .. } -> {
-            mutable encoder: |digest|::DomainDigestEncoder;
-            validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest))
-        },
-        _ -> Binding::Refused
+    transition {
+        plan in |plans|::Resolution::Missing -> Binding::Missing,
+        row.boundary_id == 0 || row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> Binding::Refused,
+        row.has_numeric_intrinsic || row.has_attachment || !row.has_owning_service || row.declaration_suspends -> Binding::Refused,
+        row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.has_crash_routes || row.result_lifetime_count != 0 -> Binding::Refused,
+        // The codec exposes scalar predicates only when all domain, output
+        // and content lists are empty. Do not claim an unprovided guarantee.
+        row.predicates.requires_start == 0 || row.predicates.ensures_end -| row.predicates.ensures_start != 4 -> Binding::Refused,
+        _ -> match plan {
+            |plans|::Resolution::Syscall { number, .. } ->
+                match target == |profile|::PROFILE_LINUX_X64 && |clock|::select_clock_syscall(|clock|::TARGET_LINUX_X64, number as u64).implementation == |clock|::CLOCK_IMPL_POLL {
+                    true -> timer_signature(semantic, row),
+                    false -> validate(semantic, types, row, |abi|::descriptor_system_call(target, number as i64))
+                },
+            |plans|::Resolution::Import { locator, .. } -> {
+                mutable encoder: |digest|::DomainDigestEncoder;
+                validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest))
+            },
+            _ -> Binding::Refused
+        }
     }
 }
 
@@ -91,23 +104,37 @@ machine validate(
     transition {
         !matched.some || (!input && matched.operation != |abi|::DESC_OP_WRITE) -> Binding::Refused,
         matched.abi == |abi|::DESC_ABI_WINDOWS_CRT -> Binding::Refused,
-        row.boundary_id == 0 || row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> Binding::Refused,
-        row.has_numeric_intrinsic || row.has_attachment || !row.has_owning_service || row.declaration_suspends -> Binding::Refused,
-        row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.has_crash_routes || row.result_lifetime_count != 0 -> Binding::Refused,
-        // The codec exposes scalar predicates only when all domain, output
-        // and content lists are empty. Do not claim an unprovided guarantee.
-        row.predicates.requires_start == 0 || row.predicates.ensures_end -| row.predicates.ensures_start != 4 -> Binding::Refused,
         row.parameter_count != 3 || row.scalar_parameter_count != 2 || row.structural_parameter_count != 1 -> Binding::Refused,
-        !ordered(bytes, row.parameter_order_start) || !scalar_signature(bytes, row) -> Binding::Refused,
+        !ordered(bytes, row.parameter_order_start, 1) || !scalar_signature(bytes, row) -> Binding::Refused,
         !borrowed_scalar(bytes, row.structural_parameters_start, types, input) -> Binding::Refused,
         input -> Binding::Input,
         _ -> Binding::Output
     }
 }
 
+// Match the raw system declaration poll(u64, u32, i32) -> unit.
+// The host accepts only its timer form and checks the values at the call.
+machine timer_signature(
+    bytes: @[u8],
+    row: @|calling|::BoundaryMachineRow
+) -> Binding {
+    mutable params: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 2);
+    transition {
+        row.parameter_count != 3 || row.scalar_parameter_count != 3 || row.structural_parameter_count != 0 -> Binding::Refused,
+        row.result_tag != |tags|::CALL_RESULT_UNIT || !ordered(bytes, row.parameter_order_start, 0) -> Binding::Refused,
+        count.status != |codec|::CODEC_OK || count.value != 3 -> Binding::Refused,
+        !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_UNSIGNED, 64) -> Binding::Refused,
+        !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_UNSIGNED, 32) -> Binding::Refused,
+        !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_SIGNED, 32) -> Binding::Refused,
+        _ -> Binding::Timer
+    }
+}
+
 machine ordered(
     bytes: @[u8],
-    start: u64
+    start: u64,
+    middle: u8
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
@@ -115,7 +142,7 @@ machine ordered(
     let buffer: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     let size: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     count.status == |codec|::CODEC_OK && count.value == 3 && fd.status == |codec|::CODEC_OK && fd.value == 0
-        && buffer.status == |codec|::CODEC_OK && buffer.value == 1 && size.status == |codec|::CODEC_OK && size.value == 0
+        && buffer.status == |codec|::CODEC_OK && buffer.value == middle && size.status == |codec|::CODEC_OK && size.value == 0
 }
 
 machine integer(
@@ -222,6 +249,7 @@ machine install_slot(
     match binding {
         Binding::Missing -> true,
         Binding::Refused -> false,
+        Binding::Timer -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_TIMER_WAIT, true),
         Binding::Input -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
         Binding::Output -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)
     }
@@ -292,8 +320,9 @@ machine bind_published(
             match {
                 product >= |products|::TARGET_COUNT || source.target != product || !|plans|::is_known_target_profile(target) -> Binding::Refused,
                 !row.has_declaration || row.execution.tag != |execution|::PROVIDER -> Binding::Refused,
-                // Descriptor calls carry a scalar fd, one loan and a scalar size.
-                source.parameter_count != 3 || source.parameter_kinds[0] != 1 || source.parameter_kinds[1] != 2 || source.parameter_kinds[2] != 1 -> Binding::Refused,
+                source.parameter_count != 3 || source.parameter_kinds[0] != 1 || source.parameter_kinds[2] != 1 -> Binding::Refused,
+                row.structural_parameter_count == 0 && source.parameter_kinds[1] != 1 -> Binding::Refused,
+                row.structural_parameter_count != 0 && source.parameter_kinds[1] != 2 -> Binding::Refused,
                 _ -> from_plan(semantic, types, row, target, |plans|::normalize(0, target, storage, locator))
             }
     }

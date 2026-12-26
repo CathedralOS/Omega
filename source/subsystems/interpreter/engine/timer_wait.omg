@@ -1,0 +1,50 @@
+// The only poll admitted here is a finite timer. No guest pointer is
+// dereferenced and no host descriptor is observed. The caller drives the
+// existing suspended execution until the host has completed the wait.
+use engine.omg as eng;
+use instructions/values.omg as vals;
+use memory/storage.omg as st;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+// Same per-launch ceiling as the contained Rust host.
+const CONTAINED_WAIT_MS: u64 = 60000;
+
+machine execute(
+    vm: @mutable |st|::InterpreterState,
+    scalars: u64,
+    structural: u64,
+    has_result: bool8
+) -> |eng|::OpOutcome {
+    let args: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+    let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
+    transition {
+        scalars != 3 || structural != 0 || has_result || args.length < 3 -> refused,
+        !null_word(args[0], 64) || !null_word(args[1], 32) -> refused,
+        args[2].tag != |vals|::VAL_INT || args[2].sign != |places|::INT_WIRE_SIGNED || args[2].width_bits != 32 -> refused,
+        args[2].hi != 0 -> refused,
+        _ -> reserve_wait(vm, args[2].lo)
+    }
+}
+
+machine reserve_wait(
+    vm: @mutable |st|::InterpreterState,
+    delay: u64
+) -> |eng|::OpOutcome {
+    transition {
+        delay > 2147483647 || (vm.contained && delay > vm.remaining_wait_ms) -> |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused),
+        _ -> {
+            match vm.contained {
+                true -> { vm.remaining_wait_ms = vm.remaining_wait_ms -| delay; },
+                false -> {}
+            };
+            |eng|::yield_op(|eng|::RunEvent::WaitTimer { milliseconds: delay as u32 })
+        }
+    }
+}
+
+machine null_word(
+    value: |vals|::ScalarVal,
+    width: u16
+) -> bool8 {
+    value.tag == |vals|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == width && value.lo == 0 && value.hi == 0
+}
