@@ -80,7 +80,7 @@ fn small_vreg_set_inline_overflow_and_symmetric_difference() {
     for id in [7u32, 2, 5, 2, 9] {
         a.insert(VirtualRegisterId(id));
     }
-    assert!(a.overflow.is_empty());
+    assert!(a.buf.overflow.is_empty());
     assert_eq!(
         a.as_slice(),
         &[
@@ -100,7 +100,7 @@ fn small_vreg_set_inline_overflow_and_symmetric_difference() {
     for id in [100u32, 50, 1, 80, 60, 40, 30, 50, 20] {
         a.insert(VirtualRegisterId(id));
     }
-    assert!(!a.overflow.is_empty());
+    assert!(!a.buf.overflow.is_empty());
     assert_eq!(a.len(), 12);
     assert!(a.as_slice().windows(2).all(|w| w[0] < w[1]));
     assert!(a.contains(&VirtualRegisterId(1)));
@@ -124,7 +124,7 @@ fn small_vreg_remap_inline_overwrite_and_overflow() {
     remap.insert(VirtualRegisterId(1000), VirtualRegisterId(2000));
     remap.insert(VirtualRegisterId(1001), VirtualRegisterId(2001));
     remap.insert(VirtualRegisterId(1000), VirtualRegisterId(3000));
-    assert!(remap.overflow.is_empty());
+    assert!(remap.buf.overflow.is_empty());
     assert_eq!(
         remap.get(VirtualRegisterId(1000)),
         Some(VirtualRegisterId(3000))
@@ -139,7 +139,7 @@ fn small_vreg_remap_inline_overwrite_and_overflow() {
     for i in 2u32..12u32 {
         remap.insert(VirtualRegisterId(1000 + i), VirtualRegisterId(2000 + i));
     }
-    assert!(!remap.overflow.is_empty());
+    assert!(!remap.buf.overflow.is_empty());
     remap.insert(VirtualRegisterId(1011), VirtualRegisterId(9999));
     assert_eq!(
         remap.get(VirtualRegisterId(1000)),

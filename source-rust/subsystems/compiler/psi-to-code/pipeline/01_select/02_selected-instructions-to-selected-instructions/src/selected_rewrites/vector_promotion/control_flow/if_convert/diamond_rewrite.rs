@@ -86,13 +86,13 @@ pub(super) fn if_convert_diamonds_core(
     for (block_index, block) in function.blocks.iter().enumerate() {
         index_by_id.insert(block.id, block_index);
     }
-    let pred_counts = &mut scratch.pred_counts;
-    pred_counts.clear();
-    pred_counts.resize(block_count, 0usize);
+    let block_states = &mut scratch.blocks;
+    block_states.clear();
+    block_states.resize(block_count, BlockIfConvertState::default());
     for block in function.blocks.iter() {
         for succ in terminator_successors(&block.terminator) {
             if let Some(&destination_index) = index_by_id.get(&succ.block) {
-                pred_counts[destination_index] += 1;
+                block_states[destination_index].pred_count += 1;
             }
         }
     }
@@ -133,7 +133,7 @@ pub(super) fn if_convert_diamonds_core(
             entry_idx,
             &function.blocks,
             index_by_id,
-            pred_counts,
+            block_states,
             block_has_params,
         ) else {
             return false;
@@ -147,7 +147,7 @@ pub(super) fn if_convert_diamonds_core(
             entry_idx,
             &function.blocks,
             index_by_id,
-            pred_counts,
+            block_states,
             block_has_params,
         ) else {
             return false;
@@ -298,18 +298,7 @@ pub(super) fn if_convert_diamonds_core(
         .saturating_add(1);
     let mut next_value_id = max_used_value_id(function).saturating_add(1);
 
-    let removed = &mut scratch.removed;
-    removed.clear();
-    removed.resize(block_count, false);
-    let touched = &mut scratch.touched;
-    touched.clear();
-    touched.resize(block_count, false);
-    let flags_live_on_entry = flags_live_on_entry_by_index(
-        &function.blocks,
-        index_by_id,
-        nzcv_units,
-        &mut scratch.flag_liveness,
-    );
+    compute_flags_live_on_entry(&function.blocks, index_by_id, nzcv_units, block_states);
     let param_subst = &mut scratch.param_subst;
     param_subst.clear();
     let live_before_branch = &mut scratch.live_before_branch;
@@ -317,12 +306,14 @@ pub(super) fn if_convert_diamonds_core(
     live_before_branch.prepare_len(vreg_count);
     let removed_mem_insts = &mut scratch.removed_mem_insts;
     removed_mem_insts.clear();
+    let mut has_removed_mem_insts = false;
     let removed_scratch_vregs = &mut scratch.removed_scratch_vregs;
     removed_scratch_vregs.clear();
+    let mut has_removed_scratch_vregs = false;
     let mut changed = false;
 
     for header_idx in 0..function.blocks.len() {
-        if removed[header_idx] || touched[header_idx] {
+        if block_states[header_idx].is_removed() || block_states[header_idx].is_touched() {
             continue;
         }
         let Some((branch_inst, cond, taken, fallthrough, zero_cmp_vreg)) =
@@ -354,10 +345,8 @@ pub(super) fn if_convert_diamonds_core(
             entry_idx,
             &function.blocks,
             index_by_id,
-            pred_counts,
+            block_states,
             block_has_params,
-            removed,
-            touched,
         ) else {
             continue;
         };
@@ -367,10 +356,8 @@ pub(super) fn if_convert_diamonds_core(
             entry_idx,
             &function.blocks,
             index_by_id,
-            pred_counts,
+            block_states,
             block_has_params,
-            removed,
-            touched,
         ) else {
             continue;
         };
@@ -382,12 +369,12 @@ pub(super) fn if_convert_diamonds_core(
                 || else_join_idx == entry_idx
                 || join_idx == header_idx
                 || else_join_idx == header_idx
-                || removed[join_idx]
-                || removed[else_join_idx]
-                || touched[join_idx]
-                || touched[else_join_idx]
-                || pred_counts[join_idx] != 1
-                || pred_counts[else_join_idx] != 1
+                || block_states[join_idx].is_removed()
+                || block_states[else_join_idx].is_removed()
+                || block_states[join_idx].is_touched()
+                || block_states[else_join_idx].is_touched()
+                || block_states[join_idx].pred_count != 1
+                || block_states[else_join_idx].pred_count != 1
                 || then_blocks.contains(&join_idx)
                 || then_blocks.contains(&else_join_idx)
                 || else_blocks.contains(&join_idx)
@@ -873,16 +860,16 @@ pub(super) fn if_convert_diamonds_core(
                 psi_return_edge: ret_edge,
             };
             for &block_index in full_then.iter().chain(full_else.iter()) {
-                removed[block_index] = true;
-                touched[block_index] = true;
+                block_states[block_index].mark_removed();
+                block_states[block_index].mark_touched();
             }
-            touched[header_idx] = true;
+            block_states[header_idx].mark_touched();
             changed = true;
             continue;
         }
         if join_idx == header_idx
-            || removed[join_idx]
-            || touched[join_idx]
+            || block_states[join_idx].is_removed()
+            || block_states[join_idx].is_touched()
             || join_idx == entry_idx
             || then_blocks.contains(&join_idx)
             || else_blocks.contains(&join_idx)
@@ -972,7 +959,9 @@ pub(super) fn if_convert_diamonds_core(
             continue;
         };
 
-        let join_reads_flags = flags_live_on_entry.get(join_idx) != Some(&false);
+        let join_reads_flags = block_states
+            .get(join_idx)
+            .is_none_or(|state| state.is_flags_live_in());
         if join_reads_flags && zero_cmp_vreg.is_some() {
             continue;
         }
@@ -1805,7 +1794,8 @@ pub(super) fn if_convert_diamonds_core(
                             }) {
                                 let dead = arm_insts.remove(position);
                                 merge_provenance_data(&mut merged_prov, dead.provenance);
-                                removed_scratch_vregs.push(remapped_vreg);
+                                removed_scratch_vregs.insert(remapped_vreg);
+                                has_removed_scratch_vregs = true;
                             }
                         };
                     prune_dead_const(&mut moved_then, raw_t, true_arg);
@@ -1895,9 +1885,11 @@ pub(super) fn if_convert_diamonds_core(
                 (sel_vreg, is_bool_01)
             };
             then_store.operands[0].virtual_register = stored_vreg;
-            removed_mem_insts.push(else_store.id);
+            removed_mem_insts.insert(else_store.id);
+            has_removed_mem_insts = true;
             if else_store.operands.len() == 2 {
-                removed_scratch_vregs.push(else_store.operands[1].virtual_register);
+                removed_scratch_vregs.insert(else_store.operands[1].virtual_register);
+                has_removed_scratch_vregs = true;
             }
             merge_provenance_data(&mut then_store.provenance, else_store.provenance);
             select_insts.push(then_store);
@@ -1911,12 +1903,12 @@ pub(super) fn if_convert_diamonds_core(
             ));
         }
 
-        // If `join_idx` had only the two diamond edges entering it (pred_counts == 2),
+        // If `join_idx` had only the two diamond edges entering it (pred_count == 2),
         // it now has a single predecessor (`header_idx`): eliminate its BlockParameters
         // so `merge_single_predecessor_blocks` immediately fuses `join_idx` into `header_idx`,
         // and forward any immediately-following matching local-slot load directly to
         // `stored_vreg` so downstream DCE / dead-store elimination removes the stack slot.
-        let join_now_single_pred = pred_counts[join_idx] == 2;
+        let join_now_single_pred = block_states[join_idx].pred_count == 2;
         if join_now_single_pred && join_idx != entry_idx {
             let can_supply_edge_sv = |arg: VirtualRegisterId| -> bool {
                 function
@@ -2007,7 +1999,8 @@ pub(super) fn if_convert_diamonds_core(
                                 && vreg_info.get(&destination) == Some(&(gpr64_class, scalar_type))
                             {
                                 param_subst.insert(destination, stored_vreg);
-                                removed_mem_insts.push(inst.id);
+                                removed_mem_insts.insert(inst.id);
+                                has_removed_mem_insts = true;
                                 drop_indices.push(ji);
                             }
                         }
@@ -2125,12 +2118,12 @@ pub(super) fn if_convert_diamonds_core(
         };
 
         for &block_index in then_blocks.iter().chain(else_blocks.iter()) {
-            removed[block_index] = true;
-            touched[block_index] = true;
+            block_states[block_index].mark_removed();
+            block_states[block_index].mark_touched();
         }
-        touched[header_idx] = true;
-        touched[join_idx] = true;
-        pred_counts[join_idx] = pred_counts[join_idx].saturating_sub(1);
+        block_states[header_idx].mark_touched();
+        block_states[join_idx].mark_touched();
+        block_states[join_idx].pred_count = block_states[join_idx].pred_count.saturating_sub(1);
         changed = true;
     }
 
@@ -2144,23 +2137,23 @@ pub(super) fn if_convert_diamonds_core(
             .virtual_registers
             .retain(|register| !param_subst.contains_key(&register.id));
     }
-    if !removed_scratch_vregs.is_empty() {
+    if has_removed_scratch_vregs {
         function
             .virtual_registers
             .retain(|register| !removed_scratch_vregs.contains(&register.id));
     }
-    if !removed_mem_insts.is_empty() {
+    if has_removed_mem_insts {
         function
             .memory_accesses
             .retain(|access| !removed_mem_insts.contains(&access.instruction));
     }
 
-    if removed.iter().any(|&is_removed| is_removed) {
+    if block_states.iter().any(|state| state.is_removed()) {
         let kept: Vec<SelectedBlock> = function
             .blocks
             .iter()
             .enumerate()
-            .filter(|&(block_index, _)| !removed[block_index])
+            .filter(|&(block_index, _)| !block_states[block_index].is_removed())
             .map(|(_, block)| block.clone())
             .collect();
         function.blocks = SelectedBlocks::from(kept);

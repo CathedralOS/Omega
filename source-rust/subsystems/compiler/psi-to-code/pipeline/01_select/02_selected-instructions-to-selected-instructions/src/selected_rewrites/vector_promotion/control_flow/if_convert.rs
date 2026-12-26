@@ -215,31 +215,103 @@ impl<V: Copy> TrackedVregMap<V> {
 
 const SMALL_VREG_INLINE_CAP: usize = 8;
 
-/// Compact sorted deduplicated set of `VirtualRegisterId`s with inline storage
-/// for up to 8 elements (zero heap allocations for all normal if-convert arms).
-struct SmallVregSet {
-    inline: [VirtualRegisterId; SMALL_VREG_INLINE_CAP],
+/// Small inline-first buffer storing up to `N` elements on the stack before
+/// spilling to a heap `Vec`, shared by arm-local sets and remaps.
+struct InlineBuf<T: Copy, const N: usize> {
+    inline: [T; N],
     inline_len: u8,
-    overflow: Vec<VirtualRegisterId>,
+    overflow: Vec<T>,
 }
 
-impl SmallVregSet {
+impl<T: Copy, const N: usize> InlineBuf<T, N> {
     #[inline]
-    fn new() -> Self {
+    fn new(zero: T) -> Self {
         Self {
-            inline: [VirtualRegisterId(0); SMALL_VREG_INLINE_CAP],
+            inline: [zero; N],
             inline_len: 0,
             overflow: Vec::new(),
         }
     }
 
     #[inline]
-    fn as_slice(&self) -> &[VirtualRegisterId] {
+    fn as_slice(&self) -> &[T] {
         if !self.overflow.is_empty() {
             &self.overflow
         } else {
             &self.inline[..self.inline_len as usize]
         }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        if !self.overflow.is_empty() {
+            &mut self.overflow
+        } else {
+            &mut self.inline[..self.inline_len as usize]
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.overflow.is_empty() && self.inline_len == 0
+    }
+
+    #[inline]
+    fn push(&mut self, item: T) {
+        if !self.overflow.is_empty() {
+            self.overflow.push(item);
+            return;
+        }
+        let len = self.inline_len as usize;
+        if len < N {
+            self.inline[len] = item;
+            self.inline_len = (len + 1) as u8;
+        } else {
+            self.overflow.reserve(N * 2);
+            self.overflow.extend_from_slice(&self.inline);
+            self.overflow.push(item);
+            self.inline_len = 0;
+        }
+    }
+
+    #[inline]
+    fn insert_at(&mut self, index: usize, item: T) {
+        if !self.overflow.is_empty() {
+            self.overflow.insert(index, item);
+            return;
+        }
+        let len = self.inline_len as usize;
+        if len < N {
+            self.inline.copy_within(index..len, index + 1);
+            self.inline[index] = item;
+            self.inline_len = (len + 1) as u8;
+        } else {
+            self.overflow.reserve(N * 2);
+            self.overflow.extend_from_slice(&self.inline[..index]);
+            self.overflow.push(item);
+            self.overflow.extend_from_slice(&self.inline[index..]);
+            self.inline_len = 0;
+        }
+    }
+}
+
+/// Compact sorted deduplicated set of `VirtualRegisterId`s with inline storage
+/// for up to 8 elements (zero heap allocations for all normal if-convert arms).
+struct SmallVregSet {
+    buf: InlineBuf<VirtualRegisterId, SMALL_VREG_INLINE_CAP>,
+}
+
+impl SmallVregSet {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            buf: InlineBuf::new(VirtualRegisterId(0)),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[VirtualRegisterId] {
+        self.buf.as_slice()
     }
 
     #[inline]
@@ -249,49 +321,18 @@ impl SmallVregSet {
 
     #[inline]
     fn is_empty(&self) -> bool {
-        self.overflow.is_empty() && self.inline_len == 0
+        self.buf.is_empty()
     }
 
     #[inline]
     fn insert(&mut self, register: VirtualRegisterId) {
-        if !self.overflow.is_empty() {
-            if self.overflow.last().is_none_or(|last| *last < register) {
-                self.overflow.push(register);
-                return;
-            }
-            if let Err(insert_index) = self.overflow.binary_search(&register) {
-                self.overflow.insert(insert_index, register);
-            }
+        let slice = self.buf.as_slice();
+        if slice.last().is_none_or(|last| *last < register) {
+            self.buf.push(register);
             return;
         }
-        let len = self.inline_len as usize;
-        if len == 0 || self.inline[len - 1] < register {
-            if len < SMALL_VREG_INLINE_CAP {
-                self.inline[len] = register;
-                self.inline_len = (len + 1) as u8;
-            } else {
-                self.overflow.reserve(SMALL_VREG_INLINE_CAP * 2);
-                self.overflow.extend_from_slice(&self.inline);
-                self.overflow.push(register);
-                self.inline_len = 0;
-            }
-            return;
-        }
-        let Err(insert_index) = self.inline[..len].binary_search(&register) else {
-            return;
-        };
-        if len < SMALL_VREG_INLINE_CAP {
-            self.inline.copy_within(insert_index..len, insert_index + 1);
-            self.inline[insert_index] = register;
-            self.inline_len = (len + 1) as u8;
-        } else {
-            self.overflow.reserve(SMALL_VREG_INLINE_CAP * 2);
-            self.overflow
-                .extend_from_slice(&self.inline[..insert_index]);
-            self.overflow.push(register);
-            self.overflow
-                .extend_from_slice(&self.inline[insert_index..]);
-            self.inline_len = 0;
+        if let Err(insert_index) = slice.binary_search(&register) {
+            self.buf.insert_at(insert_index, register);
         }
     }
 
@@ -366,64 +407,37 @@ impl<'a> IntoIterator for &'a SmallVregSet {
 /// Compact inline map for arm-local shared multi-def register remaps.
 /// Avoids allocating an `O(max_vreg_id)` stamp table for `<= MAX_SELECTS_PER_DIAMOND` entries.
 struct SmallVregRemap {
-    inline: [(VirtualRegisterId, VirtualRegisterId); SMALL_VREG_INLINE_CAP],
-    inline_len: u8,
-    overflow: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+    buf: InlineBuf<(VirtualRegisterId, VirtualRegisterId), SMALL_VREG_INLINE_CAP>,
 }
 
 impl SmallVregRemap {
     #[inline]
     fn new() -> Self {
         Self {
-            inline: [(VirtualRegisterId(0), VirtualRegisterId(0)); SMALL_VREG_INLINE_CAP],
-            inline_len: 0,
-            overflow: Vec::new(),
+            buf: InlineBuf::new((VirtualRegisterId(0), VirtualRegisterId(0))),
         }
     }
 
     #[inline]
     fn get(&self, key: VirtualRegisterId) -> Option<VirtualRegisterId> {
-        let entries = if !self.overflow.is_empty() {
-            &self.overflow[..]
-        } else {
-            &self.inline[..self.inline_len as usize]
-        };
-        entries
+        self.buf
+            .as_slice()
             .iter()
             .find_map(|&(entry_key, entry_value)| (entry_key == key).then_some(entry_value))
     }
 
     #[inline]
     fn insert(&mut self, key: VirtualRegisterId, value: VirtualRegisterId) {
-        if !self.overflow.is_empty() {
-            if let Some((_, existing)) = self
-                .overflow
-                .iter_mut()
-                .find(|(entry_key, _)| *entry_key == key)
-            {
-                *existing = value;
-            } else {
-                self.overflow.push((key, value));
-            }
-            return;
-        }
-        let len = self.inline_len as usize;
-        if let Some((_, existing)) = self.inline[..len]
+        if let Some((_, existing)) = self
+            .buf
+            .as_mut_slice()
             .iter_mut()
             .find(|(entry_key, _)| *entry_key == key)
         {
             *existing = value;
             return;
         }
-        if len < SMALL_VREG_INLINE_CAP {
-            self.inline[len] = (key, value);
-            self.inline_len = (len + 1) as u8;
-        } else {
-            self.overflow.reserve(SMALL_VREG_INLINE_CAP * 2);
-            self.overflow.extend_from_slice(&self.inline);
-            self.overflow.push((key, value));
-            self.inline_len = 0;
-        }
+        self.buf.push((key, value));
     }
 }
 
@@ -449,14 +463,68 @@ pub(super) use arm_lowering_and_branch_extract::{
     is_unconditionally_total_imm_shift, merge_provenance_data,
 };
 
-#[derive(Default)]
-struct FlagLivenessScratch {
-    live_in: Vec<bool>,
-    passes: Vec<bool>,
-    pending: Vec<usize>,
-    pred_counts: Vec<usize>,
-    pred_offsets: Vec<usize>,
-    pred_sources: Vec<usize>,
+const BLOCK_FLAG_REMOVED: u8 = 1 << 0;
+const BLOCK_FLAG_TOUCHED: u8 = 1 << 1;
+const BLOCK_FLAG_FLAGS_LIVE_IN: u8 = 1 << 2;
+const BLOCK_FLAG_PASSES_FLAGS: u8 = 1 << 3;
+
+#[derive(Clone, Copy, Default)]
+struct BlockIfConvertState {
+    pred_count: usize,
+    // CSR slice bounds used while propagating flag liveness across pass-through blocks.
+    flag_pred_start: u32,
+    flag_pred_end: u32,
+    flags: u8,
+}
+
+impl BlockIfConvertState {
+    #[inline]
+    fn is_removed(self) -> bool {
+        (self.flags & BLOCK_FLAG_REMOVED) != 0
+    }
+
+    #[inline]
+    fn mark_removed(&mut self) {
+        self.flags |= BLOCK_FLAG_REMOVED;
+    }
+
+    #[inline]
+    fn is_touched(self) -> bool {
+        (self.flags & BLOCK_FLAG_TOUCHED) != 0
+    }
+
+    #[inline]
+    fn mark_touched(&mut self) {
+        self.flags |= BLOCK_FLAG_TOUCHED;
+    }
+
+    #[inline]
+    fn is_flags_live_in(self) -> bool {
+        (self.flags & BLOCK_FLAG_FLAGS_LIVE_IN) != 0
+    }
+
+    #[inline]
+    fn set_flags_live_in(&mut self, live: bool) {
+        if live {
+            self.flags |= BLOCK_FLAG_FLAGS_LIVE_IN;
+        } else {
+            self.flags &= !BLOCK_FLAG_FLAGS_LIVE_IN;
+        }
+    }
+
+    #[inline]
+    fn passes_flags(self) -> bool {
+        (self.flags & BLOCK_FLAG_PASSES_FLAGS) != 0
+    }
+
+    #[inline]
+    fn set_passes_flags(&mut self, passes: bool) {
+        if passes {
+            self.flags |= BLOCK_FLAG_PASSES_FLAGS;
+        } else {
+            self.flags &= !BLOCK_FLAG_PASSES_FLAGS;
+        }
+    }
 }
 
 /// Compact zero-allocation summary of which virtual registers cite an
@@ -560,7 +628,7 @@ pub(super) struct IfConvertOptions<'a> {
 
 pub(super) struct IfConvertScratch {
     index_by_id: DenseIdMap<SelectedBlockId, usize>,
-    pred_counts: Vec<usize>,
+    blocks: Vec<BlockIfConvertState>,
     block_has_params: DenseIdSet<SelectedBlockId>,
     vreg_info: DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
     origin_vregs_by_inst: DenseIdMap<SelectedInstructionId, InstOriginVregs>,
@@ -570,13 +638,10 @@ pub(super) struct IfConvertScratch {
     multi_def_vregs: DenseIdSet<VirtualRegisterId>,
     spill_referenced_vregs: DenseIdSet<VirtualRegisterId>,
     structural_used_vregs: DenseIdSet<VirtualRegisterId>,
-    removed: Vec<bool>,
-    touched: Vec<bool>,
     param_subst: TrackedVregMap<VirtualRegisterId>,
     live_before_branch: DenseIdSet<VirtualRegisterId>,
-    removed_mem_insts: Vec<SelectedInstructionId>,
-    removed_scratch_vregs: Vec<VirtualRegisterId>,
-    flag_liveness: FlagLivenessScratch,
+    removed_mem_insts: DenseIdSet<SelectedInstructionId>,
+    removed_scratch_vregs: DenseIdSet<VirtualRegisterId>,
     multi_def_scratch: super::slot_analysis::MultiDefScratch,
 }
 
@@ -584,7 +649,7 @@ impl Default for IfConvertScratch {
     fn default() -> Self {
         Self {
             index_by_id: DenseIdMap::new(),
-            pred_counts: Vec::new(),
+            blocks: Vec::new(),
             block_has_params: DenseIdSet::new(),
             vreg_info: DenseIdMap::new(),
             origin_vregs_by_inst: DenseIdMap::new(),
@@ -594,13 +659,10 @@ impl Default for IfConvertScratch {
             multi_def_vregs: DenseIdSet::new(),
             spill_referenced_vregs: DenseIdSet::new(),
             structural_used_vregs: DenseIdSet::new(),
-            removed: Vec::new(),
-            touched: Vec::new(),
             param_subst: TrackedVregMap::new(),
             live_before_branch: DenseIdSet::new(),
-            removed_mem_insts: Vec::new(),
-            removed_scratch_vregs: Vec::new(),
-            flag_liveness: FlagLivenessScratch::default(),
+            removed_mem_insts: DenseIdSet::new(),
+            removed_scratch_vregs: DenseIdSet::new(),
             multi_def_scratch: super::slot_analysis::MultiDefScratch::default(),
         }
     }
