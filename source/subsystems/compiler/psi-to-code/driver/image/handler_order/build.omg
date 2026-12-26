@@ -1,8 +1,0 @@
-use handler_order_test.omg as hotest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "native_driver_handler_order" };
-    _ = builder.tests.group::<|hotest|::HandlerOrderTests::run, |hotest|::run_handler_order_test>();
-}
