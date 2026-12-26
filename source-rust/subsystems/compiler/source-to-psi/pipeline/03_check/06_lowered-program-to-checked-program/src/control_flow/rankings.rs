@@ -809,12 +809,14 @@ pub(crate) fn settle_comparisons(
                     "settling a rank comparison lost its checked finite relation",
                 ));
             };
+            let checked = std::sync::Arc::make_mut(checked);
             for &(_, edge_index, _) in &weak_updates {
                 checked.bindings.edges[edge_index].comparison =
                     TerminalNaturalRankComparison::Preserving;
             }
             for (obligation, _, evidence) in weak_updates {
-                decided[slot(obligation)] = Some(Ok(Discharged::ProofEvidence(Box::new(evidence))));
+                decided[slot(obligation)] =
+                    Some(Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence))));
             }
             continue;
         }

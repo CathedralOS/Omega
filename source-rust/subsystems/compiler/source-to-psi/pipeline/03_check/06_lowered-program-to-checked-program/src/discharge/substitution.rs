@@ -63,7 +63,7 @@ pub(crate) fn published(
             _ => return Err(unproved("a normal return does not establish this clause")),
         }
     }
-    Ok(Discharged::EveryExit(exits))
+    Ok(Discharged::EveryExit(std::sync::Arc::from(exits)))
 }
 
 pub(crate) fn push_knowledge(

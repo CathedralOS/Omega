@@ -324,13 +324,15 @@ pub(super) fn examine(
                 {
                     let count = elaboration.module.machines.len();
                     let mut borrow_by_slot: Vec<
-                        Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)>,
-                    > = (0..count).map(|_| Vec::new()).collect();
-                    for (machine_id, ends) in verified.borrow_ends {
+                        std::sync::Arc<
+                            [(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)],
+                        >,
+                    > = (0..count).map(|_| std::sync::Arc::from([])).collect();
+                    for (machine_id, ends) in verified.borrow_ends.iter() {
                         if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
                             && machine_slot < count
                         {
-                            borrow_by_slot[machine_slot] = ends;
+                            borrow_by_slot[machine_slot] = std::sync::Arc::clone(ends);
                         }
                     }
                     if snapshots.slots.len() < count {
@@ -345,8 +347,8 @@ pub(super) fn examine(
                         {
                             snapshots.slots[machine_slot].affine =
                                 Some(crate::discharge::PassOneAffineEntry {
-                                    borrowed_header_ends: std::mem::take(
-                                        &mut borrow_by_slot[machine_slot],
+                                    borrowed_header_ends: std::sync::Arc::clone(
+                                        &borrow_by_slot[machine_slot],
                                     ),
                                     claims,
                                 });

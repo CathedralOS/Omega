@@ -1263,8 +1263,8 @@ impl VerifiedArrivalEvidence {
         };
         Some(Evidence {
             goal: fact.proposition.clone(),
-            assumptions,
-            axioms,
+            assumptions: std::sync::Arc::from(assumptions),
+            axioms: std::sync::Arc::from(axioms),
             proof_evidence,
             fact,
         })
@@ -1396,8 +1396,8 @@ pub(crate) fn decide_indexed_with_arrivals(
             }
             ArrivalDisposition::ReturnAndCache => Some(ArrivalOutcome::Evidence(Evidence {
                 goal: goal.clone(),
-                assumptions,
-                axioms,
+                assumptions: std::sync::Arc::from(assumptions),
+                axioms: std::sync::Arc::from(axioms),
                 proof_evidence: proof_evidence.clone(),
                 fact: fact.clone(),
             })),
@@ -1439,8 +1439,8 @@ pub(crate) fn decide_indexed_with_arrivals(
                     ));
                     return ArrivalOutcome::Cached {
                         slot,
-                        assumptions,
-                        axioms,
+                        assumptions: assumptions.to_vec(),
+                        axioms: axioms.to_vec(),
                     };
                 }
                 ArrivalOutcome::Evidence(evidence)
@@ -1602,8 +1602,8 @@ pub(crate) fn decide_indexed_with_arrivals(
         let fact = fact.ok()?;
         let evidence = Evidence {
             goal: goal.clone(),
-            assumptions: assumption_rows,
-            axioms: axiom_rows,
+            assumptions: std::sync::Arc::from(assumption_rows),
+            axioms: std::sync::Arc::from(axiom_rows),
             proof_evidence: proof_evidence.clone(),
             fact,
         };
@@ -1871,7 +1871,7 @@ pub(crate) fn decide_indexed(
         counterexamples,
         SealHintMode::Retained,
     )? {
-        return Ok(*evidence);
+        return Ok(std::sync::Arc::unwrap_or_clone(evidence));
     }
     unreachable!("decide_indexed with SealHintMode::Retained always returns ProofEvidence")
 }
@@ -2047,10 +2047,10 @@ pub(crate) fn decide_indexed_discharged(
                 );
                 let fact = fact.ok()?;
                 Some((
-                    Discharged::ProofEvidence(Box::new(Evidence {
+                    Discharged::ProofEvidence(std::sync::Arc::new(Evidence {
                         goal: goal.clone(),
-                        assumptions: assumption_rows,
-                        axioms: axiom_rows,
+                        assumptions: std::sync::Arc::from(assumption_rows),
+                        axioms: std::sync::Arc::from(axiom_rows),
                         proof_evidence: proof_evidence.clone(),
                         fact,
                     })),
@@ -2158,7 +2158,10 @@ pub(crate) fn decide_indexed_discharged(
                             ),
                         ));
                     }
-                    Ok((Discharged::ProofEvidence(Box::new(evidence)), None))
+                    Ok((
+                        Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
+                        None,
+                    ))
                 }
                 SealHintMode::Retained => {
                     if let Some(sink) = capture_sink {
@@ -2173,11 +2176,17 @@ pub(crate) fn decide_indexed_discharged(
                         if let Ok(mut guard) = sink.lock() {
                             guard.proof_hints.push((obligation, point, hint));
                         }
-                        return Ok((Discharged::ProofEvidence(Box::new(evidence)), None));
+                        return Ok((
+                            Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
+                            None,
+                        ));
                     }
                     let evidence =
                         verify_indexed(context, id, obligation, goal, selected, proof_evidence)?;
-                    Ok((Discharged::ProofEvidence(Box::new(evidence)), None))
+                    Ok((
+                        Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
+                        None,
+                    ))
                 }
             }
         };

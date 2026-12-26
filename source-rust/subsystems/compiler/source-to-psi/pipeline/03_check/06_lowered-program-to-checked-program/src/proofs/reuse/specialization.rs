@@ -83,7 +83,7 @@ impl Carried<'_> {
                 {
                     return None;
                 }
-                Some(Discharged::SpecializedIndex(Box::new(
+                Some(Discharged::SpecializedIndex(std::sync::Arc::new(
                     crate::SpecializedIndex {
                         generic: proof.as_ref().clone(),
                         goal: goal.clone(),

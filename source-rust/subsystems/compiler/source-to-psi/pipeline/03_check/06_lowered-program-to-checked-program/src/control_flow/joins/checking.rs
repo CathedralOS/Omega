@@ -71,7 +71,7 @@ pub(crate) fn check<'a>(
                                     .lock()
                                     .expect("verified arrival")
                                     .take()?;
-                                Discharged::ProofEvidence(Box::new(
+                                Discharged::ProofEvidence(std::sync::Arc::new(
                                     cached.into_evidence(assumptions, axioms)?,
                                 ))
                             }
@@ -190,7 +190,7 @@ pub(crate) fn check<'a>(
     let from_outcome = |outcome: crate::ArrivalOutcome| match outcome {
         crate::ArrivalOutcome::Verified => JoinVerdict::Discharged(Discharged::Verified),
         crate::ArrivalOutcome::Evidence(evidence) => {
-            JoinVerdict::Discharged(Discharged::ProofEvidence(Box::new(evidence)))
+            JoinVerdict::Discharged(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
         }
         crate::ArrivalOutcome::Cached {
             slot,
@@ -455,7 +455,9 @@ pub(crate) fn check<'a>(
                                 &mut machine.storage.at_entry(references, tables),
                             )
                             .map(|identity| {
-                                JoinVerdict::Discharged(Discharged::Identity(Box::new(identity)))
+                                JoinVerdict::Discharged(Discharged::Identity(std::sync::Arc::new(
+                                    identity,
+                                )))
                             })
                         });
                     }
@@ -483,17 +485,17 @@ pub(crate) fn check<'a>(
                                     &mut machine.storage.at_entry(references, tables),
                                 )
                                 .map(|identity| {
-                                    JoinVerdict::Discharged(Discharged::Identity(Box::new(
-                                        identity,
-                                    )))
+                                    JoinVerdict::Discharged(Discharged::Identity(
+                                        std::sync::Arc::new(identity),
+                                    ))
                                 })
                             })?;
                             match discharged {
                                 JoinVerdict::Discharged(Discharged::Identity(judgment)) => {
-                                    identities.push(*judgment);
+                                    identities.push(std::sync::Arc::unwrap_or_clone(judgment));
                                 }
                                 JoinVerdict::Discharged(Discharged::ProofEvidence(evidence)) => {
-                                    proof_evidence.push(*evidence);
+                                    proof_evidence.push(std::sync::Arc::unwrap_or_clone(evidence));
                                 }
                                 JoinVerdict::Cached { .. } => {}
                                 other => return Ok(other),
@@ -508,13 +510,13 @@ pub(crate) fn check<'a>(
                             if let JoinVerdict::Discharged(Discharged::ProofEvidence(evidence)) =
                                 certify(scalar_goal)?
                             {
-                                proof_evidence.push(*evidence);
+                                proof_evidence.push(std::sync::Arc::unwrap_or_clone(evidence));
                             }
                         }
                         return Ok(JoinVerdict::Discharged(Discharged::MixedConjunction(
-                            Box::new(crate::MixedConjunction {
-                                proof_evidence,
-                                identities,
+                            std::sync::Arc::new(crate::MixedConjunction {
+                                proof_evidence: std::sync::Arc::from(proof_evidence),
+                                identities: std::sync::Arc::from(identities),
                             }),
                         )));
                     }
@@ -636,7 +638,7 @@ pub(crate) fn check<'a>(
                     }
                 }
                 if let Ok(mut guard) = sink.lock() {
-                    guard.settled_joins = Some(settled);
+                    guard.settled_joins = Some(std::sync::Arc::from(settled));
                     guard.proof_hints.extend(arrival_hints);
                 }
             }

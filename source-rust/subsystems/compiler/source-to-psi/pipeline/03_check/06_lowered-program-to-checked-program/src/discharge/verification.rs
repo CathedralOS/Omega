@@ -793,8 +793,8 @@ pub(super) fn verify_indexed_capturing_hint(
     );
     let evidence = Evidence {
         goal,
-        assumptions: hypotheses.assumption_rows,
-        axioms: hypotheses.axiom_rows,
+        assumptions: std::sync::Arc::from(hypotheses.assumption_rows),
+        axioms: std::sync::Arc::from(hypotheses.axiom_rows),
         proof_evidence,
         fact,
     };
@@ -843,8 +843,8 @@ fn verify_with<Assumption>(
     )?;
     Ok(Evidence {
         goal,
-        assumptions: hypotheses.assumption_rows,
-        axioms: hypotheses.axiom_rows,
+        assumptions: std::sync::Arc::from(hypotheses.assumption_rows),
+        axioms: std::sync::Arc::from(hypotheses.axiom_rows),
         proof_evidence,
         fact,
     })
@@ -876,8 +876,8 @@ pub(super) fn verify_compacted(
     )?;
     let evidence = Evidence {
         goal,
-        assumptions: hypotheses.assumption_rows,
-        axioms: hypotheses.axiom_rows,
+        assumptions: std::sync::Arc::from(hypotheses.assumption_rows),
+        axioms: std::sync::Arc::from(hypotheses.axiom_rows),
         proof_evidence,
         fact,
     };
@@ -1131,7 +1131,7 @@ mod tests {
             )
         };
         let accepted = check(1).expect("the second premise establishes the goal");
-        assert_eq!(accepted.assumptions, rows);
+        assert_eq!(accepted.assumptions.as_ref(), rows.as_slice());
         assert!(matches!(
             accepted.proof_evidence.proof.rule,
             ProofRule::Assumption { index: 1 }

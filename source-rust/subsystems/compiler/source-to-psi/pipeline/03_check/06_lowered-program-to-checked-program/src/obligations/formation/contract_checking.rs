@@ -330,7 +330,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                     changed_non_scalar: shared_analyses
                         .as_ref()
                         .and(pass_one_reuse)
-                        .map(|reuse| reuse.changed_cfg_or_non_scalar.as_slice()),
+                        .map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
                 })
             };
             drop(memberships);
@@ -354,7 +354,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             if let Some(analyses) = &shared_analyses {
                 terminal_semantics::borrowed_storage::validate_write_frames_for_machines_with_analyses(
                     analyses,
-                    pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_slice()),
+                    pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
                 )
             } else {
                 terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
