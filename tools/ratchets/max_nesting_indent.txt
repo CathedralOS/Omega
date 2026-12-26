@@ -611,9 +611,6 @@
 72 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg
 88 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
 76 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
-92 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/completion.omg
-60 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/entry_checks.omg
-64 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/observations.omg
 64 source/subsystems/compiler/psi/execution-inputs/target-layouts/target_layouts.omg
 80 source/subsystems/compiler/psi/execution/reach/callable_values.omg
 64 source/subsystems/compiler/psi/execution/semantics/contracts.omg
@@ -628,7 +625,6 @@
 56 source/subsystems/compiler/psi/layouts/native-layouts/record_storage.omg
 56 source/subsystems/compiler/psi/machines/effect-contracts/commitment.omg
 84 source/subsystems/compiler/psi/machines/operations/instructions.omg
-68 source/subsystems/compiler/psi/proofs/applications/proof_applications.omg
 72 source/subsystems/compiler/psi/scalars/scalar_conditions.omg
 88 source/subsystems/compiler/psi/semantics/access/lifecycles/result_contract.omg
 72 source/subsystems/compiler/psi/semantics/access/referent/access_referent.omg
