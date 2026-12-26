@@ -13,28 +13,32 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/facade/installed_entry" }),
         @vm_reach[..]
     );
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/prepared-source" })
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/prepared-source" }),
+        @vm_reach[..]
     );
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/lowered-program" })
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/lowered-program" }),
+        @vm_reach[..]
     );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/checked-program" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi" }));
-    _ = Build::dependency(
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi" }), @vm_reach[..]);
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/syntax-trees" })
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/syntax-trees" }),
+        @vm_reach[..]
     );
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path {
             location: "../../../source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
-        })
+        }),
+        @vm_reach[..]
     );
     _ = Build::dependency(
         builder,
@@ -54,11 +58,12 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/source-files/custody" })
     );
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path {
             location: "../../../source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table"
-        })
+        }),
+        @vm_reach[..]
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi-to-code/targets/target" }));

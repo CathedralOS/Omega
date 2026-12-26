@@ -1,8 +1,10 @@
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_facade}/source/build_edit.omg as editor;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait EditTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -18,38 +20,71 @@ machine check(
     }
 }
 
+machine check_build_body_and_receiver(
+    source: @[u8],
+    page: @mutable |syntax|::ParsedText
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let parsed_ok: bool8 = |syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete;
+    let imports_ok: bool8 = |editor|::dependency_import(source, page, 0) && !|editor|::dependency_import(source, page, 1);
+    let non_canon_ok: bool8 = |editor|::discover(source, page, "other") in |editor|::Discovery::NonCanonicalSignature;
+    let found_ok: bool8 = match |editor|::discover(source, page, "builder") {
+        |editor|::Discovery::Found { body_open_end, body_close_start, entry_end_start,.. } ->
+            body_open_end +| 1 == body_close_start && entry_end_start == body_close_start && body_close_start +| 1 == source.length,
+        _ -> false
+    };
+    parsed_ok && imports_ok && non_canon_ok && found_ok
+}
+
 public machine build_body_and_receiver()
     satisfies EditTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { }";
-    mutable page: |syntax|::ParsedText;
-    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
-    check(|editor|::dependency_import(source, @page, 0));
-    check(!|editor|::dependency_import(source, @page, 1));
-    check(|editor|::discover(source, @page, "other") in |editor|::Discovery::NonCanonicalSignature);
-    transition |editor|::discover(source, @page, "builder") {
-        |editor|::Discovery::Found { body_open_end, body_close_start, entry_end_start,.. } -> {
-            check(body_open_end +| 1 == body_close_start);
-            check(entry_end_start == body_close_start && body_close_start +| 1 == source.length);
-        },
-        _ -> {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned } -> {
+            mutable page: |syntax|::ParsedText = move owned;
+            let ok: bool8 = check_build_body_and_receiver(source, @mutable page);
+            |syntax|::parsed_text_release(move page);
+            check(ok);
         }
     }
 }
 
+machine check_literal_ranges(
+    source: @[u8],
+    page: @mutable |syntax|::ParsedText
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let parsed_ok: bool8 = |syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete;
+    let count: u64 = |editor|::literal_extent(page);
+    let bytes: @[u8] = |editor|::literal(page, 0, count);
+    parsed_ok && count == 3 && |editor|::valid_literal(page, 0, count) && bytes.length == 3 && bytes[0] == 97 && bytes[2] == 99 && |editor|::valid_literal(
+        page,
+        count,
+        count
+    ) && !|editor|::valid_literal(page, count, 0) && !|editor|::valid_literal(page, 0, count +| 1) && |editor|::literal(page, 0, count +| 1).length == 0
+}
+
 public machine literal_ranges()
     satisfies EditTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "machine message() -> @[u8] { \"abc\" }";
-    mutable page: |syntax|::ParsedText;
-    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
-    let count: u64 = |editor|::literal_extent(@page);
-    check(count == 3 && |editor|::valid_literal(@page, 0, count));
-    let bytes: @[u8] = |editor|::literal(@page, 0, count);
-    check(bytes.length == 3 && bytes[0] == 97 && bytes[2] == 99);
-    check(|editor|::valid_literal(@page, count, count));
-    check(!|editor|::valid_literal(@page, count, 0));
-    check(!|editor|::valid_literal(@page, 0, count +| 1));
-    check(|editor|::literal(@page, 0, count +| 1).length == 0);
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned } -> {
+            mutable page: |syntax|::ParsedText = move owned;
+            let ok: bool8 = check_literal_ranges(source, @mutable page);
+            |syntax|::parsed_text_release(move page);
+            check(ok);
+        }
+    }
 }

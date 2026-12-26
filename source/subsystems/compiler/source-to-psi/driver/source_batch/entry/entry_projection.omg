@@ -255,6 +255,16 @@ public machine project_boundary(
                 false -> false,
                 true -> {
                     |typing|::init_typed_side_table(table, @mutable surface.types);
+                    |typed|::begin_page(
+                        @mutable surface.types,
+                        roots.tables.expressions.count,
+                        |symbols|::syntax_extent(
+                            roots.tables.expressions.static_count as u64,
+                            roots.tables.type_references.count,
+                            roots.tables.statements.count as u64,
+                            roots.clauses.fact_count as u64
+                        )
+                    );
                     let requirement_count: u64 = surface.requirement_count;
                     type_signatures(roots, table, surface, 0, requirement_count)
                 }
