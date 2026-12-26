@@ -45,6 +45,7 @@ use installed_providers.omg as providers;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use engine/indexing.omg as eng_idx;
 use engine/descriptor_io.omg as descriptor;
+use engine/argument_memberships.omg as domains;
 use engine/paths_and_views.omg as eng_paths;
 use engine/scalar_and_atomic_ops.omg as eng_scalar;
 use memory/storage.omg as st;
@@ -8391,6 +8392,86 @@ public machine test_path_key_overflow_and_rejected_segments(
                 _ = |places|::encode_path_segment(out, buffer, |places|::StructuralPathSeg { tag: 1u8, u64_a: remaining,.. });
                 write_nine_field_segs(out, buffer, remaining - 1u64)
             }
+        }
+    }
+}
+
+public machine test_selected_argument_memberships(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    // Whole place in 3 and 5, field 2 in 7, each element of field 2 in 9.
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 5);
+    let projected: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_selection(@mutable writer, @mutable bufs.semantic[..], 2, 0);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7);
+    write_selection(@mutable writer, @mutable bufs.semantic[..], 2, |places|::SEG_ALL_ELEMENTS);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 9);
+    let whole: u64 = writer.offset;
+    mutable input: |st|::ArgumentQualifications = |st|::ArgumentQualifications {
+        carried: |st|::PlaceQualificationSpans { qual_start: 0, qual_end: projected, proj_qual_start: projected, proj_qual_end: whole },
+        ..
+    };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 5);
+    let direct: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7);
+    let element: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 9);
+    let nested: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |places|::SEG_ALL_ELEMENTS);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 9);
+    let end: u64 = writer.offset;
+    require_ok(|domains|::covers(@bufs.semantic[..], input, whole, direct, false));
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, direct, element, false));
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, nested, end, true));
+
+    input.selection_start = writer.offset;
+    write_selection(@mutable writer, @mutable bufs.semantic[..], 2, 0);
+    require_ok(|domains|::covers(@bufs.semantic[..], input, direct, element, false));
+    require_ok(|domains|::covers(@bufs.semantic[..], input, nested, end, true));
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, whole, direct, false));
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, element, nested, false));
+    input.selection_start = writer.offset;
+    write_selection(@mutable writer, @mutable bufs.semantic[..], 3, 0);
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, direct, element, false));
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, nested, end, true));
+
+    input.selection_start = writer.offset;
+    write_selection(@mutable writer, @mutable bufs.semantic[..], 2, |places|::SEG_FIXED_INDEX);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 3);
+    require_ok(|domains|::covers(@bufs.semantic[..], input, element, nested, false));
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, direct, element, false));
+    input.selection_start = writer.offset;
+    write_selection(@mutable writer, @mutable bufs.semantic[..], 2, |places|::SEG_RUNTIME_INDEX);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
+    require_ok(|domains|::covers(@bufs.semantic[..], input, element, nested, false));
+    input.carried.proj_qual_end = projected;
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, element, nested, false));
+
+    machine write_selection(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        field: u32,
+        index: u8
+    ) {
+        _ = |wire|::write_u32(writer, bytes, match index == 0 { true -> 1u32, false -> 2u32 });
+        _ = |wire|::write_u8(writer, bytes, |places|::SEG_FIELD);
+        _ = |wire|::write_u32(writer, bytes, field);
+        match index != 0 {
+            true -> { _ = |wire|::write_u8(writer, bytes, index); },
+            false -> {}
         }
     }
 }

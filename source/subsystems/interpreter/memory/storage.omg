@@ -1840,6 +1840,8 @@ machine hash_slots_ready(
 // to one transfer only, never to the destination place after binding.
 public data ArgumentQualifications [copy] {
     carried: PlaceQualificationSpans;
+    // Semantic offset of the selected operand path. Zero denotes the whole place.
+    selection_start: u64;
     cast_destination: u64;
 }
 
