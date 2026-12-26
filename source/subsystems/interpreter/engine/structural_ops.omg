@@ -974,12 +974,18 @@ machine store_descriptor(
     source: u64,
     value: |st|::PlaceBinding
 ) -> bool8 {
+    // The binding and its membership evidence travel together. Releasing
+    // the source may move the destination slot. Rebinding clears that slot.
+    let carried: |st|::PlaceQualificationSpans = match vm.has_place_quals {
+        true -> |st|::frame_get_place_quals(vm, source),
+        false -> |st|::PlaceQualificationSpans { .. }
+    };
     transition {
-        value.owned_multiplicity == 0 -> |st|::frame_set_place(vm, destination, value),
-        source == destination || local.access != |tags|::ACCESS_OWNED -> false,
-        !|paths|::binding_matches_type(semantic, vm, stypes, @value, local.type_id) -> false,
-        value.owned_multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !|st|::frame_release_place(vm, source) -> false,
+        value.owned_multiplicity != 0 && (source == destination || local.access != |tags|::ACCESS_OWNED
+            || !|paths|::binding_matches_type(semantic, vm, stypes, @value, local.type_id)) -> false,
+        |paths|::consumes_whole(@value) && !|st|::frame_release_place(vm, source) -> false,
         _ -> |st|::frame_set_place(vm, destination, value)
+            && (!vm.has_place_quals || |st|::frame_set_place_quals(vm, destination, carried))
     }
 }
 

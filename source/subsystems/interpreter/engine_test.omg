@@ -8616,6 +8616,29 @@ public machine test_selected_argument_memberships(
     require_ok(!|domains|::covers(@bufs.semantic[..], input, direct, element, false));
     require_ok(!|domains|::covers(@bufs.semantic[..], input, nested, end, true));
 
+    // Move a descriptor into a local with different evidence. The
+    // destination slot may move when the source is consumed.
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    bufs.vm.frame_depth = 1;
+    set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { .. });
+    let types: [|structural|::StructuralRow; 0] = [];
+    let local: |st|::PlaceBinding = |st|::PlaceBinding {
+        kind: |st|::PLACE_HOME, type_id: 61, access: |tags|::ACCESS_OWNED, ..
+    };
+    let loan: |st|::PlaceBinding = |st|::PlaceBinding {
+        kind: |st|::PLACE_HOME, type_id: 61, access: |tags|::ACCESS_MUTABLE_BORROW,
+        root_id: |st|::fresh_root_id(@mutable bufs.vm), owned_multiplicity: |tags|::MULTIPLICITY_AFFINE, ..
+    };
+    require_ok(|st|::frame_set_place(@mutable bufs.vm, 1, loan));
+    require_ok(|st|::frame_set_place(@mutable bufs.vm, 2, local));
+    require_ok(|st|::frame_set_place_quals(@mutable bufs.vm, 1, input.carried));
+    require_ok(|st|::frame_set_place_quals(@mutable bufs.vm, 2, |st|::PlaceQualificationSpans { qual_start: direct, qual_end: element, .. }));
+    require_ok(|struct_ops|::store_descriptor(@bufs.semantic[..], @types[..], @mutable bufs.vm, 2, local, 1, loan));
+    require_ok(!|st|::frame_get_place(@bufs.vm, 1).found);
+    input.carried = |st|::frame_get_place_quals(@bufs.vm, 2);
+    require_ok(|domains|::covers(@bufs.semantic[..], input, whole, direct, false));
+    require_ok(!|domains|::covers(@bufs.semantic[..], input, direct, element, false));
+
     input.selection_start = writer.offset;
     write_selection(@mutable writer, @mutable bufs.semantic[..], 2, 0);
     require_ok(|domains|::covers(@bufs.semantic[..], input, direct, element, false));
