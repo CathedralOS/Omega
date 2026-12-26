@@ -1,3 +1,7 @@
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
 // Storage shared by hosted and standalone builds.
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -45,8 +49,110 @@ public machine prepare_bindings(
     }
 }
 
+// The capture queue, its denser file order, and the selected bindings
+// have distinct lifetimes. Only their active prefixes cross into resolution.
+public data SourceRows [linear] {
+    requests: |authored|::DynamicEntryImports;
+    selection: |sources|::SelectionRows;
+    files: |db|::DynamicBuffer<|custody|::SourceFile>;
+    executable: |db|::DynamicBuffer<bool8>;
+    imports: |db|::DynamicBuffer<|sources|::SourceImportBinding>;
+    edges: |db|::DynamicBuffer<|authored|::Occurrence>;
+}
+
+public data SourceRowsAllocation {
+    case Ready(storage: SourceRows);
+    case Failed;
+}
+
+public machine allocate_source_rows(
+) -> SourceRowsAllocation
+    reaches |vm|::OsPageMemory {
+    transition |authored|::allocate_imports() {
+        |authored|::DynamicEntryImportsAllocation::Failed -> SourceRowsAllocation::Failed,
+        |authored|::DynamicEntryImportsAllocation::Ready { storage as requests } ->
+            match |sources|::create_selection() {
+                |sources|::SelectionCreateOutcome::Failed -> {
+                    |authored|::release_dynamic_entry_imports(move requests);
+                    SourceRowsAllocation::Failed
+                },
+                |sources|::SelectionCreateOutcome::Ok { rows as selection } ->
+                    match |db|::allocate::<|custody|::SourceFile>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |sources|::release_selection(move selection);
+                            |authored|::release_dynamic_entry_imports(move requests);
+                            SourceRowsAllocation::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as files } -> allocate_source_bindings(move requests, move selection, move files)
+                    }
+            }
+    }
+}
+
+machine allocate_source_bindings(
+    requests: |authored|::DynamicEntryImports,
+    selection: |sources|::SelectionRows,
+    files: |db|::DynamicBuffer<|custody|::SourceFile>
+) -> SourceRowsAllocation
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<bool8>(0u64) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<|custody|::SourceFile>(move files);
+            |sources|::release_selection(move selection);
+            |authored|::release_dynamic_entry_imports(move requests);
+            SourceRowsAllocation::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as executable } ->
+            match |db|::allocate::<|sources|::SourceImportBinding>(0u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<bool8>(move executable);
+                    |db|::release::<|custody|::SourceFile>(move files);
+                    |sources|::release_selection(move selection);
+                    |authored|::release_dynamic_entry_imports(move requests);
+                    SourceRowsAllocation::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as imports } ->
+                    match |db|::allocate::<|authored|::Occurrence>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|sources|::SourceImportBinding>(move imports);
+                            |db|::release::<bool8>(move executable);
+                            |db|::release::<|custody|::SourceFile>(move files);
+                            |sources|::release_selection(move selection);
+                            |authored|::release_dynamic_entry_imports(move requests);
+                            SourceRowsAllocation::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as edges } ->
+                            SourceRowsAllocation::Ready {
+                                storage: SourceRows {
+                                    requests: move requests,
+                                    selection: move selection,
+                                    files: move files,
+                                    executable: move executable,
+                                    imports: move imports,
+                                    edges: move edges
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine release_source_rows(
+    rows: SourceRows
+)
+    reaches |vm|::OsPageMemory {
+    let { requests, selection, files, executable, imports, edges } = move rows;
+    |db|::release::<|authored|::Occurrence>(move edges);
+    |db|::release::<|sources|::SourceImportBinding>(move imports);
+    |db|::release::<bool8>(move executable);
+    |db|::release::<|custody|::SourceFile>(move files);
+    |sources|::release_selection(move selection);
+    |authored|::release_dynamic_entry_imports(move requests);
+}
+
 // Reuse parsed syntax and both snapshots across stage visits.
 public data Scratch [linear] {
+    sources: SourceRows;
     consumption: |consumed|::Workspace;
     parsed: |syntax|::ParsedText;
     saved_types: |typing|::TypedBatch;
@@ -121,13 +227,24 @@ public machine create_scratch(
                             ScratchOutcome::Failed
                         },
                         |consumed|::Allocation::Ready { workspace } -> {
-                            let { saved_types, saved_facts } = move buffers;
-                            ScratchOutcome::Ok {
-                                scratch: Scratch {
-                                    consumption: move workspace,
-                                    parsed: move parsed,
-                                    saved_types: move saved_types,
-                                    saved_facts: move saved_facts
+                            transition allocate_source_rows() {
+                                SourceRowsAllocation::Failed -> {
+                                    |consumed|::release(move workspace);
+                                    |syntax|::parsed_text_release(move parsed);
+                                    release_scratch_buffers(move buffers);
+                                    ScratchOutcome::Failed
+                                },
+                                SourceRowsAllocation::Ready { storage } -> {
+                                    let { saved_types, saved_facts } = move buffers;
+                                    ScratchOutcome::Ok {
+                                        scratch: Scratch {
+                                            sources: move storage,
+                                            consumption: move workspace,
+                                            parsed: move parsed,
+                                            saved_types: move saved_types,
+                                            saved_facts: move saved_facts
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -142,7 +259,8 @@ public machine release_scratch(
     scratch: Scratch
 )
     reaches |vm|::OsPageMemory {
-    let { parsed, saved_types, saved_facts, consumption } = move scratch;
+    let { parsed, saved_types, saved_facts, consumption, sources } = move scratch;
+    release_source_rows(move sources);
     |consumed|::release(move consumption);
     |preparation|::release_batch(move saved_facts);
     |typing|::release_batch(move saved_types);

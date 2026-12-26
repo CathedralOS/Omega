@@ -1289,14 +1289,14 @@ machine copy_locator_part(
 }
 
 machine total_pages(
-    pages: @|sources|::Workspace
+    pages: |sources|::ProductView
 ) -> u64 {
-    let prepared: u64 = pages.prepared.file_count;
-    match prepared > pages.retained && prepared <= pages.files.length {
+    let prepared: u64 = pages.workspace.prepared.file_count;
+    match prepared > pages.workspace.retained && prepared <= pages.files.length {
         true -> prepared,
         false ->
-            match pages.retained <= pages.files.length {
-                true -> pages.retained,
+            match pages.workspace.retained <= pages.files.length {
+                true -> pages.workspace.retained,
                 false -> pages.files.length
             }
     }
@@ -1305,7 +1305,7 @@ machine total_pages(
 // Resolve an alias only against this Build's own checked edges. Two
 // packages can import distinct declarations under the same alias and path.
 machine operand_package(
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     retained: @Retained,
     issuer: |provenance|::PackageKeyIdentity,
@@ -1313,7 +1313,7 @@ machine operand_package(
 ) -> |provenance|::PackageKeyIdentity {
     transition file.owner {
         Owner::Dependency { alias } -> {
-            let closure: @|packages|::Closure = @pages.packages;
+            let closure: @|packages|::Closure = @pages.workspace.packages;
             let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
             let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
             let requester: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: issuer.digest };
@@ -1335,7 +1335,7 @@ machine operand_package(
 }
 
 machine operand_page(
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
@@ -1347,13 +1347,13 @@ machine operand_page(
     let installed: bool8 = file.owner in Owner::Toolchain;
     transition !installed && !|provenance|::package_key_is_valid(owner) {
         true -> limit,
-        false -> find_loaded_page(pages, pages_pool, limit, owner, installed, span_bytes(retained, file.path), 0)
+        false -> find_loaded_page(pages.files, pages_pool, limit, owner, installed, span_bytes(retained, file.path), 0)
     }
 }
 
 // Find a loaded page in `pages.files[0..limit]` matching `(package_key, file_path)` or toolchain `file_path`.
 machine find_loaded_page(
-    pages: @|sources|::Workspace,
+    files: @[|custody|::SourceFile],
     pages_pool: @[u8],
     limit: u64,
     package_key: |provenance|::PackageKeyIdentity,
@@ -1365,9 +1365,9 @@ machine find_loaded_page(
     terminates by limit - page_index {
     transition {
         page_index == limit -> limit,
-        page_index >= pages.files.length -> limit,
+        page_index >= files.length -> limit,
         _ -> {
-            let file: |custody|::SourceFile = pages.files[page_index];
+            let file: |custody|::SourceFile = files[page_index];
             let start: u64 = file.path.start;
             let byte_length: u64 = file.path.len;
             let owner_matches: bool8 = match is_toolchain {
@@ -1384,14 +1384,14 @@ machine find_loaded_page(
             );
             transition matches {
                 true -> page_index,
-                false -> find_loaded_page(pages, pages_pool, limit, package_key, is_toolchain, file_path, page_index + 1u64)
+                false -> find_loaded_page(files, pages_pool, limit, package_key, is_toolchain, file_path, page_index + 1u64)
             }
         }
     }
 }
 
 machine lookup_root_symbol(
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     page_additional_bindings: @[|resolution|::ResolvedPage],
     limit: u64,
     page_index: u64,
@@ -1404,7 +1404,7 @@ machine lookup_root_symbol(
 }
 
 machine lookup_root_symbol_in_bindings(
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     additional_bindings: @[|resolution|::ResolvedPage],
     limit: u64,
     page_index: u64,
@@ -1414,7 +1414,7 @@ machine lookup_root_symbol_in_bindings(
 ) -> u32 {
     transition {
         page_index >= limit -> 0u32,
-        page_index == 0u64 -> lookup_in_page(@pages.entry_binding, resolved, name, kind),
+        page_index == 0u64 -> lookup_in_page(@pages.workspace.entry_binding, resolved, name, kind),
         page_index - 1u64 >= additional_bindings.length -> 0u32,
         _ -> lookup_in_page(@additional_bindings[page_index - 1u64], resolved, name, kind)
     }
@@ -1458,7 +1458,7 @@ machine uses_requirement(
 // observes progress by its length, independently of admission failures.
 public machine collect_missing_providers(
     retained: @Retained,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1470,15 +1470,15 @@ public machine collect_missing_providers(
     let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
     transition {
         provider_rows.length == 0u64 -> true,
-        pages.retained == 0u64 || pages.retained > pages.files.length -> false,
-        pages.packages.count > pkg_slice.length -> false,
+        pages.workspace.retained == 0u64 || pages.workspace.retained > pages.files.length -> false,
+        pages.workspace.packages.count > pkg_slice.length -> false,
         _ -> collect_missing(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, extras, 0u64)
     }
 
     machine collect_missing(
         retained: @Retained,
         provider_rows: @[ChildProvider],
-        pages: @|sources|::Workspace,
+        pages: |sources|::ProductView,
         packages_bufs: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
@@ -1492,7 +1492,7 @@ public machine collect_missing_providers(
         let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
         transition {
             row_index == provider_rows.length -> true,
-            pages.packages.count > pkg_slice.length -> false,
+            pages.workspace.packages.count > pkg_slice.length -> false,
             _ -> {
                 let limit: u64 = total_pages(pages);
                 let row: ChildProvider = provider_rows[row_index];
@@ -1522,7 +1522,7 @@ public machine collect_missing_providers(
                                 let stem: @[u8] = @provider_bytes[..provider_bytes.length - 4u64];
                                 let key: |provenance|::PackageKeyIdentity = operand_package(pages, packages_bufs, retained, row.package_key, row.provider.file);
                                 let digest: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: key.digest };
-                                let count: u64 = pages.packages.count;
+                                let count: u64 = pages.workspace.packages.count;
                                 transition {
                                     count > pkg_slice.length || !|provenance|::package_key_is_valid(key) -> false,
                                     _ -> {
@@ -1563,7 +1563,7 @@ public const BIND_ERR_PROVIDER_SUBJECT: u8 = 2u8;
 // resolve, type, prepare, and lower the providers selected for this target.
 public machine request_providers(
     retained: @Retained,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1572,7 +1572,7 @@ public machine request_providers(
     let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
     transition {
         provider_rows.length == 0u64 -> true,
-        pages.retained == 0u64 || pages.retained > pages.files.length -> false,
+        pages.workspace.retained == 0u64 || pages.workspace.retained > pages.files.length -> false,
         !|symbols|::is_ok(resolved) -> false,
         _ -> visit(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, 0u64)
     }
@@ -1580,7 +1580,7 @@ public machine request_providers(
     machine visit(
         retained: @Retained,
         provider_rows: @[ChildProvider],
-        pages: @|sources|::Workspace,
+        pages: |sources|::ProductView,
         packages_bufs: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
@@ -1658,7 +1658,7 @@ public const BIND_ERR_PROVIDER_APPLICATION: u8 = 7u8;
 // declaring files were loaded into `pages` during Product lowering.
 public machine bind_status(
     retained: @Retained,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1670,7 +1670,7 @@ public machine bind_status(
     let native_rows: @[ChildNative] = |db|::as_slice::<ChildNative>(@retained.natives);
     transition {
         provider_rows.length == 0u64 && native_rows.length == 0u64 -> BIND_OK,
-        pages.retained == 0u64 || pages.retained > pages.files.length -> BIND_ERR_PRECONDITION,
+        pages.workspace.retained == 0u64 || pages.workspace.retained > pages.files.length -> BIND_ERR_PRECONDITION,
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> BIND_ERR_PRECONDITION,
         _ -> {
             let prov: u8 = bind_providers(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, program, 0u64);
@@ -1684,7 +1684,7 @@ public machine bind_status(
 
 public machine bind(
     retained: @Retained,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1698,7 +1698,7 @@ public machine bind(
 machine bind_providers(
     retained: @Retained,
     provider_rows: @[ChildProvider],
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1820,7 +1820,7 @@ machine bind_providers(
 machine bind_natives(
     retained: @Retained,
     native_rows: @[ChildNative],
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1911,7 +1911,7 @@ machine primitive_type_id(
 }
 
 machine lookup_type_symbol(
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     additional_bindings: @[|resolution|::ResolvedPage],
     limit: u64,
     page_index: u64,
@@ -1955,7 +1955,7 @@ machine push_captured_pairs(
 
 machine matches_captured_args(
     retained: @Retained,
-    pages: @|sources|::Workspace,
+    pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1989,7 +1989,7 @@ machine matches_captured_args(
 
     machine drain_captured(
         retained: @Retained,
-        pages: @|sources|::Workspace,
+        pages: |sources|::ProductView,
         packages_bufs: @|packages|::ClosureBuffers,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
