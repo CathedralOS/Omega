@@ -219,7 +219,7 @@ impl Prover<'_> {
                 }
                 binders.sort_unstable();
                 binders.dedup();
-                binders
+                std::sync::Arc::from(binders)
             })
             .binary_search(&candidate)
             .is_ok()

@@ -55,23 +55,23 @@ use terminal_psi::{Block, OperationKind, SuccessorEdge, TerminalMachine, Termina
 pub(super) struct OptimizationChangeReport {
     /// Indexed by dense `machine_id.get() - 1`; true when any pass or suspension
     /// frontier refresh mutated the machine or its obligations table.
-    pub(super) changed_machines: Vec<bool>,
+    pub(super) changed_machines: std::sync::Arc<[bool]>,
     /// Indexed by dense `machine_id.get() - 1`; true when any control-flow edge,
     /// non-pure-scalar operation, block/parameter shape, or suspension plan changed.
     pub(super) changed_cfg_or_non_scalar: Vec<bool>,
     /// Indexed by dense `machine_id.get() - 1`; true when CFG/non-scalar shape
     /// or obligations changed so `MachineStructure` must be rebuilt.
-    pub(super) changed_structure: Vec<bool>,
+    pub(super) changed_structure: std::sync::Arc<[bool]>,
     /// Indexed by dense `machine_id.get() - 1`; true when a scalar-only changed
     /// machine modified a scalar `ValueId` operand inside a non-pure-scalar op
     /// or terminator (so `StoragePlan`, `MachineStructure`, `plain_affine`, and
     /// caller graphs stay invariant, while storage-fact equations must be
     /// re-formed from the rewritten operands).
-    pub(super) changed_storage_scalar_operand: Vec<bool>,
+    pub(super) changed_storage_scalar_operand: std::sync::Arc<[bool]>,
     /// Indexed by dense `machine_id.get() - 1`; true when a scalar-only changed
     /// machine contains any `RuntimeIndex` segment so `plain_affine` index relations
     /// must be recomputed.
-    pub(super) has_runtime_index: Vec<bool>,
+    pub(super) has_runtime_index: std::sync::Arc<[bool]>,
 }
 
 fn obligations_equal(
@@ -502,11 +502,11 @@ pub(super) fn apply_closure(
     Ok((
         closure,
         OptimizationChangeReport {
-            changed_machines,
+            changed_machines: std::sync::Arc::from(changed_machines),
             changed_cfg_or_non_scalar,
-            changed_structure,
-            changed_storage_scalar_operand,
-            has_runtime_index,
+            changed_structure: std::sync::Arc::from(changed_structure),
+            changed_storage_scalar_operand: std::sync::Arc::from(changed_storage_scalar_operand),
+            has_runtime_index: std::sync::Arc::from(has_runtime_index),
         },
     ))
 }

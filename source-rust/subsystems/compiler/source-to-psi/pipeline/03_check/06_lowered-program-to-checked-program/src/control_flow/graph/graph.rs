@@ -73,13 +73,13 @@ pub(crate) struct Graph {
     incoming_offsets: Vec<usize>, // CSR offsets for predecessor_blocks and incoming_edges (length block_count + 1).
     predecessor_blocks: Vec<BlockId>, // Every incoming source block in table order, including repeated sources.
     incoming_edges: Vec<EdgeId>,      // Aligned 1:1 with predecessor_blocks.
-    ordered: Vec<BlockId>,            // Entry-first DFS reverse postorder for consumer walks.
+    ordered: std::sync::Arc<[BlockId]>, // Entry-first DFS reverse postorder for consumer walks.
     entry: BlockId,
     tables_edges: Vec<(BlockId, Destination)>, // Indexed by EdgeId - 1; mirrors tables.edges for O(1) lookup.
-    cleanup_counts: Vec<u32>, // Indexed by EdgeId - 1; number of cleanup actions attached to that edge.
-    block_ends: Vec<u32>, // Indexed by dense block slot; operation count (position of cleanup points).
-    cyclic_blocks: InlineBitset, // Dense block slots participating in any control-flow cycle.
-    vector_control_writes: Vec<(BlockId, usize)>, // (block, position + 1) of CR0/CR4 writes that invalidate CpuSupports facts (assembly.md:353-357).
+    cleanup_counts: std::sync::Arc<[u32]>, // Indexed by EdgeId - 1; number of cleanup actions attached to that edge.
+    block_ends: std::sync::Arc<[u32]>, // Indexed by dense block slot; operation count (position of cleanup points).
+    cyclic_blocks: InlineBitset,       // Dense block slots participating in any control-flow cycle.
+    vector_control_writes: std::sync::Arc<[(BlockId, usize)]>, // (block, position + 1) of CR0/CR4 writes that invalidate CpuSupports facts (assembly.md:353-357).
 }
 
 fn index(raw: u64) -> usize {
@@ -269,13 +269,13 @@ impl Graph {
             incoming_offsets,
             predecessor_blocks,
             incoming_edges,
-            ordered,
+            ordered: std::sync::Arc::from(ordered),
             entry: lowered.entry,
             tables_edges,
-            cleanup_counts,
-            block_ends,
+            cleanup_counts: std::sync::Arc::from(cleanup_counts),
+            block_ends: std::sync::Arc::from(block_ends),
             cyclic_blocks,
-            vector_control_writes,
+            vector_control_writes: std::sync::Arc::from(vector_control_writes),
         })
     }
 

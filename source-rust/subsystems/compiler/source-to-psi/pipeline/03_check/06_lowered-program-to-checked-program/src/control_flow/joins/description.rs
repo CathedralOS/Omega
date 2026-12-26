@@ -75,7 +75,7 @@ fn push_block_entry_node(
 /// aligned with the left-to-right DFS walk over nested `Conjunction` nodes.
 enum ConjunctHashes {
     Single(u64),
-    Many(Vec<u64>),
+    Many(std::sync::Arc<[u64]>),
 }
 
 impl ConjunctHashes {
@@ -94,7 +94,7 @@ impl ConjunctHashes {
                 hashes.push(hash_builder.hash_one(part));
             }
         }
-        Self::Many(hashes)
+        Self::Many(std::sync::Arc::from(hashes))
     }
 }
 
@@ -116,10 +116,8 @@ pub(super) struct DominanceRowIndex {
     block_entry_head: Vec<u32>, // Per-block head into block_entry_nodes (EMPTY_ENTRY_NODE if empty); lazily sized.
     block_entry_tail: Vec<u32>, // Per-block tail into block_entry_nodes for O(1) FIFO append.
     block_entry_nodes: Vec<(u32, u32)>, // Intrusive (row_idx, next_node) arena for pos == 0 rows.
-    block_row_offsets: Vec<u32>, // CSR offsets into block_row_entries (length block_count + 1).
-    block_row_entries: Vec<(u32, u32)>, // Operation-level (pos > 0) rows as (pos, row_idx), sorted per block.
-    edge_target_row_offsets: Vec<u32>, // CSR offsets into edge_target_row_entries per target block.
-    edge_target_row_entries: Vec<u32>, // Row indices whose edge is the sole dominator of that target block.
+    block_rows: arena::CsrTable<(u32, u32)>, // Operation-level (pos > 0) rows per block as (pos, row_idx), sorted per block.
+    edge_target_rows: arena::CsrTable<u32>, // Row indices whose edge is the sole dominator of each target block.
     exact_edge_rows: Vec<(EdgeId, u32)>, // Sorted by EdgeId for binary search on exact edge queries.
     cleanup_rows: Vec<u32>, // Row indices attached to BeforeCleanup/AfterCleanup points (linearly scanned).
     kept: Vec<u32>,         // Scratch buffer reused across dominating_rows calls.
@@ -136,8 +134,10 @@ impl DominanceRowIndex {
         let mut block_entry_head = Vec::new();
         let mut block_entry_tail = Vec::new();
         let mut block_entry_nodes = Vec::new();
-        let mut block_row_offsets = vec![0u32; block_count + 1];
-        let mut edge_target_row_offsets = vec![0u32; block_count + 1];
+        let block_count_u32 = u32::try_from(block_count).expect("block count exceeds u32");
+        let mut block_rows_builder = arena::CsrBuilder::new(block_count_u32);
+        let mut edge_target_rows_builder = arena::CsrBuilder::new(block_count_u32);
+        let mut pending_block_rows: Vec<(u32, u32, u32)> = Vec::new();
         let mut exact_edge_rows = Vec::new();
         let mut cleanup_rows = Vec::new();
         for (row_pos, (row_id, row)) in tables.knowledge.iter().enumerate() {
@@ -161,7 +161,10 @@ impl DominanceRowIndex {
                             row_idx,
                         );
                     } else {
-                        block_row_offsets[slot + 1] += 1;
+                        block_rows_builder
+                            .count(block_raw - 1)
+                            .expect("block row slot within CSR bounds");
+                        pending_block_rows.push((block_raw - 1, pos_u32, row_idx));
                     }
                     row_block.push(RowBlockLocation {
                         block_raw,
@@ -173,10 +176,12 @@ impl DominanceRowIndex {
                     exact_edge_rows.push((edge, row_idx));
                     row_block.push(RowBlockLocation::EMPTY);
                     if let Some(target) = graph.edge_dominator(edge)? {
-                        let target_slot = usize::try_from(target.get() - 1).unwrap_or(usize::MAX);
-                        edge_target_row_offsets[target_slot + 1] += 1;
-                        edge_target
-                            .push(u32::try_from(target.get()).expect("block identity exceeds u32"));
+                        let target_raw =
+                            u32::try_from(target.get()).expect("block identity exceeds u32");
+                        edge_target_rows_builder
+                            .count(target_raw - 1)
+                            .expect("edge target slot within CSR bounds");
+                        edge_target.push(target_raw);
                     } else {
                         edge_target.push(0);
                     }
@@ -188,53 +193,31 @@ impl DominanceRowIndex {
                 }
             }
         }
-        for slot in 0..block_count {
-            block_row_offsets[slot + 1] += block_row_offsets[slot];
-            edge_target_row_offsets[slot + 1] += edge_target_row_offsets[slot];
+        if pending_block_rows.len() > 1 && !pending_block_rows.is_sorted() {
+            pending_block_rows.sort_unstable();
         }
-        let total_block_rows = block_row_offsets[block_count] as usize;
-        let total_edge_target_rows = edge_target_row_offsets[block_count] as usize;
-        let mut block_row_entries = vec![(0u32, 0u32); total_block_rows];
-        let mut edge_target_row_entries = vec![0u32; total_edge_target_rows];
-        if total_block_rows > 0 || total_edge_target_rows > 0 {
-            let mut block_cursor = if total_block_rows > 0 {
-                block_row_offsets[..block_count].to_vec()
-            } else {
-                Vec::new()
-            };
-            let mut edge_cursor = if total_edge_target_rows > 0 {
-                edge_target_row_offsets[..block_count].to_vec()
-            } else {
-                Vec::new()
-            };
-            for row_pos in 0..row_ids.len() {
-                let row_idx = row_pos as u32;
-                let loc = row_block[row_pos];
-                if loc.block_raw != 0 && loc.position > 0 {
-                    let slot = (loc.block_raw - 1) as usize;
-                    let destination = block_cursor[slot] as usize;
-                    block_row_entries[destination] = (loc.position, row_idx);
-                    block_cursor[slot] += 1;
-                }
-                let target_raw = edge_target[row_pos];
-                if target_raw != 0 {
-                    let slot = (target_raw - 1) as usize;
-                    let destination = edge_cursor[slot] as usize;
-                    edge_target_row_entries[destination] = row_idx;
-                    edge_cursor[slot] += 1;
-                }
-            }
-            if total_block_rows > 1 {
-                for slot in 0..block_count {
-                    let start = block_row_offsets[slot] as usize;
-                    let end = block_row_offsets[slot + 1] as usize;
-                    let bucket = &mut block_row_entries[start..end];
-                    if bucket.len() > 1 && !bucket.is_sorted() {
-                        bucket.sort_unstable();
-                    }
-                }
+        let mut block_rows_fill = block_rows_builder
+            .start_fill::<(u32, u32)>()
+            .expect("block rows fit in CSR");
+        for (slot, pos, row_idx) in pending_block_rows {
+            block_rows_fill
+                .push(slot, (pos, row_idx))
+                .expect("block row count matches CSR pass");
+        }
+        let block_rows = block_rows_fill.finish().expect("block rows CSR filled");
+        let mut edge_target_rows_fill = edge_target_rows_builder
+            .start_fill::<u32>()
+            .expect("edge target rows fit in CSR");
+        for (row_pos, &target_raw) in edge_target.iter().enumerate() {
+            if target_raw != 0 {
+                edge_target_rows_fill
+                    .push(target_raw - 1, row_pos as u32)
+                    .expect("edge target row count matches CSR pass");
             }
         }
+        let edge_target_rows = edge_target_rows_fill
+            .finish()
+            .expect("edge target rows CSR filled");
         if exact_edge_rows.len() > 1 && !exact_edge_rows.is_sorted() {
             exact_edge_rows.sort_unstable();
         }
@@ -247,10 +230,8 @@ impl DominanceRowIndex {
             block_entry_head,
             block_entry_tail,
             block_entry_nodes,
-            block_row_offsets,
-            block_row_entries,
-            edge_target_row_offsets,
-            edge_target_row_entries,
+            block_rows,
+            edge_target_rows,
             exact_edge_rows,
             cleanup_rows,
             kept: Vec::new(),
@@ -267,7 +248,7 @@ impl DominanceRowIndex {
         });
         self.edge_target.push(0);
         let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
-        let block_count = self.block_row_offsets.len() - 1;
+        let block_count = self.block_rows.row_count();
         push_block_entry_node(
             block_count,
             &mut self.block_entry_head,
@@ -344,9 +325,7 @@ impl DominanceRowIndex {
                     node = next;
                 }
             }
-            let row_start = self.block_row_offsets[slot] as usize;
-            let row_end = self.block_row_offsets[slot + 1] as usize;
-            let rows = &self.block_row_entries[row_start..row_end];
+            let rows = self.block_rows.row(slot as u32);
             let limit = if block == used_block {
                 rows.partition_point(|&(position, _)| (position as usize) <= used_pos)
             } else {
@@ -355,10 +334,8 @@ impl DominanceRowIndex {
             for &(_, row_idx) in &rows[..limit] {
                 self.kept.push(row_idx);
             }
-            let edge_start = self.edge_target_row_offsets[slot] as usize;
-            let edge_end = self.edge_target_row_offsets[slot + 1] as usize;
             self.kept
-                .extend_from_slice(&self.edge_target_row_entries[edge_start..edge_end]);
+                .extend_from_slice(self.edge_target_rows.row(slot as u32));
             current = graph.immediate_dominator(block)?;
         }
         if let ProgramPoint::Edge(used_edge) = at_edge {
@@ -1688,10 +1665,10 @@ mod dominance_row_index_tests {
         };
         assert_eq!(count_entry_rows(&index, 0), 1);
         assert_eq!(count_entry_rows(&index, 1), 0);
-        assert_eq!(index.block_row_offsets[1] - index.block_row_offsets[0], 2);
+        assert_eq!(index.block_rows.row(0).len(), 2);
 
         // Appending a new block-entry invariant goes straight to the intrusive
-        // `block_entry_*` list without shifting `block_row_entries`.
+        // `block_entry_*` list without shifting `block_rows`.
         let k_entry1 = tables.knowledge.push(KnowledgeRow {
             proposition: truth_fact,
             available_from: ProgramPoint::BlockEntry(b1),
@@ -1700,7 +1677,7 @@ mod dominance_row_index_tests {
         });
         index.push_block_entry(b1, k_entry1);
         assert_eq!(count_entry_rows(&index, 0), 2);
-        assert_eq!(index.block_row_offsets[1] - index.block_row_offsets[0], 2);
+        assert_eq!(index.block_rows.row(0).len(), 2);
 
         // At `AfterOperation(op1)` (pos=1), both entry rows and `k_op1` dominate,
         // while `k_op2` (pos=2) does not.

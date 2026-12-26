@@ -199,11 +199,11 @@ pub fn judge_publication<Input: CompilationForPublication>(
                         pass1_discharge,
                         pass1_seals,
                         pass1_facts,
-                        change_report.changed_machines,
+                        &change_report.changed_machines,
                         change_report.changed_cfg_or_non_scalar,
-                        change_report.changed_structure,
-                        change_report.changed_storage_scalar_operand,
-                        change_report.has_runtime_index,
+                        &change_report.changed_structure,
+                        &change_report.changed_storage_scalar_operand,
+                        &change_report.has_runtime_index,
                     ))
                 } else {
                     drop_discharge_parallel(pass1_discharge);

@@ -791,7 +791,7 @@ pub(crate) struct Prover<'a> {
     normalized_premises: crate::known::NormalizedPremises,
     axioms: &'a [Proposition],
     values: ProofValues<'a>,
-    width_binders: std::cell::OnceCell<Vec<ValueId>>, // Sorted parameter widths of this immutable proof value environment.
+    width_binders: std::cell::OnceCell<Arc<[ValueId]>>, // Sorted parameter widths of this immutable proof value environment.
     facts: Vec<Fact<'a>>,
     exact_facts: ExactFacts,
     // Lazy indexes over `facts`, built on first query of each kind.
@@ -842,11 +842,11 @@ pub(crate) struct Prover<'a> {
     /// Each fact as a mathematical relation, allocated lazily the first time a
     /// bound image asks for it.
     fact_relations: std::cell::OnceCell<
-        Vec<std::cell::OnceCell<Option<arithmetic::mathematical_bounds::FactRelation>>>,
+        Arc<[std::sync::OnceLock<Option<arithmetic::mathematical_bounds::FactRelation>>]>,
     >,
     /// Integer relation fact indices built lazily only when a math-bound query
     /// cannot narrow candidates through `BoundFacts::value_facts`.
-    integer_relation_facts: std::cell::OnceCell<Vec<usize>>,
+    integer_relation_facts: std::cell::OnceCell<Arc<[usize]>>,
     /// Pre-parsed difference-constraint graph built lazily on first order
     /// search so repeated queries never re-parse facts or fan out through zero.
     order_graph: std::cell::OnceCell<ordering::premise_order::OrderGraph>,
@@ -860,7 +860,7 @@ pub(crate) struct Prover<'a> {
     /// Exposed integer order facts and their distances (`end - start`), built
     /// lazily once per `Prover` so `translated_fact_order` does not re-denote
     /// every order fact on every subgoal.
-    translated_order_facts: Option<Vec<search::translation::TranslatedOrderFact>>,
+    translated_order_facts: Option<Arc<[search::translation::TranslatedOrderFact]>>,
     /// Same as `linear_system`, skipping opaque `ScalarTerm::Value` equalities
     /// that `Form::of_scalar` cannot expand; built lazily once on fallback.
     linear_only_system: std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearSystem>>>,
@@ -972,7 +972,7 @@ pub(crate) struct Prover<'a> {
     /// Optional seed subjects for advisory unreachable-branch `Falsehood`
     /// probes, scoping disjunction splitting to the newly introduced branch
     /// facts instead of unrelated dominating disjunctions.
-    advisory_seed_subjects: Option<Vec<ScalarTerm>>,
+    advisory_seed_subjects: Option<Arc<[ScalarTerm]>>,
     /// Optional reduced step budget for speculative bound probes (`literal_bounds`).
     speculative_step_limit: Option<usize>,
     /// True once a speculative bound probe on this prover already ran
@@ -2401,12 +2401,14 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        self.with_search_stack(|prover| prover.prove_advisory_falsehood_entered(seed_direct))
+        self.with_search_stack(|prover| {
+            prover.prove_advisory_falsehood_entered(Arc::from(seed_direct))
+        })
     }
 
     fn prove_advisory_falsehood_entered(
         &mut self,
-        seed_direct: Vec<ScalarTerm>,
+        seed_direct: Arc<[ScalarTerm]>,
     ) -> Result<ProofNode, Unproven> {
         let goal = &Proposition::Falsehood;
         let budget = self.speculative_step_limit.unwrap_or(PROOF_STEP_BUDGET);

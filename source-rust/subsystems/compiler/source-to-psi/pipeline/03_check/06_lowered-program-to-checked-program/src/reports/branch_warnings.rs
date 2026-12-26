@@ -23,7 +23,7 @@ use crate::{Hypotheses, ImpossibleArm, KnowledgeIndex, ProofSearchActivity, hypo
 #[derive(Default)]
 pub(crate) struct Deferred {
     pending: std::sync::Mutex<Option<std::sync::Arc<crate::discharge::BranchWarningInputs>>>, // Released to `None` once `impossible` is materialized.
-    impossible: std::sync::OnceLock<Vec<ImpossibleArm>>, // Cached advisory results; populated on first `materialize` call.
+    impossible: std::sync::OnceLock<std::sync::Arc<[ImpossibleArm]>>, // Cached advisory results; populated on first `materialize` call.
 }
 
 impl std::fmt::Debug for Deferred {
@@ -58,7 +58,7 @@ impl Deferred {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
             let Some(prepared) = pending.as_ref() else {
-                return Vec::new();
+                return std::sync::Arc::from([]);
             };
             let result = Analysis::new(
                 &prepared.context,
@@ -69,7 +69,7 @@ impl Deferred {
             )
             .run(branches, activity);
             *pending = None;
-            result
+            std::sync::Arc::from(result)
         })
     }
 }

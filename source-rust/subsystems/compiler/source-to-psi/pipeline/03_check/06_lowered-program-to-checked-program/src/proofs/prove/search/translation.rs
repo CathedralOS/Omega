@@ -80,7 +80,7 @@ impl<'a> Prover<'a> {
         let distance_form = proof_admission::integer_math_normal_form(&distance);
         if self.translated_order_facts.is_none() {
             let built = self.build_translated_order_facts();
-            self.translated_order_facts = Some(built);
+            self.translated_order_facts = Some(std::sync::Arc::from(built));
         }
         let entries = self.translated_order_facts.as_deref()?;
         for entry in entries {

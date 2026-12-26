@@ -510,7 +510,7 @@ impl Prover<'_> {
         }
         let relations = self.fact_relations.get_or_init(|| {
             (0..self.facts.len())
-                .map(|_| std::cell::OnceCell::new())
+                .map(|_| std::sync::OnceLock::new())
                 .collect()
         });
         relations[index]
@@ -548,7 +548,7 @@ impl Prover<'_> {
                 };
                 Some(FactRelation {
                     lifted,
-                    forms: [std::cell::OnceCell::new(), std::cell::OnceCell::new()],
+                    forms: [std::sync::OnceLock::new(), std::sync::OnceLock::new()],
                 })
             })
             .as_ref()
@@ -1040,7 +1040,7 @@ pub(in crate::proofs::prove) struct FactRelation {
     /// The mathematical relation a scalar comparison lifts to.
     lifted: Option<Proposition>,
     /// The normal forms of an order's lesser and greater side, computed on demand.
-    forms: [std::cell::OnceCell<Option<proof_admission::IntegerMathNormalForm>>; 2],
+    forms: [std::sync::OnceLock<Option<proof_admission::IntegerMathNormalForm>>; 2],
 }
 
 impl FactRelation {

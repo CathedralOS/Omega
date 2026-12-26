@@ -192,81 +192,18 @@ pub(super) type LiteralBoundPair = (
 );
 
 impl ArgumentBoundsLookup {
-    const INLINE_LIMIT: usize = 16;
-    const EMPTY_SLOT: u32 = u32::MAX;
-
-    fn encode_slot(entry_index: usize) -> u32 {
-        u32::try_from(entry_index)
-            .ok()
-            .filter(|&slot| slot != Self::EMPTY_SLOT)
-            .expect("ArgumentBoundsLookup entry index fits in u32 slot")
-    }
-
-    fn hash_value_id(value_id: ValueId) -> usize {
-        let mixed = value_id.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9) as usize
-    }
-
     pub(super) fn with_capacity(capacity: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(capacity),
-            slots: Vec::new(),
+            map: arena::FlatFnvMap::with_capacity(capacity),
         }
-    }
-
-    fn rebuild(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![Self::EMPTY_SLOT; slot_capacity];
-        let slot_mask = slot_capacity - 1;
-        for (entry_index, &(value_id, _)) in self.entries.iter().enumerate() {
-            let mut bucket = Self::hash_value_id(value_id) & slot_mask;
-            while next_slots[bucket] != Self::EMPTY_SLOT {
-                bucket = (bucket + 1) & slot_mask;
-            }
-            next_slots[bucket] = Self::encode_slot(entry_index);
-        }
-        self.slots = next_slots;
     }
 
     pub(super) fn get(&self, value_id: ValueId) -> Option<LiteralBoundPair> {
-        if self.slots.is_empty() {
-            return self
-                .entries
-                .iter()
-                .find(|&&(known, _)| known == value_id)
-                .map(|&(_, bounds)| bounds);
-        }
-        let slot_mask = self.slots.len() - 1;
-        let mut bucket = Self::hash_value_id(value_id) & slot_mask;
-        while self.slots[bucket] != Self::EMPTY_SLOT {
-            let entry_index = self.slots[bucket] as usize;
-            let (known, bounds) = self.entries[entry_index];
-            if known == value_id {
-                return Some(bounds);
-            }
-            bucket = (bucket + 1) & slot_mask;
-        }
-        None
+        self.map.get(value_id.get()).copied()
     }
 
     pub(super) fn insert(&mut self, value_id: ValueId, bounds: LiteralBoundPair) {
-        let entry_index = self.entries.len();
-        self.entries.push((value_id, bounds));
-        if self.slots.is_empty() {
-            if self.entries.len() > Self::INLINE_LIMIT {
-                self.rebuild(64);
-            }
-            return;
-        }
-        if self.entries.len() * 10 >= self.slots.len() * 7 {
-            self.rebuild(self.slots.len() * 2);
-            return;
-        }
-        let slot_mask = self.slots.len() - 1;
-        let mut bucket = Self::hash_value_id(value_id) & slot_mask;
-        while self.slots[bucket] != Self::EMPTY_SLOT {
-            bucket = (bucket + 1) & slot_mask;
-        }
-        self.slots[bucket] = Self::encode_slot(entry_index);
+        self.map.insert(value_id.get(), bounds);
     }
 }
 

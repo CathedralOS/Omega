@@ -833,8 +833,7 @@ struct MonotoneInputBounds {
 }
 
 struct ArgumentBoundsLookup {
-    entries: Vec<(ValueId, LiteralBoundPair)>, // Insertion-ordered (value, (lower, upper)); linearly scanned up to INLINE_LIMIT.
-    slots: Vec<u32>, // Open-addressed power-of-two table into entries (EMPTY_SLOT when vacant); allocated once entries > INLINE_LIMIT.
+    map: arena::FlatFnvMap<u64, LiteralBoundPair>,
 }
 
 pub(super) struct PreparedTargetPredicate {
@@ -1111,7 +1110,7 @@ terminates?
             lookup.insert(value_id, bound);
             assert_eq!(lookup.get(value_id), Some(bound));
         }
-        assert!(!lookup.slots.is_empty());
+        assert_eq!(lookup.map.len(), 40);
         for raw in 1u64..=40u64 {
             let value_id = semantic_vocabulary::ValueId::new(raw).unwrap();
             assert_eq!(

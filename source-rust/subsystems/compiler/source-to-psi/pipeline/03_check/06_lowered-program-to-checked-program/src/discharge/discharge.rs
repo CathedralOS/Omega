@@ -621,11 +621,11 @@ impl PassOneMachineReuse {
         discharge: Discharge,
         seals: Vec<ObligationEvidenceSeal>,
         semantic_facts: Option<checked_program::CheckedSemanticFacts>,
-        changed_machines: Vec<bool>,
+        changed_machines: &[bool],
         changed_cfg_or_non_scalar: Vec<bool>,
-        changed_structure: Vec<bool>,
-        changed_storage_scalar_operand: Vec<bool>,
-        has_runtime_index: Vec<bool>,
+        changed_structure: &[bool],
+        changed_storage_scalar_operand: &[bool],
+        has_runtime_index: &[bool],
     ) -> Self {
         let count = snapshots.slots.len();
         let mut seals_by_slot: Vec<Vec<ObligationEvidenceSeal>> =

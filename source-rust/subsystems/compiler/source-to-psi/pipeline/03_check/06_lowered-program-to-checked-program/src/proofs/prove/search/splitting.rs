@@ -794,8 +794,8 @@ impl<'a> Prover<'a> {
             Some((direct, closure))
         } else {
             self.advisory_seed_subjects.as_ref().map(|direct| {
-                let closure = self.definition_closure(direct.clone());
-                (direct.clone(), closure)
+                let closure = self.definition_closure(direct.to_vec());
+                (direct.to_vec(), closure)
             })
         };
         let mut best_branch: Option<(u8, usize)> = None;
