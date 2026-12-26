@@ -49,18 +49,41 @@ public machine copy_range<Element [copy]>(
     )
         requires index <= source.length && source.length == target.length
         terminates by source.length - index {
-        transition index < source.length {
-            true -> {
+        transition {
+            source.length >= 8u64 && index <= source.length - 8u64 -> {
+                target [index] = source[index];
+                target [index + 1u64] = source[index + 1u64];
+                target [index + 2u64] = source[index + 2u64];
+                target [index + 3u64] = source[index + 3u64];
+                target [index + 4u64] = source[index + 4u64];
+                target [index + 5u64] = source[index + 5u64];
+                target [index + 6u64] = source[index + 6u64];
+                target [index + 7u64] = source[index + 7u64];
+                copy_elements::<Item>(source, target, index + 8u64)
+            },
+            source.length >= 4u64 && index <= source.length - 4u64 -> {
+                target [index] = source[index];
+                target [index + 1u64] = source[index + 1u64];
+                target [index + 2u64] = source[index + 2u64];
+                target [index + 3u64] = source[index + 3u64];
+                copy_elements::<Item>(source, target, index + 4u64)
+            },
+            source.length >= 2u64 && index <= source.length - 2u64 -> {
+                target [index] = source[index];
+                target [index + 1u64] = source[index + 1u64];
+                copy_elements::<Item>(source, target, index + 2u64)
+            },
+            index < source.length -> {
                 target [index] = source[index];
                 copy_elements::<Item>(source, target, index + 1u64)
             },
-            false -> {}
+            _ -> {}
         }
     }
 }
 
 // Copy bytes between disjoint slices using small-size overlapping word fast
-// paths (1..32 B), a 64 B unrolled word loop, and an overlapping 32 B tail.
+// paths (1..32 B), a 128 B unrolled word loop, and an overlapping 32 B tail.
 public machine copy_bytes_range(
     input: @[u8],
     output: @mutable [u8],
@@ -132,15 +155,58 @@ public machine copy_bytes_range(
         reaches none
         terminates by source.length - index {
         transition {
+            source.length >= 128u64 && index <= source.length - 128u64 -> {
+                let word_0: u64 = |byte_obs|::load_u64_le(source, index);
+                let word_1: u64 = |byte_obs|::load_u64_le(source, index + 8u64);
+                let word_2: u64 = |byte_obs|::load_u64_le(source, index + 16u64);
+                let word_3: u64 = |byte_obs|::load_u64_le(source, index + 24u64);
+                |byte_obs|::store_u64_le(target, index, word_0);
+                |byte_obs|::store_u64_le(target, index + 8u64, word_1);
+                |byte_obs|::store_u64_le(target, index + 16u64, word_2);
+                |byte_obs|::store_u64_le(target, index + 24u64, word_3);
+                let word_4: u64 = |byte_obs|::load_u64_le(source, index + 32u64);
+                let word_5: u64 = |byte_obs|::load_u64_le(source, index + 40u64);
+                let word_6: u64 = |byte_obs|::load_u64_le(source, index + 48u64);
+                let word_7: u64 = |byte_obs|::load_u64_le(source, index + 56u64);
+                |byte_obs|::store_u64_le(target, index + 32u64, word_4);
+                |byte_obs|::store_u64_le(target, index + 40u64, word_5);
+                |byte_obs|::store_u64_le(target, index + 48u64, word_6);
+                |byte_obs|::store_u64_le(target, index + 56u64, word_7);
+                let word_8: u64 = |byte_obs|::load_u64_le(source, index + 64u64);
+                let word_9: u64 = |byte_obs|::load_u64_le(source, index + 72u64);
+                let word_10: u64 = |byte_obs|::load_u64_le(source, index + 80u64);
+                let word_11: u64 = |byte_obs|::load_u64_le(source, index + 88u64);
+                |byte_obs|::store_u64_le(target, index + 64u64, word_8);
+                |byte_obs|::store_u64_le(target, index + 72u64, word_9);
+                |byte_obs|::store_u64_le(target, index + 80u64, word_10);
+                |byte_obs|::store_u64_le(target, index + 88u64, word_11);
+                let word_12: u64 = |byte_obs|::load_u64_le(source, index + 96u64);
+                let word_13: u64 = |byte_obs|::load_u64_le(source, index + 104u64);
+                let word_14: u64 = |byte_obs|::load_u64_le(source, index + 112u64);
+                let word_15: u64 = |byte_obs|::load_u64_le(source, index + 120u64);
+                |byte_obs|::store_u64_le(target, index + 96u64, word_12);
+                |byte_obs|::store_u64_le(target, index + 104u64, word_13);
+                |byte_obs|::store_u64_le(target, index + 112u64, word_14);
+                |byte_obs|::store_u64_le(target, index + 120u64, word_15);
+                copy_large(source, target, index + 128u64)
+            },
             source.length >= 64u64 && index <= source.length - 64u64 -> {
-                |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
-                |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
-                |byte_obs|::store_u64_le(target, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
-                |byte_obs|::store_u64_le(target, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
-                |byte_obs|::store_u64_le(target, index + 32u64, |byte_obs|::load_u64_le(source, index + 32u64));
-                |byte_obs|::store_u64_le(target, index + 40u64, |byte_obs|::load_u64_le(source, index + 40u64));
-                |byte_obs|::store_u64_le(target, index + 48u64, |byte_obs|::load_u64_le(source, index + 48u64));
-                |byte_obs|::store_u64_le(target, index + 56u64, |byte_obs|::load_u64_le(source, index + 56u64));
+                let word_0: u64 = |byte_obs|::load_u64_le(source, index);
+                let word_1: u64 = |byte_obs|::load_u64_le(source, index + 8u64);
+                let word_2: u64 = |byte_obs|::load_u64_le(source, index + 16u64);
+                let word_3: u64 = |byte_obs|::load_u64_le(source, index + 24u64);
+                |byte_obs|::store_u64_le(target, index, word_0);
+                |byte_obs|::store_u64_le(target, index + 8u64, word_1);
+                |byte_obs|::store_u64_le(target, index + 16u64, word_2);
+                |byte_obs|::store_u64_le(target, index + 24u64, word_3);
+                let word_4: u64 = |byte_obs|::load_u64_le(source, index + 32u64);
+                let word_5: u64 = |byte_obs|::load_u64_le(source, index + 40u64);
+                let word_6: u64 = |byte_obs|::load_u64_le(source, index + 48u64);
+                let word_7: u64 = |byte_obs|::load_u64_le(source, index + 56u64);
+                |byte_obs|::store_u64_le(target, index + 32u64, word_4);
+                |byte_obs|::store_u64_le(target, index + 40u64, word_5);
+                |byte_obs|::store_u64_le(target, index + 48u64, word_6);
+                |byte_obs|::store_u64_le(target, index + 56u64, word_7);
                 copy_large(source, target, index + 64u64)
             },
             index <= source.length - 32u64 -> {

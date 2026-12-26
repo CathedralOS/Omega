@@ -1,0 +1,8 @@
+use checks.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "blake3_slice_checks" };
+    _ = builder.tests.group::<|checks|::Checks::run>();
+}
