@@ -57,6 +57,7 @@ pub(super) fn plan_machine_states(
             synthetic_spec,
             source,
             state_index,
+            next_slot_for_source: None,
         };
         let mut signature = lower_machine_signature(
             context,

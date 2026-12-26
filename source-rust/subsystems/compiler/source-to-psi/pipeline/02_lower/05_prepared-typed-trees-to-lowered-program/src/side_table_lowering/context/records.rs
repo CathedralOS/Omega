@@ -695,26 +695,32 @@ impl<'a> SideTableContext<'a> {
                 })
             })
             .transpose()?;
-        let mut consumer_rows = Vec::with_capacity(plan.consumers.len());
-        for row in plan.consumers {
-            let mut resolved_row = Vec::with_capacity(row.len());
+        let has_consumer_rules = !plan.consumers.is_empty();
+        let mut consumer_symbols: Vec<SymbolId> = Vec::new();
+        let mut current_row: Vec<SymbolId> = Vec::new();
+        for (row_index, row) in plan.consumers.into_iter().enumerate() {
+            current_row.clear();
             for expr in row {
-                let entry = super::super::access::callable_symbol(self, expr).ok_or_else(|| {
-                    crate::reject(
-                        machine_id,
-                        crate::SourceOrigin::of(policy_span),
-                        "allow_consumers entry must resolve to a machine declaration",
-                    )
-                })?;
-                resolved_row.push(entry);
+                let (sym, _) =
+                    super::super::access::callable_symbol(self, expr).ok_or_else(|| {
+                        crate::reject(
+                            machine_id,
+                            crate::SourceOrigin::of(policy_span),
+                            "allow_consumers entry must resolve to a machine declaration",
+                        )
+                    })?;
+                if !current_row.contains(&sym) {
+                    current_row.push(sym);
+                }
             }
-            consumer_rows.push(resolved_row);
+            if row_index == 0 {
+                consumer_symbols.extend_from_slice(&current_row);
+            } else {
+                consumer_symbols.retain(|sym| current_row.contains(sym));
+            }
         }
         if let Some((cleanup_symbol, cleanup_span)) = auto_cleanup
-            && (consumer_rows.is_empty()
-                || !consumer_rows
-                    .iter()
-                    .all(|row| row.iter().any(|&(sym, _)| sym == cleanup_symbol)))
+            && (!has_consumer_rules || !consumer_symbols.contains(&cleanup_symbol))
         {
             return Err(crate::reject(
                 machine_id,
@@ -722,11 +728,11 @@ impl<'a> SideTableContext<'a> {
                 "auto_cleanup requires an explicit allow_consumers rule authorizing the cleanup machine",
             ));
         }
-        if auto_cleanup.is_some() || !consumer_rows.is_empty() {
+        if auto_cleanup.is_some() || has_consumer_rules {
             self.pending_cleanups.push(super::PendingRecordCleanup {
                 record: record_id,
                 auto_cleanup,
-                consumer_rows,
+                consumer_symbols,
                 policy_span,
             });
         }

@@ -1075,6 +1075,7 @@ fn operator_resolution_preserves_order_visibility_and_self_exclusion() {
             state_index: 0,
             spec_id: None,
             synthetic_spec: None,
+            next_slot_for_source: None,
         });
         machine_id
     });

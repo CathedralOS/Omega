@@ -435,16 +435,11 @@ fn register_boundary_trait_method_with_owner_and_signatures(
         row.declaration.state = std::sync::Arc::from(nominal.identity(Some("entry")));
     }
     if !requires_text.1.is_empty() {
-        let index = boundary_id.get() as usize;
-        context.boundary_requires.resize_with(index + 1, || None);
-        context.boundary_requires[index] = Some((
-            requires_text
-                .0
-                .into_iter()
-                .map(std::sync::Arc::from)
-                .collect(),
+        context.set_boundary_requires(
+            boundary_id,
+            requires_text.0.into_iter().map(std::sync::Arc::from),
             requires_text.1,
-        ));
+        );
     }
     if let Some(display_name) = display_name {
         context

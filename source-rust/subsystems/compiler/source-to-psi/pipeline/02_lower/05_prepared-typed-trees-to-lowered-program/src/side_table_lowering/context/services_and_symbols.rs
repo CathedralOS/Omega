@@ -1903,7 +1903,7 @@ impl<'a> SideTableContext<'a> {
                 && self
                     .finite_contracts
                     .iter()
-                    .any(|(family, _)| family == record)
+                    .any(|&(family, _, _)| family == *record)
                 && let Some(row) = self.records.get(*record)
             {
                 for field in row.fields() {

@@ -93,9 +93,9 @@ impl<'a> SideTableContext<'a> {
     pub(super) fn integer_family_sign(&self, owner_symbol: u32) -> Option<IntegerSign> {
         use symbol_resolved_trees::side_table::IntrinsicDeclaration;
         let intrinsic = self.resolved.intrinsic(owner_symbol);
-        let unsigned = self.builtin_unsigned_width_symbols.contains(&owner_symbol)
+        let unsigned = self.is_builtin_unsigned_width_symbol(owner_symbol)
             || matches!(intrinsic, Some(IntrinsicDeclaration::Unsigned));
-        let signed = self.builtin_signed_width_symbols.contains(&owner_symbol)
+        let signed = self.is_builtin_signed_width_symbol(owner_symbol)
             || matches!(intrinsic, Some(IntrinsicDeclaration::Signed));
         match (unsigned, signed) {
             (true, false) => Some(IntegerSign::Unsigned),
@@ -296,9 +296,7 @@ impl<'a> SideTableContext<'a> {
                 *self.syntax.type_references.type_reference(type_reference)
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::GenericInstance
-            && self
-                .builtin_atomic_generic_symbols
-                .contains(&row.data_first)
+            && self.is_builtin_atomic_generic_symbol(row.data_first)
             && let &[resident] = self
                 .syntax
                 .type_references
@@ -340,9 +338,7 @@ impl<'a> SideTableContext<'a> {
                 *self.syntax.type_references.type_reference(type_reference)
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::GenericInstance
-            && !self
-                .builtin_atomic_generic_symbols
-                .contains(&row.data_first)
+            && !self.is_builtin_atomic_generic_symbol(row.data_first)
             && let &[resident] = self
                 .syntax
                 .type_references
@@ -765,9 +761,7 @@ impl<'a> SideTableContext<'a> {
             && let Some(arg_refs) = self.generic_argument_type_references(type_reference)
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::GenericInstance
-            && !self
-                .builtin_atomic_generic_symbols
-                .contains(&row.data_first)
+            && !self.is_builtin_atomic_generic_symbol(row.data_first)
         {
             let owner_symbol = row.data_first;
             let raw_instance_args: Vec<u32> = self

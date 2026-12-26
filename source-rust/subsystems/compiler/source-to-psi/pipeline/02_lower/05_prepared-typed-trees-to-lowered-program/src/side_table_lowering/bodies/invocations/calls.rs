@@ -485,11 +485,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 error
             })?;
             if let Some(ValueType::Record(record, _, _)) = callable_expr.result
-                && let Some((_, rows)) = self
+                && let Some(rows) = self
                     .context
                     .finite_contracts
-                    .iter()
-                    .find(|(family, _)| *family == record)
+                    .chunk_by(|a, b| a.0 == b.0)
+                    .find(|group| group[0].0 == record)
             {
                 let arguments = if !call.machine_arguments.is_empty() {
                     &call.machine_arguments[..]
@@ -614,10 +614,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ),
                     ));
                 }
-                let Some((field, (_, contract))) = rows
+                let Some((field, &(_, _, contract))) = rows
                     .iter()
                     .enumerate()
-                    .find(|(_, (value, _))| Some(*value) == selected)
+                    .find(|&(_, &(_, value, _))| Some(value) == selected)
                 else {
                     return Err(refuse(
                         self.machine_id,
@@ -631,7 +631,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         field,
                     },
                     call_context: None,
-                    result: Some(ValueType::plain(ScalarType::Callable(*contract))),
+                    result: Some(ValueType::plain(ScalarType::Callable(contract))),
                     source,
                 };
                 selected_constant = true;
@@ -1218,17 +1218,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         }
         if let CallTarget::Boundary { boundary, .. } = callee {
-            if let Some(Some((formals, clauses))) =
-                self.context.boundary_requires.get(boundary.get() as usize)
-            {
-                self.names.callee_requires.push((
-                    call_span,
-                    formals
-                        .iter()
-                        .map(|name| Box::from(name.as_ref()))
-                        .collect(),
-                    clauses.clone(),
-                ));
+            if let Some(items) = self.context.boundary_requires_for(boundary) {
+                let mut formals = Vec::new();
+                let mut clauses = Vec::new();
+                for item in items {
+                    match item {
+                        super::super::context::BoundaryRequireItem::Formal(name) => {
+                            formals.push(Box::from(name.as_ref()));
+                        }
+                        super::super::context::BoundaryRequireItem::Clause(clause) => {
+                            clauses.push(clause.clone());
+                        }
+                    }
+                }
+                self.names
+                    .callee_requires
+                    .push((call_span, formals, clauses));
             }
             let name = if call.callee.is_valid() {
                 self.context

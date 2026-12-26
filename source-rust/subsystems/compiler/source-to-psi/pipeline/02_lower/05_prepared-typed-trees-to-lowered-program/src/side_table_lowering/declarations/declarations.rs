@@ -1728,7 +1728,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                     context.trait_issuer_plans.len(),
                     context.exact_shifts.len(),
                     context.erased_private_machines.len(),
-                    context.machine_contract_texts.len(),
+                    context.machine_contract_ranges_len(),
                     context.clone_symbol_to_machine(),
                     context.clone_conformance_symbol_to_machine(),
                     first_machine_id,
@@ -2181,9 +2181,11 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
             context.active_some_witnesses.truncate(prev_witnesses_len);
             plan_res?;
             for planned in &context.machine_plans[prev_plans_len..] {
-                context
-                    .template_witness_params
-                    .push((planned.machine_id, witnesses.clone()));
+                context.template_witness_params.extend(
+                    witnesses.iter().map(|&(param_index, record_id)| {
+                        (planned.machine_id, param_index, record_id)
+                    }),
+                );
             }
         }
     }
@@ -2359,19 +2361,8 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
         } else {
             None
         };
-        let mut consumer_symbols: Vec<symbol_resolved_trees::SymbolId> = Vec::new();
-        if let Some((first, rest)) = pending.consumer_rows.split_first() {
-            for &(sym, _) in first {
-                if !consumer_symbols.contains(&sym) {
-                    consumer_symbols.push(sym);
-                }
-            }
-            for row in rest {
-                consumer_symbols.retain(|sym| row.iter().any(|&(other, _)| other == *sym));
-            }
-        }
         let mut authorized_consumers: Vec<MachineId> = Vec::new();
-        for sym in consumer_symbols {
+        for sym in pending.consumer_symbols {
             if let Some(source) = context.machine_source_for_symbol(sym.raw()) {
                 let sources = super::access::machine_and_nested_sources(context, source);
                 for candidate_source in sources {

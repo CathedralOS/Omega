@@ -448,6 +448,42 @@ pub(crate) struct LoweredMachinePlan {
     pub synthetic_spec: Option<usize>,
     pub source: MachineSource,
     pub state_index: usize,
+    pub(super) next_slot_for_source: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuiltinGenericSymbolKind {
+    Atomic,
+    UnsignedWidth,
+    SignedWidth,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum BoundaryRequireItem {
+    Formal(std::sync::Arc<str>),
+    Clause(crate::ClauseText),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ActivationApplicationArgs {
+    len: u8,
+    args: [u32; 8],
+}
+
+impl ActivationApplicationArgs {
+    pub(super) fn from_slice(slice: &[u32]) -> Self {
+        let mut args = [0u32; 8];
+        let copy_len = slice.len().min(args.len());
+        args[..copy_len].copy_from_slice(&slice[..copy_len]);
+        Self {
+            len: copy_len as u8,
+            args,
+        }
+    }
+
+    pub(super) fn as_slice(&self) -> &[u32] {
+        &self.args[..self.len as usize]
+    }
 }
 
 /// Canonical structural identity for a generic data type argument, normalizing
@@ -958,8 +994,8 @@ impl Clone for DerivedRecordIndex {
 pub(crate) struct SideTableContext<'a> {
     pub(super) checked_numeric: Vec<super::CheckedNumericImplementation>,
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
-    pub(super) machine_contract_texts:
-        Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
+    machine_contract_ranges: FlatFnvMap<u64, (MachineId, u32, u32, u32)>,
+    machine_contract_texts: Vec<crate::ClauseText>,
     pub(super) callback_bound_violations: Vec<(
         MachineId,
         Option<source_text::SourceSpan>,
@@ -972,9 +1008,10 @@ pub(crate) struct SideTableContext<'a> {
         MachineId,
         Signature,
     )>,
-    pub(super) boundary_requires: Vec<Option<(Vec<std::sync::Arc<str>>, Vec<crate::ClauseText>)>>,
+    boundary_requires_ranges: FlatFnvMap<u64, (u32, u32)>,
+    boundary_requires: Vec<BoundaryRequireItem>,
     pub(super) boundary_display_names: Vec<(BoundaryMachineId, std::sync::Arc<str>)>,
-    pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
+    pub(super) finite_contracts: Vec<(StructuralTypeId, u64, CallableContractId)>,
     /// Structural field IDs declared `[erased]` on a record or sum case whose
     /// carrier is itself an erased zero-byte custody record (e.g. `Region`).
     pub(super) erased_structural_fields:
@@ -1099,7 +1136,7 @@ pub(crate) struct SideTableContext<'a> {
     nominal_indices: NominalIndexTable,
     pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
     pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
-    pub(super) clause_calls: Vec<(MachineId, Vec<terminal_check_tables::program::ClauseCall>)>,
+    pub(super) clause_calls: Vec<(MachineId, terminal_check_tables::program::ClauseCall)>,
     /// Deferred `size_of::<T>()` / `align_of::<T>()` layout observations emitted as
     /// `ScalarApplication::LayoutObservation` rows on `TerminalModule`.
     pub(super) layout_observations: Vec<ScalarAppEntry>,
@@ -1145,7 +1182,6 @@ pub(crate) struct SideTableContext<'a> {
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
     plan_slots_by_source: FlatFnvMap<MachineSource, (usize, usize)>,
-    next_plan_slot_by_source: Vec<Option<usize>>,
     /// Entry states with an operator spelling, in the same precedence order as machine_plans.
     operator_plans: Vec<(language_core::OperatorSpelling, usize)>,
     /// Plan slots that can implement a trait issuer, in publication order.
@@ -1164,18 +1200,14 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) service_keys: Vec<ServiceKey>,
     /// Nominal trait records retain their declaration across generic instantiations.
     trait_records: Vec<(StructuralTypeId, SymbolId, std::sync::Arc<str>)>,
-    /// Builtin generic `Atomic<T>` owner symbols (no user `Item::Data`).
-    builtin_atomic_generic_symbols: Vec<u32>,
-    /// Builtin generic unsigned fixed-width `u<N>` owner symbols.
-    pub(crate) builtin_unsigned_width_symbols: Vec<u32>,
-    /// Builtin generic signed fixed-width `i<N>` owner symbols.
-    pub(crate) builtin_signed_width_symbols: Vec<u32>,
+    /// Builtin generic `Atomic<T>`, `u<N>`, and `i<N>` owner symbols.
+    builtin_generic_symbols: Vec<(u32, BuiltinGenericSymbolKind)>,
     /// Active existential `some T` witness records `(param_index, witness_record_id)` while
     /// materializing a `DataDefinition` with `TypeParameterKind::SomeType` binders.
     pub(super) active_some_witnesses: Vec<(usize, StructuralTypeId)>,
     /// Synthetic witness records for unused primary-file pure-type generic machines
     /// checked for linear ownership obligations.
-    pub(super) template_witness_params: Vec<(MachineId, Vec<(usize, StructuralTypeId)>)>,
+    pub(super) template_witness_params: Vec<(MachineId, usize, StructuralTypeId)>,
     /// Persistent existential `some T` witness records keyed by `(owner_symbol, param_index)`.
     some_witnesses_by_owner: Vec<(u32, usize, StructuralTypeId)>,
     /// Closed core shifts whose exact obligations are checked at the caller.
@@ -1185,7 +1217,7 @@ pub(crate) struct SideTableContext<'a> {
         Vec<(BoundaryCallSiteScope, u32, crate::body::CollectionContract)>,
     call_site_to_boundary: FlatFnvMap<BoundaryCallSite, BoundaryMachineId>,
     /// Concrete specializations of generic `boundary trait` methods registered in Pass 3e.
-    pub(super) activation_applications: Vec<(BoundaryMachineId, Vec<u32>)>,
+    pub(super) activation_applications: Vec<(BoundaryMachineId, ActivationApplicationArgs)>,
     pub(super) delegated_boundaries: Vec<super::contracts::DelegatedBoundaryRecord>,
     pub(super) last_boundary_delegation: Option<super::contracts::BoundaryDelegationEvaluation>,
     pub(super) disambiguated_boundaries: Vec<(BoundaryMachineId, std::sync::Arc<str>)>,
@@ -1222,7 +1254,7 @@ pub(crate) struct SideTableContext<'a> {
 pub(crate) struct PendingRecordCleanup {
     pub record: StructuralTypeId,
     pub auto_cleanup: Option<(SymbolId, source_text::SourceSpan)>,
-    pub consumer_rows: Vec<Vec<(SymbolId, source_text::SourceSpan)>>,
+    pub consumer_symbols: Vec<SymbolId>,
     pub policy_span: source_text::SourceSpan,
 }
 
@@ -1415,9 +1447,11 @@ impl<'a> SideTableContext<'a> {
             explicit_entry_spec: None,
             callback_dependencies: Default::default(),
             structural_laws: Vec::new(),
+            machine_contract_ranges: FlatFnvMap::new(),
             machine_contract_texts: Vec::new(),
             callback_bound_violations: Vec::new(),
             open_callback_binders: Vec::new(),
+            boundary_requires_ranges: FlatFnvMap::new(),
             boundary_requires: Vec::new(),
             boundary_display_names: Vec::new(),
             publication: terminal_codec::TerminalPublication::Portable,
@@ -1520,7 +1554,6 @@ impl<'a> SideTableContext<'a> {
             data_type_requires_origins: Vec::new(),
             machine_plans: Vec::new(),
             plan_slots_by_source: FlatFnvMap::new(),
-            next_plan_slot_by_source: Vec::new(),
             operator_plans: Vec::new(),
             trait_issuer_plans: Vec::new(),
             erased_private_machines: Vec::new(),
@@ -1530,9 +1563,7 @@ impl<'a> SideTableContext<'a> {
             service_aliases: Vec::new(),
             service_keys: Vec::new(),
             trait_records: Vec::new(),
-            builtin_atomic_generic_symbols: Vec::new(),
-            builtin_unsigned_width_symbols: Vec::new(),
-            builtin_signed_width_symbols: Vec::new(),
+            builtin_generic_symbols: Vec::new(),
             active_some_witnesses: Vec::new(),
             template_witness_params: Vec::new(),
             some_witnesses_by_owner: Vec::new(),
@@ -1561,27 +1592,79 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(super) fn machine_contract_ranges_len(&self) -> usize {
+        self.machine_contract_ranges.len()
+    }
+
     pub(super) fn set_machine_contract_texts(
         &mut self,
         machine_id: MachineId,
         requires: Vec<crate::ClauseText>,
         ensures: Vec<crate::ClauseText>,
     ) {
-        let index = arena::NumericId::get(machine_id) as usize;
-        if self.machine_contract_texts.len() <= index {
-            self.machine_contract_texts.resize(index + 1, None);
+        if requires.is_empty() && ensures.is_empty() {
+            return;
         }
-        self.machine_contract_texts[index] = Some((requires, ensures));
+        let req_start =
+            u32::try_from(self.machine_contract_texts.len()).expect("contract text pool fits u32");
+        self.machine_contract_texts.extend(requires);
+        let req_end =
+            u32::try_from(self.machine_contract_texts.len()).expect("contract text pool fits u32");
+        self.machine_contract_texts.extend(ensures);
+        let ens_end =
+            u32::try_from(self.machine_contract_texts.len()).expect("contract text pool fits u32");
+        self.machine_contract_ranges.insert(
+            arena::NumericId::get(machine_id),
+            (machine_id, req_start, req_end, ens_end),
+        );
     }
 
     pub(super) fn take_machine_contract_texts(
         &mut self,
         machine_id: MachineId,
     ) -> (Vec<crate::ClauseText>, Vec<crate::ClauseText>) {
-        self.machine_contract_texts
-            .get_mut(arena::NumericId::get(machine_id) as usize)
-            .and_then(Option::take)
-            .unwrap_or_default()
+        let Some(&mut (_, ref mut req_start, ref mut req_end, ref mut ens_end)) = self
+            .machine_contract_ranges
+            .get_mut(arena::NumericId::get(machine_id))
+        else {
+            return (Vec::new(), Vec::new());
+        };
+        let rs = *req_start as usize;
+        let re = *req_end as usize;
+        let ee = *ens_end as usize;
+        *req_start = 0;
+        *req_end = 0;
+        *ens_end = 0;
+        (
+            self.machine_contract_texts[rs..re].to_vec(),
+            self.machine_contract_texts[re..ee].to_vec(),
+        )
+    }
+
+    pub(super) fn set_boundary_requires(
+        &mut self,
+        boundary_id: BoundaryMachineId,
+        formals: impl IntoIterator<Item = std::sync::Arc<str>>,
+        clauses: Vec<crate::ClauseText>,
+    ) {
+        let start =
+            u32::try_from(self.boundary_requires.len()).expect("boundary requires pool fits u32");
+        self.boundary_requires
+            .extend(formals.into_iter().map(BoundaryRequireItem::Formal));
+        self.boundary_requires
+            .extend(clauses.into_iter().map(BoundaryRequireItem::Clause));
+        let end =
+            u32::try_from(self.boundary_requires.len()).expect("boundary requires pool fits u32");
+        self.boundary_requires_ranges
+            .insert(boundary_id.get(), (start, end));
+    }
+
+    pub(super) fn boundary_requires_for(
+        &self,
+        boundary_id: BoundaryMachineId,
+    ) -> Option<&[BoundaryRequireItem]> {
+        let &(start, end) = self.boundary_requires_ranges.get(boundary_id.get())?;
+        Some(&self.boundary_requires[start as usize..end as usize])
     }
 
     pub(super) fn nominal_source(
@@ -1639,11 +1722,11 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(super) fn push_machine_plan(&mut self, plan: LoweredMachinePlan) {
+    pub(super) fn push_machine_plan(&mut self, mut plan: LoweredMachinePlan) {
         let slot = self.machine_plans.len();
-        self.next_plan_slot_by_source.push(None);
+        plan.next_slot_for_source = None;
         if let Some((_, last_slot)) = self.plan_slots_by_source.get_mut(plan.source) {
-            self.next_plan_slot_by_source[*last_slot] = Some(slot);
+            self.machine_plans[*last_slot].next_slot_for_source = Some(slot);
             *last_slot = slot;
         } else {
             self.plan_slots_by_source.insert(plan.source, (slot, slot));
@@ -1687,8 +1770,9 @@ impl<'a> SideTableContext<'a> {
             .map(|&(first_slot, _)| first_slot);
         std::iter::from_fn(move || {
             let slot = next?;
-            next = self.next_plan_slot_by_source[slot];
-            self.machine_plans.get(slot)
+            let plan = self.machine_plans.get(slot)?;
+            next = plan.next_slot_for_source;
+            Some(plan)
         })
     }
 
@@ -1850,22 +1934,44 @@ impl<'a> SideTableContext<'a> {
             .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType))
     }
 
-    pub(crate) fn register_builtin_atomic_generic_symbol(&mut self, symbol_id: u32) {
-        if symbol_id != 0 && !self.builtin_atomic_generic_symbols.contains(&symbol_id) {
-            self.builtin_atomic_generic_symbols.push(symbol_id);
+    pub(crate) fn register_builtin_generic_symbol(
+        &mut self,
+        symbol_id: u32,
+        kind: BuiltinGenericSymbolKind,
+    ) {
+        if symbol_id != 0 && !self.builtin_generic_symbols.contains(&(symbol_id, kind)) {
+            self.builtin_generic_symbols.push((symbol_id, kind));
         }
+    }
+
+    pub(crate) fn register_builtin_atomic_generic_symbol(&mut self, symbol_id: u32) {
+        self.register_builtin_generic_symbol(symbol_id, BuiltinGenericSymbolKind::Atomic);
     }
 
     pub(crate) fn register_builtin_unsigned_width_symbol(&mut self, symbol_id: u32) {
-        if symbol_id != 0 && !self.builtin_unsigned_width_symbols.contains(&symbol_id) {
-            self.builtin_unsigned_width_symbols.push(symbol_id);
-        }
+        self.register_builtin_generic_symbol(symbol_id, BuiltinGenericSymbolKind::UnsignedWidth);
     }
 
     pub(crate) fn register_builtin_signed_width_symbol(&mut self, symbol_id: u32) {
-        if symbol_id != 0 && !self.builtin_signed_width_symbols.contains(&symbol_id) {
-            self.builtin_signed_width_symbols.push(symbol_id);
-        }
+        self.register_builtin_generic_symbol(symbol_id, BuiltinGenericSymbolKind::SignedWidth);
+    }
+
+    #[inline]
+    pub(crate) fn is_builtin_atomic_generic_symbol(&self, symbol_id: u32) -> bool {
+        self.builtin_generic_symbols
+            .contains(&(symbol_id, BuiltinGenericSymbolKind::Atomic))
+    }
+
+    #[inline]
+    pub(crate) fn is_builtin_unsigned_width_symbol(&self, symbol_id: u32) -> bool {
+        self.builtin_generic_symbols
+            .contains(&(symbol_id, BuiltinGenericSymbolKind::UnsignedWidth))
+    }
+
+    #[inline]
+    pub(crate) fn is_builtin_signed_width_symbol(&self, symbol_id: u32) -> bool {
+        self.builtin_generic_symbols
+            .contains(&(symbol_id, BuiltinGenericSymbolKind::SignedWidth))
     }
 
     pub(super) fn register_preindexed_builtin_atomic_record(
@@ -1935,16 +2041,8 @@ impl<'a> SideTableContext<'a> {
         self.type_to_callable_signature.clone()
     }
 
-    pub(super) fn export_builtin_atomic_generic_symbols(&self) -> Vec<u32> {
-        self.builtin_atomic_generic_symbols.clone()
-    }
-
-    pub(super) fn export_builtin_unsigned_width_symbols(&self) -> Vec<u32> {
-        self.builtin_unsigned_width_symbols.clone()
-    }
-
-    pub(super) fn export_builtin_signed_width_symbols(&self) -> Vec<u32> {
-        self.builtin_signed_width_symbols.clone()
+    pub(super) fn export_builtin_generic_symbols(&self) -> Vec<(u32, BuiltinGenericSymbolKind)> {
+        self.builtin_generic_symbols.clone()
     }
 
     pub(super) fn intern_state_snapshot(
@@ -1980,6 +2078,7 @@ impl<'a> SideTableContext<'a> {
             build_requests: self.build_requests.clone(),
             build_protocols: self.build_protocols.clone(),
             description_boundaries: self.description_boundaries.clone(),
+            boundary_requires_ranges: self.boundary_requires_ranges.clone(),
             boundary_requires: self.boundary_requires.clone(),
             boundary_display_names: self.boundary_display_names.clone(),
             lowered_requirements: self.lowered_requirements.clone(),
@@ -2032,6 +2131,8 @@ impl<'a> SideTableContext<'a> {
         self.build_protocols.clone_from(&snap.build_protocols);
         self.description_boundaries
             .clone_from(&snap.description_boundaries);
+        self.boundary_requires_ranges
+            .clone_from(&snap.boundary_requires_ranges);
         self.boundary_requires.clone_from(&snap.boundary_requires);
         self.boundary_display_names
             .clone_from(&snap.boundary_display_names);
@@ -2205,6 +2306,17 @@ impl<'a> SideTableContext<'a> {
                 new_conformance_bindings.push((symbol, machine_id));
             }
         }
+        let mut contract_texts = Vec::new();
+        for &(_, (machine_id, req_start, req_end, ens_end)) in
+            &self.machine_contract_ranges.as_entries()[contract_texts_before..]
+        {
+            for clause in &self.machine_contract_texts[req_start as usize..req_end as usize] {
+                contract_texts.push((machine_id, false, clause.clone()));
+            }
+            for clause in &self.machine_contract_texts[req_end as usize..ens_end as usize] {
+                contract_texts.push((machine_id, true, clause.clone()));
+            }
+        }
         super::prelude_declarations::TailBindingSnapshot {
             plans,
             plan_spec_keys,
@@ -2219,7 +2331,7 @@ impl<'a> SideTableContext<'a> {
             trait_issuer_plans: self.trait_issuer_plans[trait_issuer_plans_before..].to_vec(),
             exact_shifts: self.exact_shifts[exact_shifts_before..].to_vec(),
             erased_private_machines: self.erased_private_machines[erased_before..].to_vec(),
-            contract_texts: self.machine_contract_texts[contract_texts_before..].to_vec(),
+            contract_texts,
         }
     }
 
@@ -2256,8 +2368,19 @@ impl<'a> SideTableContext<'a> {
         for &erased in &snap.erased_private_machines {
             self.record_erased_private_machine(erased);
         }
-        self.machine_contract_texts
-            .extend(snap.contract_texts.iter().cloned());
+        for group in snap.contract_texts.chunk_by(|a, b| a.0 == b.0) {
+            let machine_id = group[0].0;
+            let mut requires = Vec::new();
+            let mut ensures = Vec::new();
+            for (_, is_ensures, clause) in group {
+                if *is_ensures {
+                    ensures.push(clause.clone());
+                } else {
+                    requires.push(clause.clone());
+                }
+            }
+            self.set_machine_contract_texts(machine_id, requires, ensures);
+        }
     }
 
     pub(super) fn clone_symbol_to_machine(&self) -> FlatFnvMap<u32, MachineId> {

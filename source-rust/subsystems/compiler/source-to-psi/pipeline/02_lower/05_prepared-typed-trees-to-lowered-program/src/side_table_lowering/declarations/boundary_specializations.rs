@@ -1876,9 +1876,12 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         execution,
                         terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                     ) {
-                        context
-                            .activation_applications
-                            .push((boundary_id, type_args.clone()));
+                        context.activation_applications.push((
+                            boundary_id,
+                            super::super::context::ActivationApplicationArgs::from_slice(
+                                &type_args,
+                            ),
+                        ));
                     }
                 }
                 if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)

@@ -630,9 +630,9 @@ pub(crate) fn lower_machine_contracts_with_signatures(
             signature,
         )?;
     }
-    if !clause_calls.is_empty() {
-        context.clause_calls.push((machine_id, clause_calls));
-    }
+    context
+        .clause_calls
+        .extend(clause_calls.into_iter().map(|call| (machine_id, call)));
     if !aligned_requires_texts.is_empty() || !aligned_ensures_texts.is_empty() {
         context.set_machine_contract_texts(
             machine_id,

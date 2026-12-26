@@ -629,7 +629,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let node = syntax.expressions.expression(handle);
         let result_type = if (matches!(node, ExpressionNode::RequirementBinding(_))
             || matches!(node,ExpressionNode::Name{members,application} if members.len()>=2 || application.as_ref().is_some_and(|arguments|arguments.member.is_valid())))
-            && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|(known,_)|*known==record)))
+            && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|&(known,_,_)|known==record)))
         {
             expected
         } else if let ExpressionNode::StructLiteral(literal_handle) = node
@@ -1495,16 +1495,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                 }
                 if let Some(ValueType::Record(record, _, _)) = expected.or(result_type)
-                    && let Some((_, rows)) = self
+                    && let Some(rows) = self
                         .context
                         .finite_contracts
-                        .iter()
-                        .find(|(family, _)| *family == record)
+                        .chunk_by(|a, b| a.0 == b.0)
+                        .find(|group| group[0].0 == record)
                     && let Some(member) = symbol
                     && let Some(selected) = self.context.machine_source_for_symbol(member.raw())
                 {
+                    let rows: Vec<_> = rows
+                        .iter()
+                        .map(|&(_, value, contract)| (value, contract))
+                        .collect();
                     let mut fields = Vec::with_capacity(rows.len());
-                    for (index, (value, contract)) in rows.clone().into_iter().enumerate() {
+                    for (index, (value, contract)) in rows.into_iter().enumerate() {
                         let target = {
                             let mut targets = self.context.plans_for_source(selected).filter_map(|plan| {
                                 if plan.state_index != 0 {

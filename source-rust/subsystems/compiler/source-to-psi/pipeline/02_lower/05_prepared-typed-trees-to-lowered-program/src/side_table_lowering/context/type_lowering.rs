@@ -492,7 +492,7 @@ impl<'a> SideTableContext<'a> {
         substituted_any: bool,
     ) -> Checked<Option<Option<ValueType>>> {
         let owner_symbol = row.data_first;
-        if self.builtin_atomic_generic_symbols.contains(&owner_symbol) && instance_args.len() == 1 {
+        if self.is_builtin_atomic_generic_symbol(owner_symbol) && instance_args.len() == 1 {
             let inner_type_id = TypeId::new(instance_args[0]).ok_or_else(|| {
                 refuse(
                     machine_id,
@@ -851,7 +851,11 @@ impl<'a> SideTableContext<'a> {
                 case_names: Vec::new(),
                 case_field_names: CaseFieldNames::new(),
             });
-            self.finite_contracts.push((record_id, contracts));
+            self.finite_contracts.extend(
+                contracts
+                    .into_iter()
+                    .map(|(value, contract)| (record_id, value, contract)),
+            );
             self.bind_type_record(type_id, record_id);
             return Ok(Some(ValueType::record(record_id)));
         }

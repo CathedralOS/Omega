@@ -1418,18 +1418,8 @@ pub(super) fn try_eval_carrier_or_bounds_member(
         let sign = match context.resolved.intrinsic(row.data_first) {
             Some(IntrinsicDeclaration::Unsigned) => IntegerSign::Unsigned,
             Some(IntrinsicDeclaration::Signed) => IntegerSign::Signed,
-            _ if context
-                .builtin_unsigned_width_symbols
-                .contains(&row.data_first) =>
-            {
-                IntegerSign::Unsigned
-            }
-            _ if context
-                .builtin_signed_width_symbols
-                .contains(&row.data_first) =>
-            {
-                IntegerSign::Signed
-            }
+            _ if context.is_builtin_unsigned_width_symbol(row.data_first) => IntegerSign::Unsigned,
+            _ if context.is_builtin_signed_width_symbol(row.data_first) => IntegerSign::Signed,
             _ => return None,
         };
         let args = context
@@ -2553,18 +2543,8 @@ fn try_compare_applied_type_expr(
             let actual_signed = match context.resolved.intrinsic(other_row.data_first) {
                 Some(IntrinsicDeclaration::Unsigned) => Some(0u32),
                 Some(IntrinsicDeclaration::Signed) => Some(1u32),
-                _ if context
-                    .builtin_unsigned_width_symbols
-                    .contains(&other_row.data_first) =>
-                {
-                    Some(0u32)
-                }
-                _ if context
-                    .builtin_signed_width_symbols
-                    .contains(&other_row.data_first) =>
-                {
-                    Some(1u32)
-                }
+                _ if context.is_builtin_unsigned_width_symbol(other_row.data_first) => Some(0u32),
+                _ if context.is_builtin_signed_width_symbol(other_row.data_first) => Some(1u32),
                 _ => None,
             };
             if let Some(actual_signed) = actual_signed {
