@@ -107,8 +107,7 @@ impl<'p> CallableValueView<'p> {
                 }
                 let bindings = flow
                     .payload_scalar_bindings
-                    .get(position)
-                    .and_then(|rows| rows.get(ordinal))
+                    .get(&(*position, ordinal))
                     .ok_or("callable SSA join lost an incoming actual binding")?;
                 let mut bindings = bindings.iter().filter(|(formal, _)| *formal == value);
                 let (_, actual) = bindings

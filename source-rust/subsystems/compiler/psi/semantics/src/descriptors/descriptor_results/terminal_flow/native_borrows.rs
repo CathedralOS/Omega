@@ -457,22 +457,25 @@ impl DescriptorMachine {
         if known {
             step.native_borrow = Some(Box::new((destination.clone(), reads)));
         }
-        let origins = self.originations.entry_or_default(position);
-        origins.retain(|(location, _)| location != &destination);
+        self.originations
+            .retain_key(&position, |(location, _)| location != &destination);
         if !known || opaque || needs_native_formation || !parameters.is_empty() {
-            origins.push((
-                destination,
-                DescriptorCallOrigin::NativeAddress {
-                    opaque,
-                    exact_parameters: exact,
-                    parameters,
-                    machine: self.id,
-                    operation,
-                    place: result.place,
-                    carrier: result.structural_type,
-                    projection: Projection::new(&[]),
-                },
-            ));
+            self.originations.push(
+                position,
+                (
+                    destination,
+                    DescriptorCallOrigin::NativeAddress {
+                        opaque,
+                        exact_parameters: exact,
+                        parameters,
+                        machine: self.id,
+                        operation,
+                        place: result.place,
+                        carrier: result.structural_type,
+                        projection: Projection::new(&[]),
+                    },
+                ),
+            );
         }
         Some(())
     }
@@ -494,9 +497,8 @@ impl DescriptorMachine {
         let destination = DescriptorLocation::whole(result.place);
         step.replace_value_inputs([source.clone()]);
         step.derivations.push((source.clone(), destination.clone()));
-        if let Some(origins) = self.originations.get_mut(&position) {
-            origins.retain(|(location, _)| location != &destination);
-        }
+        self.originations
+            .retain_key(&position, |(location, _)| location != &destination);
         self.contents_queries
             .insert((position, source.clone(), destination.clone()), query);
         self.projections

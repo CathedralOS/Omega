@@ -949,9 +949,9 @@
 9 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/locations.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/residences.rs
 11 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/transport.rs
-5 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/contents.rs
+4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/contents.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/definitions.rs
-39 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/descriptor_results.rs
+30 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/descriptor_results.rs
 13 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/private_parameters.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/entry_snapshots.rs
 5 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/history.rs

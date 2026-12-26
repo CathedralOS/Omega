@@ -474,16 +474,19 @@ impl FlowAdapter<'_> {
                 ready.fields.first()?.id,
             )?;
             let destination = self.location(result.place, &path, None)?;
-            self.graph.originations.entry_or_default(position).push((
-                destination,
-                DescriptorCallOrigin::AccessFormation {
-                    machine: self.machine.id,
-                    operation: operation.id,
-                    place: result.place,
-                    carrier,
-                    projection: Projection::new(&[]),
-                },
-            ));
+            self.graph.originations.push(
+                position,
+                (
+                    destination,
+                    DescriptorCallOrigin::AccessFormation {
+                        machine: self.machine.id,
+                        operation: operation.id,
+                        place: result.place,
+                        carrier,
+                        projection: Projection::new(&[]),
+                    },
+                ),
+            );
             is_access_view_formation = true;
             *needs_invocation_summary = false;
         }
@@ -653,16 +656,19 @@ impl FlowAdapter<'_> {
                         .find(result.structural_type)
                         .map(|ty| &ty.shape)
                 {
-                    self.graph.originations.entry_or_default(position).push((
-                        DescriptorLocation::whole(result.place),
-                        DescriptorCallOrigin::AccessFormation {
-                            machine: self.machine.id,
-                            operation: operation.id,
-                            place: result.place,
-                            carrier: *carrier,
-                            projection: Projection::new(&[]),
-                        },
-                    ));
+                    self.graph.originations.push(
+                        position,
+                        (
+                            DescriptorLocation::whole(result.place),
+                            DescriptorCallOrigin::AccessFormation {
+                                machine: self.machine.id,
+                                operation: operation.id,
+                                place: result.place,
+                                carrier: *carrier,
+                                projection: Projection::new(&[]),
+                            },
+                        ),
+                    );
                 }
                 // Returning the published payload reference from a SuspensionLease
                 // executes no helper body and writes no protected field.

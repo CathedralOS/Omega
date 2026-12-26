@@ -700,10 +700,7 @@ pub(super) fn payload_contract_at_cut(
                 {
                     let incoming_requirements = arrival.scalar_requirements.clone();
                     retire_scalar_instances(&mut arrival, parameters);
-                    if let Some(bindings) = machine
-                        .payload_scalar_bindings
-                        .get(&current)
-                        .and_then(|edges| edges.get(ordinal))
+                    if let Some(bindings) = machine.payload_scalar_bindings.get(&(current, ordinal))
                     {
                         let rebound = premises
                             .arrival_requirements(&incoming_requirements, bindings, parameters)

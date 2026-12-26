@@ -334,7 +334,7 @@ fn forwarded_case_membership_preserves_both_edge_polarities() {
     let graph = forwarded_graph(Vec::new(), 1);
     assert_eq!(
         graph.case_successors.get(&(BlockId::new(2).unwrap(), 0)),
-        Some(&expected_polarities(true)),
+        Some(expected_polarities(true).as_slice()),
     );
 }
 
@@ -351,7 +351,7 @@ fn forwarded_negated_case_membership_reverses_edge_polarities() {
     );
     assert_eq!(
         graph.case_successors.get(&(BlockId::new(2).unwrap(), 0)),
-        Some(&expected_polarities(false)),
+        Some(expected_polarities(false).as_slice()),
     );
 }
 

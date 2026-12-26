@@ -181,8 +181,7 @@ impl FlowAdapter<'_> {
                 if !postconditions.stored.is_empty() {
                     self.graph
                         .scalar_payload_writes
-                        .entry_or_default(position)
-                        .extend(postconditions.stored);
+                        .extend_key(position, postconditions.stored);
                 }
             }
         }
@@ -212,8 +211,7 @@ impl FlowAdapter<'_> {
                     {
                         self.graph
                             .scalar_payload_writes
-                            .entry_or_default(position)
-                            .push((destination, value));
+                            .push(position, (destination, value));
                     }
                 }
             }
@@ -231,8 +229,7 @@ impl FlowAdapter<'_> {
                     {
                         self.graph
                             .scalar_payload_writes
-                            .entry_or_default(position)
-                            .push((destination, value));
+                            .push(position, (destination, value));
                     }
                 }
             }
@@ -257,20 +254,20 @@ impl FlowAdapter<'_> {
                             Some(*field),
                         )
                 {
-                    self.graph
-                        .scalar_payload_reads
-                        .entry_or_default(position)
-                        .push((location, ScalarTerm::value(result.id, result.scalar_type)));
+                    self.graph.scalar_payload_reads.push(
+                        position,
+                        (location, ScalarTerm::value(result.id, result.scalar_type)),
+                    );
                 }
             }
             OperationKind::PrimitiveScalarRead { source, path } => {
                 if let Some(result) = operation.result.scalar_ref()
                     && let Some(location) = self.location(*source, path, None)
                 {
-                    self.graph
-                        .scalar_payload_reads
-                        .entry_or_default(position)
-                        .push((location, ScalarTerm::value(result.id, result.scalar_type)));
+                    self.graph.scalar_payload_reads.push(
+                        position,
+                        (location, ScalarTerm::value(result.id, result.scalar_type)),
+                    );
                 }
             }
             _ => {}

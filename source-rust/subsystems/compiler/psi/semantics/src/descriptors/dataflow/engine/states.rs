@@ -670,7 +670,7 @@ impl<'a> DescriptorDataflow<'a> {
                                         }
                             )
                         };
-                    if let [(location, origin)] = origins.as_slice() {
+                    if let [(location, origin)] = origins {
                         let as_storage = is_storage_origin(location, origin);
                         if !matches_existing(location, origin, as_storage) {
                             let value = if as_storage {

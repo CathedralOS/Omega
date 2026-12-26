@@ -41,8 +41,14 @@ fn step(targets: &[u64]) -> DescriptorFlowStep {
 #[derive(Default)]
 struct Graph {
     flow: FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
-    predicates: FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
-    bindings: FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
+    predicates: crate::descriptors::descriptor_results::FlatIdSlices<
+        DescriptorPosition,
+        Option<Proposition>,
+    >,
+    bindings: crate::descriptors::descriptor_results::FlatIdSlices<
+        (DescriptorPosition, usize),
+        (ValueId, ScalarTerm),
+    >,
     parameters: FlatIdMap<BlockId, ScalarIdList>,
     definitions: FlatIdMap<DescriptorPosition, ScalarIdList>,
 }
@@ -101,16 +107,15 @@ fn long_payload_paths_resolve_entry_and_every_feasible_predecessor() {
     check(&graph, true);
     graph
         .predicates
-        .insert(position(last - 1), vec![selected(1, true)]);
+        .insert(position(last - 1), [selected(1, true)]);
     check(&graph, true);
-    graph
-        .predicates
-        .insert(position(1), vec![selected(1, false)]);
+    graph.predicates.insert(position(1), [selected(1, false)]);
     check(&graph, false);
 }
 
 #[test]
 fn differently_bound_edges_to_one_target_remain_distinct() {
+    use crate::descriptors::descriptor_results::FlatIdSlices;
     let mut graph = Graph {
         flow: FlatIdMap::from([
             (position(1), step(&[2, 2])),
@@ -118,14 +123,11 @@ fn differently_bound_edges_to_one_target_remain_distinct() {
             (position(3), step(&[])),
             (position(4), step(&[])),
         ]),
-        predicates: FlatIdMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
-        bindings: FlatIdMap::from([(
-            position(1),
-            vec![
-                vec![(value(1), ScalarTerm::Boolean(true))],
-                vec![(value(1), ScalarTerm::Boolean(false))],
-            ],
-        )]),
+        predicates: FlatIdSlices::from([(position(2), [selected(1, true), selected(1, false)])]),
+        bindings: FlatIdSlices::from([
+            ((position(1), 0), [(value(1), ScalarTerm::Boolean(true))]),
+            ((position(1), 1), [(value(1), ScalarTerm::Boolean(false))]),
+        ]),
         parameters: FlatIdMap::from([(position(2).0, ScalarIdList::Single(value(1)))]),
         ..Default::default()
     };
@@ -133,10 +135,10 @@ fn differently_bound_edges_to_one_target_remain_distinct() {
     assert!(reachable.includes_edge(position(1), 0));
     assert!(!reachable.includes_edge(position(1), 1));
     assert!(!reachable.contains(position(4)));
-    graph.bindings.get_mut(&position(1)).unwrap()[1][0].1 = boolean(7);
+    graph.bindings.get_mut(&(position(1), 1)).unwrap()[0].1 = boolean(7);
     let reachable = graph.query().predecessors(position(3)).unwrap();
     assert!(reachable.includes_edge(position(1), 1));
-    graph.bindings.get_mut(&position(1)).unwrap()[1][0].1 =
+    graph.bindings.get_mut(&(position(1), 1)).unwrap()[0].1 =
         ScalarTerm::boolean_equal(boolean(7), boolean(8)).unwrap();
     assert!(
         graph
@@ -157,6 +159,7 @@ fn differently_bound_edges_to_one_target_remain_distinct() {
 
 #[test]
 fn pre_definition_and_post_definition_queries_observe_different_instances() {
+    use crate::descriptors::descriptor_results::FlatIdSlices;
     let before = position(1);
     let after = (before.0, 1);
     let mut operation = step(&[]);
@@ -176,7 +179,7 @@ fn pre_definition_and_post_definition_queries_observe_different_instances() {
             (position(2), step(&[])),
             (position(3), step(&[])),
         ]),
-        predicates: FlatIdMap::from([(after, vec![selected(1, true), selected(1, false)])]),
+        predicates: FlatIdSlices::from([(after, [selected(1, true), selected(1, false)])]),
         definitions: FlatIdMap::from([(before, ScalarIdList::Single(value(1)))]),
         ..Default::default()
     };
@@ -191,14 +194,15 @@ fn pre_definition_and_post_definition_queries_observe_different_instances() {
 
 #[test]
 fn parameter_rebinding_is_simultaneous_and_missing_bindings_forget_demands() {
+    use crate::descriptors::descriptor_results::FlatIdSlices;
     let mut graph = Graph {
         parameters: FlatIdMap::from([(
             position(2).0,
             ScalarIdList::from(vec![value(1), value(2)]),
         )]),
-        bindings: FlatIdMap::from([(
-            position(1),
-            vec![vec![(value(1), boolean(2)), (value(2), boolean(1))]],
+        bindings: FlatIdSlices::from([(
+            (position(1), 0),
+            [(value(1), boolean(2)), (value(2), boolean(1))],
         )]),
         ..Default::default()
     };
@@ -220,6 +224,7 @@ fn parameter_rebinding_is_simultaneous_and_missing_bindings_forget_demands() {
 
 #[test]
 fn query_keeps_backedges_and_retires_new_scalar_instances() {
+    use crate::descriptors::descriptor_results::FlatIdSlices;
     let mut graph = Graph {
         flow: FlatIdMap::from([
             (position(1), step(&[2])),
@@ -228,14 +233,11 @@ fn query_keeps_backedges_and_retires_new_scalar_instances() {
             (position(4), step(&[2])),
             (position(5), step(&[])),
         ]),
-        predicates: FlatIdMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
+        predicates: FlatIdSlices::from([(position(2), [selected(1, true), selected(1, false)])]),
         parameters: FlatIdMap::from([(position(2).0, ScalarIdList::Single(value(1)))]),
-        bindings: FlatIdMap::from([
-            (
-                position(1),
-                vec![vec![(value(1), ScalarTerm::Boolean(true))]],
-            ),
-            (position(4), vec![vec![(value(1), boolean(7))]]),
+        bindings: FlatIdSlices::from([
+            ((position(1), 0), [(value(1), ScalarTerm::Boolean(true))]),
+            ((position(4), 0), [(value(1), boolean(7))]),
         ]),
         definitions: FlatIdMap::from([(position(4), ScalarIdList::Single(value(7)))]),
     };
@@ -261,6 +263,7 @@ fn query_keeps_backedges_and_retires_new_scalar_instances() {
 
 #[test]
 fn conflicting_unknown_successors_weaken_demands_and_reopen_predecessors() {
+    use crate::descriptors::descriptor_results::FlatIdSlices;
     let graph = Graph {
         flow: FlatIdMap::from([
             (position(1), step(&[2])),
@@ -270,11 +273,11 @@ fn conflicting_unknown_successors_weaken_demands_and_reopen_predecessors() {
             (position(6), step(&[5])),
             (position(5), step(&[])),
         ]),
-        predicates: FlatIdMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
+        predicates: FlatIdSlices::from([(position(2), [selected(1, true), selected(1, false)])]),
         parameters: FlatIdMap::from([(position(2).0, ScalarIdList::Single(value(1)))]),
-        bindings: FlatIdMap::from([(
-            position(1),
-            vec![vec![(value(1), ScalarTerm::Boolean(false))]],
+        bindings: FlatIdSlices::from([(
+            (position(1), 0),
+            [(value(1), ScalarTerm::Boolean(false))],
         )]),
         ..Default::default()
     };
