@@ -1,3 +1,5 @@
+use numeric_boundaries.omg as numeric;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 // Join the target's fused selections to candidate bodies in the inspected
 // module. Receipt verifies schema references, custody, candidate signatures
 // and interned identities before the interpreter selects a body.
@@ -27,7 +29,7 @@ public machine install(
     let machines: u64 = counts.machine_count;
     transition {
         target.length == 0 || count == 0 || count > boundary_machines.length || count > bodies.length -> false,
-        selections == 0 || selections > tables.provider_selections.length || candidates < count || candidates > tables.provider_candidates.length -> false,
+        selections > tables.provider_selections.length || candidates > tables.provider_candidates.length -> false,
         machines == 0 || machines > machine_rows.length -> false,
         counts.external_provider_count != 0 || counts.provider_export_count != 0 || counts.provider_instance_requirements_count != 0 -> false,
         _ -> bind(semantic, target, tables, boundary_machines, machine_rows, counts, @mutable bodies[..count], 0)
@@ -50,6 +52,16 @@ machine bind(
         index == bodies.length -> true,
         index >= boundary_machines.length || counts.machine_count > machine_rows.length || counts.provider_candidate_count > tables.provider_candidates.length ->
             false,
+        boundary_machines[index].execution.tag == |execution|::NUMERIC_PRIMITIVE -> {
+            // A primitive has a checked signature but no callee machine.
+            match |numeric|::bind(semantic, @boundary_machines[index]) {
+                |numeric|::Binding::Invalid -> false,
+                |numeric|::Binding::Binary { realization as _ } -> {
+                    bodies[index] = 0;
+                    bind(semantic, target, tables, boundary_machines, machine_rows, counts, bodies, index + 1)
+                }
+            }
+        },
         _ -> {
             let boundary: |calling|::BoundaryMachineRow = boundary_machines[index];
             let member: u64 = choose(semantic, target, tables, counts, @tables.provider_candidates[..counts.provider_candidate_count], @boundary, 0, 0);

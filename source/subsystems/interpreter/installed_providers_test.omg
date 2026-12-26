@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {psi_declaration_encoding}/tags.omg;
 use memory/storage.omg as st;
 use installed_providers.omg as providers;
 use engine_test.omg as fixtures;
@@ -180,4 +182,63 @@ public machine test_install_joins_the_selected_target_schema_and_body(
         |st|::catalog_machines(@bufs.catalog_bufs),
         @mutable bodies[..]
     ));
+}
+
+// A binary IEEE declaration is self-contained. It needs no provider candidate.
+// Exercise the same schema join for valid calls and for inadmissible twins.
+machine test_install_binary_numeric_boundary(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies InstalledProviderTests::run
+    terminates?
+    crashes? Trap {
+    // Float::equal(f64, f64) -> bool8, followed by the signature on the wire.
+    mutable bytes: [u8; 35] = [
+        1, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 2, 3, 2, 1, 1, 0
+    ];
+    mutable row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
+        boundary_id: 19,
+        has_declaration: true,
+        has_numeric_intrinsic: true,
+        execution: |execution|::Execution { tag: |execution|::NUMERIC_PRIMITIVE, .. },
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        parameter_count: 2,
+        scalar_parameter_count: 2,
+        scalar_parameters_start: 24,
+        result_start: 32,
+        result_tag: |tags|::CALL_RESULT_SCALAR,
+        ..
+    };
+    |fixtures|::require_ok(accepts(@bytes[..], row, bufs));
+    bytes[29] = 1;
+    |fixtures|::require_ok(!accepts(@bytes[..], row, bufs));
+    bytes[29] = 2;
+    // Division returns the same float format, never a boolean.
+    bytes[1] = 3;
+    |fixtures|::require_ok(!accepts(@bytes[..], row, bufs));
+    bytes[33] = 3;
+    bytes[34] = 2;
+    |fixtures|::require_ok(accepts(@bytes[..], row, bufs));
+    |fixtures|::require_ok(!accepts(@bytes[..34], row, bufs));
+    bytes[23] = 1;
+    |fixtures|::require_ok(!accepts(@bytes[..], row, bufs));
+    bytes[23] = 0;
+    row.has_attachment = true;
+    |fixtures|::require_ok(!accepts(@bytes[..], row, bufs));
+    row.has_attachment = false;
+    row.execution.tag = |execution|::PROVIDER;
+    |fixtures|::require_ok(!accepts(@bytes[..], row, bufs));
+
+    machine accepts(
+        bytes: @[u8],
+        row: |calling|::BoundaryMachineRow,
+        bufs: @|fixtures|::EngineTestBufs
+    ) -> bool8 {
+        let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { machine_count: 1, boundary_machine_count: 1, .. };
+        let boundaries: [|calling|::BoundaryMachineRow; 1] = [row];
+        mutable bodies: [u64; 1] = [43];
+        |providers|::install(bytes, "linux_x86_64", @counts, @bufs.tables, @boundaries[..], |st|::catalog_machines(@bufs.catalog_bufs), @mutable bodies[..])
+            && bodies[0] == 0
+    }
 }
