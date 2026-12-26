@@ -259,6 +259,8 @@ fn published_alias_or_projection_on_either_root_prevents_a_local_move() {
     };
     let (src, from) = bind(1);
     let (dst, to) = bind(2);
+    // Newly issued temporaries have no published rows yet.
+    assert!(execution.exclusive_move_roots(src, from, dst, to));
     execution.settle_storage_transfers();
     assert!(execution.exclusive_move_roots(src, from, dst, to));
     for id in [from, to] {
@@ -273,4 +275,7 @@ fn published_alias_or_projection_on_either_root_prevents_a_local_move() {
             assert!(execution.exclusive_move_roots(src, from, dst, to));
         }
     }
+    // Once published, a missing owner must force the checked store.
+    execution.storage_lifetimes.allocations.remove(&from);
+    assert!(!execution.exclusive_move_roots(src, from, dst, to));
 }

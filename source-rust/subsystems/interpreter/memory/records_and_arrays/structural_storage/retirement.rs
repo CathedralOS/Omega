@@ -525,11 +525,17 @@ impl TerminalExecution<'_> {
         let active = life.frames.get(&self.call_stack.current());
         [from, to].into_iter().all(|id| {
             self.local_structural_identities.owns_allocated(id)
-                && life.allocations.get(&id).is_none_or(|a| {
-                    a.owners == 1
-                        && a.borrowed.is_empty()
-                        && active.is_some_and(|loans| loans.regions.contains(&Region::Whole(id)))
-                })
+                && match life.allocations.get(&id) {
+                    Some(a) => {
+                        a.owners == 1
+                            && a.borrowed.is_empty()
+                            && active
+                                .is_some_and(|loans| loans.regions.contains(&Region::Whole(id)))
+                    }
+                    // Only temporaries minted since the last transfer may
+                    // legitimately have no published owner yet.
+                    None => id >= life.issued,
+                }
         })
     }
 
