@@ -229,6 +229,51 @@ machine has_parent(
     }
 }
 
+machine flush_file_digest_batch(
+    snapshot: @[u8],
+    entries: @mutable [|capture|::CapturedMetadataRow],
+    batch_indices: @[u64; 8],
+    batch_starts: @[u64; 8],
+    batch_lengths: @[u64; 8],
+    count: u64
+) -> bool8
+    requires count <= 8u64 {
+    transition count == 0u64 {
+        true -> true,
+        false -> {
+            mutable digests: [[u8; 32]; 8];
+            transition |tree|::hash_file_batch(snapshot, @batch_starts[..count], @batch_lengths[..count], @mutable digests[..count]) {
+                false -> false,
+                true -> store_digests(entries, batch_indices, @digests, count, 0u64)
+            }
+        }
+    }
+
+    machine store_digests(
+        entries: @mutable [|capture|::CapturedMetadataRow],
+        batch_indices: @[u64; 8],
+        digests: @[[u8; 32]; 8],
+        count: u64,
+        lane: u64
+    ) -> bool8
+        requires count <= 8u64 && lane <= count
+        terminates by count - lane {
+        transition lane < count {
+            false -> true,
+            true -> {
+                let row_idx: u64 = batch_indices[lane];
+                transition row_idx < entries.length {
+                    false -> false,
+                    true -> {
+                        entries[row_idx].content_digest = digests[lane];
+                        store_digests(entries, batch_indices, digests, count, lane + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine collect(
     snapshot: @[u8],
     members: @[|member|::Entry],
@@ -237,43 +282,126 @@ machine collect(
     last_parent: @mutable u64,
     index: u64
 ) -> bool8
-    requires index <= members.length
-    terminates by members.length - index {
-    transition {
-        index == members.length -> true,
-        index >= entries.length -> false,
-        _ -> {
-            let file: |member|::Entry = members[index];
-            transition {
-                file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length -> false,
-                file.directory && (file.body != file.limit || file.executable) -> false,
-                _ -> {
-                    let path: @[u8] = @snapshot[file.start..file.end];
-                    let name: |capture|::NameSpan = |capture|::NameSpan { offset: file.start, len: path.length };
-                    transition {
-                        !|paths|::valid_source_relative_path(path) -> false,
-                        index != 0 && |capture|::compare_spans(snapshot, entries[index - 1].name, name) != -1i8 -> false,
-                        !has_parent(snapshot, @entries[..index], last_parent, file.start, file.end) -> false,
-                        _ -> {
-                            mutable metadata: |capture|::CapturedMetadataRow;
-                            metadata.name = name;
-                            match file.directory {
-                                true -> {
-                                    |tree|::add_directory(state, path);
-                                    metadata.kind = |capture|::ROW_KIND_DIRECTORY;
-                                },
-                                false -> {
-                                    let bytes: @[u8] = @snapshot[file.body..file.limit];
-                                    |tree|::add_file(state, path, file.executable, bytes);
-                                    metadata.kind = |capture|::ROW_KIND_FILE;
-                                    metadata.executable = file.executable;
-                                    metadata.logical_byte_length = bytes.length;
-                                    metadata.has_digest = true;
-                                    metadata.content_digest = |digest|::content_identity(bytes);
+    requires index <= members.length {
+    mutable batch_indices: [u64; 8];
+    mutable batch_starts: [u64; 8];
+    mutable batch_lengths: [u64; 8];
+    collect_batched(snapshot, members, entries, state, last_parent, @mutable batch_indices, @mutable batch_starts, @mutable batch_lengths, 0u64, index)
+
+    machine enqueue_file_digest(
+        snapshot: @[u8],
+        entries: @mutable [|capture|::CapturedMetadataRow],
+        batch_indices: @mutable [u64; 8],
+        batch_starts: @mutable [u64; 8],
+        batch_lengths: @mutable [u64; 8],
+        batch_count: u64,
+        row_index: u64,
+        body_start: u64,
+        body_length: u64
+    ) -> u64
+        requires batch_count <= 8u64
+        ensures result <= 8u64 {
+        let flushed_ok: bool8 = match batch_count == 8u64 {
+            true -> flush_file_digest_batch(snapshot, entries, batch_indices, batch_starts, batch_lengths, 8u64),
+            false -> true
+        };
+        transition flushed_ok {
+            false -> 0u64,
+            true -> {
+                let slot: u64 = match batch_count < 8u64 {
+                    true -> batch_count,
+                    false -> 0u64
+                };
+                batch_indices[slot] = row_index;
+                batch_starts[slot] = body_start;
+                batch_lengths[slot] = body_length;
+                slot + 1u64
+            }
+        }
+    }
+
+    machine collect_batched(
+        snapshot: @[u8],
+        members: @[|member|::Entry],
+        entries: @mutable [|capture|::CapturedMetadataRow],
+        state: @mutable |tree|::TreeIdentity,
+        last_parent: @mutable u64,
+        batch_indices: @mutable [u64; 8],
+        batch_starts: @mutable [u64; 8],
+        batch_lengths: @mutable [u64; 8],
+        batch_count: u64,
+        index: u64
+    ) -> bool8
+        requires index <= members.length && batch_count <= 8u64
+        terminates by members.length - index {
+        transition {
+            index == members.length -> flush_file_digest_batch(snapshot, entries, batch_indices, batch_starts, batch_lengths, batch_count),
+            index >= entries.length -> false,
+            _ -> {
+                let file: |member|::Entry = members[index];
+                transition {
+                    file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length -> false,
+                    file.directory && (file.body != file.limit || file.executable) -> false,
+                    _ -> {
+                        let path: @[u8] = @snapshot[file.start..file.end];
+                        let name: |capture|::NameSpan = |capture|::NameSpan { offset: file.start, len: path.length };
+                        transition {
+                            !|paths|::valid_source_relative_path(path) -> false,
+                            index != 0 && |capture|::compare_spans(snapshot, entries[index - 1].name, name) != -1i8 -> false,
+                            !has_parent(snapshot, @entries[..index], last_parent, file.start, file.end) -> false,
+                            _ -> {
+                                mutable metadata: |capture|::CapturedMetadataRow;
+                                metadata.name = name;
+                                let next_count: u64 = match file.directory {
+                                    true -> {
+                                        |tree|::add_directory(state, path);
+                                        metadata.kind = |capture|::ROW_KIND_DIRECTORY;
+                                        entries[index] = metadata;
+                                        batch_count +| 1u64
+                                    },
+                                    false -> {
+                                        let bytes: @[u8] = @snapshot[file.body..file.limit];
+                                        |tree|::add_file(state, path, file.executable, bytes);
+                                        metadata.kind = |capture|::ROW_KIND_FILE;
+                                        metadata.executable = file.executable;
+                                        metadata.logical_byte_length = bytes.length;
+                                        metadata.has_digest = true;
+                                        entries[index] = metadata;
+                                        enqueue_file_digest(
+                                            snapshot,
+                                            entries,
+                                            batch_indices,
+                                            batch_starts,
+                                            batch_lengths,
+                                            batch_count,
+                                            index,
+                                            file.body,
+                                            bytes.length
+                                        )
+                                    }
+                                };
+                                transition !file.directory && next_count == 0u64 {
+                                    true -> false,
+                                    false -> {
+                                        let kept_count: u64 = match file.directory {
+                                            true -> batch_count,
+                                            false -> next_count
+                                        };
+                                        collect_batched(
+                                            snapshot,
+                                            members,
+                                            entries,
+                                            state,
+                                            last_parent,
+                                            batch_indices,
+                                            batch_starts,
+                                            batch_lengths,
+                                            kept_count,
+                                            index + 1u64
+                                        )
+                                    }
                                 }
-                            };
-                            entries[index] = metadata;
-                            collect(snapshot, members, entries, state, last_parent, index + 1)
+                            }
                         }
                     }
                 }
