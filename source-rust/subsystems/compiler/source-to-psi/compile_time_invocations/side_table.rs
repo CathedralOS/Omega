@@ -473,7 +473,7 @@ mod tests {
         let domain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
             name: Identifier::generated("Sealed"),
             target_type: domain_target_ref,
-            access_policy: Some(Box::new(StaticMachineArgument {
+            access_policy: Some(std::sync::Arc::new(StaticMachineArgument {
                 path: Box::from([Identifier::generated("SealPolicy")]),
                 ..Default::default()
             })),

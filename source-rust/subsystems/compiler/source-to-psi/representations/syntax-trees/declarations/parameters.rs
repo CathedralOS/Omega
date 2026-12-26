@@ -38,7 +38,7 @@ pub enum TypeParameterKind {
     /// A callable header requests evidence of this complete aliased contract.
     /// This is a declaration to check, not an executable machine selection.
     Proof {
-        contract: Box<StateSignature>,
+        contract: std::sync::Arc<StateSignature>,
     },
     Machine {
         contract: Option<MachineParameterContract>,
@@ -73,7 +73,7 @@ pub enum MachineParameterContract {
     /// An authored `const F: machine`; exact typed uses must supply its type.
     Inferred,
     RequirementIdentity,
-    Structural(Box<StateSignature>),
+    Structural(std::sync::Arc<StateSignature>),
     Nominal {
         requirement: HandleSpan<Identifier>,
         trait_arguments: HandleSpan<crate::types::TypeReferenceHandle>,

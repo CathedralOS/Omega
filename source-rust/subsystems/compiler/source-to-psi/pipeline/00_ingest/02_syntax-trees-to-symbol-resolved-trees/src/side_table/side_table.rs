@@ -837,7 +837,7 @@ mod tests {
                     .insert_named(make_ident("u64", policies));
                 syntax.push_root_item(Item::Domain(DomainDefinition {
                     name: make_ident(&format!("u64::{member}"), policies),
-                    qualified_member: Some(Box::new(make_ident(member, policies))),
+                    qualified_member: Some(std::sync::Arc::new(make_ident(member, policies))),
                     target_type,
                     is_public,
                     ..Default::default()

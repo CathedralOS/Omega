@@ -1072,9 +1072,9 @@ fn parse_reference<'tokens, 'source>(
                         else {
                             return Err(authored.error_here("expected a scoped type selection"));
                         };
-                        let reference = syntax_trees
-                            .type_references
-                            .insert(TypeReferenceNode::StaticSelection(Box::new(selection)));
+                        let reference = syntax_trees.type_references.insert(
+                            TypeReferenceNode::StaticSelection(std::sync::Arc::new(selection)),
+                        );
                         input = rest;
                         if position != TypePosition::WithoutDomainSuffix
                             && input.at_contextual("in")

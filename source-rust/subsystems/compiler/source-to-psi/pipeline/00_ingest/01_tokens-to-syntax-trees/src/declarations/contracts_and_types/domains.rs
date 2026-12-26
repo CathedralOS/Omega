@@ -103,7 +103,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
     // carrier supplied by a type parameter is determined at the use.
     let include_target = parameters.is_empty() || fixed_name;
     let qualified_member =
-        (include_target || !parent_path.is_empty()).then(|| Box::new(member.clone()));
+        (include_target || !parent_path.is_empty()).then(|| std::sync::Arc::new(member.clone()));
     let name = if !include_target && parent_path.is_empty() {
         member
     } else {
@@ -175,7 +175,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         }
         let (alias, input) = parse_domain_alias(syntax_trees, input)?;
         (
-            Some(Box::new(alias)),
+            Some(std::sync::Arc::new(alias)),
             None,
             DomainPredicatePresence::Absent,
             HandleSpan::empty(),
@@ -379,7 +379,11 @@ fn parse_domain_access_policy<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     requires_consumed: bool,
-) -> ParseResult<'tokens, 'source, Option<Box<syntax_trees::expression::StaticMachineArgument>>> {
+) -> ParseResult<
+    'tokens,
+    'source,
+    Option<std::sync::Arc<syntax_trees::expression::StaticMachineArgument>>,
+> {
     match input.first_punctuation() {
         Some(PunctuationKind::Semicolon) => {
             let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
@@ -408,7 +412,7 @@ fn parse_domain_access_policy<'tokens, 'source>(
                 "access requires a complete policy application",
             )?;
             let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-            Ok((Some(Box::new(policy)), input))
+            Ok((Some(std::sync::Arc::new(policy)), input))
         }
         Some("satisfies") => {
             Err(input.error_here(
@@ -442,7 +446,11 @@ fn parse_policy_path<'tokens, 'source>(
 pub(crate) fn parse_data_access_policy<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, Option<Box<syntax_trees::expression::StaticMachineArgument>>> {
+) -> ParseResult<
+    'tokens,
+    'source,
+    Option<std::sync::Arc<syntax_trees::expression::StaticMachineArgument>>,
+> {
     if !input.at_contextual("access") {
         return Ok((None, input));
     }
@@ -452,7 +460,7 @@ pub(crate) fn parse_data_access_policy<'tokens, 'source>(
         input,
         "access requires a complete policy application",
     )?;
-    Ok((Some(Box::new(policy)), input))
+    Ok((Some(std::sync::Arc::new(policy)), input))
 }
 
 /// One declaration an `access` clause selects, with the static arguments it

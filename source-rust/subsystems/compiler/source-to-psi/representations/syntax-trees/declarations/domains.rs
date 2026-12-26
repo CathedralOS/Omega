@@ -13,16 +13,16 @@ use crate::item::*;
 pub struct DomainDefinition {
     pub name: Identifier,
     /// Authored member retained before the parser includes a carrier or parent.
-    pub qualified_member: Option<Box<Identifier>>,
+    pub qualified_member: Option<std::sync::Arc<Identifier>>,
     pub type_parameters: HandleSpan<TypeParameter>,
     pub target_type: crate::types::TypeReferenceHandle,
     pub index_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
     pub is_public: bool,
-    pub alias: Option<Box<DomainAliasDefinition>>, // `Some` for a union/alias domain combining constituent domains; `None` for a direct domain.
+    pub alias: Option<std::sync::Arc<DomainAliasDefinition>>, // `Some` for a union/alias domain combining constituent domains; `None` for a direct domain.
     /// The policy named after `access`: its plan states who may introduce the
     /// domain, who may read, write, or consume what it governs, and any
     /// automatic scope-exit cleanup machine.
-    pub access_policy: Option<Box<crate::expression::StaticMachineArgument>>,
+    pub access_policy: Option<std::sync::Arc<crate::expression::StaticMachineArgument>>,
     pub classification: Option<language_core::DomainClassification>,
     pub predicate_presence: language_core::DomainPredicatePresence,
     pub facts: HandleSpan<ProofFact>,

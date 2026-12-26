@@ -302,10 +302,10 @@ pub enum TypeReferenceNode {
     },
     // Preserves which path component owns a static application before namespace resolution
     // classifies the target kind.
-    StaticSelection(Box<crate::expression::StaticMachineArgument>),
+    StaticSelection(std::sync::Arc<crate::expression::StaticMachineArgument>),
     /// The nominal type constructed by an applied literal. Resolution selects the
     /// declaration and removes a final case from the written path when present.
-    ConstructorCarrier(Box<crate::expression::StaticMachineArgument>),
+    ConstructorCarrier(std::sync::Arc<crate::expression::StaticMachineArgument>),
     Callable {
         signature: crate::item::StateSignatureHandle,
     },
