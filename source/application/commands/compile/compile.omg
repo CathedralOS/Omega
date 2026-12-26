@@ -1403,7 +1403,7 @@ machine compile_batch_in_storage(
                 false -> |req_outcome|::outcome_internal_failure(),
                 true -> {
                     mutable failed: [bool8; 15];
-                    let count: u64 = blocks? plan_targets(
+                    let count: u64 = blocks? run_plan_targets(
                         artifact,
                         ids,
                         rows,
@@ -1414,17 +1414,13 @@ machine compile_batch_in_storage(
                         request,
                         inputs,
                         project,
-                        @mutable bytes[..subject_end],
-                        @mutable bytes[subject_end..library_end],
+                        bytes,
+                        windows,
                         workspace,
                         emission,
-                        @mutable bytes[library_end..artifact_end],
-                        @mutable bytes[artifact_end..],
                         slabs,
                         buffers,
-                        @mutable failed[..],
-                        0,
-                        0
+                        @mutable failed[..]
                     );
                     match batch && !request.input.saved && count > 0 {
                         true -> {
@@ -1496,6 +1492,117 @@ machine selected_file_count(
                 @project.child.query.inputs.requests,
                 @project.bound.planning.validated.entry_contracts
             )
+    }
+}
+
+machine run_plan_targets(
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    rows: @mutable [|output|::Directory],
+    batch: bool8,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    project: @mutable |build|::Project,
+    bytes: @mutable [u8],
+    windows: BatchWindows,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
+    slabs: @mutable |page_slabs|::ProjectStorage,
+    buffers: @mutable |build|::BuildBuffers,
+    failed: @mutable [bool8]
+) -> u64
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    requires rows.length <= 15
+    requires rows.length <= failed.length
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition {
+        windows.subject_end == SUBJECT_END && windows.library_end == LIBRARY_END && windows.artifact_end == ARTIFACT_END && bytes.length >= ARTIFACT_END ->
+            blocks? plan_targets(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                @mutable bytes[..SUBJECT_END],
+                @mutable bytes[SUBJECT_END..LIBRARY_END],
+                workspace,
+                emission,
+                @mutable bytes[LIBRARY_END..ARTIFACT_END],
+                @mutable bytes[ARTIFACT_END..],
+                slabs,
+                buffers,
+                failed,
+                0,
+                0
+            ),
+        windows.subject_end == 0u64 && windows.library_end == 0u64 && windows.artifact_end == |executable|::MAX_ARTIFACT_BYTES && bytes.length >= |executable|::MAX_ARTIFACT_BYTES -> {
+            mutable empty_subject: [u8; 0];
+            mutable empty_library: [u8; 0];
+            blocks? plan_targets(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                @mutable empty_subject[..],
+                @mutable empty_library[..],
+                workspace,
+                emission,
+                @mutable bytes[..|executable|::MAX_ARTIFACT_BYTES],
+                @mutable bytes[|executable|::MAX_ARTIFACT_BYTES..],
+                slabs,
+                buffers,
+                failed,
+                0,
+                0
+            )
+        },
+        windows.subject_end == 0u64 && windows.library_end == 0u64 && windows.artifact_end == 0u64 -> {
+            mutable empty_subject: [u8; 0];
+            mutable empty_library: [u8; 0];
+            mutable empty_artifact: [u8; 0];
+            mutable empty_retained: [u8; 0];
+            blocks? plan_targets(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                @mutable empty_subject[..],
+                @mutable empty_library[..],
+                workspace,
+                emission,
+                @mutable empty_artifact[..],
+                @mutable empty_retained[..],
+                slabs,
+                buffers,
+                failed,
+                0,
+                0
+            )
+        },
+        _ -> rows.length
     }
 }
 
