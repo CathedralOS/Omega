@@ -233,7 +233,7 @@ impl VerifiedPsiOptimizationInput {
             );
             let graph = match scoped.as_deref() {
                 Some(subset) => {
-                    optimization_unit_semantics::descriptor_results::optimized_catalog_graph_with_address_effects(
+                    optimization_unit_semantics::descriptor_results::optimized_catalog_graph(
                         subset.iter().copied(),
                         &plan.boundary_machines,
                         &plan.structural_types,
@@ -286,6 +286,7 @@ impl VerifiedPsiOptimizationInput {
                         }
                         Some(Cow::Borrowed(&node.operation))
                     },
+                    None,
                 ),
             }
             .ok_or("descriptor backing graph is unresolved")?;
