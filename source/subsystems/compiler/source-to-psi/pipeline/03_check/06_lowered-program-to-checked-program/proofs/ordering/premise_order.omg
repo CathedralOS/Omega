@@ -563,13 +563,14 @@ machine collect_parent_chain(
         false -> written,
         true ->
             match written < out_steps.length {
-                false -> written,
+                false -> INVALID_INDEX,
                 true -> {
                     let state: Step = steps[current];
                     out_steps[written] = state;
-                    match state.parent == INVALID_INDEX {
-                        true -> written + 1u64,
-                        false -> collect_parent_chain(steps, step_count, state.parent, out_steps, written + 1u64)
+                    match {
+                        state.parent == INVALID_INDEX -> written + 1u64,
+                        state.parent >= step_count -> INVALID_INDEX,
+                        _ -> collect_parent_chain(steps, step_count, state.parent, out_steps, written + 1u64)
                     }
                 }
             }
@@ -608,7 +609,7 @@ public machine extract_forward_path(
 ) -> u64
     requires step_count <= steps.length {
     let count: u64 = collect_parent_chain(steps, step_count, index, out_steps, 0u64);
-    match count <= out_steps.length {
+    match count != INVALID_INDEX && count <= out_steps.length {
         true -> {
             reverse_steps(out_steps, 0u64, count);
             count
@@ -666,7 +667,7 @@ machine find_cycle_slice(
         false -> end_subject
     };
     match subj < node_count {
-        false -> count,
+        false -> INVALID_INDEX,
         true -> {
             let prev: u64 = first_pos[subj];
             match prev != INVALID_INDEX {
@@ -677,13 +678,13 @@ machine find_cycle_slice(
                             shift_steps_down(out_steps, prev, 0u64, cycle_len);
                             cycle_len
                         },
-                        false -> count
+                        false -> INVALID_INDEX
                     },
                 false -> {
                     first_pos[subj] = position;
                     match position < count {
                         true -> find_cycle_slice(out_steps, count, end_subject, first_pos, node_count, position + 1u64),
-                        false -> count
+                        false -> INVALID_INDEX
                     }
                 }
             }
@@ -708,9 +709,9 @@ machine extract_cycle(
         false -> extract_forward_path(steps, step_count, index, out_steps)
     };
     fill_u64_slice(first_pos, 0u64, node_count, INVALID_INDEX);
-    match count <= out_steps.length {
+    match count != INVALID_INDEX && count <= out_steps.length {
         true -> find_cycle_slice(out_steps, count, end_subject, first_pos, node_count, 0u64),
-        false -> count
+        false -> INVALID_INDEX
     }
 }
 
@@ -724,10 +725,9 @@ machine push_next_frontier(
     parent: u64
 ) -> u64
     requires node_count <= next_slot.length
-    requires next_len <= next_frontier.length
-    ensures result <= next_frontier.length {
+    requires next_len <= next_frontier.length {
     match subject < node_count {
-        false -> next_len,
+        false -> INVALID_INDEX,
         true -> {
             let slot: u64 = next_slot[subject];
             match slot < next_len {
@@ -742,7 +742,7 @@ machine push_next_frontier(
                             next_frontier[next_len] = FrontierEntry { subject: subject, distance: distance, parent: parent };
                             next_len + 1u64
                         },
-                        false -> next_len
+                        false -> INVALID_INDEX
                     }
             }
         }
@@ -936,14 +936,21 @@ machine relax_single_forward_edge(
                             },
                         _ -> {
                             let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, neighbor, dist, step_idx);
+                            let overflowed: bool8 = next_len == INVALID_INDEX || next_len > next_frontier.length;
                             RelaxState {
-                                status: SEARCH_UNREACHABLE,
+                                status: match overflowed {
+                                    true -> SEARCH_OVERFLOW,
+                                    false -> SEARCH_UNREACHABLE
+                                },
                                 hit_or_cycle_index: INVALID_INDEX,
                                 hit_or_cycle_end: INVALID_INDEX,
                                 hit_distance: 0i64,
                                 reached: new_reached,
                                 step_count: next_step_count,
-                                next_len: next_len,
+                                next_len: match overflowed {
+                                    true -> st.next_len,
+                                    false -> next_len
+                                },
                                 zero_present: st.zero_present,
                                 zero_distance: st.zero_distance,
                                 zero_index: st.zero_index
@@ -1345,6 +1352,45 @@ machine zero_path_status(
     }
 }
 
+machine extracted_result(
+    kind: u64,
+    step_count: u64,
+    distance: i64,
+    max_steps: u64
+) -> SearchResult {
+    match step_count == INVALID_INDEX || step_count > max_steps {
+        true -> empty_search_result(SEARCH_OVERFLOW),
+        false -> SearchResult {
+                kind: kind,
+                step_count: step_count,
+                distance: distance,
+                zero_present: false,
+                zero_distance: 0i64,
+                zero_step_count: 0u64
+            }
+    }
+}
+
+machine extracted_zero_result(
+    status: u64,
+    zero_distance: i64,
+    zero_step_count: u64,
+    max_steps: u64
+) -> SearchResult {
+    match zero_step_count == INVALID_INDEX || zero_step_count > max_steps {
+        true -> empty_search_result(SEARCH_OVERFLOW),
+        false ->
+            SearchResult {
+                kind: zero_path_status(status),
+                step_count: 0u64,
+                distance: 0i64,
+                zero_present: true,
+                zero_distance: zero_distance,
+                zero_step_count: zero_step_count
+            }
+    }
+}
+
 public machine forward_search(
     out_offsets: @[u64],
     out_edges: @[DirEdge],
@@ -1423,14 +1469,7 @@ public machine forward_search(
                 outcome.step_count > steps.length -> empty_search_result(SEARCH_OVERFLOW),
                 outcome.status == SEARCH_PATH -> {
                     let path_len: u64 = extract_forward_path(steps, outcome.step_count, outcome.hit_or_cycle_index, out_steps);
-                    SearchResult {
-                        kind: SEARCH_PATH,
-                        step_count: path_len,
-                        distance: outcome.hit_distance,
-                        zero_present: false,
-                        zero_distance: 0i64,
-                        zero_step_count: 0u64
-                    }
+                    extracted_result(SEARCH_PATH, path_len, outcome.hit_distance, out_steps.length)
                 },
                 outcome.status == SEARCH_CYCLE -> {
                     let cycle_len: u64 = extract_cycle(
@@ -1443,26 +1482,12 @@ public machine forward_search(
                         cycle_scratch,
                         node_count
                     );
-                    SearchResult {
-                        kind: SEARCH_CYCLE,
-                        step_count: cycle_len,
-                        distance: outcome.hit_distance,
-                        zero_present: false,
-                        zero_distance: 0i64,
-                        zero_step_count: 0u64
-                    }
+                    extracted_result(SEARCH_CYCLE, cycle_len, outcome.hit_distance, out_steps.length)
                 },
                 outcome.status == SEARCH_NEEDS_OFFSETS -> empty_search_result(SEARCH_NEEDS_OFFSETS),
                 outcome.zero_present -> {
                     let zero_len: u64 = extract_forward_path(steps, outcome.step_count, outcome.zero_index, out_steps);
-                    SearchResult {
-                        kind: zero_path_status(outcome.status),
-                        step_count: 0u64,
-                        distance: 0i64,
-                        zero_present: true,
-                        zero_distance: outcome.zero_distance,
-                        zero_step_count: zero_len
-                    }
+                    extracted_zero_result(outcome.status, outcome.zero_distance, zero_len, out_steps.length)
                 },
                 _ -> empty_search_result(outcome.status)
             }
@@ -1576,14 +1601,21 @@ machine relax_single_backward_edge(
                             },
                         _ -> {
                             let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, neighbor, dist, step_idx);
+                            let overflowed: bool8 = next_len == INVALID_INDEX || next_len > next_frontier.length;
                             RelaxState {
-                                status: SEARCH_UNREACHABLE,
+                                status: match overflowed {
+                                    true -> SEARCH_OVERFLOW,
+                                    false -> SEARCH_UNREACHABLE
+                                },
                                 hit_or_cycle_index: INVALID_INDEX,
                                 hit_or_cycle_end: INVALID_INDEX,
                                 hit_distance: 0i64,
                                 reached: next_reached,
                                 step_count: next_step_count,
-                                next_len: next_len,
+                                next_len: match overflowed {
+                                    true -> st.next_len,
+                                    false -> next_len
+                                },
                                 zero_present: st.zero_present,
                                 zero_distance: st.zero_distance,
                                 zero_index: st.zero_index
@@ -2040,27 +2072,13 @@ public machine backward_search(
                                         cycle_scratch,
                                         node_count
                                     );
-                                    SearchResult {
-                                        kind: SEARCH_CYCLE,
-                                        step_count: count,
-                                        distance: outcome.hit_distance,
-                                        zero_present: false,
-                                        zero_distance: 0i64,
-                                        zero_step_count: 0u64
-                                    }
+                                    extracted_result(SEARCH_CYCLE, count, outcome.hit_distance, out_steps.length)
                                 },
                                 false ->
                                     match outcome.zero_present {
                                         true -> {
                                             let zn: u64 = extract_backward_path(steps, outcome.step_count, outcome.zero_index, out_steps);
-                                            SearchResult {
-                                                kind: zero_path_status(outcome.status),
-                                                step_count: 0u64,
-                                                distance: 0i64,
-                                                zero_present: true,
-                                                zero_distance: outcome.zero_distance,
-                                                zero_step_count: zn
-                                            }
+                                            extracted_zero_result(outcome.status, outcome.zero_distance, zn, out_steps.length)
                                         },
                                         false ->
                                             SearchResult {
@@ -2451,14 +2469,21 @@ machine try_relax_contradiction_target(
                     },
                 false -> {
                     let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, target_node, dist, step_idx);
+                    let overflowed: bool8 = next_len == INVALID_INDEX || next_len > next_frontier.length;
                     RelaxState {
-                        status: SEARCH_UNREACHABLE,
+                        status: match overflowed {
+                            true -> SEARCH_OVERFLOW,
+                            false -> SEARCH_UNREACHABLE
+                        },
                         hit_or_cycle_index: INVALID_INDEX,
                         hit_or_cycle_end: INVALID_INDEX,
                         hit_distance: 0i64,
                         reached: next_reached,
                         step_count: next_step_count,
-                        next_len: next_len,
+                        next_len: match overflowed {
+                            true -> st.next_len,
+                            false -> next_len
+                        },
                         zero_present: false,
                         zero_distance: 0i64,
                         zero_index: INVALID_INDEX
@@ -2712,14 +2737,21 @@ machine relax_contradiction_upper_carrier(
                     },
                 false -> {
                     let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, SUBJECT_ZERO, sum.value, zero_idx);
+                    let overflowed: bool8 = next_len == INVALID_INDEX || next_len > next_frontier.length;
                     RelaxState {
-                        status: SEARCH_UNREACHABLE,
+                        status: match overflowed {
+                            true -> SEARCH_OVERFLOW,
+                            false -> SEARCH_UNREACHABLE
+                        },
                         hit_or_cycle_index: INVALID_INDEX,
                         hit_or_cycle_end: INVALID_INDEX,
                         hit_distance: 0i64,
                         reached: next_reached,
                         step_count: next_step_count,
-                        next_len: next_len,
+                        next_len: match overflowed {
+                            true -> st.next_len,
+                            false -> next_len
+                        },
                         zero_present: false,
                         zero_distance: 0i64,
                         zero_index: INVALID_INDEX
@@ -3038,14 +3070,7 @@ public machine contradiction_search(
                                 cycle_scratch,
                                 node_count
                             );
-                            SearchResult {
-                                kind: SEARCH_CYCLE,
-                                step_count: count,
-                                distance: outcome.hit_distance,
-                                zero_present: false,
-                                zero_distance: 0i64,
-                                zero_step_count: 0u64
-                            }
+                            extracted_result(SEARCH_CYCLE, count, outcome.hit_distance, out_steps.length)
                         },
                         outcome.status == SEARCH_OVERFLOW -> empty_search_result(SEARCH_OVERFLOW),
                         _ -> empty_search_result(SEARCH_UNREACHABLE)
