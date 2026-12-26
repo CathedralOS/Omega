@@ -93,8 +93,8 @@ impl DependencyAdmissionInputs<'_> {
             reaches.push(super::super::SettledTargetReach {
                 identity,
                 target: Box::from(target),
-                demand_roots: outcome.demand_roots,
-                selected_requirements: outcome.selected_requirements,
+                demand_roots: outcome.demand_roots.to_vec(),
+                selected_requirements: outcome.selected_requirements.to_vec(),
                 selected_covered_by_entries: outcome.selected_covered_by_entries,
                 numeric_support: outcome.numeric_support,
                 closed: outcome.closed,
@@ -549,7 +549,7 @@ impl CompletedProductSource {
             closed,
             labels,
             bindings,
-            audit.then_some(admitted_paths),
+            audit.then(|| admitted_paths.to_vec()),
             applications,
             unused_generic_imports,
         ))

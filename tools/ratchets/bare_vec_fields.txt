@@ -1087,7 +1087,7 @@
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_build/storage.rs
 5 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_binding_declarations.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_bindings.rs
-17 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/compile_product.rs
+15 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/compile_product.rs
 4 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/dependencies/layout_demand.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_contracts.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_shapes.rs
