@@ -839,7 +839,7 @@ type ParameterOrder = ((ValueId, ValueId), ValueOrder);
 struct MachineFacts {
     id: MachineId,
     ranges: MachineValueRanges,
-    orders: Box<[ParameterOrder]>,
+    orders: std::sync::Arc<[ParameterOrder]>,
 }
 
 impl MachineFacts {
@@ -869,7 +869,7 @@ impl MachineFacts {
         MachineFacts {
             id,
             ranges,
-            orders: orders.into_boxed_slice(),
+            orders: std::sync::Arc::from(orders),
         }
     }
 }
@@ -914,7 +914,7 @@ impl ProvedValueRanges {
             MachineFacts {
                 id,
                 ranges,
-                orders: Box::default(),
+                orders: Arc::default(),
             }
         }))
     }
@@ -977,7 +977,7 @@ impl ProvedValueRanges {
         facts.ranges.parameter(left)?;
         facts.ranges.parameter(right)?;
         let mut possible = ValueOrder::ANY;
-        for &((first, second), order) in &facts.orders {
+        for &((first, second), order) in facts.orders.iter() {
             let (middle, before) = if first == left {
                 (second, order)
             } else if second == left {

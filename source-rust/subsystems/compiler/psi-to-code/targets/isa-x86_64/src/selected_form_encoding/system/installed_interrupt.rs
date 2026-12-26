@@ -10,7 +10,7 @@ pub(crate) use target_x86_64::form_effects::installed_interrupt::{Form, effects}
 
 impl From<crate::X86InstalledTableEncodingError> for Error {
     fn from(error: crate::X86InstalledTableEncodingError) -> Self {
-        Self::InstalledTable(Box::new(error))
+        Self::InstalledTable(std::sync::Arc::new(error))
     }
 }
 
@@ -95,7 +95,7 @@ pub(crate) fn validate(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let expected = encode(physical, kind, alternative, operands)?;
     if bytes != expected.bytes() {
-        return Err(Error::InstalledTable(Box::new(
+        return Err(Error::InstalledTable(std::sync::Arc::new(
             crate::X86InstalledTableEncodingError::ReplayMismatch,
         )));
     }

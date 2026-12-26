@@ -326,12 +326,12 @@ impl VerifiedPsiOptimizationInput {
         calls.reusable_reference_graph =
             reusable_reference_graph.map(|graph| SharedReusableGraph(std::sync::Arc::new(graph)));
         self.native_calls = calls;
-        self.native_seed = Some(Box::new(seed));
+        self.native_seed = Some(std::sync::Arc::new(seed));
         Ok(())
     }
 
     pub fn take_native_seed(&mut self) -> Option<optimization_unit::PsiOptimizationUnit> {
-        self.native_seed.take().map(|unit| *unit)
+        self.native_seed.take().map(std::sync::Arc::unwrap_or_clone)
     }
 }
 

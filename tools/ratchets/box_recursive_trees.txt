@@ -18,8 +18,6 @@
 7 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 2 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
 1 source-rust/subsystems/compiler/psi-to-code/driver/inputs/published_application.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/src/current_ownership/storage_regions.rs
-2 source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/src/lib.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/layout/geometry.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/placed/src/lib.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/internal.rs
@@ -31,11 +29,6 @@
 4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/layout.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/relaxation_record.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence/src/value_ranges.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/structural_stores.rs
-3 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/foreign_calls.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/publication.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/selected_form_encoding.rs
 1 source-rust/subsystems/compiler/psi/execution-inputs/providers/logical_reach.rs
 1 source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/conditions.rs
 1 source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/framing.rs

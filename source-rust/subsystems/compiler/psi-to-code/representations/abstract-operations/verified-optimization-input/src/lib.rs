@@ -49,9 +49,9 @@ pub struct NativeLoweringSelection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedPsiOptimizationInput {
-    native_seed: Option<Box<optimization_unit::PsiOptimizationUnit>>,
+    native_seed: Option<std::sync::Arc<optimization_unit::PsiOptimizationUnit>>,
     native_calls: native_calls::NativeCalls,
-    stack_abi: Option<Box<stack_abi::StackAbi>>,
+    stack_abi: Option<std::sync::Arc<stack_abi::StackAbi>>,
     boundary_calls: std::sync::Arc<target_vocabulary::foreign_calls::BoundaryCalls>,
     settled_entry: Option<std::sync::Arc<target_vocabulary::program_entry::ProgramEntryFacts>>,
     borrowed_storage: borrowed_storage::AdmittedBorrowedStorage,

@@ -34,7 +34,7 @@ use semantic_vocabulary::{MachineId, OperationId, PlaceId};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeploymentEntryFacts {
     pub terminal: terminal_psi::TerminalPsiIdentity,
-    pub profile: Result<target::TargetProfile, Box<str>>, // `Err` carries the unrecognized deployment tag string.
+    pub profile: Result<target::TargetProfile, Arc<str>>, // `Err` carries the unrecognized deployment tag string.
     pub machine: Result<MachineId, &'static str>, // `Err` carries the entry-resolution failure reason.
 }
 

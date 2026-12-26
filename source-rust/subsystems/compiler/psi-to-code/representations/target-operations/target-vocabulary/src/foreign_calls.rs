@@ -20,10 +20,10 @@ pub struct BoundaryCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundarySupply {
     pub boundary: BoundaryMachineId,
-    pub declaration: Box<terminal_psi::BoundaryMachineDeclaration>,
-    pub requirement: Box<str>,
+    pub declaration: std::sync::Arc<terminal_psi::BoundaryMachineDeclaration>,
+    pub requirement: std::sync::Arc<str>,
     pub completion: BoundaryCompletion,
-    pub foreign: Option<Box<crate::NormalizedForeignCallBinding>>,
+    pub foreign: Option<std::sync::Arc<crate::NormalizedForeignCallBinding>>,
     pub native: Option<crate::NativeBindingExecution>,
     pub inline_run: bool,
     pub plan: Option<(usize, [u8; 32])>,

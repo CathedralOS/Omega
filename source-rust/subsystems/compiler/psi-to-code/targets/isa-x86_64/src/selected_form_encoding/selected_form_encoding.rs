@@ -257,7 +257,7 @@ impl X86_64SelectedFormScratch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum X86_64SelectedFormEncodingError {
-    InstalledTable(Box<crate::X86InstalledTableEncodingError>),
+    InstalledTable(std::sync::Arc<crate::X86InstalledTableEncodingError>),
     NonCanonicalPhysicalModel,
     LayoutDependentForm,
     AlternativeMismatch,
