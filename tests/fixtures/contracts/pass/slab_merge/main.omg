@@ -1,0 +1,60 @@
+// Reduced from retire_chunk2. The pair owns the byte equation and adjacency.
+// Each retirement exposes one chunk's fields to the merge through its contract.
+data Extent [linear] {
+    base: u64;
+    length: u64;
+}
+
+data Chunk [linear] {
+    base: u64;
+    byte_length: u64;
+}
+
+data Pair [linear]
+    requires embed(self.left.byte_length) + embed(self.right.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.right.base) == embed(self.left.base) + embed(self.left.byte_length) {
+    byte_length: u64;
+    left: Chunk;
+    right: Chunk;
+}
+
+machine retire(
+    chunk: Chunk
+) -> Extent
+    ensures result.base == chunk.base, result.length == chunk.byte_length {
+    let { base, byte_length } = move chunk;
+    Extent { base: base, length: byte_length }
+}
+
+machine merge_extents(
+    left: Extent,
+    right: Extent
+) -> u64
+    requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0u64
+        || right.length == 0u64
+        || embed(right.base) == embed(left.base) + embed(left.length) {
+    let { base as _, length as left_length } = move left;
+    let { base as _, length as right_length } = move right;
+    left_length + right_length
+}
+
+machine combine(
+    pair: Pair
+) -> u64 {
+    let { byte_length as _, left, right } = move pair;
+    let first: Extent = retire(move left);
+    let second: Extent = retire(move right);
+    merge_extents(move first, move second)
+}
+
+machine main()
+    crashes? Trap {
+    let left: Chunk = Chunk { base: 8u64, byte_length: 4u64 };
+    let right: Chunk = Chunk { base: 12u64, byte_length: 2u64 };
+    let total: u64 = combine(Pair { byte_length: 6u64, left: move left, right: move right });
+    transition total == 6u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

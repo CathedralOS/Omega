@@ -21,6 +21,8 @@ mod support;
 
 mod short_circuit_match;
 
+#[path = "calls/allocator_proofs.rs"]
+mod allocator_proofs;
 #[path = "calls/copied_invocation_contracts.rs"]
 mod copied_invocation_contracts;
 #[path = "calls/invokes_entry_ceiling.rs"]

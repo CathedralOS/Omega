@@ -1,0 +1,30 @@
+// Isolate the call precondition from arithmetic and pair construction.
+// Passing left directly is the control for forwarding it through first.
+data Extent [linear] {
+    base: u64;
+    length: u64;
+}
+
+machine release_adjacent(
+    left: Extent,
+    right: Extent
+)
+    requires left.length == 0u64 || right.length == 0u64 || embed(right.base) == embed(left.base) + embed(left.length) {
+    let { base as _, length as _ } = move left;
+    let { base as _, length as _ } = move right;
+}
+
+machine release_pair(
+    left: Extent,
+    right: Extent
+)
+    requires embed(right.base) == embed(left.base) + embed(left.length) {
+    let first: Extent = move left;
+    release_adjacent(move first, move right);
+}
+
+machine main() {
+    let left: Extent = Extent { base: 8u64, length: 4u64 };
+    let right: Extent = Extent { base: 12u64, length: 2u64 };
+    release_pair(move left, move right);
+}
