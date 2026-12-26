@@ -552,7 +552,7 @@
 5 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/liveness/compute/compute.rs
 18 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/liveness/compute/flow.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/liveness/edge_values/edge_values.rs
-4 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/machine_effects/facts/compute.rs
+2 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/machine_effects/facts/compute.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/register_writes/state.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/tied_registers.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/feature_availability.rs

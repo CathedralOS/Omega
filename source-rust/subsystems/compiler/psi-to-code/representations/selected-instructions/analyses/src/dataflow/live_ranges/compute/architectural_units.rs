@@ -52,19 +52,12 @@ pub(super) fn record_unit_seen(
     }
 }
 
-pub(super) struct ArchitecturalUnitBuilder {
-    pub unit: RegisterUnitId,
-    pub actions: Vec<ArchitecturalUnitAction>,
-    pub fragments: Vec<LiveRangeFragment>,
-    pub edge_connectors: Vec<LiveRangeEdgeConnector>,
-}
-
 #[inline]
 pub(super) fn ensure_unit(
     unit: RegisterUnitId,
     fast_unit_indices: &mut [u32; RegisterMask::CAPACITY],
     high_unit_indices: &mut Vec<u32>,
-    rows: &mut Vec<ArchitecturalUnitBuilder>,
+    units: &mut Vec<RegisterUnitId>,
     open_unit_end: &mut Vec<u32>,
 ) -> usize {
     let unit_index = usize::from(unit.0);
@@ -78,14 +71,9 @@ pub(super) fn ensure_unit(
         &mut high_unit_indices[high_idx]
     };
     if *slot == u32::MAX {
-        let new_slot = rows.len();
+        let new_slot = units.len();
         *slot = new_slot as u32;
-        rows.push(ArchitecturalUnitBuilder {
-            unit,
-            actions: Vec::new(),
-            fragments: Vec::new(),
-            edge_connectors: Vec::new(),
-        });
+        units.push(unit);
         open_unit_end.push(u32::MAX);
         new_slot
     } else {
@@ -109,9 +97,12 @@ pub(super) fn architectural_units(
 > {
     let mut fast_unit_indices = [u32::MAX; RegisterMask::CAPACITY];
     let mut high_unit_indices = Vec::<u32>::new();
-    let mut rows = Vec::<ArchitecturalUnitBuilder>::new();
+    let mut units = Vec::<RegisterUnitId>::new();
     let mut open_unit_end = Vec::<u32>::new();
-    let mut touched_units = Vec::<(usize, usize)>::new();
+    let mut block_fragments = Vec::<(u32, LiveRangeFragment)>::new();
+    let mut fragments_pool = Vec::<(u32, LiveRangeFragment)>::new();
+    let mut actions_pool = Vec::<(u32, ArchitecturalUnitAction)>::new();
+    let mut edges_pool = Vec::<(u32, LiveRangeEdgeConnector)>::new();
     let mut unit_effect_indices = Vec::<usize>::new();
 
     for (block_index, block) in liveness.blocks.iter().enumerate() {
@@ -120,7 +111,7 @@ pub(super) fn architectural_units(
                 unit,
                 &mut fast_unit_indices,
                 &mut high_unit_indices,
-                &mut rows,
+                &mut units,
                 &mut open_unit_end,
             );
         }
@@ -140,12 +131,13 @@ pub(super) fn architectural_units(
                     unit,
                     &mut fast_unit_indices,
                     &mut high_unit_indices,
-                    &mut rows,
+                    &mut units,
                     &mut open_unit_end,
                 );
                 open_unit_end[slot] = block_end;
             }
             unit_effect_indices.clear();
+            block_fragments.clear();
             // When liveness positions are contiguous from `first.position`, we can compute `before`/`after`
             // directly from `inst_idx` and read `SelectedBlock` instructions without per-instruction lookups.
             let dense_selected = selected_block
@@ -183,21 +175,18 @@ pub(super) fn architectural_units(
                                     killed,
                                     &mut fast_unit_indices,
                                     &mut high_unit_indices,
-                                    &mut rows,
+                                    &mut units,
                                     &mut open_unit_end,
                                 );
                                 if open_unit_end[slot] != u32::MAX {
-                                    let frags = &mut rows[slot].fragments;
-                                    if frags.last().map(|fragment| fragment.block)
-                                        != Some(block.block)
-                                    {
-                                        touched_units.push((slot, frags.len()));
-                                    }
-                                    frags.push(LiveRangeFragment {
-                                        block: block.block,
-                                        start: LiveRangePoint(after),
-                                        end: LiveRangePoint(open_unit_end[slot]),
-                                    });
+                                    block_fragments.push((
+                                        slot as u32,
+                                        LiveRangeFragment {
+                                            block: block.block,
+                                            start: LiveRangePoint(after),
+                                            end: LiveRangePoint(open_unit_end[slot]),
+                                        },
+                                    ));
                                     open_unit_end[slot] = u32::MAX;
                                 }
                             }
@@ -207,7 +196,7 @@ pub(super) fn architectural_units(
                                 used,
                                 &mut fast_unit_indices,
                                 &mut high_unit_indices,
-                                &mut rows,
+                                &mut units,
                                 &mut open_unit_end,
                             );
                             if open_unit_end[slot] == u32::MAX {
@@ -224,25 +213,22 @@ pub(super) fn architectural_units(
                         unit,
                         &mut fast_unit_indices,
                         &mut high_unit_indices,
-                        &mut rows,
+                        &mut units,
                         &mut open_unit_end,
                     );
                     if open_unit_end[slot] != u32::MAX {
-                        let frags = &mut rows[slot].fragments;
-                        if frags.last().map(|fragment| fragment.block) != Some(block.block) {
-                            touched_units.push((slot, frags.len()));
-                        }
-                        frags.push(LiveRangeFragment {
-                            block: block.block,
-                            start: LiveRangePoint(block_start),
-                            end: LiveRangePoint(open_unit_end[slot]),
-                        });
+                        block_fragments.push((
+                            slot as u32,
+                            LiveRangeFragment {
+                                block: block.block,
+                                start: LiveRangePoint(block_start),
+                                end: LiveRangePoint(open_unit_end[slot]),
+                            },
+                        ));
                         open_unit_end[slot] = u32::MAX;
                     }
                 }
-                for (slot, first_frag) in touched_units.drain(..) {
-                    rows[slot].fragments[first_frag..].reverse();
-                }
+                fragments_pool.extend(block_fragments.iter().rev().copied());
                 for &inst_idx in unit_effect_indices.iter().rev() {
                     let sel_inst = if inst_idx < term_idx {
                         &sb.instructions[inst_idx]
@@ -279,16 +265,19 @@ pub(super) fn architectural_units(
                                 unit,
                                 &mut fast_unit_indices,
                                 &mut high_unit_indices,
-                                &mut rows,
+                                &mut units,
                                 &mut open_unit_end,
                             );
-                            rows[slot].actions.push(ArchitecturalUnitAction {
-                                block: block.block,
-                                position,
-                                point,
-                                instruction: sel_inst.id,
-                                kind,
-                            });
+                            actions_pool.push((
+                                slot as u32,
+                                ArchitecturalUnitAction {
+                                    block: block.block,
+                                    position,
+                                    point,
+                                    instruction: sel_inst.id,
+                                    kind,
+                                },
+                            ));
                         }
                     }
                 }
@@ -327,20 +316,18 @@ pub(super) fn architectural_units(
                                 killed,
                                 &mut fast_unit_indices,
                                 &mut high_unit_indices,
-                                &mut rows,
+                                &mut units,
                                 &mut open_unit_end,
                             );
                             if open_unit_end[slot] != u32::MAX {
-                                let frags = &mut rows[slot].fragments;
-                                if frags.last().map(|fragment| fragment.block) != Some(block.block)
-                                {
-                                    touched_units.push((slot, frags.len()));
-                                }
-                                frags.push(LiveRangeFragment {
-                                    block: block.block,
-                                    start: LiveRangePoint(after),
-                                    end: LiveRangePoint(open_unit_end[slot]),
-                                });
+                                block_fragments.push((
+                                    slot as u32,
+                                    LiveRangeFragment {
+                                        block: block.block,
+                                        start: LiveRangePoint(after),
+                                        end: LiveRangePoint(open_unit_end[slot]),
+                                    },
+                                ));
                                 open_unit_end[slot] = u32::MAX;
                             }
                         }
@@ -350,7 +337,7 @@ pub(super) fn architectural_units(
                             used,
                             &mut fast_unit_indices,
                             &mut high_unit_indices,
-                            &mut rows,
+                            &mut units,
                             &mut open_unit_end,
                         );
                         if open_unit_end[slot] == u32::MAX {
@@ -363,25 +350,22 @@ pub(super) fn architectural_units(
                         unit,
                         &mut fast_unit_indices,
                         &mut high_unit_indices,
-                        &mut rows,
+                        &mut units,
                         &mut open_unit_end,
                     );
                     if open_unit_end[slot] != u32::MAX {
-                        let frags = &mut rows[slot].fragments;
-                        if frags.last().map(|fragment| fragment.block) != Some(block.block) {
-                            touched_units.push((slot, frags.len()));
-                        }
-                        frags.push(LiveRangeFragment {
-                            block: block.block,
-                            start: LiveRangePoint(block_start),
-                            end: LiveRangePoint(open_unit_end[slot]),
-                        });
+                        block_fragments.push((
+                            slot as u32,
+                            LiveRangeFragment {
+                                block: block.block,
+                                start: LiveRangePoint(block_start),
+                                end: LiveRangePoint(open_unit_end[slot]),
+                            },
+                        ));
                         open_unit_end[slot] = u32::MAX;
                     }
                 }
-                for (slot, first_frag) in touched_units.drain(..) {
-                    rows[slot].fragments[first_frag..].reverse();
-                }
+                fragments_pool.extend(block_fragments.iter().rev().copied());
                 for &inst_idx in unit_effect_indices.iter().rev() {
                     let instruction = &block.instructions[inst_idx];
                     let (unit_uses, unit_defs, unit_clobbers) = if let Some(sb) = selected_block {
@@ -414,16 +398,19 @@ pub(super) fn architectural_units(
                                 unit,
                                 &mut fast_unit_indices,
                                 &mut high_unit_indices,
-                                &mut rows,
+                                &mut units,
                                 &mut open_unit_end,
                             );
-                            rows[slot].actions.push(ArchitecturalUnitAction {
-                                block: block.block,
-                                position: instruction.position,
-                                point,
-                                instruction: instruction.instruction,
-                                kind,
-                            });
+                            actions_pool.push((
+                                slot as u32,
+                                ArchitecturalUnitAction {
+                                    block: block.block,
+                                    position: instruction.position,
+                                    point,
+                                    instruction: instruction.instruction,
+                                    kind,
+                                },
+                            ));
                         }
                     }
                 }
@@ -439,48 +426,90 @@ pub(super) fn architectural_units(
                     unit,
                     &mut fast_unit_indices,
                     &mut high_unit_indices,
-                    &mut rows,
+                    &mut units,
                     &mut open_unit_end,
                 );
-                rows[slot]
-                    .edge_connectors
-                    .push(connector(block.block, edge));
+                edges_pool.push((slot as u32, connector(block.block, edge)));
             }
         }
     }
-    if rows.len() > 1 {
-        rows.sort_unstable_by_key(|row| row.unit);
+    let unit_count = units.len();
+    let mut order: Vec<usize> = (0..unit_count).collect();
+    if order.len() > 1 {
+        order.sort_unstable_by_key(|&slot| units[slot]);
     }
-    let total_actions: usize = rows.iter().map(|row| row.actions.len()).sum();
-    let total_fragments: usize = rows.iter().map(|row| row.fragments.len()).sum();
-    let total_edges: usize = rows.iter().map(|row| row.edge_connectors.len()).sum();
-    let mut arch_actions = Vec::with_capacity(total_actions);
-    let mut arch_fragments = Vec::with_capacity(total_fragments);
-    let mut arch_edge_connectors = Vec::with_capacity(total_edges);
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        let act_start = arch_actions.len();
-        arch_actions.extend(row.actions);
-        let frag_start = arch_fragments.len();
-        arch_fragments.extend(row.fragments);
-        let edge_start = arch_edge_connectors.len();
-        arch_edge_connectors.extend(row.edge_connectors);
+    let mut action_counts = vec![0usize; unit_count];
+    for &(slot, _) in &actions_pool {
+        action_counts[slot as usize] += 1;
+    }
+    let mut fragment_counts = vec![0usize; unit_count];
+    for &(slot, _) in &fragments_pool {
+        fragment_counts[slot as usize] += 1;
+    }
+    let mut edge_counts = vec![0usize; unit_count];
+    for &(slot, _) in &edges_pool {
+        edge_counts[slot as usize] += 1;
+    }
+
+    let mut act_cursors = vec![0usize; unit_count];
+    let mut frag_cursors = vec![0usize; unit_count];
+    let mut edge_cursors = vec![0usize; unit_count];
+    let mut act_offset = 0usize;
+    let mut frag_offset = 0usize;
+    let mut edge_offset = 0usize;
+    let mut out = Vec::with_capacity(unit_count);
+    for &slot in &order {
+        let act_len = action_counts[slot];
+        let frag_len = fragment_counts[slot];
+        let edge_len = edge_counts[slot];
+        act_cursors[slot] = act_offset;
+        frag_cursors[slot] = frag_offset;
+        edge_cursors[slot] = edge_offset;
         out.push(ArchitecturalUnitLiveRange {
-            unit: row.unit,
-            actions: LiveRangeSlice::from_parts(act_start, arch_actions.len() - act_start),
-            fragments: LiveRangeSlice::from_parts(frag_start, arch_fragments.len() - frag_start),
-            edge_connectors: LiveRangeSlice::from_parts(
-                edge_start,
-                arch_edge_connectors.len() - edge_start,
-            ),
+            unit: units[slot],
+            actions: LiveRangeSlice::from_parts(act_offset, act_len),
+            fragments: LiveRangeSlice::from_parts(frag_offset, frag_len),
+            edge_connectors: LiveRangeSlice::from_parts(edge_offset, edge_len),
         });
+        act_offset += act_len;
+        frag_offset += frag_len;
+        edge_offset += edge_len;
     }
-    Ok((
-        out,
-        arch_actions.into_boxed_slice(),
-        arch_fragments.into_boxed_slice(),
-        arch_edge_connectors.into_boxed_slice(),
-    ))
+
+    let arch_actions = if let Some(&(_, first_action)) = actions_pool.first() {
+        let mut buf = vec![first_action; actions_pool.len()];
+        for (slot, action) in actions_pool {
+            let pos = act_cursors[slot as usize];
+            buf[pos] = action;
+            act_cursors[slot as usize] = pos + 1;
+        }
+        buf.into_boxed_slice()
+    } else {
+        Box::new([])
+    };
+    let arch_fragments = if let Some(&(_, first_fragment)) = fragments_pool.first() {
+        let mut buf = vec![first_fragment; fragments_pool.len()];
+        for (slot, fragment) in fragments_pool {
+            let pos = frag_cursors[slot as usize];
+            buf[pos] = fragment;
+            frag_cursors[slot as usize] = pos + 1;
+        }
+        buf.into_boxed_slice()
+    } else {
+        Box::new([])
+    };
+    let arch_edge_connectors = if let Some(&(_, first_edge)) = edges_pool.first() {
+        let mut buf = vec![first_edge; edges_pool.len()];
+        for (slot, edge) in edges_pool {
+            let pos = edge_cursors[slot as usize];
+            buf[pos] = edge;
+            edge_cursors[slot as usize] = pos + 1;
+        }
+        buf.into_boxed_slice()
+    } else {
+        Box::new([])
+    };
+    Ok((out, arch_actions, arch_fragments, arch_edge_connectors))
 }
 
 #[cfg(test)]
@@ -495,7 +524,7 @@ mod tests {
             units.rotate_left(1);
             let mut slots = [u32::MAX; RegisterMask::CAPACITY];
             let mut overflow = Vec::new();
-            let mut rows = Vec::new();
+            let mut registered_units = Vec::new();
             let mut ends = Vec::new();
             let mut seen = RegisterMask::EMPTY;
             for (position, &unit) in units.iter().enumerate() {
@@ -513,7 +542,13 @@ mod tests {
                 assert_eq!(seen, mask);
                 for _ in 0..2 {
                     assert_eq!(
-                        ensure_unit(unit, &mut slots, &mut overflow, &mut rows, &mut ends),
+                        ensure_unit(
+                            unit,
+                            &mut slots,
+                            &mut overflow,
+                            &mut registered_units,
+                            &mut ends,
+                        ),
                         position
                     );
                 }

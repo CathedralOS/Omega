@@ -585,37 +585,43 @@ impl std::hash::Hasher for SemanticKeyHasher {
     }
 }
 
-/// Flat power-of-2 open-addressed index over `RegisterInstructionConstraint` rows
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ConstraintKey(register_model::RegisterConstraintKey);
+
+impl arena::FnvKey for ConstraintKey {
+    #[inline]
+    fn fnv1a_hash(self) -> u64 {
+        hash_constraint_key(self.0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DeclarationKey(MachineSemanticKind, register_model::RegisterConstraintKey);
+
+impl arena::FnvKey for DeclarationKey {
+    #[inline]
+    fn fnv1a_hash(self) -> u64 {
+        hash_declaration_key(self.0, self.1)
+    }
+}
+
+/// Flat open-addressed index over `RegisterInstructionConstraint` rows
 /// keyed by `RegisterConstraintKey` (replaces linear `find_register_constraint` scans).
 pub(super) struct ConstraintLookupTable<'a> {
-    slots: Vec<
-        Option<(
-            register_model::RegisterConstraintKey,
-            &'a register_model::RegisterInstructionConstraint,
-        )>,
-    >,
-    mask: usize,
+    slots: arena::FlatFnvMap<ConstraintKey, &'a register_model::RegisterInstructionConstraint>,
 }
 
 impl<'a> ConstraintLookupTable<'a> {
     fn build(rows: &'a [register_model::RegisterInstructionConstraint]) -> Self {
-        let cap = (rows.len().saturating_mul(2)).max(16).next_power_of_two();
-        let mask = cap - 1;
-        let mut slots = vec![None; cap];
+        let mut slots = arena::FlatFnvMap::with_capacity(rows.len());
         for row in rows {
-            let mut slot = (hash_constraint_key(row.key) as usize) & mask;
-            while let Some((existing_key, _)) = slots[slot] {
-                if existing_key == row.key {
-                    // Preserve first-match semantics of `rows.iter().find(|r| r.key == key)`.
-                    break;
-                }
-                slot = (slot + 1) & mask;
-            }
-            if slots[slot].is_none() {
-                slots[slot] = Some((row.key, row));
+            let key = ConstraintKey(row.key);
+            // Preserve first-match semantics of `rows.iter().find(|r| r.key == key)`.
+            if !slots.contains_key(key) {
+                slots.insert(key, row);
             }
         }
-        Self { slots, mask }
+        Self { slots }
     }
 
     #[inline]
@@ -623,83 +629,41 @@ impl<'a> ConstraintLookupTable<'a> {
         &self,
         key: register_model::RegisterConstraintKey,
     ) -> Option<&'a register_model::RegisterInstructionConstraint> {
-        let mut slot = (hash_constraint_key(key) as usize) & self.mask;
-        loop {
-            match self.slots[slot] {
-                Some((existing_key, row)) if existing_key == key => return Some(row),
-                Some(_) => slot = (slot + 1) & self.mask,
-                None => return None,
-            }
-        }
+        self.slots.get(ConstraintKey(key)).copied()
     }
 }
 
-/// Flat power-of-2 open-addressed index over `MachineEffectDeclaration` rows keyed by
+/// Flat open-addressed index over `MachineEffectDeclaration` rows keyed by
 /// `(MachineSemanticKind, RegisterConstraintKey)`. A secondary table keyed by
 /// `RegisterConstraintKey` alone skips byte-by-byte semantic hashing whenever a
 /// constraint maps to exactly one declaration. Duplicate keys store `None` so
 /// `exact_declaration` reports `AmbiguousDeclaration` in O(1).
 struct DeclarationLookupTable<'a> {
-    slots: Vec<
-        Option<(
-            (MachineSemanticKind, register_model::RegisterConstraintKey),
-            Option<&'a MachineEffectDeclaration>,
-        )>,
-    >,
-    mask: usize,
-    by_constraint: Vec<
-        Option<(
-            register_model::RegisterConstraintKey,
-            Option<&'a MachineEffectDeclaration>,
-        )>,
-    >,
-    constraint_mask: usize,
+    slots: arena::FlatFnvMap<DeclarationKey, Option<&'a MachineEffectDeclaration>>,
+    by_constraint: arena::FlatFnvMap<ConstraintKey, Option<&'a MachineEffectDeclaration>>,
 }
 
 impl<'a> DeclarationLookupTable<'a> {
     fn build(rows: &'a [MachineEffectDeclaration]) -> Self {
-        let cap = (rows.len().saturating_mul(2)).max(16).next_power_of_two();
-        let mask = cap - 1;
-        let mut slots = vec![None; cap];
-        let mut by_constraint = vec![None; cap];
+        let mut slots = arena::FlatFnvMap::with_capacity(rows.len());
+        let mut by_constraint = arena::FlatFnvMap::with_capacity(rows.len());
         for row in rows {
-            let key = (row.semantic, row.constraint);
-            let mut slot = (hash_declaration_key(row.semantic, row.constraint) as usize) & mask;
-            loop {
-                match slots[slot] {
-                    Some((existing_key, ref mut value)) if existing_key == key => {
-                        *value = None;
-                        break;
-                    }
-                    Some(_) => slot = (slot + 1) & mask,
-                    None => {
-                        slots[slot] = Some((key, Some(row)));
-                        break;
-                    }
-                }
+            let key = DeclarationKey(row.semantic, row.constraint);
+            if let Some(existing) = slots.get_mut(key) {
+                *existing = None;
+            } else {
+                slots.insert(key, Some(row));
             }
-            let mut cslot = (hash_constraint_key(row.constraint) as usize) & mask;
-            loop {
-                match by_constraint[cslot] {
-                    Some((existing_constraint, ref mut value))
-                        if existing_constraint == row.constraint =>
-                    {
-                        *value = None;
-                        break;
-                    }
-                    Some(_) => cslot = (cslot + 1) & mask,
-                    None => {
-                        by_constraint[cslot] = Some((row.constraint, Some(row)));
-                        break;
-                    }
-                }
+            let ckey = ConstraintKey(row.constraint);
+            if let Some(existing) = by_constraint.get_mut(ckey) {
+                *existing = None;
+            } else {
+                by_constraint.insert(ckey, Some(row));
             }
         }
         Self {
             slots,
-            mask,
             by_constraint,
-            constraint_mask: mask,
         }
     }
 
@@ -709,28 +673,14 @@ impl<'a> DeclarationLookupTable<'a> {
         semantic: MachineSemanticKind,
         constraint: register_model::RegisterConstraintKey,
     ) -> Option<Option<&'a MachineEffectDeclaration>> {
-        let mut cslot = (hash_constraint_key(constraint) as usize) & self.constraint_mask;
-        loop {
-            match self.by_constraint[cslot] {
-                Some((existing_constraint, Some(row))) if existing_constraint == constraint => {
-                    return (row.semantic == semantic).then_some(Some(row));
-                }
-                Some((existing_constraint, None)) if existing_constraint == constraint => {
-                    break;
-                }
-                Some(_) => cslot = (cslot + 1) & self.constraint_mask,
-                None => return None,
-            }
+        match self.by_constraint.get(ConstraintKey(constraint)) {
+            Some(Some(row)) => return (row.semantic == semantic).then_some(Some(*row)),
+            Some(None) => {}
+            None => return None,
         }
-        let target = (semantic, constraint);
-        let mut slot = (hash_declaration_key(semantic, constraint) as usize) & self.mask;
-        loop {
-            match self.slots[slot] {
-                Some((existing_key, value)) if existing_key == target => return Some(value),
-                Some(_) => slot = (slot + 1) & self.mask,
-                None => return None,
-            }
-        }
+        self.slots
+            .get(DeclarationKey(semantic, constraint))
+            .copied()
     }
 }
 
