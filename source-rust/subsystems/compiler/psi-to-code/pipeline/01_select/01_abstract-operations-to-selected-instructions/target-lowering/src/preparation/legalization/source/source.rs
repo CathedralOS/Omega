@@ -43,6 +43,7 @@ type ProjectedFunctionWithScalarSubstitutions = (
 );
 
 pub(crate) struct SourceFunctionRosters {
+    pub(super) uses: super::OperationUses,
     pub scalar_functions: Vec<LegalizedScalarFunction>, // One per `TargetFunction`, in the same order as `target.functions`.
     pub invariant_scalar_parameters: Vec<InvariantScalarParameter>, // Sorted by `(machine, parameter)` for deterministic output across parallel runs.
 }
@@ -485,7 +486,7 @@ pub(crate) fn derive_target_function_rosters_validated(
             })
             .collect::<Result<Vec<_>, LegalizationError>>()?
     };
-    finalize_rosters(projected)
+    finalize_rosters(super::OperationUses::collect(target), projected)
 }
 
 /// Same projection as [`derive_target_function_rosters_validated`], but moves large
@@ -505,6 +506,7 @@ pub(crate) fn derive_target_function_rosters_taking_validated(
     ),
     LegalizationError,
 > {
+    let uses = super::OperationUses::collect(target);
     let function_count = target.functions.len();
     let mut owned_functions = std::mem::take(&mut target.functions);
     let result = {
@@ -522,8 +524,11 @@ pub(crate) fn derive_target_function_rosters_taking_validated(
                     eliminate_invariant_block_parameters,
                     validation,
                 )?);
+                // No replay archive owns this input. Keep the signature for ABI
+                // preparation, but release the blocks before projecting the next function.
+                function.graph.blocks = Vec::new();
             }
-            finalize_rosters(projected)
+            finalize_rosters(uses, projected)
         }
     };
     target.functions = owned_functions;
@@ -531,6 +536,7 @@ pub(crate) fn derive_target_function_rosters_taking_validated(
 }
 
 fn finalize_rosters(
+    uses: super::OperationUses,
     projected: Vec<ProjectedFunctionWithScalarSubstitutions>,
 ) -> Result<
     (
@@ -552,6 +558,7 @@ fn finalize_rosters(
     invariant_scalar_parameters.sort_unstable_by_key(|row| (row.machine, row.parameter));
     Ok((
         SourceFunctionRosters {
+            uses,
             scalar_functions,
             invariant_scalar_parameters,
         },
