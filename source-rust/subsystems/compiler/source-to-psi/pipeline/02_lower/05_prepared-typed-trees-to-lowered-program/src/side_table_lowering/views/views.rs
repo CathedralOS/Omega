@@ -1102,7 +1102,7 @@ fn publish_access_lifecycles(
                     .specialized_boundary_methods
                     .iter()
                     .filter(|method| {
-                        method.type_args.as_slice() == [role_type]
+                        method.type_args.as_ref() == [role_type]
                             && is_profile_supply_requirement(method.requirement)
                     })
                     .map(|method| method.boundary_id)
@@ -1124,7 +1124,7 @@ fn publish_access_lifecycles(
                                 is_profile_supply_requirement(entry.requirement)
                                     && !context.specialized_boundary_methods.iter().any(|method| {
                                         method.boundary_id == entry.boundary
-                                            && method.type_args.as_slice() != [role_type]
+                                            && method.type_args.as_ref() != [role_type]
                                     })
                             })
                             .map(|entry| entry.boundary)
@@ -1264,7 +1264,8 @@ fn publish_access_lifecycles(
                     .filter(|entry| {
                         entry.value_symbol_id == layout_row.value_symbol_id
                             && entry.policy_symbol_id == layout_row.policy_symbol_id
-                            && entry.policy_const_args == layout_row.policy_const_args
+                            && entry.policy_const_args.as_slice()
+                                == layout_row.policy_const_args.as_ref()
                     })
                     .collect();
                 matching_entries.sort_by(|left, right| left.target_name.cmp(&right.target_name));

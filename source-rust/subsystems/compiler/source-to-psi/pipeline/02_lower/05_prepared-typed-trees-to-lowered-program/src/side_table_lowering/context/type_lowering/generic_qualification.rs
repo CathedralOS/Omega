@@ -1147,8 +1147,8 @@ impl<'a> SideTableContext<'a> {
             self.erased_structural_fields.get(base_id.get()).cloned()
         {
             let remapped = old_erased_structural
-                .into_iter()
-                .map(|field_id| id_map.field(field_id))
+                .iter()
+                .map(|&field_id| id_map.field(field_id))
                 .collect();
             self.erased_structural_fields.insert(id.get(), remapped);
         }

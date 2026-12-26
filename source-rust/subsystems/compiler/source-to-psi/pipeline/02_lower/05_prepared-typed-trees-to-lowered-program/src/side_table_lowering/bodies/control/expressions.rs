@@ -1332,7 +1332,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     && !self.context.prepared.fixed_layouts.iter().any(|entry| {
                                         entry.value_symbol_id == row.value_symbol_id
                                             && entry.policy_symbol_id == row.policy_symbol_id
-                                            && entry.policy_const_args == row.policy_const_args
+                                            && entry.policy_const_args.as_slice()
+                                                == row.policy_const_args.as_ref()
                                     })
                             })
                         {

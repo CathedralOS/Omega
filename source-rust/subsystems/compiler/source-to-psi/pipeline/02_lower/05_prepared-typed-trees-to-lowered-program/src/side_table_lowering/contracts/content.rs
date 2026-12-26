@@ -238,7 +238,7 @@ fn format_canonical_generic_arg(
                 Some(head)
             } else {
                 let mut rendered = Vec::with_capacity(args.len());
-                for nested in args {
+                for nested in args.iter() {
                     rendered.push(format_canonical_generic_arg(context, nested)?);
                 }
                 Some(format!("{head}<{}>", rendered.join(",")))

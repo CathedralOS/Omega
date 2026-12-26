@@ -342,7 +342,7 @@ impl<'a> SideTableContext<'a> {
         });
         if !erased_structural.is_empty() {
             self.erased_structural_fields
-                .insert(record_id.get(), erased_structural);
+                .insert(record_id.get(), std::sync::Arc::from(erased_structural));
         }
         if let Some((carrier_id, application)) = selected_opaque_carrier {
             self.opaque_representations
@@ -538,7 +538,7 @@ impl<'a> SideTableContext<'a> {
                     case_pairs.push(super::LoweredLayoutStorageCasePair {
                         record_case: new_case_id,
                         schema_case: old_case_id,
-                        payload_field_pairs,
+                        payload_field_pairs: std::sync::Arc::from(payload_field_pairs),
                     });
                     new_cases.push(case_ty);
                 }
@@ -627,9 +627,9 @@ impl<'a> SideTableContext<'a> {
                 schema_record_id,
                 value_symbol_id,
                 policy_symbol_id,
-                policy_const_args,
-                field_pairs,
-                case_pairs,
+                policy_const_args: std::sync::Arc::from(policy_const_args),
+                field_pairs: std::sync::Arc::from(field_pairs),
+                case_pairs: std::sync::Arc::from(case_pairs),
             });
         Ok(Some(record_id))
     }
@@ -732,7 +732,7 @@ impl<'a> SideTableContext<'a> {
             self.pending_cleanups.push(super::PendingRecordCleanup {
                 record: record_id,
                 auto_cleanup,
-                consumer_symbols,
+                consumer_symbols: std::sync::Arc::from(consumer_symbols),
                 policy_span,
             });
         }
@@ -901,7 +901,7 @@ impl<'a> SideTableContext<'a> {
             let (args, _) = self.canonicalize_generic_args(arguments, spec_type_args);
             canonical_args[1] = CanonicalGenericArg::GenericInstance {
                 owner_symbol: row.data_first,
-                args,
+                args: std::sync::Arc::from(args),
             };
         }
         // Value indices travel as erased witnesses. The names of the caller and
@@ -2384,7 +2384,7 @@ impl SideTableContext<'_> {
                         args: supplied,
                     },
                 ) if owner_symbol == other && args.len() == supplied.len() => {
-                    pending.extend(args.iter().zip(supplied))
+                    pending.extend(args.iter().zip(supplied.iter()))
                 }
                 (
                     Argument::Reference { access, inner },
@@ -2419,7 +2419,7 @@ fn nested_package_witness_uses_the_supplied_integer_type() {
     let actual = StructuralTypeId::new(3).unwrap();
     let nested = |argument| CanonicalGenericArg::GenericInstance {
         owner_symbol: 2,
-        args: vec![argument],
+        args: std::sync::Arc::from([argument]),
     };
     context
         .data_instances

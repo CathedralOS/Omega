@@ -1400,11 +1400,9 @@ fn specialized_protocol(
         return None;
     }
     let type_args = vec![carrier.raw()];
-    if let Some(row) = context
-        .specialized_boundary_methods
-        .iter()
-        .find(|row| row.requirement.signature == handle && row.type_args == type_args)
-    {
+    if let Some(row) = context.specialized_boundary_methods.iter().find(|row| {
+        row.requirement.signature == handle && row.type_args.as_ref() == type_args.as_slice()
+    }) {
         return Some(row.boundary_id);
     }
     let previous = context.boundary_method.replace(handle);
@@ -1429,10 +1427,10 @@ fn specialized_protocol(
                 signature: handle,
             },
             boundary_id,
-            type_args,
-            type_arg_refs: Vec::new(),
-            type_arg_domains: Vec::new(),
-            const_overrides: Vec::new(),
+            type_args: std::sync::Arc::from(type_args),
+            type_arg_refs: std::sync::Arc::from([]),
+            type_arg_domains: std::sync::Arc::from([]),
+            const_overrides: std::sync::Arc::from([]),
         });
     Some(boundary_id)
 }

@@ -171,8 +171,8 @@ pub(super) enum ServiceArgKey {
     Boolean(bool),
     Symbol(SymbolId),
     Type(u32),
-    Applied(SymbolId, Vec<ServiceArgKey>),
-    Qualified(std::sync::Arc<ServiceArgKey>, Vec<u32>),
+    Applied(SymbolId, std::sync::Arc<[ServiceArgKey]>),
+    Qualified(std::sync::Arc<ServiceArgKey>, std::sync::Arc<[u32]>),
     Unresolved(TypeReferenceHandle),
 }
 
@@ -207,7 +207,7 @@ impl ServiceArgKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ServiceKey {
     Declaration(SymbolId),
-    Applied(SymbolId, Vec<ServiceArgKey>),
+    Applied(SymbolId, std::sync::Arc<[ServiceArgKey]>),
     Intrinsic(IntrinsicService),
     Unresolved(TypeReferenceHandle),
 }
@@ -265,10 +265,10 @@ pub(crate) struct LoweredNativeCallback {
 pub(crate) struct SpecializedBoundaryMethod {
     pub requirement: super::BoundaryRequirement,
     pub boundary_id: BoundaryMachineId,
-    pub type_args: Vec<u32>,
-    pub type_arg_refs: Vec<TypeReferenceHandle>,
-    pub type_arg_domains: Vec<Vec<u32>>,
-    pub const_overrides: Vec<(usize, u64)>,
+    pub type_args: std::sync::Arc<[u32]>,
+    pub type_arg_refs: std::sync::Arc<[TypeReferenceHandle]>,
+    pub type_arg_domains: std::sync::Arc<[std::sync::Arc<[u32]>]>,
+    pub const_overrides: std::sync::Arc<[(usize, u64)]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,12 +327,13 @@ impl BoundaryCallSiteScope {
 /// or a generic `CallingPolicy` conformance `plan` machine.
 #[derive(Debug, Clone)]
 pub(crate) struct SyntheticConformanceSpec {
-    pub type_args: Vec<u32>,
-    pub type_arg_refs: Vec<TypeReferenceHandle>,
-    pub const_overrides: Vec<(usize, u64)>,
+    pub type_args: std::sync::Arc<[u32]>,
+    pub type_arg_refs: std::sync::Arc<[TypeReferenceHandle]>,
+    pub const_overrides: std::sync::Arc<[(usize, u64)]>,
     pub boundary_id: Option<BoundaryMachineId>,
     pub calling_policy_owner_trait: Option<u32>,
-    pub symbolic_const_params: Vec<(std::sync::Arc<str>, semantic_vocabulary::IntegerType)>,
+    pub symbolic_const_params:
+        std::sync::Arc<[(std::sync::Arc<str>, semantic_vocabulary::IntegerType)]>,
 }
 
 impl MachineSource {
@@ -508,12 +509,12 @@ pub(super) enum CanonicalGenericArg {
     ConstBool(bool),
     GenericInstance {
         owner_symbol: u32,
-        args: Vec<CanonicalGenericArg>,
+        args: std::sync::Arc<[CanonicalGenericArg]>,
     },
     ConformanceValue {
         trait_symbol: u32,
-        trait_args: Vec<CanonicalGenericArg>,
-        members: Vec<(std::sync::Arc<str>, CanonicalConformanceMember)>,
+        trait_args: std::sync::Arc<[CanonicalGenericArg]>,
+        members: std::sync::Arc<[(std::sync::Arc<str>, CanonicalConformanceMember)]>,
     },
     Reference {
         access: u32,
@@ -542,7 +543,7 @@ fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
         CanonicalGenericArg::GenericInstance { owner_symbol, args } => {
             hash = fnv1a_mix_u32(fnv1a_mix_u32(hash, 4), *owner_symbol);
             hash = fnv1a_mix_u32(hash, args.len() as u32);
-            for nested in args {
+            for nested in args.iter() {
                 hash = hash_canonical_generic_arg(hash, nested);
             }
             hash
@@ -554,11 +555,11 @@ fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
         } => {
             hash = fnv1a_mix_u32(fnv1a_mix_u32(hash, 8), *trait_symbol);
             hash = fnv1a_mix_u32(hash, trait_args.len() as u32);
-            for arg in trait_args {
+            for arg in trait_args.iter() {
                 hash = hash_canonical_generic_arg(hash, arg);
             }
             hash = fnv1a_mix_u32(hash, members.len() as u32);
-            for (name, member) in members {
+            for (name, member) in members.iter() {
                 for &byte in name.as_bytes() {
                     hash = fnv1a_mix_u32(hash, u32::from(byte));
                 }
@@ -845,7 +846,7 @@ impl OuterSpecTypeArgsStack {
 pub(super) struct LoweredLayoutStorageCasePair {
     pub record_case: StructuralCaseId,
     pub schema_case: StructuralCaseId,
-    pub payload_field_pairs: Vec<(StructuralFieldId, StructuralFieldId)>,
+    pub payload_field_pairs: std::sync::Arc<[(StructuralFieldId, StructuralFieldId)]>,
 }
 
 #[derive(Debug, Clone)]
@@ -854,9 +855,9 @@ pub(super) struct LoweredLayoutStorageRecord {
     pub schema_record_id: StructuralTypeId,
     pub value_symbol_id: u32,
     pub policy_symbol_id: u32,
-    pub policy_const_args: Vec<u64>,
-    pub field_pairs: Vec<(StructuralFieldId, StructuralFieldId)>,
-    pub case_pairs: Vec<LoweredLayoutStorageCasePair>,
+    pub policy_const_args: std::sync::Arc<[u64]>,
+    pub field_pairs: std::sync::Arc<[(StructuralFieldId, StructuralFieldId)]>,
+    pub case_pairs: std::sync::Arc<[LoweredLayoutStorageCasePair]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1015,7 +1016,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Structural field IDs declared `[erased]` on a record or sum case whose
     /// carrier is itself an erased zero-byte custody record (e.g. `Region`).
     pub(super) erased_structural_fields:
-        FlatFnvMap<u64, Vec<semantic_vocabulary::StructuralFieldId>>,
+        FlatFnvMap<u64, std::sync::Arc<[semantic_vocabulary::StructuralFieldId]>>,
     pub(super) layout_storage_records: Vec<LoweredLayoutStorageRecord>,
     pub(super) deferred_const_initializers: Vec<(u32, ItemHandle, usize)>,
     pub(super) qualified_record_bases: Vec<(StructuralTypeId, StructuralTypeId)>,
@@ -1026,14 +1027,14 @@ pub(crate) struct SideTableContext<'a> {
     pub syntax: &'a SyntaxTrees,
     /// Valid, parameterless root aliases in source/name order. Equal keys keep
     /// declaration order for the first-match and unique-match lookup rules.
-    local_aliases: Vec<((usize, &'a str), TypeReferenceHandle)>,
+    local_aliases: std::sync::Arc<[((usize, &'a str), TypeReferenceHandle)]>,
     pub dense_index: &'a DenseSyntaxIndex,
     pub resolved: &'a ResolvedSideTable,
     pub typed: &'a TypedSideTable,
     pub prepared: &'a PreparedSideTable,
     /// Dense 1-based index into `prepared.expression_consts`, keyed by global
     /// expression slot (`0` means no monomorphic folded constant).
-    pub(super) expression_const_slots: Vec<u32>,
+    pub(super) expression_const_slots: std::sync::Arc<[u32]>,
     pub(super) callback_dependencies: super::declarations::CallbackDependencies,
     pub(super) defaults: &'a [TraitDefault],
 
@@ -1145,9 +1146,9 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) issued_domains: Vec<(crate::body::DomainInstance, Option<crate::body::ValueType>)>,
     pub(super) generic_access_domains: Vec<(
         u32,
-        Vec<CanonicalGenericArg>,
+        std::sync::Arc<[CanonicalGenericArg]>,
         std::sync::Arc<str>,
-        Vec<std::sync::Arc<str>>,
+        std::sync::Arc<[std::sync::Arc<str>]>,
     )>,
     pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
@@ -1254,7 +1255,7 @@ pub(crate) struct SideTableContext<'a> {
 pub(crate) struct PendingRecordCleanup {
     pub record: StructuralTypeId,
     pub auto_cleanup: Option<(SymbolId, source_text::SourceSpan)>,
-    pub consumer_symbols: Vec<SymbolId>,
+    pub consumer_symbols: std::sync::Arc<[SymbolId]>,
     pub policy_span: source_text::SourceSpan,
 }
 
@@ -1438,7 +1439,7 @@ impl<'a> SideTableContext<'a> {
         }
         Self {
             member_parameters,
-            local_aliases,
+            local_aliases: std::sync::Arc::from(local_aliases),
             finite_contracts: Vec::new(),
             erased_structural_fields: FlatFnvMap::new(),
             layout_storage_records: Vec::new(),
@@ -1463,7 +1464,7 @@ impl<'a> SideTableContext<'a> {
             typed,
             prepared,
             expression_const_slots: if prepared.expression_consts.is_empty() {
-                Vec::new()
+                std::sync::Arc::from([])
             } else {
                 let mut max_slot = 0usize;
                 for entry in &prepared.expression_consts {
@@ -1479,7 +1480,7 @@ impl<'a> SideTableContext<'a> {
                             .expect("expression_consts index fits u32");
                     }
                 }
-                slots
+                std::sync::Arc::from(slots)
             },
             defaults: &[],
             symbol_to_record: FlatFnvMap::new(),
@@ -1791,7 +1792,7 @@ impl<'a> SideTableContext<'a> {
         } else if let Some(synth_idx) = plan.synthetic_spec {
             self.synthetic_conformance_specs
                 .get(synth_idx)
-                .map_or(&[], |spec| spec.type_args.as_slice())
+                .map_or(&[], |spec| spec.type_args.as_ref())
         } else {
             &[]
         }
@@ -1838,7 +1839,7 @@ impl<'a> SideTableContext<'a> {
         if let Some(synth_idx) = plan.synthetic_spec {
             self.synthetic_conformance_specs
                 .get(synth_idx)
-                .map_or(&[], |spec| spec.const_overrides.as_slice())
+                .map_or(&[], |spec| spec.const_overrides.as_ref())
         } else {
             &[]
         }
@@ -2072,18 +2073,7 @@ impl<'a> SideTableContext<'a> {
                 .collect(),
             pending_cleanups: Arc::from(self.pending_cleanups.as_slice()),
             issued_domains: Arc::from(self.issued_domains.as_slice()),
-            generic_access_domains: self
-                .generic_access_domains
-                .iter()
-                .map(|(sym, args, name, names)| {
-                    (
-                        *sym,
-                        Arc::from(args.as_slice()),
-                        Arc::clone(name),
-                        Arc::from(names.as_slice()),
-                    )
-                })
-                .collect(),
+            generic_access_domains: Arc::from(self.generic_access_domains.as_slice()),
             trait_records: Arc::from(self.trait_records.as_slice()),
             service_keys: Arc::from(self.service_keys.as_slice()),
             service_aliases: Arc::from(self.service_aliases.as_slice()),
@@ -2141,20 +2131,10 @@ impl<'a> SideTableContext<'a> {
         );
         restore_vec(&mut self.pending_cleanups, &snap.pending_cleanups);
         restore_vec(&mut self.issued_domains, &snap.issued_domains);
-        self.generic_access_domains.clear();
-        self.generic_access_domains
-            .extend(
-                snap.generic_access_domains
-                    .iter()
-                    .map(|(sym, args, name, names)| {
-                        (
-                            *sym,
-                            args.to_vec(),
-                            std::sync::Arc::clone(name),
-                            names.to_vec(),
-                        )
-                    }),
-            );
+        restore_vec(
+            &mut self.generic_access_domains,
+            &snap.generic_access_domains,
+        );
         restore_vec(&mut self.trait_records, &snap.trait_records);
         restore_vec(&mut self.service_keys, &snap.service_keys);
         restore_vec(&mut self.service_aliases, &snap.service_aliases);
