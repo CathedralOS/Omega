@@ -1,10 +1,10 @@
 // We execute a canonical Terminal Psi program under an explicit isolated host
-// root (`HostedTerminalProgram`, `execute_installed`, `execute_installed_streaming`).
+// root (`HostedTerminalProgram`, `execute_installed`).
 //
 // `HostedTerminalProgram::prepare` checks either host producer authorization or
 // contained-interpretation admission, cross-checks `RuntimeExecutionProvisions`,
 // target selection, and provider proposals, and admits target layouts and host
-// boundary selections. `execute_installed_with_analysis_mode` then establishes
+// boundary selections. `execute_installed_with_analysis` then establishes
 // entry inputs, instantiates the program, binds host imports and child
 // components, seals the instance inside `serial::Invocation`, and steps it in
 // bounded `quantum` slices until completion or work-budget exhaustion.
@@ -309,14 +309,6 @@ pub fn execute_installed(
     execute_installed_mode(host, installation, quantum, ObservationMode::Capture)
 }
 
-pub fn execute_installed_streaming(
-    host: HostedTerminalProgram<'_>,
-    installation: TerminalRuntimeSupplies,
-    quantum: std::num::NonZeroU64,
-) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    execute_installed_mode(host, installation, quantum, ObservationMode::Stream)
-}
-
 pub(crate) enum ObservationMode {
     Capture,
     Outputs,
@@ -348,7 +340,7 @@ pub(crate) fn execute_installed_mode(
         .with_execution_context(Some(&installation), scalar_admission);
     let request = host.into_request();
     let callable_analysis = program.callable_analysis_for_installation(Some(&installation));
-    execute_installed_with_analysis_mode(
+    execute_installed_with_analysis(
         &program,
         cohort_entry,
         request,
@@ -360,25 +352,6 @@ pub(crate) fn execute_installed_mode(
 }
 
 pub(crate) fn execute_installed_with_analysis<'program>(
-    program: &TerminalProgram<'program>,
-    cohort_entry: Option<semantic_vocabulary::MachineId>,
-    request: TerminalRuntimeRequest<'program>,
-    installation: TerminalRuntimeSupplies,
-    callable_analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, 'program>,
-    quantum: std::num::NonZeroU64,
-) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    execute_installed_with_analysis_mode(
-        program,
-        cohort_entry,
-        request,
-        installation,
-        callable_analysis,
-        quantum,
-        ObservationMode::Capture,
-    )
-}
-
-fn execute_installed_with_analysis_mode<'program>(
     program: &TerminalProgram<'program>,
     cohort_entry: Option<semantic_vocabulary::MachineId>,
     request: TerminalRuntimeRequest<'program>,
