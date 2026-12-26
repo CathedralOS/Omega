@@ -319,7 +319,7 @@ machine execute_saved_checked(
     scratch: @mutable RunScratch,
     dec_scratch: @mutable |decode|::Storage
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     transition !|decode|::prepare_with_limits(dec_scratch, artifact_bytes, limits) {
@@ -365,7 +365,7 @@ machine execute_saved_with_catalog(
     dec_scratch: @mutable |decode|::Storage,
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     let length: u64 = artifact_bytes.length;
@@ -488,7 +488,7 @@ machine run_in_scratch(
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     transition !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) {
@@ -555,7 +555,7 @@ machine run_in_scratch_slots(
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     transition slots.length > 0u64 {
@@ -587,7 +587,7 @@ machine run_artifact_with_buffer(
     product_run: @mutable ProductRun,
     slots: @mutable [RunScratch]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     transition allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
@@ -633,7 +633,7 @@ public machine run_artifact(
     trusted_arg_index: u64,
     product_run: @mutable ProductRun
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1056,7 +1056,7 @@ machine execute_guest(
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     guest: @mutable GuestArgumentsBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     let first: u64 = product_run.options.guest_first;
@@ -1128,7 +1128,7 @@ machine run_guest(
     manifest: @[u8],
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     transition allocate_guest_arguments() {
@@ -1152,7 +1152,7 @@ machine run_cli_entry(
     bound_checked: @|frontend|::Stage06Workspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap {
@@ -1199,7 +1199,7 @@ machine execute_source(
     dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     let bindings: @[|native|::Published] = |frontend|::published_bindings(workspace);
