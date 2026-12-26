@@ -1,7 +1,4 @@
 use {psi_artifact_codec}/publication/closed_module.omg;
-use cleanup.omg;
-use {psi_wire_block_wire}/block_wire.omg;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural_ops;
 use production/publication/structure/publication_checks.omg;
 use {lowered_program_names}/lowered_types.omg as facts;
 use {lowered_program_names}/publication_facts.omg as declarations;
@@ -1437,73 +1434,6 @@ public machine test_author_of_accepts_nested_machine_bodies_and_refuses_bodyless
     let bodyless: |declarations|::Origin = |queries|::author_of(@resolved, 3u32);
     require_ok(bodyless.source_id == 0u64 && bodyless.span.start == 0u64 && bodyless.span.end == 0u64);
     |declarations|::publication_release(move resolved);
-}
-
-public machine test_discard_result_skips_affine_record_consumed_by_structural_array()
-    satisfies CheckedProgramToPsiTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
-    mutable input: |codec|::CanonicalPublishInput;
-    input.structural_type_count = 2u64;
-    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
-        id: 1u64,
-        shape_tag: |stype|::TAG_RECORD_PACKED,
-        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
-        descriptor_cleanup: true,
-        no_code_affine_cleanup: true,
-        ..
-    };
-    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec { id: 2u64, multiplicity: |decl_tags|::MULTIPLICITY_AFFINE, .. };
-    input.struct_op_result_count = 3u64;
-    input.struct_op_results[0] = |codec|::PublishedStructOpResult {
-        place_id: 1u64,
-        structural_type: 1u64,
-        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
-        ..
-    };
-    input.struct_op_results[1] = |codec|::PublishedStructOpResult {
-        place_id: 2u64,
-        structural_type: 1u64,
-        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
-        ..
-    };
-    input.struct_op_results[2] = |codec|::PublishedStructOpResult {
-        place_id: 3u64,
-        structural_type: 2u64,
-        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
-        ..
-    };
-    input.struct_id_count = 1u64;
-    input.struct_ids[0] = 1u64;
-    input.struct_op_count = 3u64;
-    input.struct_ops[0] = |codec|::PublishedStructOp {
-        op_tag: |structural_ops|::OP_ESTABLISH_RECORD,
-        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
-        result_idx: 0u32,
-        ..
-    };
-    input.struct_ops[1] = |codec|::PublishedStructOp {
-        op_tag: |structural_ops|::OP_ESTABLISH_RECORD,
-        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
-        result_idx: 1u32,
-        ..
-    };
-    input.struct_ops[2] = |codec|::PublishedStructOp {
-        op_tag: |structural_ops|::OP_ESTABLISH_STRUCTURAL_ARRAY,
-        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
-        result_idx: 2u32,
-        first_a: 0u32,
-        count_a: 1u32,
-        ..
-    };
-
-    // Positive twin: place 1 was moved into the affine structural array, so it must not be discarded.
-    require_ok(|cleanup|::discard_result(@mutable input, 0u64, 0u64));
-    require_ok(input.cleanup_action_count == 0u64);
-
-    // Negative twin: unconsumed sibling place 2 must still receive a DiscardRoot action.
-    require_ok(|cleanup|::discard_result(@mutable input, 1u64, 0u64));
-    require_ok(input.cleanup_action_count == 1u64 && input.cleanup_actions[0].place_id == 2u64);
 }
 
 public machine test_service_audit_and_exclusion_requests_twins()

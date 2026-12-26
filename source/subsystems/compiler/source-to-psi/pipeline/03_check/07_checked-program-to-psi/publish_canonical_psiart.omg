@@ -1,4 +1,5 @@
 use {compiler_build_model}/native_bindings.omg as build_bindings;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
@@ -1327,14 +1328,6 @@ public machine publish_canonical_psiart(
     custody_result.result
 }
 
-const SMALL_DECODED_MACHINES: u64 = 32u64;
-const FULL_DECODED_MACHINES: u64 = 512u64;
-
-data VerifyAttempt {
-    case Decoded(result: CanonicalPsiClosedVerification);
-    case NeedWide;
-}
-
 // Round-trip verifies canonical `PSIART` v4 bytes through `{psi_artifact_codec}/envelope.omg`,
 // `{psi_artifact_codec}/scalar_inspection.omg`, and `{psi_artifact_codec}/closed_module.omg`
 // (portable scope, host admission, and contained admission).
@@ -1361,10 +1354,31 @@ public machine verify_canonical_psiart_closed_module(
         false -> {
             // Round trips retain checked operations, including their seals.
             // An empty target keeps every machine in the portable artifact.
-            let first: VerifyAttempt = verify_small(bytes, limits, decoded_envelope, decoded_params, decoded_ops, arguments);
-            match first {
-                VerifyAttempt::Decoded { result } -> result,
-                VerifyAttempt::NeedWide -> verify_large(bytes, limits, decoded_envelope, decoded_params, decoded_ops, arguments, fail)
+            // A machine occupies at least one semantic byte. Bound the
+            // scratch by both the actual input and the catalog domain.
+            let count: u64 = match decoded_envelope.slices.semantic_len < |canonical_publish|::CANONICAL_MAX_MACHINES {
+                true -> decoded_envelope.slices.semantic_len,
+                false -> |canonical_publish|::CANONICAL_MAX_MACHINES
+            };
+            match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(count) {
+                |dyn|::CreateOutcome::Failed -> fail,
+                |dyn|::CreateOutcome::Ok { buffer as owned } -> {
+                    mutable storage: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary> = move owned;
+                    let verified: CanonicalPsiClosedVerification = match |scalar_inspection|::read_for_native_admission(
+                            bytes,
+                            limits,
+                            "",
+                            |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable storage),
+                            decoded_params,
+                            decoded_ops,
+                            arguments
+                        ) {
+                        |scalar_inspection|::Inspection::Program { summary } -> finish_verification(decoded_envelope, summary),
+                        _ -> fail
+                    };
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move storage);
+                    verified
+                }
             }
         }
     }
@@ -1403,37 +1417,6 @@ public machine verify_canonical_psiart_closed_module(
             host_admitted: host_ok,
             contained_admitted: contained_ok,
             closed_module: host_result.module
-        }
-    }
-
-    machine verify_small(
-        bytes: @[u8],
-        limits: |closed_module|::PsiLoadLimits,
-        decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult,
-        decoded_params: @mutable [|scalar_body|::ScalarValue],
-        decoded_ops: @mutable [|scalar_body|::ScalarOperation],
-        arguments: @mutable [u64]
-    ) -> VerifyAttempt {
-        mutable decoded_machines: [|scalar_inspection|::MachineSummary; SMALL_DECODED_MACHINES];
-        match |scalar_inspection|::read_for_native_admission(bytes, limits, "", @mutable decoded_machines[..], decoded_params, decoded_ops, arguments) {
-            |scalar_inspection|::Inspection::Program { summary } -> VerifyAttempt::Decoded { result: finish_verification(decoded_envelope, summary) },
-            _ -> VerifyAttempt::NeedWide
-        }
-    }
-
-    machine verify_large(
-        bytes: @[u8],
-        limits: |closed_module|::PsiLoadLimits,
-        decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult,
-        decoded_params: @mutable [|scalar_body|::ScalarValue],
-        decoded_ops: @mutable [|scalar_body|::ScalarOperation],
-        arguments: @mutable [u64],
-        fail: CanonicalPsiClosedVerification
-    ) -> CanonicalPsiClosedVerification {
-        mutable decoded_machines: [|scalar_inspection|::MachineSummary; FULL_DECODED_MACHINES];
-        match |scalar_inspection|::read_for_native_admission(bytes, limits, "", @mutable decoded_machines[..], decoded_params, decoded_ops, arguments) {
-            |scalar_inspection|::Inspection::Program { summary } -> finish_verification(decoded_envelope, summary),
-            _ -> fail
         }
     }
 }

@@ -13,6 +13,7 @@ use production/machines/machine_order.omg;
 use production/stored_views.omg as views;
 use production/machines/boolean_edges.omg;
 use cleanup.omg;
+use production/publication/places/view_writes.omg;
 use production/machines/call_arguments.omg;
 use production/machines/callbacks.omg;
 use production/values/collection_views.omg;
@@ -49,8 +50,12 @@ machine translate_program(
         count > program.machines.length || count > arenas.callers.length || count > |canonical_publish|::CANONICAL_MAX_MACHINES ->
             |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
+        program.inst_count as u64 > program.insts.length -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
+        !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable arenas.block.projections, program.inst_count as u64) -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
+            let projections: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+            |view_writes|::mark_projections(typed, program, projections, program.inst_count as u64);
             workspace.value_places_dirty = false;
             let inst_limit: u64 = clamp_limit(program.inst_count as u64, arenas.needs_value.length);
             let local_limit: u64 = clamp_limit(program.local_count as u64, arenas.last_storage_use.length);
@@ -284,10 +289,14 @@ machine translate_machines(
                                     transition !blocks_in_range {
                                         true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
                                         false -> {
-                                            |cleanup|::reset(@mutable arenas.ownership, block_count);
                                             let first_output_block: u64 = workspace.input.blocks.count;
                                             let emitted_blocks: u64 = |boolean_edges|::plan(program, block_start, block_count, @mutable arenas.layout);
-                                            transition emitted_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block {
+                                            transition emitted_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block
+                                                    || emitted_blocks < block_count || !|cleanup|::reset(
+                                                    @mutable arenas.ownership,
+                                                    emitted_blocks,
+                                                    workspace.input.block_ext_count
+                                                ) {
                                                 true -> |publisher|::CANONICAL_PUB_CAPACITY,
                                                 false -> {
                                                     // The declared result follows the scalar formals. Each
