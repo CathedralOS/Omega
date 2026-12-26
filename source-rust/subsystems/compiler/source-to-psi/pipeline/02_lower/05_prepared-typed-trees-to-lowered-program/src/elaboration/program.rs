@@ -739,12 +739,12 @@ pub(super) fn lower_program_with_parallel(
         if in_capture_tail
             && (!lowered.packages.openings.is_empty()
                 || !lowered.packages.sites.is_empty()
-                || !lowered.invariants.is_empty()
-                || !lowered.theorem_applications.is_empty()
-                || !lowered.theorem_citations.is_empty()
-                || !lowered.static_reach_applications.is_empty()
-                || !lowered.installed_interrupts.is_empty()
-                || !lowered.designated.is_empty())
+                || !lowered.outputs.invariants.is_empty()
+                || !lowered.outputs.theorem_applications.is_empty()
+                || !lowered.outputs.theorem_citations.is_empty()
+                || !lowered.outputs.static_reach_applications.is_empty()
+                || !lowered.outputs.installed_interrupts.is_empty()
+                || !lowered.outputs.designated.is_empty())
         {
             capture_valid = false;
         }
@@ -777,22 +777,22 @@ pub(super) fn lower_program_with_parallel(
         module
             .proofs
             .scalar_block_invariants
-            .extend(lowered.invariants);
+            .extend(lowered.outputs.invariants);
         module
             .proofs
             .theorem_applications
-            .extend(lowered.theorem_applications);
+            .extend(lowered.outputs.theorem_applications);
         tables.machines.push(lowered.tables);
         sources.push(lowered.sources);
         module
             .proofs
             .theorem_citations
-            .extend(lowered.theorem_citations);
-        static_reach_applications.extend(lowered.static_reach_applications);
-        for (operation, site) in lowered.installed_interrupts {
+            .extend(lowered.outputs.theorem_citations);
+        static_reach_applications.extend(lowered.outputs.static_reach_applications);
+        for (operation, site) in lowered.outputs.installed_interrupts {
             installed_interrupt_sites.push((lowered_id, operation, site));
         }
-        for (operation, designated) in lowered.designated {
+        for (operation, designated) in lowered.outputs.designated {
             if let Some(index) = designated.selection_index
                 && let Some(selection) = build_selections.get(index as usize)
             {

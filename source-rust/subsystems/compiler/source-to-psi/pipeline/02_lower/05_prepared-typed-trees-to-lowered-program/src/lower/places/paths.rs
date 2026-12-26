@@ -270,13 +270,17 @@ impl<'a> Lowering<'a> {
     ) -> Checked<()> {
         let index = usize::try_from(leaf.get() - 1)
             .map_err(|_| self.internal("place identity exceeds the address space"))?;
-        if self.demanded_contents.len() <= index {
-            self.demanded_contents.resize(index + 1, None);
+        if self.demanded_places.len() <= index {
+            self.demanded_places
+                .resize(index + 1, crate::lower::DemandedPlace::default());
         }
-        if self.demanded_contents[index].is_some_and(|previous| previous != scalar_type) {
+        if self.demanded_places[index]
+            .content
+            .is_some_and(|previous| previous != scalar_type)
+        {
             return Err(self.internal("a demanded storage leaf has two scalar types"));
         }
-        self.demanded_contents[index] = Some(scalar_type);
+        self.demanded_places[index].content = Some(scalar_type);
         Ok(())
     }
 
@@ -289,13 +293,17 @@ impl<'a> Lowering<'a> {
     ) -> Checked<()> {
         let index = usize::try_from(sum.get() - 1)
             .map_err(|_| self.internal("place identity exceeds the address space"))?;
-        if self.demanded_cases.len() <= index {
-            self.demanded_cases.resize(index + 1, None);
+        if self.demanded_places.len() <= index {
+            self.demanded_places
+                .resize(index + 1, crate::lower::DemandedPlace::default());
         }
-        if self.demanded_cases[index].is_some_and(|previous| previous != sum_type) {
+        if self.demanded_places[index]
+            .case
+            .is_some_and(|previous| previous != sum_type)
+        {
             return Err(self.internal("a demanded sum place has two types"));
         }
-        self.demanded_cases[index] = Some(sum_type);
+        self.demanded_places[index].case = Some(sum_type);
         Ok(())
     }
 
@@ -955,12 +963,14 @@ impl<'a> Lowering<'a> {
         let only_removes_domains =
             changes_memberships && added.is_empty() && clauses.is_empty() && stated.is_none();
         if !only_removes_domains {
-            self.invariants.push(terminal_psi::ScalarBlockInvariant {
-                machine: id,
-                header: cast,
-                predicate: crate::canonical::conjunction(predicate, id)?,
-                arrivals: Vec::new(),
-            });
+            self.outputs
+                .invariants
+                .push(terminal_psi::ScalarBlockInvariant {
+                    machine: id,
+                    header: cast,
+                    predicate: crate::canonical::conjunction(predicate, id)?,
+                    arrivals: Vec::new(),
+                });
         }
         let edge_ordinal = self.tables.edges.len() as u64 + 1;
         self.jump_with_structural(
@@ -972,7 +982,8 @@ impl<'a> Lowering<'a> {
         if changes_memberships {
             let edge = semantic_vocabulary::EdgeId::new(edge_ordinal)
                 .ok_or_else(|| self.internal("qualification edge identity overflow"))?;
-            self.structural_changes
+            self.outputs
+                .structural_changes
                 .push(terminal_psi::StructuralQualificationChange {
                     machine: id,
                     edge,
@@ -1190,12 +1201,14 @@ impl<'a> Lowering<'a> {
             };
             predicate.push(crate::canonical::equal(actual, expected, id)?);
         }
-        self.invariants.push(terminal_psi::ScalarBlockInvariant {
-            machine: id,
-            header: check,
-            predicate: crate::canonical::conjunction(predicate, id)?,
-            arrivals: Vec::new(),
-        });
+        self.outputs
+            .invariants
+            .push(terminal_psi::ScalarBlockInvariant {
+                machine: id,
+                header: check,
+                predicate: crate::canonical::conjunction(predicate, id)?,
+                arrivals: Vec::new(),
+            });
         self.jump_with_structural(
             check,
             arg_ids,

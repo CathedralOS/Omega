@@ -542,7 +542,8 @@ impl Lowering<'_> {
             structural_arguments: Vec::new(),
             cleanup_actions: Vec::new(),
         })?;
-        self.theorem_applications
+        self.outputs
+            .theorem_applications
             .push(terminal_psi::TheoremApplication {
                 machine: self.id,
                 edge,
