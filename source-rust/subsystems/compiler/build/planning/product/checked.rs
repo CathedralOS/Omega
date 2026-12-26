@@ -19,7 +19,7 @@ pub struct CheckedProduct {
 struct CheckedDeployment {
     target: TargetProfile,
     result: Result<Vec<Diagnostic>, Vec<Diagnostic>>,
-    program: Option<compiler::NativeProgram>, // Present for requested deployments that required target checking.
+    program: Option<compiler::NativeProgram>, // Retained for requested native queries and emission only.
 }
 
 impl CheckedProduct {
@@ -156,9 +156,10 @@ impl ProductStage<'_> {
         self.check_targets_inner(requested, declaration_usage, timings, false, false)
     }
 
-    /// Check source targets without cloning the root elaboration for Psi
-    /// optimization + Pass 2 rechecking (`omega --check` emits no optimized
-    /// artifact, so skipping optimization halves peak memory and check time).
+    /// Check the same deployment contracts for diagnostics and shared Psi.
+    /// Source checks skip optimization and release each completed native
+    /// program before checking the next source partition. Use `check_targets`
+    /// to query or emit a native program.
     pub fn check_targets_source_only(
         &self,
         requested: &[TargetProfile],
@@ -180,7 +181,7 @@ impl ProductStage<'_> {
         requested: &[TargetProfile],
         mut declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
-        skip_optimizations: bool,
+        source_only: bool,
         require_all_consents: bool,
     ) -> Result<CheckedProduct, Vec<Diagnostic>> {
         if requested.is_empty()
@@ -272,7 +273,7 @@ impl ProductStage<'_> {
                 &part_realization_targets,
                 declaration_usage.as_deref_mut(),
                 timings,
-                skip_optimizations,
+                source_only,
             )?;
             if partition_index == 0 {
                 source_advisories = published.compiled().advisories.clone();
@@ -313,7 +314,9 @@ impl ProductStage<'_> {
                                     .and_then(|row| {
                                         if selected {
                                             row.into_complete().map(|(advisories, program)| {
-                                                (advisories, Some(program))
+                                                // Complete admission even for diagnostics. Holding
+                                                // the program also pins this partition's entire Psi.
+                                                (advisories, (!source_only).then_some(program))
                                             })
                                         } else {
                                             Ok((row.advisories, None))
@@ -595,6 +598,19 @@ mod tests {
         .unwrap();
         let ok_product = open_standalone_product(&ok_path, target);
         let ok_stage = ok_product.product_stage(&[target]).unwrap();
+        let diagnostics = ok_stage
+            .check_targets_source_only(&[target], None, &mut Default::default(), false)
+            .expect("source check must finish target admission");
+        diagnostics.for_target(target).unwrap();
+        assert!(diagnostics.published_psi().is_some());
+        assert!(
+            diagnostics
+                .deployments
+                .iter()
+                .all(|row| row.program.is_none())
+        );
+        drop(diagnostics);
+
         let mut check_timings = source_compiler::CompileTimings::enabled();
         let checked = ok_stage
             .check_targets(&[target], None, &mut check_timings)
