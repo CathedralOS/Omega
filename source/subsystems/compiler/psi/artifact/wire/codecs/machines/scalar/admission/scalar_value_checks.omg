@@ -161,7 +161,7 @@ machine valid_arms(
         transition {
             remaining == 0 -> true,
             field >= table.cases.used || field >= table.cases.fields.length || param >= table.param_count || param >= block_params.length -> false,
-            !|scalar|::same_qualified_type(|field_layout|::local_field_type(layout, source, table.cases.fields[field] as u64), block_params[param].scalar_type) ->
+            !|scalar|::same_qualified_type(|field_layout|::local_field_type(layout, source, table.cases.fields[field]), block_params[param].scalar_type) ->
                 false,
             _ -> bind(table, block_params, layout, source, field + 1, param + 1, remaining - 1)
         }
@@ -191,9 +191,10 @@ machine check_transfer(
             false,
         _ -> {
             let target: |scalar|::ScalarBlock = block_rows[index];
-            |inputs|::matches(@table.records, record_rows, records, transfers[index - body.first_block].parameters) && target.param_count == successor.argument_count
-                && target.first_param <= block_params.length && target.param_count <= block_params.length - target.first_param && bindings.total <= bindings.changes.length
-                && |call_linking|::argument_types(
+            |inputs|::matches(@table.records, record_rows, records, transfers[index - body.first_block].parameters) && (!body.has_indexed_transfer
+                || indices(block_rows, block_params, block_slot, params, body, ops, at, arguments, record_rows, records.first as u64, records.count as u64))
+                && target.param_count == successor.argument_count && target.first_param <= block_params.length && target.param_count <= block_params.length - target.first_param
+                && bindings.total <= bindings.changes.length && |call_linking|::argument_types(
                 @mutable bindings.changes[..bindings.total],
                 match jump {
                     true -> successor.edge,
@@ -211,6 +212,39 @@ machine check_transfer(
                 target.param_count,
                 0
             )
+        }
+    }
+
+    machine indices(
+        blocks: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        block: u64,
+        params: @[|scalar|::ScalarValue],
+        body: @|scalar|::ScalarBodyResult,
+        operations: @[|scalar|::ScalarOperation],
+        at: u64,
+        arguments: @[u64],
+        rows: @[|inputs|::Input],
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            slot >= rows.length -> false,
+            _ -> {
+                let element: |inputs|::ElementBorrow = rows[slot].element;
+                let operand: u64 = element.operand;
+                let expected: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+                let valid: bool8 = element.index == 0 || (operand < arguments.length && arguments[operand] == element.index && |scalar|::same_type(
+                    visible_type(blocks, block_params, block, params, body, operations, at, element.index),
+                    expected
+                ) && |scalar|::same_type(visible_type(blocks, block_params, block, params, body, operations, at, element.measurement), expected));
+                transition valid {
+                    false -> false,
+                    true -> indices(blocks, block_params, block, params, body, operations, at, arguments, rows, slot + 1, remaining - 1)
+                }
+            }
         }
     }
 }
@@ -698,8 +732,8 @@ machine valid_initializers(
             );
             let expected: |scalar|::ScalarType = match {
                 operation.kind != |structural|::OP_ESTABLISH_SCALAR_ARRAY -> |field_layout|::local_field_type(@body.layout, operation.left, offset),
-                operation.left == 0 || operation.left > locals.slots.length -> |scalar|::unknown_type(),
-                _ -> |scalar|::admitted_type(locals.slots[operation.left - 1].element)
+                operation.left == 0 || operation.left > locals.slots.length || operation.left > body.layout.array_elements.length -> |scalar|::unknown_type(),
+                _ -> body.layout.array_elements[operation.left - 1]
             };
             let value: u64 = arguments[base + field];
             transition expected.tag != 0 && |scalar|::same_qualified_type(
@@ -729,7 +763,7 @@ machine valid_initializers(
     }
 }
 
-// Stage 07 numbers obligations in encounter order. Each call owns a
+// Runs may be out of order after block scheduling. Each call owns a
 // consecutive run, but operations between calls can have their own IDs.
 public machine reserved_obligation(
     body: @|scalar|::ScalarBodyResult,
@@ -756,7 +790,7 @@ public machine reserved_obligation(
             _ -> {
                 let run: |conditions|::Obligations = ops[remaining - 1].requirements;
                 transition {
-                    run.count != 0 && id >= run.first -> id -| run.first < run.count,
+                    run.count != 0 && id >= run.first && id -| run.first < run.count -> true,
                     _ -> belongs_to_call(ops, id, remaining - 1)
                 }
             }
@@ -885,7 +919,8 @@ machine valid_ops(
             let operation: |scalar|::ScalarOperation = ops[index];
             let rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, operation.runtime_index_slot);
             transition {
-                reserved_obligation(body, ops, operation.obligation) || reserved_obligation(body, ops, rt_idx.obligation) -> false,
+                reserved_obligation(body, ops, operation.obligation) || reserved_obligation(body, ops, operation.store_obligation) || reserved_obligation(body, ops, rt_idx.obligation) || reserved_obligation(body, ops, rt_idx.outer_obligation) ->
+                    false,
                 (!operation.invoke_no_normal && repeated_operation(definitions, ops, index, operation.id)) || repeated_result(definitions, params, body, ops, index, operation.result.id) ->
                     false,
                 operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && !|scalar|::same_qualified_type(operation.result.scalar_type, |field_layout|::local_field_type(@body.layout, operation.left, operation.constant)) ->

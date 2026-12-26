@@ -141,6 +141,7 @@ public machine read_boundary_machine_tail(
         true -> skip_runtime_memberships(reader, bytes),
         false -> membership_requires_status
     };
+    let scalar_domains_start: u64 = reader.offset;
     let scalar_domains_status: u8 = match membership_ensures_status == |codec|::CODEC_OK {
         true -> skip_scalar_domain_requirements(reader, bytes),
         false -> membership_ensures_status
@@ -178,9 +179,14 @@ public machine read_boundary_machine_tail(
         false -> {
             row.fixed_reach_count = fixed.value;
             row.has_contract_clauses = reader.offset -| clauses_start != 11 * 4;
-            // Fixed reach has its own check at installation. Keep predicates
-            // only when all qualification, output and content lists are empty.
-            row.predicates = match requires_start -| clauses_start == 5 * 4 && row.fixed_reach_start -| ensures_end == 3 * 4 {
+            // Installation matches scalar domains against provider formals
+            // and fixed reach against the service ceiling. Other clauses
+            // cannot yet be discharged by a fused body.
+            row.scalar_domains_start = match requires_start -| scalar_domains_start > 4 {
+                true -> scalar_domains_start,
+                false -> 0
+            };
+            row.predicates = match scalar_domains_start -| clauses_start == 4 * 4 && row.fixed_reach_start -| ensures_end == 3 * 4 {
                 true ->
                     |contracts|::ScalarPredicates {
                         requires_start: requires_start,

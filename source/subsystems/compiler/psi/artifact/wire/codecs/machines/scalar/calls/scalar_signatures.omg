@@ -97,20 +97,32 @@ public machine record_parameters(
     }
 }
 
-machine skip_formal_qualifications(
+machine read_formal_qualifications(
     bytes: @[u8],
-    cursor_position: @mutable |cursor|::Cursor
+    cursor_position: @mutable |cursor|::Cursor,
+    projected: @mutable |inputs|::RequirementSpan
 ) -> bool8 {
     mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: cursor_position.offset };
     let dom_count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable reader, bytes, 8u64);
     transition dom_count.status == |decl_err|::CODEC_OK && skip_ids(@mutable reader, bytes, dom_count.value) {
         false -> false,
         true -> {
+            let projection_start: u64 = reader.offset;
             let proj_count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable reader, bytes, 12u64);
             transition proj_count.status == |decl_err|::CODEC_OK && skip_proj_rows(@mutable reader, bytes, proj_count.value) {
                 false -> false,
                 true -> {
                     cursor_position.offset = reader.offset;
+                    match proj_count.value != 0 {
+                        true -> {
+                            projected.start = projection_start;
+                            projected.end = reader.offset;
+                        },
+                        false -> {
+                            projected.start = 0;
+                            projected.end = 0;
+                        }
+                    };
                     true
                 }
             }
@@ -191,14 +203,16 @@ public machine read_record_formals(
             let storage: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let multiplicity: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
             let access: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+            mutable projected: |inputs|::RequirementSpan;
             transition {
                 !place.ok || place.value == 0 || !position.ok || position.value != (span.count as u32) || !storage.ok || storage.value == 0 -> false,
                 !multiplicity.ok || (multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity.value != |tags|::MULTIPLICITY_AFFINE && multiplicity.value != |tags|::MULTIPLICITY_LINEAR) ->
                     false,
                 !access.ok || (access.value != |tags|::ACCESS_OWNED && !|inputs|::borrowed(access.value)) -> false,
-                !skip_formal_qualifications(bytes, cursor_position) || !|row_fields|::count_is(bytes, cursor_position, 0) -> false,
+                !read_formal_qualifications(bytes, cursor_position, @mutable projected) || !|row_fields|::count_is(bytes, cursor_position, 0) -> false,
                 _ -> {
                     let value: |inputs|::Input = |inputs|::Input {
+                        projected_domains: projected,
                         multiplicity: multiplicity.value,
                         access: access.value,
                         place: place.value,
@@ -493,6 +507,7 @@ public machine signature(
                                 && body.crash_exit_count != 0;
                             let returned_result: bool8 = body.record_result.place == local_res && body.record_result.storage != 0 && body.record_result.storage == storage.value;
                             let matched_decl: bool8 = place.ok && storage.ok && multiplicity.ok && (returned_result || diverging_result) && |local_records|::result_matches(
+                                bytes,
                                 records,
                                 storage.value,
                                 decl.declaration.result_type,
@@ -518,7 +533,8 @@ public machine signature(
                                 },
                                 false -> matched_decl
                             };
-                            result_ok && skip_formal_qualifications(bytes, cursor_position) && result_origins(
+                            mutable projected: |inputs|::RequirementSpan;
+                            result_ok && read_formal_qualifications(bytes, cursor_position, @mutable projected) && result_origins(
                                 bytes,
                                 cursor_position,
                                 locals,

@@ -122,7 +122,7 @@ public machine call_evidence(
     }
 }
 
-machine record_arguments(
+public machine record_arguments(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     operation: @mutable |scalar|::ScalarOperation,
@@ -134,15 +134,17 @@ machine record_arguments(
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     transition {
         !count.ok -> false,
-        count.value == 0 -> |scalar|::direct_call(operation.kind) || returns_record(operation.kind),
+        !|scalar|::invocation(operation.kind) && !returns_record(operation.kind) && operation.kind != |structural|::OP_CALL_STRUCTURAL_SCALAR -> false,
+        count.value == 0 -> |scalar|::invocation(operation.kind) || returns_record(operation.kind),
         count.value > 64 -> false,
         !read_record_arguments(bytes, cursor_position, records, record_rows, @mutable operation.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) ->
             false,
         _ -> {
             locals.ordered = locals.ordered || !entry;
-            operation.kind = match operation.kind == |scalar|::UNIT_CALL {
-                true -> |scalar|::UNIT_CALL,
-                false -> |scalar|::SCALAR_CALL
+            operation.kind = match {
+                operation.kind == |scalar|::CALL_MACHINE -> |scalar|::CALL_MACHINE,
+                operation.kind == |scalar|::UNIT_CALL -> |scalar|::UNIT_CALL,
+                _ -> |scalar|::SCALAR_CALL
             };
             true
         }
@@ -240,8 +242,12 @@ public machine pass_argument(
                 _ -> {
                     let home: |local_records|::Place = locals.slots[place - 1];
                     let member: |local_records|::Member = |local_records|::copy_member(locals, place, @source.path);
+                    let primitive_array: bool8 = !member.nested && member.array_rank == 1 && member.element_storage != 0 && member.width != 0
+                        && member.width == (member.array_dims[0] as u64);
                     transition {
                         home.case_count != 0 || home.extent != 0 || home.referent != 0 || home.byte_view || home.primitive -> false,
+                        member.array_rank != 0 && |inputs|::writable(source.access) && intersects_domain(@locals.domains, home.first +| member.first, member.width, locals.domains.count) ->
+                            false,
                         member.storage != 0 && !member.byte_view && member.width > 0 && member.first <= home.count && member.width <= home.count - member.first -> {
                             transition |local_records|::pass_record(locals, place, source.access) {
                                 false -> false,
@@ -251,8 +257,18 @@ public machine pass_argument(
                                         owner_width: home.count,
                                         requirements: home.requirements
                                     };
-                                    input.count = member.width;
-                                    input.array_extent = 0;
+                                    input.count = match primitive_array {
+                                        true -> 0,
+                                        false -> member.width
+                                    };
+                                    input.element_fields = match member.array_rank != 0 && !primitive_array && member.array_dims[0] != 0 && member.width % (member.array_dims[0] as u64) == 0 {
+                                        true -> member.width / (member.array_dims[0] as u64),
+                                        false -> 0
+                                    };
+                                    input.array_extent = match primitive_array {
+                                        true -> member.width,
+                                        false -> 0
+                                    };
                                     input.storage = member.storage;
                                     input.primitive = |places|::ScalarTypeWire { .. };
                                     true
@@ -326,6 +342,28 @@ public machine pass_argument(
     }
 }
 
+// Borrowing an array mutably exposes the entire member. Its elements
+// cannot be changed independently of a surrounding declaration.
+machine intersects_domain(
+    domains: @|local_records|::Domains,
+    first: u64,
+    width: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining > domains.rows.length -> true,
+        remaining == 0 -> false,
+        _ -> {
+            let child: |local_records|::Domain = domains.rows[remaining - 1];
+            transition first < child.first +| child.count && child.first < first +| width {
+                true -> true,
+                false -> intersects_domain(domains, first, width, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine read_record_arguments(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -335,6 +373,56 @@ public machine read_record_arguments(
     locals: @mutable |local_records|::Locals,
     remaining: u64,
     prior: |inputs|::Uses
+) -> bool8 {
+    read_inputs(bytes, cursor_position, records, record_rows, span, locals, remaining, prior, false)
+}
+
+machine transfer_element(
+    locals: @mutable |local_records|::Locals,
+    source: @|operands|::StructuralArgument,
+    input: @mutable |inputs|::Input
+) -> bool8 {
+    let place: u64 = source.place;
+    transition {
+        place == 0 || place > locals.slots.length || source.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+        source.path.len != 1 || source.path.segments[0].tag != |places|::SEG_RUNTIME_INDEX -> false,
+        locals.open_reference != 0 || |local_records|::has_open_views(locals) -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            let index: u64 = source.path.segments[0].u64_a;
+            let obligation: u64 = source.path.segments[0].u64_b;
+            transition {
+                index == 0 || obligation == 0 || !home.byte_view || !home.view_mutable || home.byte_literal -> false,
+                home.view_element.tag == 0 || home.element_storage == 0 || home.view_field_count != 0 || home.count != 2 -> false,
+                home.requirements.end != 0 || !|local_records|::pass_record(locals, place, source.access) -> false,
+                _ -> {
+                    input.element = |inputs|::ElementBorrow {
+                        index: index,
+                        obligation: obligation,
+                        qualifications: home.view_qualifications,
+                        ..
+                    };
+                    input.storage = home.element_storage;
+                    input.view_element = 0;
+                    input.primitive = home.view_element;
+                    input.count = 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine read_inputs(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
+    span: @mutable |inputs|::Span,
+    locals: @mutable |local_records|::Locals,
+    remaining: u64,
+    prior: |inputs|::Uses,
+    transfer: bool8
 ) -> bool8
     terminates by remaining {
     transition remaining == 0 {
@@ -355,16 +443,36 @@ public machine read_record_arguments(
                             true -> home.storage,
                             false -> home.referent
                         },
+                        element: |inputs|::ElementBorrow {
+                            qualifications: home.view_qualifications,
+                            byte_predicates: match source.path.len == 0 && home.byte_view && !home.view_mutable {
+                                true -> home.view_predicates,
+                                false -> 0u8
+                            },
+                            ..
+                        },
                         view_element: match home.byte_view {
                             true -> home.element_storage,
                             false -> 0
                         },
-                        array_extent: home.extent,
                         count: home.count,
                         access: source.access,
                         ..
                     };
-                    transition !pass_argument(locals, @source, @mutable value) || !|inputs|::argument_disjoint(records, @record_rows[..], $span, value) {
+                    match source.path.len == 0 {
+                        true -> |local_records|::describe_input(home, @mutable value),
+                        false -> {}
+                    };
+                    let passed: bool8 = match {
+                        transfer && source.path.len == 1 && source.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX ->
+                            transfer_element(locals, @source, @mutable value),
+                        transfer && source.path.len == 0 && source.access == |tags|::ACCESS_OWNED && |local_records|::is_open_view(locals, source.place) -> {
+                            |local_records|::stable_view_backing(locals, source.place) && !|local_records|::has_child_view(locals, source.place, true)
+                                && |local_records|::pass_record(locals, source.place, source.access)
+                        },
+                        _ -> pass_argument(locals, @source, @mutable value)
+                    };
+                    transition !passed || !|inputs|::argument_disjoint(records, @record_rows[..], $span, value) {
                         true -> false,
                         false -> {
                             match !locals.closed && |inputs|::writable(source.access) {
@@ -374,7 +482,7 @@ public machine read_record_arguments(
                                 false -> {}
                             };
                             transition |inputs|::append(records, record_rows, span, value) {
-                                true -> read_record_arguments(bytes, cursor_position, records, record_rows, span, locals, remaining - 1, uses),
+                                true -> read_inputs(bytes, cursor_position, records, record_rows, span, locals, remaining - 1, uses, transfer),
                                 false -> false
                             }
                         }

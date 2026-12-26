@@ -3,6 +3,8 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/place_set.omg as sets;
+use {wire}/codec_bytes.omg as bytes;
+use codecs/machines/records/record_requirements.omg as requirements;
 use codecs/machines/scalar_machine_body.omg as body;
 use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
@@ -423,6 +425,451 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
     |fixtures|::require_true(|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
     |fixtures|::require_true(|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
     |fixtures|::require_true(!|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_WRITE_ONLY_BORROW));
+
+    // A loan on a two-row matrix keeps the inner extent. The six
+    // scalar leaves are addressed together, with three leaves per row.
+    mutable matrix: [u8; 55];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable matrix[..], 0, @wire[..21]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable matrix[..], 38, @wire[21..38]).ok);
+    matrix[21] = 2;
+    matrix[29] = |stype|::EXTENT_LITERAL;
+    matrix[30] = 2;
+    mutable matrix_types: [|catalog|::StructuralRow; 3] = [records[0], records[1], records[1]];
+    matrix_types[2].target_type = 2;
+    matrix_types[2].header.type_id = 3;
+    matrix_types[2].header.shape.offset = 21;
+    matrix_types[2].payload_end = 38;
+    matrix_types[2].end = 38;
+    params[0] = |inputs|::Input {
+        place: 1,
+        storage: 3,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    cursor_position.offset = 38;
+    |fixtures|::require_true(|homes|::declarations(@matrix[..], @mutable cursor_position, @matrix_types[..], @mutable locals, @mutable params[..]));
+    |fixtures|::require_true(cursor_position.offset == matrix.length && params[0].count == 6 && params[0].element_fields == 3 && params[0].array_extent == 0);
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_SHARED_BORROW));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
+    params[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    cursor_position.offset = 38;
+    |fixtures|::require_true(|homes|::declarations(@matrix[..], @mutable cursor_position, @matrix_types[..], @mutable locals, @mutable params[..]));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_WRITE_ONLY_BORROW));
+
+    locals.count = 2;
+    locals.slots[1] = |homes|::Place { block: 7, .. };
+    mutable incoming: |inputs|::Input = |inputs|::Input {
+        place: 2,
+        storage: 3,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_OWNED,
+        ..
+    };
+    |fixtures|::require_true(!|homes|::block_parameter(@mutable locals, 7, 0, @mutable incoming));
+    incoming.access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 7, 0, @mutable incoming));
+    |fixtures|::require_true(incoming.element_fields == 3 && incoming.count == 6 && locals.slots[1].dimensions[1] == 3 && locals.slots[1].rank == 2);
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_MUTABLE_BORROW));
+}
+
+public machine test_restricted_byte_store_binds_both_obligations()
+    satisfies ScalarArrayStoresTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 132];
+    bytes[0] = 1;
+    bytes[8] = 2;
+    bytes[12] = |places|::SEG_FIELD;
+    bytes[13] = 10;
+    bytes[17] = |places|::SEG_RUNTIME_INDEX;
+    bytes[18] = 11;
+    bytes[26] = 13;
+    bytes[34] = 23;
+    bytes[42] = 14;
+    let restricted: u8 = |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
+    let ordinary: u8 = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    |fixtures|::require_true(decode(@bytes[..50], restricted, 5));
+    |fixtures|::require_true(!decode(@bytes[..42], restricted, 5));
+    |fixtures|::require_true(!decode(@bytes[..42], ordinary, 5));
+    |fixtures|::require_true(!decode(@bytes[..50], restricted, 1));
+    |fixtures|::require_true(decode(@bytes[..42], ordinary, 1));
+    bytes[42] = 13;
+    |fixtures|::require_true(!decode(@bytes[..50], restricted, 5));
+
+    // The declaration constrains the first byte. An unknown index can
+    // select it, so the receiving obligation must imply its exact limit.
+    bytes[42] = 14;
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable bytes[..],
+        50,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x7f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(decode(@bytes[..122], restricted, 5));
+    bytes[106] = 126;
+    |fixtures|::require_true(!decode(@bytes[..122], restricted, 5));
+    bytes[106] = 127;
+    bytes[86] = 2;
+    |fixtures|::require_true(!decode(@bytes[..122], restricted, 5));
+
+    // A proof covering the new byte cannot justify a changed antecedent.
+    bytes[86] = 1;
+    bytes[54] = 3;
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable bytes[..], 122, "\x02\x08\0\0\0\0\x01\0\0\0").ok);
+    |fixtures|::require_true(!decode(@bytes[..], restricted, 5));
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable bytes[..], 58, "\x01\x01\x08\0\0\0\0\x01\0\0\0").ok);
+    |fixtures|::require_true(decode(@bytes[..69], restricted, 5));
+
+    machine decode(
+        bytes: @[u8],
+        kind: u8,
+        predicates: u8
+    ) -> bool8 {
+        mutable locals: |homes|::Locals;
+        locals.count = 1;
+        locals.total = 2;
+        locals.member_count = 1;
+        locals.slots[0] = |homes|::Place { live: true, count: 2, .. };
+        let payload: u64 = match bytes.length > 50 {
+            true -> {
+                locals.slots[0].requirements = |inputs|::RequirementSpan { start: 50, end: bytes.length };
+                locals.scalars[0] = |places|::ScalarTypeWire {
+                    tag: |places|::SCALAR_INTEGER,
+                    sub_tag: |places|::INT_WIRE_UNSIGNED,
+                    width_bits: 8u16,
+                    ..
+                };
+                locals.scalars[1] = locals.scalars[0];
+                50
+            },
+            false -> bytes.length
+        };
+        locals.members[0] = |homes|::Member {
+            id: 1,
+            identity: 10,
+            width: 2,
+            storage: 7,
+            element_storage: 9,
+            next: 1,
+            array_rank: 1,
+            array_dims: [2u16, 0u16, 0u16, 0u16],
+            ..
+        };
+        locals.readable_parameters = |sets|::single(1);
+        locals.writable_parameters = |sets|::single(1);
+        mutable layout: |body|::FieldLayout;
+        layout.place_count = 1;
+        layout.field_count = 2;
+        layout.fields[0] = |body|::unsigned_type(8);
+        layout.fields[1] = layout.fields[0];
+        layout.field_keys[0].byte_predicates = predicates;
+        layout.field_keys[1].byte_predicates = predicates;
+        mutable pool: |body|::RuntimeIndexPool;
+        mutable rows: [|body|::RuntimeIndex; 1];
+        mutable position: |cursor|::Cursor;
+        mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
+            kind: kind,
+            result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+            ..
+        };
+        mutable routes: |crash_routes|::RoutePool;
+        mutable results_pool: |body|::RecordResultPool;
+        mutable result_rows: [|inputs|::RecordResult; 0];
+        mutable records: |inputs|::Table;
+        mutable inputs: [|inputs|::Input; 0];
+        mutable arguments: [u64; 0];
+        let produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult { code: |results|::OK, .. };
+        transition |body|::read_operands(
+                bytes,
+                @mutable position,
+                @mutable routes,
+                @mutable pool,
+                @mutable rows[..],
+                @mutable results_pool,
+                @mutable result_rows[..],
+                @mutable operation,
+                |body|::CallSite { .. },
+                @mutable records,
+                @mutable inputs[..],
+                @mutable arguments[..],
+                @mutable locals,
+                @produced,
+                @mutable layout,
+                true
+            ) {
+            false -> false,
+            true -> {
+                let index: |body|::RuntimeIndex = |body|::get_runtime_index(@pool, @rows[..], operation.runtime_index_slot);
+                position.offset == payload && operation.right == 23 && index.obligation == 13 && match kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED {
+                    true -> operation.store_obligation == 14 && operation.store_predicates == 4,
+                    false -> operation.store_obligation == 0 && operation.store_predicates == 0
+                }
+            }
+        }
+    }
+}
+
+public machine test_runtime_record_element_leaf()
+    satisfies ScalarArrayStoresTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 5;
+    locals.member_count = 3;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        count: 5,
+        ..
+    };
+    locals.members[0] = |homes|::Member {
+        id: 1,
+        identity: 10,
+        first: 1,
+        width: 4,
+        storage: 7,
+        element_storage: 9,
+        array_rank: 1,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        next: 3,
+        child: 1,
+        nested: true,
+        ..
+    };
+    locals.members[1] = |homes|::Member { id: 2, identity: 20, first: 1, width: 1, next: 2, .. };
+    locals.members[2] = |homes|::Member { id: 3, identity: 30, first: 2, width: 1, next: 3, .. };
+    locals.copies = |sets|::single(1);
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::single(1);
+    locals.closed = true;
+    mutable layout: |body|::FieldLayout;
+    layout.place_count = 1;
+    layout.field_count = 5;
+    layout.fields[1] = |body|::unsigned_type(8);
+    layout.fields[2] = |body|::unsigned_type(64);
+    layout.fields[3] = layout.fields[1];
+    layout.fields[4] = layout.fields[2];
+    mutable bytes: [u8; 47];
+    bytes[0] = 1;
+    bytes[8] = 3;
+    bytes[12] = |places|::SEG_FIELD;
+    bytes[13] = 10;
+    bytes[17] = |places|::SEG_RUNTIME_INDEX;
+    bytes[18] = 11;
+    bytes[26] = 13;
+    bytes[34] = |places|::SEG_FIELD;
+    bytes[35] = 30;
+    bytes[39] = 23;
+    mutable pool: |body|::RuntimeIndexPool;
+    mutable rows: [|body|::RuntimeIndex; 2];
+    mutable position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        result: |body|::ScalarValue { id: 1, scalar_type: layout.fields[2] },
+        ..
+    };
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @bytes[..39],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    let index: |body|::RuntimeIndex = |body|::get_runtime_index(@pool, @rows[..], operation.runtime_index_slot);
+    |fixtures|::require_true(position.offset == 39 && index.field == 3 && index.extent == 2 && index.element_fields == 2 && index.value == 11
+        && index.obligation == 13);
+    operation = |body|::ScalarOperation {
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    position.offset = 0;
+    bytes[35] = 3;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @bytes[..],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    position.offset = 0;
+    bytes[35] = 30;
+    bytes[26] = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @bytes[..],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    position.offset = 0;
+    bytes[26] = 13;
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @bytes[..],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    |fixtures|::require_true(position.offset == bytes.length && operation.right == 23);
+
+    // The specialized store carries the declaration ID after the path.
+    mutable store: [u8; 50];
+    store[0] = 1;
+    store[8] = 2;
+    store[12] = |places|::SEG_FIELD;
+    store[13] = 10;
+    store[17] = |places|::SEG_RUNTIME_INDEX;
+    store[18] = 11;
+    store[26] = 13;
+    store[34] = 3;
+    store[42] = 23;
+    operation = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    mutable routes: |crash_routes|::RoutePool;
+    mutable results_pool: |body|::RecordResultPool;
+    mutable result_rows: [|inputs|::RecordResult; 0];
+    mutable records: |inputs|::Table;
+    mutable inputs: [|inputs|::Input; 0];
+    mutable arguments: [u64; 0];
+    let produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult { code: |results|::OK, .. };
+    position.offset = 0;
+    pool.count = 0;
+    |fixtures|::require_true(|body|::read_operands(
+        @store[..],
+        @mutable position,
+        @mutable routes,
+        @mutable pool,
+        @mutable rows[..],
+        @mutable results_pool,
+        @mutable result_rows[..],
+        @mutable operation,
+        |body|::CallSite { .. },
+        @mutable records,
+        @mutable inputs[..],
+        @mutable arguments[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        true
+    ));
+    |fixtures|::require_true(position.offset == store.length && operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && operation.right == 23
+        && locals.written_parameters == 20);
+
+    // A direct parameter has the same fields without the enclosing
+    // member. The write frame still covers both possible destinations.
+    locals.slots[0].first = 1;
+    locals.slots[0].count = 2;
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    locals.slots[0].record_element = 9;
+    locals.slots[0].storage = 7;
+    locals.slots[0].extent = 2;
+    locals.slots[0].fields_per_element = 2;
+    locals.first_member[1] = 1;
+    locals.written_parameters = 0;
+    layout.first[0] = 1;
+    mutable root_store: [u8; 45];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable root_store[..], 0, @store[..12]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable root_store[..], 12, @store[17..]).ok);
+    root_store[8] = 1;
+    position.offset = 0;
+    pool.count = 0;
+    operation = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    |fixtures|::require_true(|body|::read_operands(
+        @root_store[..],
+        @mutable position,
+        @mutable routes,
+        @mutable pool,
+        @mutable rows[..],
+        @mutable results_pool,
+        @mutable result_rows[..],
+        @mutable operation,
+        |body|::CallSite { .. },
+        @mutable records,
+        @mutable inputs[..],
+        @mutable arguments[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        true
+    ));
+    |fixtures|::require_true(position.offset == 45 && locals.written_parameters == 20 && rows[0].field == 2 && rows[0].element_fields == 2);
+
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_SHARED_BORROW));
+    locals.roots = |sets|::single(1);
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_SHARED_BORROW));
+
+    // Two runtime indices on a scalar matrix require two obligations.
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    locals.roots = |sets|::PlaceSet { .. };
+    locals.slots[0].rank = 2;
+    locals.slots[0].count = 4;
+    locals.slots[0].dimensions[0] = 2;
+    locals.slots[0].dimensions[1] = 2;
+    layout.fields[2] = layout.fields[1];
+    layout.fields[4] = layout.fields[1];
+    mutable indices: [u8; 46];
+    indices[0] = 1;
+    indices[8] = 2;
+    indices[12] = |places|::SEG_RUNTIME_INDEX;
+    indices[13] = 5;
+    indices[29] = |places|::SEG_RUNTIME_INDEX;
+    indices[30] = 7;
+    indices[38] = 4;
+    operation = |body|::ScalarOperation {
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        result: |body|::ScalarValue { id: 1, scalar_type: layout.fields[1] },
+        ..
+    };
+    position.offset = 0;
+    pool.count = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @indices[..],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    |fixtures|::require_true(position.offset == 0 && pool.count == 0);
+    indices[21] = 3;
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @indices[..],
+        @mutable position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable pool,
+        @mutable rows[..]
+    ));
+    |fixtures|::require_true(position.offset == indices.length && rows[0].field == 1 && rows[0].outer_value == 5 && rows[0].value == 7 && rows[0].outer_extent == 2
+        && rows[0].inner_extent == 2 && rows[0].outer_obligation == 3 && rows[0].obligation == 4);
 }
 
 public machine test_projected_record_array_and_record_array_element_stores()
@@ -458,6 +905,8 @@ public machine test_projected_record_array_and_record_array_element_stores()
         first: 1,
         width: 4,
         storage: 7,
+        array_rank: 1,
+        array_dims: [4u16, 0u16, 0u16, 0u16],
         next: 2,
         child: 2,
         ..
@@ -553,7 +1002,7 @@ public machine test_projected_record_array_and_record_array_element_stores()
     dyn_rec_wire[26] = 13;
     dyn_rec_wire[34] = 23;
 
-    // Negative twin: domain-constrained record must still reject runtime-index projected store.
+    // A malformed requirement span cannot authorize a projected store.
     operation = |body|::ScalarOperation {
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
@@ -610,6 +1059,42 @@ public machine test_projected_record_array_and_record_array_element_stores()
         @rt_pool_rows[..],
         operation.runtime_index_slot
     ).field == 2);
+
+    // The count field has a domain predicate. A store to any element of
+    // the array preserves it. A write to the count itself still needs proof.
+    mutable constrained: [u8; 105];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable constrained[..], 0, @dyn_rec_wire[..]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable constrained[..],
+        42,
+        "\x01\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    locals.slots[0].requirements = |inputs|::RequirementSpan { start: 42, end: constrained.length };
+    locals.scalars[0] = |body|::scalar_type_to_wire(layout.fields[0]);
+    |fixtures|::require_true(!|requirements|::independent_range(@constrained[..], @locals, 1, 0, 1));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @constrained[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
+    constrained[69] = 2;
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @constrained[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
 }
 
 public machine test_zeroed_scalar_array_record_field_initializer()
@@ -756,6 +1241,21 @@ public machine test_replace_record_array_element_and_affine_copy_member()
     |fixtures|::require_true(|homes|::replace_record_element(@mutable locals, 1, 2, @arg));
     |fixtures|::require_true(|sets|::contains (locals.retire, 2));
 
+    // A mutable borrow can update a fixed array after a branch. Only
+    // the source loses ownership and every candidate element is marked.
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    locals.slots[1].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    locals.closed = true;
+    locals.readable_parameters = |sets|::single(1);
+    locals.roots = |sets|::set(locals.roots, 2, true);
+    locals.plain = |sets|::single(2);
+    |fixtures|::require_true(!|homes|::replace_record_element_runtime(@mutable locals, 1, @arg));
+    locals.writable_parameters = |sets|::single(1);
+    |fixtures|::require_true(|homes|::replace_record_element_runtime(@mutable locals, 1, @arg));
+    |fixtures|::require_true(locals.written_parameters == 63 && !|sets|::contains (locals.roots, 2));
+    |fixtures|::require_true(!|homes|::replace_record_element(@mutable locals, 1, 0, @arg));
+    locals.closed = false;
+
     // Positive: entry-block live owned affine root resolves embedded array member via copy_member.
     mutable path: |places|::StructuralPathList;
     path.len = 1;
@@ -764,10 +1264,12 @@ public machine test_replace_record_array_element_and_affine_copy_member()
     let member: |homes|::Member = |homes|::copy_member(@locals, 3, @path);
     |fixtures|::require_true(member.storage == 10 && member.width == 4 && member.first == 0);
 
-    // Negative twin 3: after closing the entry block without ordered flag, copy_member refuses affine root.
+    // A split needs an incoming plain root before the field is readable.
     locals.closed = true;
     let closed_member: |homes|::Member = |homes|::copy_member(@locals, 3, @path);
     |fixtures|::require_true(closed_member.storage == 0);
+    locals.plain = |sets|::single(3);
+    |fixtures|::require_true(|homes|::copy_member(@locals, 3, @path).storage == 10);
 }
 
 public machine test_runtime_indexed_record_element_replace()
@@ -1112,6 +1614,11 @@ public machine test_replace_record_field_element_runtime_twins()
     locals.slots[1].count = 1;
     |fixtures|::require_true(!|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));
 
+    // The target is a mutable parameter, so it has no owned copy at the join.
+    locals.closed = true;
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    locals.roots = |sets|::PlaceSet { .. };
+    locals.copies = |sets|::single(2);
     // Positive twin: matching element_storage and width succeeds.
     locals.slots[1].count = 2;
     |fixtures|::require_true(|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));

@@ -1,5 +1,7 @@
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/record_inputs.omg as inputs;
+use codecs/machines/records/record_requirements.omg as requirements;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/layout/native_record_places.omg as local_records;
 use {wire}/cursor.omg;
@@ -93,6 +95,139 @@ public machine readable_field(
     )
 }
 
+// Structural stores encode the leaf's declaration ID after the path.
+// Projected accesses encode the field identity as the final path segment.
+// In either case preserve the same index proof and the same element count.
+public machine runtime_projection(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals,
+    layout: @|scalar|::FieldLayout,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    place: u64,
+    projection: @mutable |places|::StructuralPathList,
+    last: u64,
+    field: u64,
+    identity: bool8
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
+    let leaf_selected: bool8 = field != 0;
+    transition {
+        place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
+        !store && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> false,
+        last >= projection.len || last >= projection.segments.length || projection.segments[last].tag != |places|::SEG_RUNTIME_INDEX -> false,
+        _ -> {
+            let outer: u64 = last -| 1;
+            let is_2d: bool8 = last >= 1 && projection.segments[outer].tag == |places|::SEG_RUNTIME_INDEX;
+            let value: u64 = projection.segments[last].u64_a;
+            let outer_value: u64 = match is_2d {
+                true -> projection.segments[outer].u64_a,
+                false -> 0
+            };
+            let outer_obligation: u64 = match is_2d {
+                true -> projection.segments[outer].u64_b,
+                false -> 0
+            };
+            let obligation: u64 = projection.segments[last].u64_b;
+            let home: |local_records|::Place = locals.slots[place - 1];
+            let prefix_len: u64 = match is_2d {
+                true -> outer,
+                false -> last
+            };
+            projection.len = prefix_len;
+            let primitive: bool8 = prefix_len == 0 && !is_2d && !leaf_selected;
+            let member: |local_records|::Member = match primitive {
+                true -> |local_records|::Member { .. },
+                false -> |local_records|::indexed_member(locals, place, projection)
+            };
+            let leaf: |local_records|::Member = match leaf_selected {
+                true -> |local_records|::record_element_leaf(locals, @member, home.first, field, identity),
+                false -> |local_records|::Member { .. }
+            };
+            let position: u64 = match leaf_selected {
+                true -> leaf.first -| home.first,
+                false -> member.first
+            };
+            let element: |scalar|::ScalarType = match primitive {
+                true -> |scalar|::admitted_type(home.element),
+                false -> |field_layout|::local_field_type(layout, place, position)
+            };
+            let first: u64 = home.first +| position;
+            let receiving: u8 = match operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED && !is_2d && !leaf_selected && place <= layout.first.length
+                    && home.first == layout.first[place - 1] as u64 && first < layout.field_keys.length {
+                true -> layout.field_keys[first].byte_predicates,
+                false -> 0
+            };
+            let outer_extent: u64 = match is_2d {
+                true -> (member.array_dims[0] as u64),
+                false -> 0
+            };
+            let inner_extent: u64 = match is_2d {
+                true -> (member.array_dims[1] as u64),
+                false -> 0
+            };
+            let dims_ok: bool8 = !is_2d || (member.array_rank == 2 && (member.array_dims[0] as u64) > 0 && inner_extent > 0 && outer_value != 0
+                && outer_obligation != 0);
+            let extent: u64 = match {
+                leaf_selected -> member.array_dims[0] as u64,
+                is_2d -> inner_extent,
+                prefix_len == 0 -> home.extent,
+                _ -> member.width
+            };
+            transition {
+                value == 0 || obligation == 0 || element.tag == 0 || !dims_ok || extent == 0 -> false,
+                is_2d && (leaf_selected || member.width != outer_extent *| inner_extent) -> false,
+                !primitive && !is_2d && member.array_rank != 1 -> false,
+                !primitive && (member.storage == 0 || member.nested != leaf_selected || member.width == 0) -> false,
+                leaf_selected && (leaf.id == 0 || leaf.first < home.first) -> false,
+                prefix_len != 0 && (member.first >= home.count || member.width > home.count - member.first) -> false,
+                store && (|local_records|::is_shared(locals, place) || (prefix_len == 0 && home.requirements.end != 0)) -> false,
+                store && prefix_len != 0 && !|requirements|::preserves_range(bytes, locals, place, member.first, member.width, receiving) -> false,
+                store && (operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type())) -> false,
+                !store && !|scalar|::same_type(operation.result.scalar_type, element) -> false,
+                _ -> {
+                    let valid_value: bool8 = match store {
+                        true -> {
+                            let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                            operation.right = stored.value;
+                            stored.status == |err|::CODEC_OK && stored.value != 0
+                        },
+                        false -> true
+                    };
+                    cursor_position.offset = reader.offset;
+                    operation.left = place;
+                    valid_value && |scalar|::alloc_runtime_index(
+                        runtime_indices,
+                        rt_rows,
+                        @mutable operation.runtime_index_slot,
+                        |scalar|::RuntimeIndex {
+                            value: value,
+                            outer_value: outer_value,
+                            outer_obligation: outer_obligation,
+                            outer_extent: outer_extent,
+                            inner_extent: inner_extent,
+                            obligation: obligation,
+                            extent: extent,
+                            element_fields: match leaf_selected {
+                                true -> member.width / extent,
+                                false -> 0
+                            },
+                            field: match primitive {
+                                true -> 0,
+                                false -> position +| 1
+                            },
+                            ..
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
 // Decode the place and projection once. A returned loan can only name
 // its referent. Native lowering uses the same field operations for the
 // resulting scalar reads and replacements as for direct access.
@@ -106,7 +241,7 @@ public machine read_scalar_projection(
     runtime_indices: @mutable |scalar|::RuntimeIndexPool,
     rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
-    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
     let observe: bool8 = |scalar|::storage_observation(operation.kind);
     let address: bool8 = operation.kind == |structural|::OP_STORAGE_ADDRESS;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
@@ -161,115 +296,41 @@ public machine read_scalar_projection(
                 }
             }
         },
-        projection.len > 0 && projection.len <= projection.segments.length && projection.segments[projection.len - 1].tag == |places|::SEG_RUNTIME_INDEX -> {
-            let last: u64 = projection.len - 1;
-            let is_2d: bool8 = last >= 1 && projection.segments[last - 1].tag == |places|::SEG_RUNTIME_INDEX;
-            let value: u64 = projection.segments[last].u64_a;
-            let outer_value: u64 = match is_2d {
-                true -> projection.segments[last - 1].u64_a,
+        projection.len > 0 && projection.len <= projection.segments.length && (projection.segments[projection.len - 1].tag == |places|::SEG_RUNTIME_INDEX || (projection.len >= 2 && projection.segments[projection.len - 1].tag == |places|::SEG_FIELD && projection.segments[projection.len - 2].tag == |places|::SEG_RUNTIME_INDEX)) -> {
+            let leaf_selected: bool8 = projection.segments[projection.len - 1].tag == |places|::SEG_FIELD;
+            let last: u64 = match leaf_selected {
+                true -> projection.len -| 2,
+                false -> projection.len - 1
+            };
+            let field: u64 = match leaf_selected {
+                true -> projection.segments[projection.len - 1].field_index as u64,
                 false -> 0
             };
-            let outer_obligation: u64 = match is_2d {
-                true -> projection.segments[last - 1].u64_b,
-                false -> 0
-            };
-            let obligation: u64 = projection.segments[last].u64_b;
-            let home: |local_records|::Place = locals.slots[place - 1];
-            let prefix_len: u64 = match is_2d {
-                true -> last - 1,
-                false -> last
-            };
-            projection.len = prefix_len;
-            let member: |local_records|::Member = match prefix_len == 0 {
-                true -> |local_records|::Member { .. },
-                false -> |local_records|::copy_member(locals, place, @projection)
-            };
-            let element: |scalar|::ScalarType = match prefix_len == 0 {
-                true -> |scalar|::admitted_type(home.element),
-                false -> |field_layout|::local_field_type(layout, place, member.first)
-            };
-            let outer_extent: u64 = match is_2d {
-                true -> (member.array_dims[0] as u64),
-                false -> 0
-            };
-            let inner_extent: u64 = match is_2d {
-                true -> (member.array_dims[1] as u64),
-                false -> 0
-            };
-            let dims_ok: bool8 = !is_2d || (member.array_rank == 2 && (member.array_dims[0] as u64) > 0 && inner_extent > 0 && outer_value != 0
-                && projection.segments[last - 1].u64_b != 0);
-            transition {
-                observe || value == 0 || obligation == 0 || element.tag == 0 || !dims_ok -> false,
-                is_2d && prefix_len == 0 -> false,
-                store -> {
-                    let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-                    transition {
-                        |local_records|::is_shared(locals, place) || home.requirements.end != 0 -> false,
-                        prefix_len == 0 && home.extent == 0 -> false,
-                        prefix_len != 0 && (member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first) ->
-                            false,
-                        operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()) -> false,
-                        stored.status != |err|::CODEC_OK || stored.value == 0 -> false,
-                        _ -> {
-                            cursor_position.offset = reader.offset;
-                            operation.left = place;
-                            operation.right = stored.value;
-                            |scalar|::alloc_runtime_index(
-                                runtime_indices,
-                                rt_rows,
-                                @mutable operation.runtime_index_slot,
-                                |scalar|::RuntimeIndex {
-                                    value: value,
-                                    outer_value: outer_value,
-                                    outer_obligation: outer_obligation,
-                                    outer_extent: outer_extent,
-                                    inner_extent: inner_extent,
-                                    obligation: obligation,
-                                    extent: match {
-                                        is_2d -> inner_extent,
-                                        prefix_len == 0 -> home.extent,
-                                        _ -> member.width
-                                    },
-                                    field: match prefix_len == 0 {
-                                        true -> 0,
-                                        false -> member.first +| 1
-                                    },
-                                    ..
-                                }
-                            )
-                        }
-                    }
-                },
-                !|scalar|::same_type(operation.result.scalar_type, element) -> false,
-                prefix_len == 0 && home.extent == 0 -> false,
-                prefix_len != 0 && (member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first) ->
-                    false,
-                _ -> {
-                    cursor_position.offset = reader.offset;
-                    operation.left = place;
-                    |scalar|::alloc_runtime_index(
-                        runtime_indices,
-                        rt_rows,
-                        @mutable operation.runtime_index_slot,
-                        |scalar|::RuntimeIndex {
-                            value: value,
-                            outer_value: outer_value,
-                            outer_obligation: outer_obligation,
-                            outer_extent: outer_extent,
-                            inner_extent: inner_extent,
-                            obligation: obligation,
-                            extent: match {
-                                is_2d -> inner_extent,
-                                prefix_len == 0 -> home.extent,
-                                _ -> member.width
-                            },
-                            field: match prefix_len == 0 {
-                                true -> 0,
-                                false -> member.first +| 1
-                            },
-                            ..
-                        }
-                    )
+            mutable next: |cursor|::Cursor = |cursor|::Cursor { offset: reader.offset };
+            transition (!leaf_selected || field != 0) && runtime_projection(
+                    bytes,
+                    @mutable next,
+                    operation,
+                    locals,
+                    layout,
+                    runtime_indices,
+                    rt_rows,
+                    place,
+                    @mutable projection,
+                    last,
+                    field,
+                    true
+                ) {
+                false -> false,
+                true -> {
+                    match store {
+                        true -> {
+                            operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+                        },
+                        false -> {}
+                    };
+                    cursor_position.offset = next.offset;
+                    true
                 }
             }
         },

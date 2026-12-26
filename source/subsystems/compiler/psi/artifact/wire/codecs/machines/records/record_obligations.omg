@@ -1,3 +1,4 @@
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/layout/place_set.omg as sets;
 use codecs/machines/records/field_sources.omg as sources;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
@@ -10,6 +11,7 @@ use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/records/integer_predicates.omg as predicates;
 use codecs/machines/records/record_requirements.omg as rules;
 use codecs/machines/records/operand_ranges.omg;
+use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
 use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/structural/structural_operation_encode.omg as structural;
 
@@ -103,8 +105,10 @@ public machine retain(
 ) -> bool8 {
     let store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     let tagged: bool8 = |scalar|::case_constructor(operation.kind);
+    let replacement: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.runtime_index_slot == 0;
     transition {
-        !store && !tagged && operation.kind != |structural|::OP_ESTABLISH_RECORD && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
+        !store && !tagged && !replacement && operation.kind != |structural|::OP_ESTABLISH_RECORD && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+            true,
         operation.left == 0 || operation.left > locals.slots.length -> false,
         _ -> {
             let home: |homes|::Place = locals.slots[operation.left - 1];
@@ -135,6 +139,8 @@ public machine retain(
             );
             transition {
                 home.requirements.end == 0 && !nested -> true,
+                replacement && (operation.right == 0 || operation.constant == 0 || operation.constant_high >= count || operation.constant > count - operation.constant_high) ->
+                    false,
                 store && (operation.constant < offset || operation.constant - offset >= count) -> false,
                 payload.case_id != 0 && offset == 0 -> false,
                 (home.case_count != 0) != (tagged || payload.case_id != 0) || (tagged && operation.right == 0) -> false,
@@ -227,6 +233,30 @@ public machine join_stores(
     }
 }
 
+// The standalone entry points keep the small inline tables. Hosted readers
+// lend both working slices for the lifetime of a single inspection.
+public data InlineProof {
+    changes: [|predicates|::Field; 64];
+    bindings: [|predicates|::Field; 64];
+}
+
+// An empty entry means that no store has supplied a value yet. Clear only
+// the active owner, including any slots used by an earlier constructor.
+machine clear_changes(
+    changes: @mutable [|predicates|::Field],
+    remaining: u64
+) -> bool8
+    requires remaining <= changes.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        _ -> {
+            changes[remaining - 1] = |predicates|::Field { .. };
+            clear_changes(changes, remaining - 1)
+        }
+    }
+}
+
 public machine proves(
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
@@ -242,6 +272,45 @@ public machine proves(
     prior: @[|scalar|::ScalarOperation],
     operation: |scalar|::ScalarOperation
 ) -> bool8 {
+    mutable proof: InlineProof;
+    proves_with_scratch(
+        @mutable proof.changes[..],
+        @mutable proof.bindings[..],
+        bytes,
+        body,
+        table,
+        block_rows,
+        block_params,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        domain_rows,
+        arguments,
+        params,
+        prior,
+        prior,
+        operation
+    )
+}
+
+public machine proves_with_scratch(
+    fields: @mutable [|predicates|::Field],
+    bindings: @mutable [|predicates|::Field],
+    bytes: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    domain_rows: @[Obligation],
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    prior: @[|scalar|::ScalarOperation],
+    operation: |scalar|::ScalarOperation
+) -> bool8 {
     let check: Obligation = get_domain(@table.domains, domain_rows, operation.domain_slot);
     let span: |inputs|::RequirementSpan = check.clauses;
     let selected: u64 = match |scalar|::case_constructor(operation.kind) {
@@ -249,16 +318,16 @@ public machine proves(
         false -> 0
     };
     let store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
-    mutable fields: [|predicates|::Field; 64];
+    let replacement: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
     transition {
         !pending(@check) -> true,
-        check.count > fields.length || span.end > bytes.length || check.preceding_ops > prior.length -> false,
-        store && !writes(body, table, block_rows, block_params, domain_rows, arguments, params, prior, operation, @mutable fields[..check.count], check.preceding_ops) ->
+        check.count > fields.length || span.end > bytes.length || check.preceding_ops > prior.length || !clear_changes(fields, check.count) -> false,
+        store && !writes(body, table, block_rows, block_params, domain_rows, arguments, params, operations, prior, operation, @mutable fields[..check.count], check.preceding_ops) ->
             false,
         (!store || check.selected != 0) && !bind(body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, domain_rows, arguments, params, @prior[..prior.length - check.preceding_ops], operation, @mutable fields[..check.count], 0) ->
             false,
-        store || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
-            preserved(bytes, body, check, @fields[..check.count], operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL),
+        store || replacement || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+            preserved(bytes, body, check, bindings, @fields[..check.count], operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL, !replacement),
         _ -> span.start < span.end && |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
     }
 
@@ -270,6 +339,7 @@ public machine proves(
         domain_rows: @[Obligation],
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
+        operations: @[|scalar|::ScalarOperation],
         prior: @[|scalar|::ScalarOperation],
         last: |scalar|::ScalarOperation,
         fields: @mutable [|predicates|::Field],
@@ -284,12 +354,62 @@ public machine proves(
         };
         transition {
             remaining > 0 && store.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && store.left != last.left ->
-                writes(body, table, block_rows, block_params, domain_rows, arguments, params, prior, last, fields, remaining - 1),
+                writes(body, table, block_rows, block_params, domain_rows, arguments, params, operations, prior, last, fields, remaining - 1),
             store.kind != last.kind || store.left != last.left || store.right == 0 -> false,
-            store.constant < last_domain.offset || !replace(fields, store.constant - last_domain.offset, store.right, |operand_ranges|::of_value(body, table, block_rows, block_params, arguments, params, @prior[..at], store.right)) ->
+            store.constant < last_domain.offset || !write_field(body, table, block_rows, block_params, arguments, params, operations, @prior[..at], fields, last_domain.first, store.constant - last_domain.offset, store.right) ->
                 false,
             remaining == 0 -> true,
-            _ -> writes(body, table, block_rows, block_params, domain_rows, arguments, params, prior, last, fields, remaining - 1)
+            _ -> writes(body, table, block_rows, block_params, domain_rows, arguments, params, operations, prior, last, fields, remaining - 1)
+        }
+    }
+
+    // Value checking already matched the operand to this field's
+    // qualified type. A float write changes the field but supplies no
+    // integer evidence, including when a later store is joined to it.
+    machine write_field(
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        operations: @[|scalar|::ScalarOperation],
+        prior: @[|scalar|::ScalarOperation],
+        fields: @mutable [|predicates|::Field],
+        first: u64,
+        index: u64,
+        value: u64
+    ) -> bool8 {
+        let slot: u64 = first +| index;
+        transition {
+            index >= fields.length || slot >= body.layout.fields.length || slot >= body.layout.field_keys.length -> false,
+            body.layout.field_keys[slot].discriminant -> false,
+            |scalar|::is_float(body.layout.fields[slot]) -> {
+                fields[index] = |predicates|::Field {
+                    value: |ranges|::ScalarInterval { ty: body.layout.fields[slot], .. },
+                    ..
+                };
+                true
+            },
+            _ -> {
+                let known: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, block_rows, block_params, arguments, params, prior, value);
+                let block: u64 = |scalar|::operation_block(block_rows, body, prior.length, body.block_count);
+                let guarded: |ranges|::ScalarInterval = |range_evidence|::at_use(
+                    table,
+                    block_rows,
+                    block_params,
+                    body,
+                    operations,
+                    arguments,
+                    params,
+                    block,
+                    prior.length,
+                    value,
+                    body.layout.fields[slot],
+                    known
+                );
+                replace(fields, index, value, guarded)
+            }
         }
     }
 
@@ -313,11 +433,22 @@ public machine proves(
         terminates by fields.length - index {
         let op_domain: Obligation = get_domain(@table.domains, domain_rows, operation.domain_slot);
         let slot: u64 = op_domain.first +| index;
+        let replacement: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+        let outside: bool8 = index < operation.constant_high || index - operation.constant_high >= operation.constant;
         transition {
             index == fields.length -> true,
-            fields[index].value.ty.tag != 0 ->
+            fields[index].value.ty.tag != 0 || (replacement && outside) ->
                 bind(body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, domain_rows, arguments, params, prior, operation, fields, index + 1),
             slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
+            body.layout.field_keys[slot].discriminant && !replacement && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> false,
+            body.layout.field_keys[slot].discriminant || |scalar|::is_float(body.layout.fields[slot]) -> {
+                fields[index] = |predicates|::Field {
+                    key: body.layout.field_keys[slot],
+                    value: |ranges|::ScalarInterval { ty: body.layout.fields[slot], .. },
+                    ..
+                };
+                bind(body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, domain_rows, arguments, params, prior, operation, fields, index + 1)
+            },
             body.layout.field_keys[slot].depth == 0 ->
                 match operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL {
                     true ->
@@ -345,9 +476,14 @@ public machine proves(
                     true -> |conditions|::Term::Constant { bits: 0 },
                     // Recover the untouched leaves before the first joined write.
                     false ->
-                        match operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
-                            true -> |conditions|::Term::Field { place: operation.left, slot: op_domain.offset +| index },
-                            false -> |sources|::constructor(@table.records, record_rows, arguments, operation, operation.constant_high +| index)
+                        match {
+                            operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
+                                |conditions|::Term::Field { place: operation.left, slot: op_domain.offset +| index },
+                            replacement -> |conditions|::Term::Field {
+                                    place: operation.right,
+                                    slot: index -| operation.constant_high
+                                },
+                            _ -> |sources|::constructor(@table.records, record_rows, arguments, operation, operation.constant_high +| index)
                         }
                 };
                 let origin: |conditions|::Term = match term {
@@ -373,9 +509,18 @@ public machine proves(
                         |conditions|::Term::Value { id } -> id,
                         _ -> 0
                     },
-                    value: |scalar|::term_range(origin, ty, table, block_rows, block_params, body, arguments, params, prior)
+                    value: |scalar|::term_range(origin, ty, table, block_rows, block_params, body, arguments, params, prior),
+                    dependency: |predicates|::Dependency::NeedsProof
                 };
-                transition operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && fields[index].value.ty.tag == 0 {
+                // An unknown source is still a write. Never count it as
+                // evidence that the old field value survived.
+                match replacement && fields[index].value.ty.tag == 0 {
+                    true -> {
+                        fields[index].value = |ranges|::full_range(ty);
+                    },
+                    false -> {}
+                };
+                transition (replacement || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && fields[index].value.ty.tag == 0 {
                     true -> false,
                     false ->
                         bind(
@@ -409,11 +554,25 @@ public machine restores(
     changed: u64,
     value: |ranges|::ScalarInterval
 ) -> bool8 {
-    mutable fields: [|predicates|::Field; 64];
+    mutable proof: InlineProof;
+    restores_with_scratch(@mutable proof.changes[..], @mutable proof.bindings[..], bytes, body, check, changed, value)
+}
+
+public machine restores_with_scratch(
+    fields: @mutable [|predicates|::Field],
+    bindings: @mutable [|predicates|::Field],
+    bytes: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    check: Obligation,
+    changed: u64,
+    value: |ranges|::ScalarInterval
+) -> bool8 {
     transition {
         check.clauses.end == 0 && !overlaps(@body.layout.domains, check.first, check.count, body.layout.domains.count) -> true,
-        check.count > fields.length || changed >= check.count -> false,
-        _ -> replace(@mutable fields[..check.count], changed, 0, value) && preserved(bytes, body, check, @fields[..check.count], false)
+        changed >= check.count || check.count > fields.length || !clear_changes(fields, check.count) -> false,
+        _ -> {
+            replace(@mutable fields[..check.count], changed, 0, value) && preserved(bytes, body, check, bindings, @fields[..check.count], false, true)
+        }
     }
 }
 
@@ -439,17 +598,24 @@ machine preserved(
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
     check: Obligation,
+    fields: @mutable [|predicates|::Field],
     writes: @[|predicates|::Field],
-    zeroed: bool8
+    zeroed: bool8,
+    check_children: bool8
 ) -> bool8 {
-    mutable fields: [|predicates|::Field; 64];
     let root: |homes|::Domain = |homes|::Domain {
         first: check.first,
         count: check.count,
         clauses: check.clauses,
         ..
     };
-    verify(bytes, body, root, check.selected, check.first, writes, @mutable fields[..], body.layout.domains.count, zeroed)
+    // A whole member carries its own declaration. The path reader
+    // checked that no partially covered nested declaration overlaps it.
+    let children: u64 = match check_children {
+        true -> body.layout.domains.count,
+        false -> 0
+    };
+    verify(bytes, body, root, check.selected, check.first, writes, @mutable fields[..], children, zeroed)
 
     machine verify(
         bytes: @[u8],
@@ -467,7 +633,8 @@ machine preserved(
         let span: |inputs|::RequirementSpan = domain.clauses;
         transition {
             remaining > body.layout.domains.rows.length -> false,
-            domain.first >= first && start < writes.length && span.end != 0 && !holds(bytes, body, domain, selected, @writes[start..], fields) -> false,
+            domain.first >= first && start < writes.length && span.end != 0 && !receivers(bytes, body, domain, selected, @writes[start..], fields, domain.count) ->
+                false,
             remaining == 0 -> true,
             _ -> {
                 let next_domain: |homes|::Domain = body.layout.domains.rows[remaining - 1];
@@ -476,6 +643,34 @@ machine preserved(
                     false -> 0
                 };
                 verify(bytes, body, next_domain, next_selected, first, writes, fields, remaining - 1, zeroed)
+            }
+        }
+    }
+
+    machine receivers(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        domain: |homes|::Domain,
+        selected: u64,
+        writes: @[|predicates|::Field],
+        fields: @mutable [|predicates|::Field],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let width: u64 = domain.element_width;
+        let offset: u64 = domain.count -| remaining;
+        transition {
+            width == 0 -> holds(bytes, body, domain, selected, writes, fields),
+            remaining == 0 -> true,
+            remaining < width || offset > writes.length || width > writes.length - offset -> false,
+            _ -> {
+                mutable element: |homes|::Domain = domain;
+                element.first = domain.first +| offset;
+                element.count = width;
+                transition holds(bytes, body, element, selected, @writes[offset..], fields) {
+                    false -> false,
+                    true -> receivers(bytes, body, domain, selected, writes, fields, remaining - width)
+                }
             }
         }
     }
@@ -493,12 +688,22 @@ machine preserved(
         transition {
             total_count > fields.length || total_count > writes.length || span.start >= span.end || span.end > bytes.length -> false,
             !changed(@writes[..total_count], 0) -> true,
-            _ ->
-                standing(@bytes[span.start..span.end], body, domain, selected, @writes[..total_count], @mutable fields[..total_count], 0) && |rules|::proves(
-                    @bytes[span.start..span.end],
-                    selected,
-                    @fields[..total_count]
-                )
+            _ -> {
+                let clauses: @[u8] = @bytes[span.start..span.end];
+                // Most writes touch only independent clauses. First try
+                // the new values and the unchanged field identities. A
+                // mixed clause can also need bounds on a surviving input.
+                transition {
+                    !standing(@clauses[..0], body, domain, selected, @writes[..total_count], @mutable fields[..total_count], 0) -> false,
+                    |rules|::proves(clauses, selected, @fields[..total_count]) -> true,
+                    _ ->
+                        standing(clauses, body, domain, selected, @writes[..total_count], @mutable fields[..total_count], 0) && |rules|::proves(
+                            clauses,
+                            selected,
+                            @fields[..total_count]
+                        )
+                }
+            }
         }
     }
 
@@ -537,44 +742,40 @@ machine standing(
             let ty: |scalar|::ScalarType = body.layout.fields[slot];
             mutable key: |homes|::FieldKey = body.layout.field_keys[slot];
             transition {
-                selected != 0 && key.depth == 0 -> {
+                // Case selection supplies the tag separately. Never bind
+                // a discriminant as a named integer or expose a payload
+                // from an inactive sibling as evidence for this case.
+                key.discriminant && writes[index].value.valid -> false,
+                key.discriminant || (selected != 0 && key.depth == 0) || (selected != 0 && slot < body.layout.field_cases.length && body.layout.field_cases[slot] != 0 && body.layout.field_cases[slot] != selected) -> {
                     fields[index] = |predicates|::Field { .. };
                     standing(clauses, body, domain, selected, writes, fields, index + 1)
                 },
                 domain.prefix >= key.depth || key.depth > key.ids.length -> false,
-                !relative(@mutable key, domain.prefix, 0) -> false,
+                !|rules|::relative_key(@mutable key, domain.prefix, 0) -> false,
                 _ -> {
                     let current: |ranges|::ScalarInterval = match writes[index].value.ty.tag != 0 {
                         true -> writes[index].value,
-                        false -> |rules|::field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, key, ty)
+                        false ->
+                            match {
+                                |scalar|::is_float(ty) -> |ranges|::ScalarInterval { ty: ty, .. },
+                                clauses.length == 0 -> |ranges|::full_range(ty),
+                                _ -> |rules|::field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, key, ty)
+                            }
                     };
-                    fields[index] = |predicates|::Field { key: key, value: current, source: writes[index].source };
+                    fields[index] = |predicates|::Field {
+                        key: key,
+                        value: current,
+                        source: writes[index].source,
+                        dependency: match writes[index].value.ty.tag == 0 {
+                            true -> |predicates|::Dependency::Unchanged,
+                            false -> |predicates|::Dependency::NeedsProof
+                        }
+                    };
                     transition |scalar|::same_type(current.ty, ty) {
                         false -> false,
                         true -> standing(clauses, body, domain, selected, writes, fields, index + 1)
                     }
                 }
-            }
-        }
-    }
-
-    machine relative(
-        key: @mutable |homes|::FieldKey,
-        prefix: u64,
-        index: u64
-    ) -> bool8
-        requires index <= key.ids.length
-        terminates by key.ids.length - index {
-        let source: u64 = prefix +| index;
-        transition {
-            source == key.depth -> {
-                key.depth = index;
-                true
-            },
-            source >= key.ids.length || index >= key.ids.length -> false,
-            _ -> {
-                key.ids[index] = key.ids[source];
-                relative(key, prefix, index + 1)
             }
         }
     }

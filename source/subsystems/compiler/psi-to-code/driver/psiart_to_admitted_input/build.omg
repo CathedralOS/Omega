@@ -35,3 +35,12 @@ machine build(
     );
     _ = builder.tests.group::<|test|::PsiartToAdmittedInputTests::run, |test|::with_bridge_lookup_bufs>();
 }
+
+// Preserve boundary call sites for the interpreter's native artifact
+// inspection. The default build keeps the normal inlining policy.
+machine build_profile_comparison(
+    builder: @mutable BuildPlan
+) {
+    build(builder);
+    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+}

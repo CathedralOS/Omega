@@ -429,6 +429,7 @@ machine external_call_target_id(
         |scalar_body|::ExternalCall::Import { index } -> index,
         |scalar_body|::ExternalCall::AlphaReadByte -> |alpha|::ALPHA_SERVICE_CONSOLE_READ,
         |scalar_body|::ExternalCall::AlphaWriteByte -> |alpha|::ALPHA_SERVICE_CONSOLE_WRITE_BYTE,
+        |scalar_body|::ExternalCall::FloatBuiltin { .. } -> 0u64,
         |scalar_body|::ExternalCall::NumericFloat { .. } -> 0u64
     }
 }
@@ -453,6 +454,8 @@ machine supports_call(
                 |value_types|::get(types, arguments[operation.argument_start]),
                 |scalar_body|::unsigned_type(8)
             ),
+        // The semantic catalogue includes operations with no abstract opcode.
+        |scalar_body|::ExternalCall::FloatBuiltin { .. } -> false,
         |scalar_body|::ExternalCall::NumericFloat { sub_op } -> {
             let expected_arity: u64 = match |abstract_ir|::float_op_is_binary(sub_op) {
                 true -> 2u64,
@@ -1162,6 +1165,7 @@ machine append_bindings(
                         arrays_buf,
                         @table.records,
                         record_rows,
+                        arguments,
                         records,
                         target.transfers.parameters,
                         operations,
@@ -1183,26 +1187,30 @@ machine append_scalars(
 ) -> bool8
     requires ad_bindings.length <= 4294967295u64 && index <= params.length && params.length == args.length
     terminates by params.length - index {
-    let at: u64 = rows.count;
     transition {
         index == params.length -> true,
-        at >= ad_bindings.length -> false,
+        !append_scalar(params[index], args[index], rows, ad_bindings) -> false,
+        _ -> append_scalars(params, args, rows, ad_bindings, index + 1)
+    }
+}
+
+machine append_scalar(
+    parameter: |scalar_body|::ScalarValue,
+    argument: u64,
+    rows: @mutable |abstract_ir|::ScalarBindings,
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding]
+) -> bool8 {
+    let at: u64 = rows.count;
+    transition {
+        at >= ad_bindings.length || argument > 4294967295u64 || parameter.id > 4294967295u64 -> false,
         _ -> {
-            let param: |scalar_body|::ScalarValue = params[index];
-            let arg_v: u64 = args[index];
-            let par_v: u64 = param.id;
-            transition arg_v > 4294967295u64 || par_v > 4294967295u64 {
-                true -> false,
-                false -> {
-                    ad_bindings[at] = |abstract_ir|::ScalarBinding {
-                        argument: arg_v as u32,
-                        parameter: par_v as u32,
-                        scalar_type: map_scalar_type(param.scalar_type)
-                    };
-                    rows.count = at + 1;
-                    append_scalars(params, args, rows, ad_bindings, index + 1)
-                }
-            }
+            ad_bindings[at] = |abstract_ir|::ScalarBinding {
+                argument: argument as u32,
+                parameter: parameter.id as u32,
+                scalar_type: map_scalar_type(parameter.scalar_type)
+            };
+            rows.count = at + 1;
+            true
         }
     }
 }
@@ -1218,6 +1226,7 @@ machine case_blocks(
     first: u64,
     count: u64,
     source: u64,
+    case_offset: u64,
     arm: u64,
     remaining: u64,
     max_id: u64,
@@ -1296,7 +1305,18 @@ machine case_blocks(
             match remaining > 1 {
                 true -> {
                     row.terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
-                    let case_v: u64 = |record_fields|::case_test(locals, zext, fields_buf, homes_buf, arrays_buf, source, current.tag, ad_ops, @mutable cursor);
+                    let case_v: u64 = |record_fields|::case_test_at(
+                        locals,
+                        zext,
+                        fields_buf,
+                        homes_buf,
+                        arrays_buf,
+                        source,
+                        case_offset,
+                        current.tag,
+                        ad_ops,
+                        @mutable cursor
+                    );
                     row.terminator_value_id = match case_v <= 0xffffffffu64 {
                         true -> case_v as u32,
                         false -> 0u32
@@ -1335,6 +1355,7 @@ machine case_blocks(
                                 first,
                                 count,
                                 source,
+                                case_offset,
                                 arm + 1,
                                 remaining - 1,
                                 max_id,
@@ -1394,23 +1415,60 @@ machine payload_bindings(
         _ -> {
             let row: |scalar_body|::ScalarBlock = block_rows[slot];
             let start: u64 = row.first_param;
-            mutable values: [u64; 64];
             transition {
-                start > block_params.length || arm.count > block_params.length - start || row.param_count != arm.count || arm.count > values.length -> false,
+                start > block_params.length || arm.count > block_params.length - start || row.param_count != arm.count -> false,
                 _ ->
-                    |record_fields|::payload_values(
+                    bind_payload(
+                        @block_params[start..start + arm.count],
+                        @table.cases.fields[arm.first..arm.first + arm.count],
+                        source,
                         locals,
                         zext,
                         fields_buf,
                         homes_buf,
                         arrays_buf,
-                        source,
-                        @table.cases.fields[arm.first..arm.first + arm.count],
                         operations,
                         cursor,
-                        @mutable values[..arm.count],
+                        bindings,
+                        ad_bindings,
                         0
-                    ) && append_scalars(@block_params[start..start + arm.count], @values[..arm.count], bindings, ad_bindings, 0)
+                    )
+            }
+        }
+    }
+}
+
+machine bind_payload(
+    params: @[|scalar_body|::ScalarValue],
+    offsets: @[u64],
+    source: u64,
+    locals: @mutable |record_fields|::LocalFields,
+    zext: @mutable [u8],
+    fields_buf: @mutable [|record_fields|::FieldBytes],
+    homes_buf: @mutable [|record_fields|::RecordHome],
+    arrays_buf: @mutable [|record_fields|::ArrayHome],
+    operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    cursor: @mutable u64,
+    bindings: @mutable |abstract_ir|::ScalarBindings,
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    index: u64
+) -> bool8
+    requires ad_bindings.length <= 4294967295u64
+        && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS
+        && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
+        && index <= params.length
+        && params.length == offsets.length
+    terminates by params.length - index {
+    transition {
+        index == params.length -> true,
+        _ -> {
+            let value: u64 = |record_fields|::payload_value(locals, zext, fields_buf, homes_buf, arrays_buf, source, offsets[index], operations, cursor);
+            transition {
+                value == 0 || params[index].id == 0 || !append_scalar(params[index], value, bindings, ad_bindings) -> false,
+                _ ->
+                    bind_payload(params, offsets, source, locals, zext, fields_buf, homes_buf, arrays_buf, operations, cursor, bindings, ad_bindings, index + 1)
             }
         }
     }
@@ -1811,6 +1869,7 @@ machine translate_blocks(
                                         first_block,
                                         block_count,
                                         dispatch.source,
+                                        current_block.case_offset,
                                         dispatch.first,
                                         dispatch.count,
                                         maximum,
@@ -1849,7 +1908,10 @@ machine translate_blocks(
                                         first_block,
                                         block_count,
                                         arguments,
-                                        current_block.exit,
+                                        match op_count != 0 && op_start +| op_count <= ops.length && |scalar_body|::direct_call(ops[(op_start +| op_count) -| 1].kind) {
+                                            true -> |scalar_body|::return_path(block_rows, first_block, block_count, current_block),
+                                            false -> current_block.exit
+                                        },
                                         transfers,
                                         external_imports,
                                         locals,

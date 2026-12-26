@@ -1976,6 +1976,40 @@ public machine decode_module_catalog_with_sites_and_scratch(
     }
 }
 
+// A projected byte predicate refers to the complete storage carrier.
+// Keep the identity of each byte predicate separate from scalar policies.
+machine index_byte_domains(
+    types: @mutable [|structural|::StructuralRow],
+    type_count: u64,
+    domains: @[|domains|::StructuralDomainRow],
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        type_count > types.length || remaining > domains.length -> false,
+        remaining == 0 -> true,
+        _ -> {
+            let domain: |domains|::StructuralDomainRow = domains[remaining - 1];
+            transition {
+                domain.byte_predicate_mask == |domains|::BYTE_PREDICATE_NONE || domain.has_access_policy || domain.has_content_projection || domain.has_establishment_routes || domain.required_membership_count != 0 ->
+                    index_byte_domains(types, type_count, domains, remaining - 1),
+                _ -> {
+                    let slot: u64 = |structural|::structural_type_position(@types[..type_count], domain.carrier);
+                    transition {
+                        domain.id == 0 || slot >= type_count -> false,
+                        _ -> {
+                            transition |domains|::record_byte_domain(@mutable types[slot].byte_domains, domain.byte_predicate_mask, domain.id) {
+                                true -> index_byte_domains(types, type_count, domains, remaining - 1),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine decode_module_prefix_and_middle(
     bytes: @[u8],
     first_table_offset: u64,
@@ -2205,7 +2239,7 @@ machine decode_module_prefix_and_middle_with_scratch(
                                                     first_table_offset
                                                 )
                                             },
-                                        !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_STRUCTURAL_DOMAINS, domains_result.domain_count, identity_count, descriptor_edges) ->
+                                        !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_STRUCTURAL_DOMAINS, domains_result.domain_count, identity_count, descriptor_edges) || !index_byte_domains(structural_types, counts.structural_type_count, @tables.structural_domains[..], domains_result.domain_count) ->
                                             MiddleStagesResult {
                                                 ready: false,
                                                 next_offset: 0u64,

@@ -1,3 +1,5 @@
+use {psi_declaration_encoding}/tags.omg;
+use codecs/machines/records/integer_predicates.omg as predicates;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use codecs/machines/records/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar/rows/scalar_policies.omg as policies;
@@ -17,6 +19,9 @@ use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
 use codecs/structural/structural_operation_encode.omg as structural;
 
 public machine forwards_result(
+    blocks: @[|scalar|::ScalarBlock],
+    first: u64,
+    count: u64,
     block: |scalar|::ScalarBlock,
     record_results: @|scalar|::RecordResultPool,
     rr_rows: @[|inputs|::RecordResult],
@@ -30,7 +35,7 @@ public machine forwards_result(
         index < block.first_op || index >= end || next > end || end > ops.length -> false,
         !only_releases(ops, next, end) -> false,
         _ ->
-            match block.exit {
+            match |scalar|::return_path(blocks, first, count, block) {
                 |scalar|::ScalarExit::Return { edge, value } -> operation.kind == |scalar|::SCALAR_CALL && value == operation.result.id,
                 |scalar|::ScalarExit::ReturnUnit { edge } -> operation.kind == |scalar|::UNIT_CALL,
                 |scalar|::ScalarExit::ReturnStructural { edge, source } ->
@@ -74,6 +79,8 @@ machine call_result(
 // A projected loan names a field of the caller's storage, while the
 // callee describes the same value as a whole primitive parameter.
 machine projected_loans(
+    changes: @mutable [|predicates|::Field],
+    bindings: @mutable [|predicates|::Field],
     bytes: @[u8],
     caller: @|scalar|::ScalarBodyResult,
     callee: @|scalar|::ScalarBodyResult,
@@ -92,8 +99,17 @@ machine projected_loans(
             let row: |inputs|::Input = record_rows[index];
             let projection: |inputs|::Projection = row.projection;
             transition {
+                projection.position != 0 && row.array_extent != 0 -> {
+                    let field: u64 = projection.position - 1;
+                    transition {
+                        row.place == 0 || row.place > caller.layout.first.length || remaining > callee.layout.array_elements.length -> false,
+                        |inputs|::writable(row.access) && (projection.requirements.end != 0 || callee.record_result.reference) -> false,
+                        !array_fields(@caller.layout, row.place, field, callee.layout.array_elements[remaining - 1], row.array_extent) -> false,
+                        _ -> projected_loans(changes, bindings, bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
+                    }
+                },
                 projection.position == 0 || !|inputs|::writable(row.access) ->
-                    projected_loans(bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1),
+                    projected_loans(changes, bindings, bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1),
                 row.place == 0 || row.place > caller.layout.first.length || callee.record_result.reference -> false,
                 row.storage != 0 && row.primitive.tag == 0 -> {
                     let field: u64 = projection.position - 1;
@@ -103,9 +119,9 @@ machine projected_loans(
                         count: projection.owner_width,
                         ..
                     };
-                    transition projected_record_fields(bytes, caller, callee, check, row.place, field, remaining, row.count, recursive, 0) {
+                    transition projected_record_fields(changes, bindings, bytes, caller, callee, check, row.place, field, remaining, row.count, recursive, 0) {
                         false -> false,
-                        true -> projected_loans(bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
+                        true -> projected_loans(changes, bindings, bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
                     }
                 },
                 _ -> {
@@ -137,15 +153,35 @@ machine projected_loans(
                         // Scalar elements occupy no flattened record slots. Their
                         // qualified type was checked above and the owner has no clauses.
                         element.tag != 0 && (row.place <= (caller.layout.parameters.span.count as u64) || projection.requirements.end != 0) -> false,
-                        element.tag == 0 && !|obligations|::restores(bytes, caller, check, field, output) -> false,
-                        _ -> projected_loans(bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
+                        element.tag == 0 && !|obligations|::restores_with_scratch(changes, bindings, bytes, caller, check, field, output) -> false,
+                        _ -> projected_loans(changes, bindings, bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
                     }
                 }
             }
         }
     }
 
+    // Array formals have one carrier. The owner has one qualified
+    // field per element, all of which must agree with that carrier.
+    machine array_fields(
+        layout: @|scalar|::FieldLayout,
+        place: u64,
+        first: u64,
+        element: |scalar|::ScalarType,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            element.tag == 0 -> false,
+            remaining == 0 -> true,
+            !|scalar|::same_qualified_type(element, |field_layout|::local_field_type(layout, place, first +| (remaining - 1))) -> false,
+            _ -> array_fields(layout, place, first, element, remaining - 1)
+        }
+    }
+
     machine projected_record_fields(
+        changes: @mutable [|predicates|::Field],
+        bindings: @mutable [|predicates|::Field],
         bytes: @[u8],
         caller: @|scalar|::ScalarBodyResult,
         callee: @|scalar|::ScalarBodyResult,
@@ -177,8 +213,8 @@ machine projected_loans(
                 };
                 transition {
                     ty.tag == 0 || !|scalar|::same_qualified_type(ty, |field_layout|::local_field_type(@callee.layout, formal_place, offset)) -> false,
-                    !|obligations|::restores(bytes, caller, check, caller_field, output) -> false,
-                    _ -> projected_record_fields(bytes, caller, callee, check, place, base_field, formal_place, count, recursive, offset + 1)
+                    !|obligations|::restores_with_scratch(changes, bindings, bytes, caller, check, caller_field, output) -> false,
+                    _ -> projected_record_fields(changes, bindings, bytes, caller, callee, check, place, base_field, formal_place, count, recursive, offset + 1)
                 }
             }
         }
@@ -364,27 +400,81 @@ public machine call_at_with_pools(
     op_index: u64,
     recursive: bool8
 ) -> bool8 {
+    mutable proof: |obligations|::InlineProof;
+    let none: [|conditions|::Comparison; 0] = [];
+    callee.requirements.count <= callee.requirements.rows.length && call_at_with_scratch(
+        @callee.requirements.rows[..callee.requirements.count],
+        @none[..],
+        @mutable proof.changes[..],
+        @mutable proof.bindings[..],
+        bytes,
+        caller,
+        callee,
+        table,
+        block_rows,
+        block_params,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        selection_rows,
+        route_rows,
+        params,
+        ops,
+        expected,
+        arguments,
+        op_index,
+        recursive
+    )
+}
+
+public machine call_at_with_scratch(
+    callee_requirements: @[|conditions|::Comparison],
+    parameter_facts: @[|conditions|::Comparison],
+    changes: @mutable [|predicates|::Field],
+    bindings: @mutable [|predicates|::Field],
+    bytes: @[u8],
+    caller: @|scalar|::ScalarBodyResult,
+    callee: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    selection_rows: @[|callbacks|::Selection],
+    route_rows: @[|crash_routes|::RoutePredicates],
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    expected: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    op_index: u64,
+    recursive: bool8
+) -> bool8 {
     mutable none: [|prelude|::Coercion; 0];
     let block: u64 = |scalar|::operation_block(block_rows, caller, op_index, caller.block_count);
     transition {
         !caller.ok || !callee.ok || block >= block_rows.length -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
-        recursive && !forwards_result(block_rows[block], @table.record_results, rr_rows, ops, ops[op_index], op_index) -> false,
+        recursive && callee.record_result.view -> false,
+        recursive && !forwards_result(block_rows, caller.first_block, caller.block_count, block_rows[block], @table.record_results, rr_rows, ops, ops[op_index], op_index) ->
+            false,
         !call_result(ops[op_index], callee) -> false,
         ops[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, selection_rows, ops[op_index].selection_slot), callee) ->
             false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, record_rows, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
-        !projected_loans(bytes, caller, callee, @table.records, record_rows, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) ->
+        !projected_loans(changes, bindings, bytes, caller, callee, @table.records, record_rows, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) ->
             false,
-        !|frames|::covers_call(@table.records, record_rows, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
+        !|frames|::covers_call(@table.records, record_rows, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.field_keys[..], @callee.layout.field_keys[..], @caller.layout.first[..]) ->
             false,
         !matching_record_results(@caller.layout, |scalar|::get_record_result(@table.record_results, rr_rows, ops[op_index].record_result_slot), @callee.layout, callee.record_result) ->
             false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,
-        ops[op_index].requirements.count != callee.requirements.count -> false,
+        callee.requirements.count > callee_requirements.length || callee.requirements.additional != callee_requirements.length - callee.requirements.count ->
+            false,
+        ops[op_index].requirements.count != callee_requirements.length -> false,
         (ops[op_index].has_binding || ops[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
         !call_route(callee.routes.trap, |crash_routes|::get_route(@table.routes, route_rows, ops[op_index].route_slot).trap, 1, table, block_rows, block_params, record_rows, rt_rows, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
@@ -406,6 +496,8 @@ public machine call_at_with_pools(
                 callee.parameter_count,
                 0
             ) && proves_call(
+                parameter_facts,
+                bytes,
                 table,
                 block_rows,
                 block_params,
@@ -416,8 +508,8 @@ public machine call_at_with_pools(
                 block,
                 arguments,
                 @params[..caller.parameter_count],
-                @callee.requirements,
-                callee.requirements.count,
+                callee_requirements,
+                callee_requirements.length,
                 @expected[..callee.parameter_count],
                 @arguments[ops[op_index].argument_start..],
                 ops,
@@ -436,6 +528,8 @@ machine matching_record_results(
 ) -> bool8 {
     transition {
         actual.storage != expected.storage || actual.count != expected.count || actual.reference != expected.reference -> false,
+        actual.view != expected.view || actual.view_qualifications != expected.view_qualifications || (actual.byte_predicates & expected.byte_predicates) != actual.byte_predicates ->
+            false,
         actual.storage == 0 -> actual.count == 0 && actual.place == 0 && expected.place == 0,
         actual.place == 0 || expected.place == 0 || actual.count == 0 -> false,
         actual.first > caller.fields.length || actual.count > caller.fields.length - actual.first -> false,
@@ -511,10 +605,29 @@ public machine satisfies_range(
     let ty: |scalar|::ScalarType = goal.ty;
     let left: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.left, ty, table, block_rows, block_params, caller, arguments, params, prior);
     let right: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.right, ty, table, block_rows, block_params, caller, arguments, params, prior);
+    satisfies_bounds(table, block_rows, block_params, caller, block, arguments, params, prior, goal, left, right)
+}
+
+machine satisfies_bounds(
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    caller: @|scalar|::ScalarBodyResult,
+    block: u64,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    goal: |conditions|::Comparison,
+    left: |ranges|::ScalarInterval,
+    right: |ranges|::ScalarInterval
+) -> bool8 {
+    let ty: |scalar|::ScalarType = goal.ty;
     let same: bool8 = |conditions|::same(goal.left, goal.right);
     transition {
-        !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> false,
+        !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> false,
         |ranges|::satisfy(left, right, same, goal.relation) -> true,
+        |range_evidence|::exact_cast_order(prior, goal) -> true,
+        goal.left in |conditions|::Term::Invalid || goal.right in |conditions|::Term::Invalid -> false,
         |range_evidence|::guarded_comparison(table, block_rows, block_params, caller, prior, arguments, params, block, goal) -> true,
         |range_evidence|::midpoint_comparison(table, block_rows, block_params, caller, prior, arguments, params, block, goal) -> true,
         _ ->
@@ -726,6 +839,8 @@ public machine scalar_actual(
 }
 
 machine proves_call(
+    parameter_facts: @[|conditions|::Comparison],
+    bytes: @[u8],
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
     block_params: @[|scalar|::ScalarValue],
@@ -736,7 +851,7 @@ machine proves_call(
     block: u64,
     arguments: @[u64],
     caller_params: @[|scalar|::ScalarValue],
-    callee: @|conditions|::Conditions,
+    callee: @[|conditions|::Comparison],
     count: u64,
     params: @[|scalar|::ScalarValue],
     args: @[u64],
@@ -746,9 +861,9 @@ machine proves_call(
     terminates by count {
     transition {
         count == 0 -> true,
-        count > callee.rows.length || at >= ops.length -> false,
+        count > callee.length || at >= ops.length -> false,
         _ -> {
-            mutable goal: |conditions|::Comparison = callee.rows[count - 1];
+            mutable goal: |conditions|::Comparison = callee[count - 1];
             let prior: @[|scalar|::ScalarOperation] = @ops[..at];
             let span: |inputs|::Span = ops[at].record_arguments;
             goal.left = actual(goal.left, table, block_rows, record_rows, rt_rows, rr_rows, caller, block, arguments, span, params, args, prior);
@@ -758,10 +873,12 @@ machine proves_call(
             let direct: bool8 = !arithmetic && |conditions|::proved(@caller.requirements, goal);
             let established: bool8 = match {
                 direct -> true,
+                (goal.left in |conditions|::Term::Field || goal.right in |conditions|::Term::Field) && |range_evidence|::guarded_comparison_with_records(record_rows, rt_rows, rr_rows, table, block_rows, block_params, caller, prior, arguments, caller_params, block, goal) ->
+                    true,
                 |scalar|::is_float(goal.ty) ->
                     |range_evidence|::guarded_comparison(table, block_rows, block_params, caller, prior, arguments, caller_params, block, goal),
                 _ ->
-                    prove_scaled_sum_goal(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal) || satisfies_range(
+                    prove_scaled_sum_goal(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal) || satisfies_bounds(
                         table,
                         block_rows,
                         block_params,
@@ -770,13 +887,53 @@ machine proves_call(
                         arguments,
                         caller_params,
                         prior,
-                        goal
+                        goal,
+                        argument_range(
+                            parameter_facts,
+                            bytes,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            caller,
+                            block,
+                            arguments,
+                            caller_params,
+                            ops,
+                            at,
+                            callee[count - 1].left,
+                            goal.left,
+                            goal.ty
+                        ),
+                        argument_range(
+                            parameter_facts,
+                            bytes,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            caller,
+                            block,
+                            arguments,
+                            caller_params,
+                            ops,
+                            at,
+                            callee[count - 1].right,
+                            goal.right,
+                            goal.ty
+                        )
                     ) || prove_upper_from_scaled_sum(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal)
             };
             transition established {
                 false -> false,
                 true ->
                     proves_call(
+                        parameter_facts,
+                        bytes,
                         table,
                         block_rows,
                         block_params,
@@ -794,6 +951,100 @@ machine proves_call(
                         ops,
                         at
                     )
+            }
+        }
+    }
+
+    // A field argument is a read at the call site. Apply the declaration
+    // and incoming guards to that exact actual place, including the
+    // offset of a projected loan. A reaching scalar has its own range.
+    machine argument_range(
+        parameter_facts: @[|conditions|::Comparison],
+        bytes: @[u8],
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        records: @[|inputs|::Input],
+        indices: @[|scalar|::RuntimeIndex],
+        results: @[|inputs|::RecordResult],
+        caller: @|scalar|::ScalarBodyResult,
+        block: u64,
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        ops: @[|scalar|::ScalarOperation],
+        at: u64,
+        formal: |conditions|::Term,
+        actual: |conditions|::Term,
+        ty: |scalar|::ScalarType
+    ) -> |ranges|::ScalarInterval {
+        transition {
+            at >= ops.length -> |ranges|::ScalarInterval { .. },
+            _ -> {
+                let known: |ranges|::ScalarInterval = |range_evidence|::term_range(
+                    actual,
+                    ty,
+                    table,
+                    blocks,
+                    block_params,
+                    caller,
+                    arguments,
+                    params,
+                    @ops[..at]
+                );
+                let value: u64 = |conditions|::value_id(actual);
+                let guarded: |ranges|::ScalarInterval = |range_evidence|::at_use_with_facts(
+                    parameter_facts,
+                    table,
+                    blocks,
+                    block_params,
+                    caller,
+                    ops,
+                    arguments,
+                    params,
+                    block,
+                    at,
+                    value,
+                    ty,
+                    known
+                );
+                transition formal {
+                    |conditions|::Term::Field { place, slot } -> {
+                        let input: |inputs|::Input = record_input(@table.records, records, ops[at].record_arguments, place, slot, 1);
+                        let field: u64 = slot +| (input.projection.position -| 1);
+                        let owner: u64 = input.place;
+                        transition {
+                            owner == 0 || owner > caller.layout.first.length || input.reference || input.via != 0 -> guarded,
+                            // A prior store can substitute the producing SSA value.
+                            // A later test of the stored field still constrains
+                            // this read until another write reaches the field.
+                            !|scalar|::same_type(|field_layout|::local_field_type(@caller.layout, owner, field), ty) -> guarded,
+                            _ -> {
+                                let position: u64 = (caller.layout.first[owner - 1] as u64) +| field;
+                                transition position < caller.layout.field_cases.length && caller.layout.field_cases[position] == 0 {
+                                    false -> guarded,
+                                    true ->
+                                        |range_evidence|::parameter_range(
+                                            bytes,
+                                            caller,
+                                            table,
+                                            blocks,
+                                            records,
+                                            ops,
+                                            indices,
+                                            results,
+                                            at,
+                                            block,
+                                            owner,
+                                            field,
+                                            ty,
+                                            guarded
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    _ -> guarded
+                }
             }
         }
     }
@@ -1138,6 +1389,41 @@ machine proves_call(
         transition term {
             |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
+            |conditions|::Term::BytePredicate { place, mask } -> {
+                let input: |inputs|::Input = record_input(@table.records, record_rows, inputs, place, 0, 2);
+                transition input.place != 0 && input.count == 2 && input.projection.position == 0 && input.via == 0 && !input.reference && mask != 0
+                        && (input.element.byte_predicates & mask) == mask {
+                    true -> |conditions|::Term::Constant { bits: 1 },
+                    false -> |conditions|::Term::Invalid
+                }
+            },
+            |conditions|::Term::ArrayElement { place, extent, index } -> {
+                let input: |inputs|::Input = record_input(@table.records, record_rows, inputs, place, 0, extent);
+                let owner: u64 = input.place;
+                let parameter: u64 = (caller.layout.parameters.span.first as u64) +| (owner -| 1);
+                transition {
+                    owner == 0 || index >= extent || input.array_extent != extent || input.via != 0 || input.reference -> |conditions|::Term::Invalid,
+                    input.projection.position != 0 ->
+                        |field_sources|::source(
+                            table,
+                            block_rows,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            caller,
+                            arguments,
+                            prior,
+                            owner,
+                            input.projection.position -| 1 +| index,
+                            block
+                        ),
+                    owner >(caller.layout.parameters.span.count as u64) || parameter >= table.records.count || parameter >= record_rows.length ->
+                        |conditions|::Term::Invalid,
+                    record_rows[parameter].place != owner || record_rows[parameter].array_extent != extent || record_rows[parameter].access != |tags|::ACCESS_SHARED_BORROW ->
+                        |conditions|::Term::Invalid,
+                    _ -> |conditions|::Term::ArrayElement { place: owner, extent: extent, index: index }
+                }
+            },
             |conditions|::Term::Constant { .. } -> term,
             |conditions|::Term::Affine { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::ScaledSum { .. } ->

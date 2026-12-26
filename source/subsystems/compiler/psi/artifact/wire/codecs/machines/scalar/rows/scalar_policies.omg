@@ -68,19 +68,33 @@ public machine admits(
     set: u64,
     ty: |places|::ScalarTypeWire
 ) -> bool8 {
-    set == 0 || (ty.tag == |places|::SCALAR_INTEGER && (ty.sub_tag == 1 || ty.sub_tag == 2) && matches(rows, set, ty, rows.set_count))
+    set == 0 || admitted_domain(rows, set, ty) != 0
+}
+
+// Qualification set IDs and domain IDs have separate namespaces. A
+// nonzero result witnesses both the singleton and its declared carrier.
+public machine admitted_domain(
+    rows: @|catalog|::QualificationRows,
+    set: u64,
+    ty: |places|::ScalarTypeWire
+) -> u64 {
+    transition {
+        set == 0 || ty.tag != |places|::SCALAR_INTEGER || (ty.sub_tag != 1 && ty.sub_tag != 2) -> 0,
+        _ -> matches(rows, set, ty, rows.set_count)
+    }
 
     machine matches(
         rows: @|catalog|::QualificationRows,
         set: u64,
         ty: |places|::ScalarTypeWire,
         left: u64
-    ) -> bool8
+    ) -> u64
         terminates by left {
         transition {
-            left == 0 || left > rows.sets.length -> false,
-            rows.sets[left - 1].id == set -> carrier(rows, rows.sets[left - 1].domain, ty, rows.domain_count),
-            _ -> matches(rows, set, ty, left - 1)
+            left == 0 || left > rows.sets.length -> 0,
+            rows.sets[left - 1].id != set -> matches(rows, set, ty, left - 1),
+            carrier(rows, rows.sets[left - 1].domain, ty, rows.domain_count) -> rows.sets[left - 1].domain,
+            _ -> 0
         }
     }
 

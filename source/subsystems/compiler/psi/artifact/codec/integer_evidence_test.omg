@@ -281,3 +281,64 @@ public machine test_embedded_sum_prop_encoding_and_refusals()
     bad_prop.right_value_id = 1u64;
     require_ok(!|evidence|::encode_scalar_contract_prop(@mutable payload, bad_prop));
 }
+
+public machine test_receiving_range_orders_and_binds_both_byte_limits()
+    satisfies IntegerEvidenceTests::run
+    crashes? Trap {
+    mutable goal: |evidence|::Payload;
+    // Rust emits value <= maximum before minimum <= value, then the
+    // conjunction referencing those two comparisons in order.
+    require_ok(|evidence|::encode_receiving_goal(@mutable goal, 2, 4));
+    require_ok(goal.cursor.next_pos == 103 && goal.bytes[0] == 3 && goal.bytes[4] == 6 && goal.bytes[47] == 6);
+    require_ok(goal.bytes[10] == 2 && goal.bytes[78] == 2 && goal.bytes[31] == 127 && goal.bytes[57] == 0);
+    require_ok(goal.bytes[90] == 7 && goal.bytes[91] == 2 && goal.bytes[95] == 0 && goal.bytes[99] == 1);
+    require_ok(|evidence|::encode_receiving_goal(@mutable goal, 7, 2));
+    require_ok(goal.bytes[10] == 7 && goal.bytes[78] == 7 && goal.bytes[31] == 255 && goal.bytes[57] == 1);
+    require_ok(|evidence|::encode_receiving_goal(@mutable goal, 7, 6));
+    require_ok(goal.bytes[31] == 127 && goal.bytes[57] == 1);
+    require_ok(!|evidence|::encode_receiving_goal(@mutable goal, 0, 4));
+    require_ok(!|evidence|::encode_receiving_goal(@mutable goal, 7, 1));
+    require_ok(!|evidence|::encode_receiving_goal(@mutable goal, 7, 128));
+}
+
+public machine test_wide_goals_preserve_both_endpoint_words()
+    satisfies IntegerEvidenceTests::run
+    crashes? Trap {
+    let signed: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_SIGNED, width: 128 };
+    let unsigned: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 128 };
+    mutable site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_MULTIPLY,
+        sign: signed.sign,
+        width: signed.width,
+        first: signed,
+        last: signed,
+        left: 17,
+        right: 42
+    };
+    mutable expected: |evidence|::Payload;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    // The mathematical lower bound is negative with magnitude 2^127.
+    // The upper bound is positive with magnitude 2^127 - 1.
+    require_ok(expected.cursor.next_pos == 137 && expected.bytes[0] == 3 && expected.bytes[124] == 7);
+    require_ok(expected.bytes[10] == 1 && expected.bytes[11] == 0 && expected.bytes[25] == 0 && expected.bytes[26] == 128);
+    require_ok(expected.bytes[107] == 0 && expected.bytes[108] == 255 && expected.bytes[122] == 255 && expected.bytes[123] == 127);
+    site.operation = |operations|::OP_EXACT_INTEGER_DIVIDE;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    // Scalar terms use two's complement for the MIN + 1 exception.
+    require_ok(expected.cursor.next_pos == 206 && expected.bytes[0] == 6 && expected.bytes[189] == 10);
+    require_ok(expected.bytes[143] == 1 && expected.bytes[144] == 0 && expected.bytes[157] == 0 && expected.bytes[158] == 128);
+    site.operation = |operations|::OP_EXACT_INTEGER_ADD;
+    site.sign = unsigned.sign;
+    site.first = unsigned;
+    require_ok(!|evidence|::encode_goal(@mutable expected, site));
+    site.last = unsigned;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    require_ok(expected.cursor.next_pos == 64 && expected.bytes[48] == 255 && expected.bytes[56] == 255 && expected.bytes[63] == 255);
+    site.operation = |operations|::OP_INTEGER_EXACT_CAST;
+    site.right = 0;
+    site.width = 65;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    require_ok(expected.cursor.next_pos == 43 && expected.bytes[11] == 128 && expected.bytes[34] == 255 && expected.bytes[35] == 1 && expected.bytes[36] == 0);
+    site.width = 0;
+    require_ok(!|evidence|::encode_goal(@mutable expected, site));
+}

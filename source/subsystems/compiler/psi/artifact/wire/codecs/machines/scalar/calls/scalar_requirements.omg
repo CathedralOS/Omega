@@ -1,3 +1,6 @@
+use codecs/machines/scalar/storage/scalar_byte_views.omg as views;
+use codecs/machines/scalar/storage/scalar_element_views.omg as elements;
+use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
 use codecs/machines/records/edge_predicates.omg as guarantees;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {omega}/language/core/float/float.omg;
@@ -20,6 +23,39 @@ public const LIMIT: u64 = 32;
 public data Conditions [copy] {
     rows: [Comparison; LIMIT];
     count: u64;
+    // Hosted entry contracts retain any further clauses in the program's clause slice.
+    additional: u64;
+}
+
+// Local inference may use a prefix. The call checker must consume the
+// entire span, including every clause beyond that prefix.
+public machine load_prefix(
+    clauses: @[Comparison],
+    output: @mutable Conditions
+) -> bool8 {
+    let count: u64 = match clauses.length <= output.rows.length {
+        true -> clauses.length,
+        false -> output.rows.length
+    };
+    output.count = count;
+    output.additional = clauses.length -| count;
+    copy(clauses, @mutable output.rows[..], count)
+
+    machine copy(
+        source: @[Comparison],
+        rows: @mutable [Comparison],
+        left: u64
+    ) -> bool8
+        terminates by left {
+        transition {
+            left == 0 -> true,
+            left > rows.length || left > source.length -> false,
+            _ -> {
+                rows[left - 1] = source[left - 1];
+                copy(source, rows, left - 1)
+            }
+        }
+    }
 }
 
 // Stage 07 assigns each call a contiguous run of caller-local IDs.
@@ -36,7 +72,7 @@ public machine read_obligations(
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     ids.count = count.value as u64;
     transition {
-        !count.ok || ids.count > LIMIT -> false,
+        !count.ok || cursor_position.offset > bytes.length || ids.count >(bytes.length - cursor_position.offset) / 8 -> false,
         ids.count == 0 -> true,
         _ -> {
             let first: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
@@ -90,6 +126,8 @@ public data Term [copy] {
     // A range established by a linked call is not a value identity.
     case Returned(index: u64);
     case Field(place: u64, slot: u64);
+    case ArrayElement(place: u64, extent: u64, index: u64);
+    case BytePredicate(place: u64, mask: u8);
     case Indexed(place: u64, first: u64, count: u64, id: u64, width: u16);
 }
 
@@ -225,6 +263,7 @@ machine term(
     bytes: @[u8],
     locals: @|homes|::Locals,
     formals: u64,
+    field_end: u64,
     ty: |scalar|::ScalarType,
     source: @mutable |scalar|::ScalarType
 ) -> Term {
@@ -282,7 +321,7 @@ machine term(
         },
         size.value == 1 && (tag.value == 34 || tag.value == 35 || tag.value == 36) -> {
             mutable stored: |scalar|::ScalarType;
-            let field: Term = read_field(bytes, @mutable reader, locals, formals, tag.value, @mutable stored);
+            let field: Term = read_field(bytes, @mutable reader, locals, formals, field_end, tag.value, @mutable stored);
             match |scalar|::same_type(ty, stored) {
                 true -> field,
                 false -> Term::Invalid
@@ -297,6 +336,7 @@ machine read_field(
     reader: @mutable |wire|::WireReader,
     locals: @|homes|::Locals,
     formals: u64,
+    field_end: u64,
     tag: u8,
     stored: @mutable |scalar|::ScalarType
 ) -> Term {
@@ -328,8 +368,10 @@ machine read_field(
         },
         depth == 0 -> {
             let home: |homes|::Place = locals.slots[place - 1];
-            transition tag == 35 && home.primitive && home.count == 1 && home.first < locals.parameter_fields && home.first < locals.scalars.length
-                    && |scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[home.first])) {
+            transition tag == 35 && home.primitive && home.count == 1 && home.first < field_end && home.first < locals.scalars.length && |scalar|::same_type(
+                    ty,
+                    |scalar|::admitted_type(locals.scalars[home.first])
+                ) {
                 true -> Term::Field { place: place, slot: 0 },
                 false -> Term::Invalid
             }
@@ -338,7 +380,7 @@ machine read_field(
         path.segments[depth - 1].tag != |paths|::SEG_FIELD -> Term::Invalid,
         _ -> {
             path.len = depth - 1;
-            let selected: |homes|::Member = |homes|::parameter_member(locals, place, @path, path.segments[depth - 1].value);
+            let selected: |homes|::Member = |homes|::member_in_prefix(locals, place, @path, path.segments[depth - 1].value, field_end);
             let home: |homes|::Place = locals.slots[place - 1];
             let slot: u64 = selected.first;
             let at: u64 = home.first +| slot;
@@ -385,18 +427,22 @@ machine array_field(
             // A scalar array uses a separate element descriptor, with no
             // record field slots. The first index selects the element.
             let home: |homes|::Place = locals.slots[place - 1];
-            transition id != 0 && path.segments[0].tag == 4 && home.extent != 0 && home.count == 0 && |scalar|::same_type(
-                    ty,
-                    |scalar|::admitted_type(home.element)
-                ) {
-                true -> Term::Indexed {
+            transition {
+                home.extent == 0 || home.count != 0 || !|scalar|::same_type(ty, |scalar|::admitted_type(home.element)) -> Term::Invalid,
+                id == 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX && path.segments[0].value < home.extent ->
+                    Term::ArrayElement {
+                        place: place,
+                        extent: home.extent,
+                        index: path.segments[0].value
+                    },
+                id != 0 && path.segments[0].tag == 4 -> Term::Indexed {
                         place: place,
                         first: 0,
                         count: home.extent,
                         id: id,
                         width: width
                     },
-                false -> Term::Invalid
+                _ -> Term::Invalid
             }
         },
         path.segments[depth - 2].tag != |paths|::SEG_FIELD || (id != 0 && path.segments[depth - 1].tag != 4) -> Term::Invalid,
@@ -568,7 +614,7 @@ machine binary(
             },
             tag == 35 -> {
                 mutable stored: |scalar|::ScalarType;
-                let field: Term = read_field(bytes, reader, locals, formals, tag, @mutable stored);
+                let field: Term = read_field(bytes, reader, locals, formals, locals.parameter_fields, tag, @mutable stored);
                 $source = ty;
                 transition {
                     !|scalar|::fixed_integer(stored) -> Operand::Invalid,
@@ -786,7 +832,7 @@ machine math_operand(
                 false -> invalid,
                 true -> {
                     mutable original: |scalar|::ScalarType;
-                    let operand: Term = term(@bytes[start..bytes.length], locals, formals, carrier, @mutable original);
+                    let operand: Term = term(@bytes[start..bytes.length], locals, formals, locals.parameter_fields, carrier, @mutable original);
                     transition |scalar|::same_type(carrier, original) {
                         true -> MathOperand { value: operand, carrier: carrier, .. },
                         false -> invalid
@@ -817,7 +863,90 @@ public machine read_entry(
                     },
                 false -> Comparison { .. }
             },
+        first < bytes.length && bytes[first] == |proposition|::LESS -> ordered_requirement(bytes, locals, formals, cursor_position),
         _ -> read_predicate(bytes, locals, formals, cursor_position)
+    }
+}
+
+// The ordered pair x < y, y < x under a binary disjunction denotes
+// integer disequality. Keep it as one obligation. Neither strict order
+// on its own follows from a caller establishing this requirement.
+machine ordered_requirement(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    formals: u64,
+    cursor_position: @mutable |cursor|::Cursor
+) -> Comparison {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let start: |terms|::TermTableBeginResult = |terms|::term_table_begin(@mutable reader, bytes, 1);
+    mutable stack: |terms|::TermTableStack = start.stack;
+    mutable operands: |proposition|::Operands;
+    transition {
+        start.status != |err|::CODEC_OK -> Comparison { .. },
+        stack.row_count == 1 -> {
+            let single: Comparison = strict_order(bytes, locals, formals, @mutable reader, @mutable stack);
+            transition single.relation != 0 && |terms|::term_table_finish_single_root(@stack) == |err|::CODEC_OK {
+                true -> {
+                    cursor_position.offset = reader.offset;
+                    single
+                },
+                false -> Comparison { .. }
+            }
+        },
+        stack.row_count != 3 -> Comparison { .. },
+        _ -> {
+            let first: Comparison = strict_order(bytes, locals, formals, @mutable reader, @mutable stack);
+            let second: Comparison = strict_order(bytes, locals, formals, @mutable reader, @mutable stack);
+            transition {
+                first.relation != |proposition|::LESS || second.relation != |proposition|::LESS || !|scalar|::same_type(first.ty, second.ty) ->
+                    Comparison { .. },
+                !same(first.left, second.right) || !same(first.right, second.left) -> Comparison { .. },
+                reader.offset >= bytes.length || bytes[reader.offset] != |proposition|::DISJUNCTION -> Comparison { .. },
+                |proposition|::decode_proposition_row(@mutable reader, bytes, @mutable stack, @mutable operands) != |err|::CODEC_OK -> Comparison { .. },
+                |terms|::term_table_push_row(@mutable stack) != |err|::CODEC_OK || |terms|::term_table_finish_single_root(@stack) != |err|::CODEC_OK ->
+                    Comparison { .. },
+                _ -> {
+                    cursor_position.offset = reader.offset;
+                    Comparison {
+                        relation: |ranges|::NOT_EQUAL,
+                        ty: first.ty,
+                        left: first.left,
+                        right: first.right
+                    }
+                }
+            }
+        }
+    }
+
+    machine strict_order(
+        bytes: @[u8],
+        locals: @|homes|::Locals,
+        formals: u64,
+        reader: @mutable |wire|::WireReader,
+        stack: @mutable |terms|::TermTableStack
+    ) -> Comparison {
+        let start: u64 = reader.offset;
+        mutable operands: |proposition|::Operands;
+        transition {
+            start >= bytes.length || bytes[start] != |proposition|::LESS -> Comparison { .. },
+            |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK || |terms|::term_table_push_row(stack) != |err|::CODEC_OK ->
+                Comparison { .. },
+            _ ->
+                comparison(
+                    bytes,
+                    locals,
+                    formals,
+                    |proposition|::Statement {
+                        status: |err|::CODEC_OK,
+                        rows: 1,
+                        tag: |proposition|::LESS,
+                        start: start,
+                        end: reader.offset,
+                        operands: operands,
+                        ..
+                    }
+                )
+        }
     }
 }
 
@@ -834,6 +963,33 @@ machine read_predicate(
     cursor_position.offset = reader.offset;
     transition {
         row.tag == 17u8 -> ieee_requirement(bytes, row),
+        row.tag == |proposition|::EQUAL -> {
+            let claim: |views|::BytePredicate = |views|::byte_predicate(bytes, locals, row);
+            let place: u64 = claim.place;
+            transition {
+                claim.mask == 0 -> comparison(bytes, locals, formals, row),
+                place == 0 || place > formals || place > locals.slots.length || !before(bytes, row.operands.left, row.operands.right, row.end) ->
+                    Comparison { .. },
+                _ -> {
+                    let view: |homes|::Place = locals.slots[place - 1];
+                    transition view.live && view.byte_view && !view.view_mutable && view.view_field_count == 0 && view.count == 2 && !|homes|::is_write_only(
+                            locals,
+                            place
+                        ) && |scalar|::same_type(|elements|::view_scalar_type(view), |scalar|::unsigned_type(8)) {
+                        false -> Comparison { .. },
+                        true -> {
+                            locals.slots[place - 1].view_predicates = view.view_predicates | claim.mask;
+                            Comparison {
+                                relation: |proposition|::EQUAL,
+                                ty: |scalar|::boolean_type(),
+                                left: Term::Constant { bits: 1 },
+                                right: Term::BytePredicate { place: place, mask: claim.mask }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         row.tag != |proposition|::CASE_MEMBERSHIP -> comparison(bytes, locals, formals, row),
         row.status != |err|::CODEC_OK || row.rows != 1 -> Comparison { .. },
         _ -> {
@@ -877,6 +1033,24 @@ public machine comparison(
     bytes: @[u8],
     locals: @|homes|::Locals,
     formals: u64,
+    row: |proposition|::Statement
+) -> Comparison {
+    scoped_comparison(bytes, locals, formals, locals.parameter_fields, row)
+}
+
+public machine block_comparison(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    row: |proposition|::Statement
+) -> Comparison {
+    scoped_comparison(bytes, locals, locals.count, locals.total, row)
+}
+
+machine scoped_comparison(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    formals: u64,
+    field_end: u64,
     row: |proposition|::Statement
 ) -> Comparison {
     let ty: u32 = row.operands.carrier >> 16;
@@ -923,8 +1097,8 @@ public machine comparison(
             };
             mutable first: |scalar|::ScalarType;
             mutable second: |scalar|::ScalarType;
-            let left: Term = term(@bytes[row.operands.left..row.operands.right], locals, formals, carrier, @mutable first);
-            let right: Term = term(@bytes[row.operands.right..row.end], locals, formals, carrier, @mutable second);
+            let left: Term = term(@bytes[row.operands.left..row.operands.right], locals, formals, field_end, carrier, @mutable first);
+            let right: Term = term(@bytes[row.operands.right..row.end], locals, formals, field_end, carrier, @mutable second);
             transition {
                 left in Term::Invalid || right in Term::Invalid || !|scalar|::same_type(first, second) -> Comparison { .. },
                 // An equal value on the same source carrier witnesses that the
@@ -980,6 +1154,16 @@ public machine same(
                         && same_operand(right, length))),
                 _ -> false
             },
+        Term::ArrayElement { place, extent, index } ->
+            match second {
+                Term::ArrayElement { place as owner, extent as count, index as offset } -> place == owner && extent == count && index == offset,
+                _ -> false
+            },
+        Term::BytePredicate { place, mask } ->
+            match second {
+                Term::BytePredicate { place as owner, mask as bits } -> place == owner && mask == bits,
+                _ -> false
+            },
         Term::Indexed { place, first, count, id, width } ->
             match second {
                 Term::Indexed { place as place_id, first as start, count as total_count, id as index, width as bits } ->
@@ -1008,6 +1192,7 @@ public machine closed_comparison(
                 Term::Constant { bits as other } ->
                     match {
                         |scalar|::is_float(goal.ty) -> ieee_closed(goal.relation, goal.ty.width, bits, other),
+                        goal.relation == |ranges|::NOT_EQUAL -> bits != other,
                         goal.relation == |proposition|::EQUAL -> bits == other,
                         goal.relation == |proposition|::LESS -> (bits ^ flip) < (other ^ flip),
                         goal.relation == |proposition|::LESS_OR_EQUAL -> (bits ^ flip) <= (other ^ flip),
@@ -1019,6 +1204,18 @@ public machine closed_comparison(
     }
 }
 
+public machine entails_comparison(
+    fact: Comparison,
+    goal: Comparison
+) -> bool8 {
+    let ordered: bool8 = same(fact.left, goal.left) && same(fact.right, goal.right);
+    let reversed: bool8 = same(fact.left, goal.right) && same(fact.right, goal.left);
+    let symmetric: bool8 = fact.relation == |proposition|::EQUAL || goal.relation == |ranges|::NOT_EQUAL;
+    let entails: bool8 = fact.relation == goal.relation || (goal.relation == |proposition|::LESS_OR_EQUAL && (fact.relation == |proposition|::EQUAL
+        || fact.relation == |proposition|::LESS)) || (goal.relation == |ranges|::NOT_EQUAL && fact.relation == |proposition|::LESS);
+    fact.relation != 0 && |scalar|::same_type(goal.ty, fact.ty) && entails && (ordered || (symmetric && reversed))
+}
+
 public machine proved(
     caller: @Conditions,
     goal: Comparison
@@ -1027,7 +1224,7 @@ public machine proved(
         goal.relation == |proposition|::TRUTH -> true,
         goal.left in Term::Invalid || goal.right in Term::Invalid || goal.relation == 0 -> false,
         goal.left in Term::Constant && goal.right in Term::Constant -> closed_comparison(goal),
-        !|scalar|::is_float(goal.ty) && same(goal.left, goal.right) -> goal.relation != |proposition|::LESS,
+        !|scalar|::is_float(goal.ty) && same(goal.left, goal.right) -> goal.relation == |proposition|::EQUAL || goal.relation == |proposition|::LESS_OR_EQUAL,
         _ -> implied(caller, caller.count, goal)
     }
 
@@ -1041,12 +1238,9 @@ public machine proved(
             remaining == 0 || remaining > caller.rows.length -> false,
             _ -> {
                 let fact: Comparison = caller.rows[remaining - 1];
-                let ordered: bool8 = same(fact.left, goal.left) && same(fact.right, goal.right);
-                let reversed: bool8 = fact.relation == |proposition|::EQUAL && same(fact.left, goal.right) && same(fact.right, goal.left);
                 transition {
                     fact.relation == 0 -> false,
-                    |scalar|::same_type(goal.ty, fact.ty) && (fact.relation == goal.relation || goal.relation == |proposition|::LESS_OR_EQUAL) && (ordered || reversed) ->
-                        true,
+                    entails_comparison(fact, goal) -> true,
                     _ -> implied(caller, remaining - 1, goal)
                 }
             }
@@ -1057,9 +1251,9 @@ public machine proved(
 // Keep IEEE relations disjoint from integer order and unconditional truth.
 // The framed reader checked the wire grammar. Only single-node operands
 // with the comparison's exact format can become native call obligations.
-const IEEE_BASE: u8 = 16u8;
+public const IEEE_BASE: u8 = 16u8;
 
-machine ieee_requirement(
+public machine ieee_requirement(
     bytes: @[u8],
     row: |proposition|::Statement
 ) -> Comparison {
@@ -1075,8 +1269,8 @@ machine ieee_requirement(
                 _ -> 0
             };
             let ty: |scalar|::ScalarType = |scalar|::float_type(width);
-            let left: Term = operand(bytes, @mutable reader, format, ty);
-            let right: Term = operand(bytes, @mutable reader, format, ty);
+            let left: Term = ieee_operand(bytes, @mutable reader, format, ty);
+            let right: Term = ieee_operand(bytes, @mutable reader, format, ty);
             transition {
                 kind < |paths|::IEEE_CMP_EQUAL || kind > |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL || width == 0 -> Comparison { .. },
                 left in Term::Invalid || right in Term::Invalid || reader.offset != row.end -> Comparison { .. },
@@ -1084,39 +1278,39 @@ machine ieee_requirement(
             }
         }
     }
+}
 
-    machine operand(
-        bytes: @[u8],
-        reader: @mutable |wire|::WireReader,
-        format: u8,
-        ty: |scalar|::ScalarType
-    ) -> Term {
-        let size: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-        let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-        transition {
-            size.value != 1 || tag.status != |err|::CODEC_OK -> Term::Invalid,
-            tag.value == 1 -> {
-                let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-                match id.value != 0 && input.status == |err|::CODEC_OK && |scalar|::same_type(ty, |scalar|::admitted_type(input.value)) {
-                    true -> Term::Value { id: id.value },
-                    false -> Term::Invalid
-                }
-            },
-            tag.value != 37 || |wire|::read_u8(reader, bytes).value != format -> Term::Invalid,
-            format == |places|::FLOAT_BINARY32 -> {
-                let bits: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                match bits.status == |err|::CODEC_OK {
-                    true -> Term::Constant { bits: bits.value as u64 },
-                    false -> Term::Invalid
-                }
-            },
-            _ -> {
-                let bits: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                match bits.status == |err|::CODEC_OK {
-                    true -> Term::Constant { bits: bits.value },
-                    false -> Term::Invalid
-                }
+public machine ieee_operand(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    format: u8,
+    ty: |scalar|::ScalarType
+) -> Term {
+    let size: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        size.value != 1 || tag.status != |err|::CODEC_OK -> Term::Invalid,
+        tag.value == 1 -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+            match id.value != 0 && input.status == |err|::CODEC_OK && |scalar|::same_type(ty, |scalar|::admitted_type(input.value)) {
+                true -> Term::Value { id: id.value },
+                false -> Term::Invalid
+            }
+        },
+        tag.value != 37 || |wire|::read_u8(reader, bytes).value != format -> Term::Invalid,
+        format == |places|::FLOAT_BINARY32 -> {
+            let bits: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            match bits.status == |err|::CODEC_OK {
+                true -> Term::Constant { bits: bits.value as u64 },
+                false -> Term::Invalid
+            }
+        },
+        _ -> {
+            let bits: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+            match bits.status == |err|::CODEC_OK {
+                true -> Term::Constant { bits: bits.value },
+                false -> Term::Invalid
             }
         }
     }
@@ -1159,5 +1353,21 @@ machine ieee_closed(
             |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL -> !at_most,
             _ -> false
         }
+    }
+}
+
+// The term reader already checked all child handles. A disjunction needs
+// one proved child. Its other children still have to be well typed.
+public machine combine_proofs(
+    children: @[u32],
+    conjunction: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining > children.length -> false,
+        remaining == 0 -> conjunction,
+        (children[remaining - 1] == 1) != conjunction -> !conjunction,
+        _ -> combine_proofs(children, conjunction, remaining - 1)
     }
 }

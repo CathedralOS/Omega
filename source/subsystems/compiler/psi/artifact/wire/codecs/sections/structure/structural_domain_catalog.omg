@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 // Structural domain declarations immediately follow structural referents in
 // module_wire::Module. Index immutable rows in one pass without admitting the
 // domain graph or discharging obligations.
@@ -14,6 +15,72 @@ public const BYTE_PREDICATE_VALID_UTF8: u8 = 1u8;
 public const BYTE_PREDICATE_NO_NUL: u8 = 2u8;
 public const BYTE_PREDICATE_ASCII_ONLY: u8 = 4u8;
 public const BYTE_PREDICATE_NON_EMPTY: u8 = 8u8;
+
+// A single array carrier may have independent memberships. A second
+// declaration of the same predicate is ambiguous without the full table.
+public data ByteDomains [copy] {
+    valid_utf8: u64;
+    no_nul: u64;
+    ascii_only: u64;
+    non_empty: u64;
+    ambiguous: u8;
+}
+
+public machine byte_predicate(
+    domains: @ByteDomains,
+    id: u64
+) -> u8 {
+    let predicate: u8 = match {
+        id == 0 -> BYTE_PREDICATE_NONE,
+        id == domains.valid_utf8 -> BYTE_PREDICATE_VALID_UTF8,
+        id == domains.no_nul -> BYTE_PREDICATE_NO_NUL,
+        id == domains.ascii_only -> BYTE_PREDICATE_ASCII_ONLY,
+        id == domains.non_empty -> BYTE_PREDICATE_NON_EMPTY,
+        _ -> BYTE_PREDICATE_NONE
+    };
+    transition (domains.ambiguous & predicate) == 0 {
+        true -> predicate,
+        false -> BYTE_PREDICATE_NONE
+    }
+}
+
+public machine record_byte_domain(
+    domains: @mutable ByteDomains,
+    predicate: u8,
+    id: u64
+) -> bool8 {
+    let previous: u64 = match {
+        predicate == BYTE_PREDICATE_VALID_UTF8 -> domains.valid_utf8,
+        predicate == BYTE_PREDICATE_NO_NUL -> domains.no_nul,
+        predicate == BYTE_PREDICATE_ASCII_ONLY -> domains.ascii_only,
+        predicate == BYTE_PREDICATE_NON_EMPTY -> domains.non_empty,
+        _ -> 0
+    };
+    transition {
+        id == 0 -> false,
+        previous != 0 -> {
+            domains.ambiguous = domains.ambiguous | predicate;
+            true
+        },
+        predicate == BYTE_PREDICATE_VALID_UTF8 -> {
+            domains.valid_utf8 = id;
+            true
+        },
+        predicate == BYTE_PREDICATE_NO_NUL -> {
+            domains.no_nul = id;
+            true
+        },
+        predicate == BYTE_PREDICATE_ASCII_ONLY -> {
+            domains.ascii_only = id;
+            true
+        },
+        predicate == BYTE_PREDICATE_NON_EMPTY -> {
+            domains.non_empty = id;
+            true
+        },
+        _ -> false
+    }
+}
 
 public const ROUTE_CHECKED_REQUIREMENT: u8 = 4u8;
 public const ROUTE_EXACT_MACHINE: u8 = 5u8;
@@ -46,6 +113,7 @@ public data StructuralDomainRow [copy] {
     carrier: u64;
     subject_identity: u32;
     has_predicate: bool8;
+    predicate_is_truth: bool8;
     byte_predicate_mask: u8;
     has_content_projection: bool8;
     has_establishment_routes: bool8;
@@ -320,6 +388,7 @@ machine reset_domain_row(
     row.carrier = 0u64;
     row.subject_identity = 0u32;
     row.has_predicate = false;
+    row.predicate_is_truth = false;
     row.byte_predicate_mask = BYTE_PREDICATE_NONE;
     row.has_content_projection = false;
     row.has_establishment_routes = false;
@@ -507,6 +576,7 @@ machine decode_optional_domain_predicate(
         present_result.status != |codec|::CODEC_OK -> present_result.status,
         !present_result.value -> {
             row.has_predicate = false;
+            row.predicate_is_truth = false;
             |codec|::CODEC_OK
         },
         _ -> {
@@ -514,11 +584,13 @@ machine decode_optional_domain_predicate(
             match subject_result.status == |codec|::CODEC_OK {
                 false -> subject_result.status,
                 true -> {
-                    let proposition_status: u8 = |tables|::read(reader, bytes, |tables|::Mode::Framed).status;
+                    let predicate: |proposition|::Statement = |tables|::read(reader, bytes, |tables|::Mode::Framed);
+                    let proposition_status: u8 = predicate.status;
                     match proposition_status == |codec|::CODEC_OK {
                         false -> proposition_status,
                         true -> {
                             row.has_predicate = true;
+                            row.predicate_is_truth = predicate.rows == 1 && predicate.tag == |proposition|::TRUTH;
                             |codec|::CODEC_OK
                         }
                     }

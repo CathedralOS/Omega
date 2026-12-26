@@ -7,6 +7,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_terminator_wire}/terminator_wire.omg as terminator;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/layout/record_inputs.omg as inputs;
+use codecs/layout/place_set.omg as sets;
 
 // StructuralCase binds named payload fields to target parameters. The
 // fields are resolved against the selected declaration here. They never
@@ -29,7 +30,7 @@ public data Table {
     count: u64;
     arms: [Arm; 1024];
     used: u64;
-    fields: [u8; 1024];
+    fields: [u64; 1024];
     bounds: [|ranges|::ScalarInterval; 1024];
 }
 
@@ -37,7 +38,8 @@ public machine read(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     locals: @mutable |homes|::Locals,
-    table: @mutable Table
+    table: @mutable Table,
+    case_offset: @mutable u64
 ) -> Dispatch {
     mutable path: |places|::StructuralPathList;
     let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_structural_case_head(bytes, cursor_position.offset, @mutable path);
@@ -47,19 +49,23 @@ public machine read(
     let first: u64 = table.count;
     let invalid: Dispatch = Dispatch { .. };
     transition {
-        decoded.code != |terminator|::OK || path.len != 0 || count == 0 || first > table.arms.length || count > table.arms.length - first -> invalid,
-        locals.open_reference != 0 || locals.discard != 0 || source == 0 || source > locals.slots.length || !|homes|::live_sum(locals, source) -> invalid,
+        decoded.code != |terminator|::OK || count == 0 || first > table.arms.length || count > table.arms.length - first -> invalid,
+        locals.open_reference != 0 || locals.discard != 0 || source == 0 || source > locals.slots.length -> invalid,
         _ -> {
-            let home: |homes|::Place = locals.slots[source - 1];
+            let root: |homes|::Place = locals.slots[source - 1];
+            let home: |homes|::Place = subject(locals, source, @path, root);
+            $case_offset = home.first -| root.first;
             let dispatch: Dispatch = Dispatch { source: source, first: first, count: count };
             locals.closed = true;
-            transition home.multiplicity != |tags|::MULTIPLICITY_LINEAR && count == home.case_count && arms(
+            transition home.first >= root.first && root.multiplicity != |tags|::MULTIPLICITY_LINEAR && count == home.case_count && arms(
                     bytes,
                     cursor_position,
                     locals,
                     table,
                     home,
                     dispatch,
+                    path.len != 0,
+                    $case_offset,
                     0,
                     0
                 ) {
@@ -76,6 +82,64 @@ public machine read(
     }
 }
 
+// A projected tag belongs to one specific member. Its predicate is the
+// nested declaration's own predicate, never the enclosing record's.
+machine subject(
+    locals: @|homes|::Locals,
+    source: u64,
+    path: @|places|::StructuralPathList,
+    root: |homes|::Place
+) -> |homes|::Place {
+    let absent: |homes|::Place = |homes|::Place { .. };
+    transition {
+        path.len == 0 ->
+            match |homes|::live_sum(locals, source) {
+                true -> root,
+                false -> absent
+            },
+        root.case_count != 0 -> absent,
+        _ -> {
+            let member: |homes|::Member = |homes|::copy_member(locals, source, path);
+            let mask: u64 = |homes|::member_case_mask(member);
+            let start: u64 = root.first +| member.first;
+            transition {
+                mask == 0 || (root.nested_case_mask & mask) != mask || member.array_rank != 0 -> absent,
+                member.first >= root.count || member.width == 0 || member.width > root.count - member.first -> absent,
+                start >= locals.scalars.length || member.width > locals.scalars.length - start -> absent,
+                _ ->
+                    |homes|::Place {
+                        first: start,
+                        count: member.width,
+                        first_case: member.first_case,
+                        case_count: member.case_count,
+                        requirements: clauses(@locals.domains, start, member.width, path.len, locals.domains.count),
+                        ..
+                    }
+            }
+        }
+    }
+
+    machine clauses(
+        domains: @|homes|::Domains,
+        start: u64,
+        width: u64,
+        depth: u64,
+        remaining: u64
+    ) -> |inputs|::RequirementSpan
+        terminates by remaining {
+        transition {
+            remaining == 0 || remaining > domains.rows.length -> |inputs|::RequirementSpan { .. },
+            _ -> {
+                let domain: |homes|::Domain = domains.rows[remaining - 1];
+                transition domain.first == start && domain.count == width && domain.prefix == depth && domain.element_width == 0 && domain.zero_case != 0 {
+                    true -> domain.clauses,
+                    false -> clauses(domains, start, width, depth, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 // The wire interleaves the three counted lists with their elements.
 // Each edge starts with the same incoming facts, refined by its tag.
 machine arms(
@@ -85,6 +149,8 @@ machine arms(
     table: @mutable Table,
     home: |homes|::Place,
     dispatch: Dispatch,
+    nested: bool8,
+    case_offset: u64,
     seen: u64,
     index: u64
 ) -> bool8
@@ -110,24 +176,35 @@ machine arms(
             transition {
                 !edge.ok || !target.ok || !tag.ok || !total_count.ok || edge.value == 0 || target.value == 0 || tag.value == 0 -> false,
                 payload.bit == 0 || (payload.bit & seen) != 0 || row.count > payload.count || !fresh_edge(table, dispatch.first, index, edge.value) -> false,
-                !fields(bytes, cursor_position, locals, table, home, payload, row.count, 0) -> false,
+                !fields(bytes, cursor_position, locals, table, home, payload, row.count, case_offset, row.first) -> false,
                 _ -> {
                     let structural: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
                     let actions: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
                     let incoming: u64 = locals.excluded;
-                    |homes|::refine_cases(locals, dispatch.source, row.tag, true);
+                    let roots: |sets|::PlaceSet = locals.roots;
+                    let copies: |sets|::PlaceSet = locals.copies;
+                    let views: |sets|::PlaceSet = locals.open_views;
+                    let retire: |sets|::PlaceSet = locals.retire;
+                    match nested {
+                        true -> |homes|::refine_nested_cases(locals, dispatch.source, case_offset, row.tag, true),
+                        false -> |homes|::refine_cases(locals, dispatch.source, row.tag, true)
+                    };
                     let result: |homes|::RemainingRoots = |homes|::cleanup(bytes, cursor_position, locals, actions.value as u64, false);
                     let ok: bool8 = structural.ok && structural.value == 0 && actions.ok && result.ok && |homes|::record_arrival(
                         locals,
                         row.target,
                         result.roots
                     );
+                    locals.roots = roots;
+                    locals.copies = copies;
+                    locals.open_views = views;
+                    locals.retire = retire;
                     locals.excluded = incoming;
                     table.arms[at] = row;
                     table.count = at + 1;
                     transition ok {
                         false -> false,
-                        true -> arms(bytes, cursor_position, locals, table, home, dispatch, seen | payload.bit, index + 1)
+                        true -> arms(bytes, cursor_position, locals, table, home, dispatch, nested, case_offset, seen | payload.bit, index + 1)
                     }
                 }
             }
@@ -183,7 +260,8 @@ machine fields(
     home: |homes|::Place,
     payload: |homes|::CaseFields,
     remaining: u64,
-    seen: u64
+    case_offset: u64,
+    first: u64
 ) -> bool8
     terminates by remaining {
     let at: u64 = table.used;
@@ -193,22 +271,37 @@ machine fields(
         _ -> {
             let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let slot: u64 = |homes|::payload_position(locals, home, payload, id.value);
-            let bit: u64 = 1u64 <<% slot;
+            let offset: u64 = case_offset +| slot;
             let position: u64 = home.first +| slot;
             let span: |inputs|::RequirementSpan = home.requirements;
             transition {
-                !id.ok || slot == 0 || slot >= 64 || (bit & seen) != 0 -> false,
+                !id.ok || slot == 0 || !fresh_field(@table.fields[..], first, at, offset) -> false,
                 _ -> {
-                    table.fields[at] = slot as u8;
+                    table.fields[at] = offset;
                     table.bounds[at] = match span.start < span.end && span.end <= bytes.length && position < locals.scalars.length {
                         true ->
                             |rules|::payload_range(@bytes[span.start..span.end], payload.case_id, id.value, |scalar|::admitted_type(locals.scalars[position])),
                         false -> |ranges|::ScalarInterval { .. }
                     };
                     table.used = at + 1;
-                    fields(bytes, cursor_position, locals, table, home, payload, remaining - 1, seen | bit)
+                    fields(bytes, cursor_position, locals, table, home, payload, remaining - 1, case_offset, first)
                 }
             }
         }
+    }
+}
+
+machine fresh_field(
+    offsets: @[u64],
+    first: u64,
+    end: u64,
+    offset: u64
+) -> bool8
+    terminates by end {
+    transition {
+        first > end || end > offsets.length -> false,
+        first == end -> true,
+        offsets[end - 1] == offset -> false,
+        _ -> fresh_field(offsets, first, end - 1, offset)
     }
 }

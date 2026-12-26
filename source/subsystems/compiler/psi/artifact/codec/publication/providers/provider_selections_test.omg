@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/declarations/places.omg as types;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {wire}/codec_bytes.omg;
@@ -381,8 +382,8 @@ machine checked_selection(
     // Reuse this two-method surface. The first boundary and the second
     // machine agree on one premise and two ordered guarantees. Only the
     // implementation carries obligation IDs (11 and 17).
-    mutable extended: [u8; 16542];
-    check(bytes.length <= 16384 && |codec_bytes|::write_bytes(@mutable extended[..], 0, bytes).ok);
+    mutable extended: [u8; 16579];
+    check(bytes.length <= 16368 && |codec_bytes|::write_bytes(@mutable extended[..], 0, bytes).ok);
     mutable clauses: [u8; 66];
     clauses[0] = 1;
     clauses[4] = 1;
@@ -419,6 +420,67 @@ machine checked_selection(
     slices.machines[1].contract.requires_count = 1;
     slices.machines[1].contract.ensures_count = 2;
     check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    // Scalar argument zero needs domain 9. The provider's u32 value
+    // names set 7, whose only member is that domain.
+    let saved_boundary: |calling|::BoundaryMachineRow = slices.boundary_machines[0];
+    let saved_body: |contracts|::MachineContractSummary = slices.machines[1].contract;
+    extended[16368] = 1;
+    extended[16376] = 9;
+    extended[16542] = 1;
+    extended[16546] = |types|::SCALAR_INTEGER;
+    extended[16547] = |types|::INT_WIRE_UNSIGNED;
+    extended[16548] = 32;
+    extended[16550] = 1;
+    extended[16554] = 13;
+    extended[16562] = |types|::SCALAR_INTEGER;
+    extended[16563] = |types|::INT_WIRE_UNSIGNED;
+    extended[16564] = 32;
+    extended[16566] = 7;
+    extended[16574] = 1;
+    extended[16578] = 1;
+    slices.boundary_machines[0].scalar_domains_start = 16368;
+    slices.boundary_machines[0].scalar_parameters_start = 16542;
+    slices.boundary_machines[0].crash_routes_start = 16550;
+    slices.boundary_machines[0].scalar_parameter_count = 1;
+    slices.boundary_machines[0].parameter_count = 1;
+    slices.boundary_machines[0].parameter_order_start = 16574;
+    slices.machines[1].contract.parameters_start = 16550;
+    slices.machines[1].contract.parameter_order_start = 16574;
+    slices.machines[1].contract.scalar_parameter_count = 1;
+    slices.machines[1].contract.parameter_order_count = 1;
+    tables.qualifications.set_count = 1;
+    tables.qualifications.sets[0].id = 7;
+    tables.qualifications.sets[0].domain = 9;
+    tables.qualifications.domain_count = 1;
+    tables.qualifications.domains[0].id = 9;
+    tables.qualifications.domains[0].carrier = |types|::ScalarTypeWire {
+        tag: |types|::SCALAR_INTEGER,
+        sub_tag: |types|::INT_WIRE_UNSIGNED,
+        width_bits: 32,
+        ..
+    };
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    extended[16372] = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    extended[16372] = 0;
+    extended[16376] = 7;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    extended[16376] = 9;
+    extended[16547] = |types|::INT_WIRE_SIGNED;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    extended[16547] = |types|::INT_WIRE_UNSIGNED;
+    tables.qualifications.domains[0].carrier.width_bits = 16;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    tables.qualifications.domains[0].carrier.width_bits = 32;
+    extended[16566] = 0;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    extended[16566] = 7;
+    slices.boundary_machines[0].scalar_domains_start = 0;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    tables.qualifications.set_count = 0;
+    tables.qualifications.domain_count = 0;
+    slices.boundary_machines[0] = saved_boundary;
+    slices.machines[1].contract = saved_body;
     // One fixed service, independently declared at each layer.
     extended[16470] = 1;
     extended[16474] = 9;
