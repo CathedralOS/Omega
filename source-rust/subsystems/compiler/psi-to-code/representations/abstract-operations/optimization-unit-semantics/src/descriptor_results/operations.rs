@@ -96,25 +96,31 @@ where
                 self.graph.payload_producers.insert(position, place.id);
                 let destination = DescriptorLocation::whole(place.id);
                 step.definitions.push(destination.clone());
-                self.graph.originations.entry_or_default(position).push((
-                    destination,
-                    kernel::DescriptorCallOrigin::Literal {
-                        machine: self.function.machine,
-                        place: place.id,
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        destination,
+                        kernel::DescriptorCallOrigin::Literal {
+                            machine: self.function.machine,
+                            place: place.id,
+                        },
+                    ),
+                );
             }
             O::EstablishNativeCodeLayout { result, .. } if self.slot_kind.tracks_views() => {
                 let destination =
                     kernel::native_code_layout_regions_indexed(self.type_index, result)?;
                 step.definitions.push(destination.clone());
-                self.graph.originations.entry_or_default(position).push((
-                    destination,
-                    kernel::DescriptorCallOrigin::Literal {
-                        machine: self.function.machine,
-                        place: result.place,
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        destination,
+                        kernel::DescriptorCallOrigin::Literal {
+                            machine: self.function.machine,
+                            place: result.place,
+                        },
+                    ),
+                );
             }
             O::EstablishZeroedStructural { result, .. } => {
                 for slot in self
@@ -124,8 +130,7 @@ where
                 {
                     self.graph
                         .originations
-                        .entry_or_default(position)
-                        .push((slot, kernel::DescriptorCallOrigin::Empty));
+                        .push(position, (slot, kernel::DescriptorCallOrigin::Empty));
                 }
             }
             O::EstablishAccessReference {
@@ -134,16 +139,19 @@ where
                 correspondence,
                 ..
             } if self.slot_kind.tracks_references() => {
-                self.graph.originations.entry_or_default(position).push((
-                    DescriptorLocation::whole(result.place),
-                    kernel::DescriptorCallOrigin::AccessFormation {
-                        machine: self.function.machine,
-                        operation: *psi_operation,
-                        place: result.place,
-                        carrier: correspondence.carrier(),
-                        projection: Projection::new(&[]),
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        DescriptorLocation::whole(result.place),
+                        kernel::DescriptorCallOrigin::AccessFormation {
+                            machine: self.function.machine,
+                            operation: *psi_operation,
+                            place: result.place,
+                            carrier: correspondence.carrier(),
+                            projection: Projection::new(&[]),
+                        },
+                    ),
+                );
             }
             O::BorrowAt {
                 psi_operation,
@@ -395,13 +403,16 @@ where
             {
                 let destination = DescriptorLocation::whole(result.place);
                 step.definitions.push(destination.clone());
-                self.graph.originations.entry_or_default(position).push((
-                    destination,
-                    kernel::DescriptorCallOrigin::Literal {
-                        machine: self.function.machine,
-                        place: result.place,
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        destination,
+                        kernel::DescriptorCallOrigin::Literal {
+                            machine: self.function.machine,
+                            place: result.place,
+                        },
+                    ),
+                );
             }
             O::EstablishStructuralArray {
                 result, elements, ..
@@ -649,15 +660,12 @@ where
         {
             self.graph.payload_edge_predicates.insert(
                 position,
-                [true, false]
-                    .into_iter()
-                    .map(|polarity| {
-                        Some(semantic_vocabulary::Proposition::Equal(
-                            semantic_vocabulary::ScalarTerm::Boolean(polarity),
-                            term.clone(),
-                        ))
-                    })
-                    .collect(),
+                [true, false].into_iter().map(|polarity| {
+                    Some(semantic_vocabulary::Proposition::Equal(
+                        semantic_vocabulary::ScalarTerm::Boolean(polarity),
+                        term.clone(),
+                    ))
+                }),
             );
         }
         if self.graph.flow.insert(position, step).is_some() {
@@ -679,8 +687,7 @@ where
         if let Some(value) = self.scalar_expressions.expression(source) {
             self.graph
                 .scalar_payload_writes
-                .entry_or_default(position)
-                .push((destination, value));
+                .push(position, (destination, value));
         }
     }
 
@@ -714,13 +721,13 @@ where
         } = operation
             && let Some(location) = self.location(*source, path, None)
         {
-            self.graph
-                .scalar_payload_reads
-                .entry_or_default(position)
-                .push((
+            self.graph.scalar_payload_reads.push(
+                position,
+                (
                     location,
                     semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
-                ));
+                ),
+            );
         }
         if let O::StructuralScalarFieldRead {
             source,
@@ -736,13 +743,13 @@ where
                 Some(*field),
             )
         {
-            self.graph
-                .scalar_payload_reads
-                .entry_or_default(position)
-                .push((
+            self.graph.scalar_payload_reads.push(
+                position,
+                (
                     location,
                     semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
-                ));
+                ),
+            );
         }
         let field_store = if let O::StructuralScalarFieldStore {
             destination,
@@ -798,13 +805,16 @@ where
                 .slot_kind
                 .is_slot_indexed(self.type_index, result.structural_type)
         {
-            self.graph.originations.entry_or_default(position).push((
-                destination,
-                kernel::DescriptorCallOrigin::Argument {
-                    source: result.place,
-                    projection: Projection::new(&[]),
-                },
-            ));
+            self.graph.originations.push(
+                position,
+                (
+                    destination,
+                    kernel::DescriptorCallOrigin::Argument {
+                        source: result.place,
+                        projection: Projection::new(&[]),
+                    },
+                ),
+            );
         }
         Some(())
     }
@@ -1170,9 +1180,9 @@ where
         // `record_structural_result` seeds a fresh `Argument` origination for
         // non-descriptor results; drop it once this reference or view derives
         // directly from `source`.
-        if let Some(origins) = self.graph.originations.get_mut(&position) {
-            origins.retain(|(location, _)| location != &destination);
-        }
+        self.graph
+            .originations
+            .retain_key(&position, |(location, _)| location != &destination);
         Some(())
     }
 
@@ -1226,14 +1236,15 @@ where
         } else {
             step.may_escape = true;
         }
-        if (kernel::is_descriptor_indexed(self.type_index, result.structural_type)
+        if kernel::is_descriptor_indexed(self.type_index, result.structural_type)
             || self
                 .type_index
                 .find(result.structural_type)
-                .is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::Reference { .. })))
-            && let Some(origins) = self.graph.originations.get_mut(&position)
+                .is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::Reference { .. }))
         {
-            origins.retain(|(location, _)| location != &destination);
+            self.graph
+                .originations
+                .retain_key(&position, |(location, _)| location != &destination);
         }
         Some(())
     }
@@ -1292,13 +1303,16 @@ where
                     *self.graph.place_types.get(&destination.root)?,
                 )
             {
-                self.graph.originations.entry_or_default(position).push((
-                    destination.clone(),
-                    kernel::DescriptorCallOrigin::Argument {
-                        source: destination.root,
-                        projection: Projection::new(&[]),
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        destination.clone(),
+                        kernel::DescriptorCallOrigin::Argument {
+                            source: destination.root,
+                            projection: Projection::new(&[]),
+                        },
+                    ),
+                );
             }
         } else {
             step.definitions
@@ -1332,10 +1346,13 @@ where
                     declaration.has_erased_lifetimes && !declaration.shape.is_borrowed_descriptor()
                 })
         {
-            self.graph.originations.entry_or_default(position).push((
-                DescriptorLocation::whole(result.place),
-                kernel::DescriptorCallOrigin::Empty,
-            ));
+            self.graph.originations.push(
+                position,
+                (
+                    DescriptorLocation::whole(result.place),
+                    kernel::DescriptorCallOrigin::Empty,
+                ),
+            );
         }
         let establish_case_shape = if let Some(result_case) = result_case {
             let shape = &self.type_index.find(result.structural_type)?.shape;
@@ -1358,8 +1375,7 @@ where
                 ) {
                     self.graph
                         .originations
-                        .entry_or_default(position)
-                        .push((slot, kernel::DescriptorCallOrigin::Empty));
+                        .push(position, (slot, kernel::DescriptorCallOrigin::Empty));
                 }
             }
             Some(shape)

@@ -313,21 +313,24 @@ where
             }) && let Some((path, carrier)) =
                 terminal_semantics::access_view_reference_slot(self.types, result.structural_type)
             {
-                self.graph.originations.entry_or_default(position).push((
-                    self.type_index.descriptor_location(
-                        result.place,
-                        result.structural_type,
-                        &path,
-                        None,
-                    )?,
-                    kernel::DescriptorCallOrigin::AccessFormation {
-                        machine: self.function.machine,
-                        operation: operation.psi_operation()?,
-                        place: result.place,
-                        carrier,
-                        projection: Projection::new(&[]),
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        self.type_index.descriptor_location(
+                            result.place,
+                            result.structural_type,
+                            &path,
+                            None,
+                        )?,
+                        kernel::DescriptorCallOrigin::AccessFormation {
+                            machine: self.function.machine,
+                            operation: operation.psi_operation()?,
+                            place: result.place,
+                            carrier,
+                            projection: Projection::new(&[]),
+                        },
+                    ),
+                );
             } else if declaration.declaration.as_ref().is_some_and(|head| {
                 matches!(
                     head.execution,
@@ -344,16 +347,19 @@ where
                 .find(result.structural_type)
                 .map(|row| &row.shape)
             {
-                self.graph.originations.entry_or_default(position).push((
-                    DescriptorLocation::whole(result.place),
-                    kernel::DescriptorCallOrigin::AccessFormation {
-                        machine: self.function.machine,
-                        operation: operation.psi_operation()?,
-                        place: result.place,
-                        carrier: *carrier,
-                        projection: Projection::new(&[]),
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        DescriptorLocation::whole(result.place),
+                        kernel::DescriptorCallOrigin::AccessFormation {
+                            machine: self.function.machine,
+                            operation: operation.psi_operation()?,
+                            place: result.place,
+                            carrier: *carrier,
+                            projection: Projection::new(&[]),
+                        },
+                    ),
+                );
             } else if declaration.declaration.as_ref().is_some_and(|head| {
                 matches!(
                     head.execution,

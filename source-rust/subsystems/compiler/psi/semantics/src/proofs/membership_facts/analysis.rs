@@ -1203,8 +1203,7 @@ pub(super) fn analyze_observations(
                 };
                 let scalar_transfers = graph
                     .payload_scalar_bindings
-                    .get(&position)
-                    .and_then(|rows| rows.get(edge_ordinal))
+                    .get(&(position, edge_ordinal))
                     .map(|bindings| transport_scalar_bindings(&after, bindings));
                 let mut next = if edge_ordinal + 1 == step.successors.len() {
                     std::mem::take(&mut after)

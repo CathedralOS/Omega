@@ -2574,7 +2574,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
         let graph = terminal_borrowed_storage_graph(&module);
         assert_eq!(graph.len(), 1);
         assert!(matches!(
-            graph[0].payload_invalidations[&(body.entry, 0)].as_slice(),
+            &graph[0].payload_invalidations[&(body.entry, 0)],
             [Some(DescriptorContentsQuery { steps, .. })]
                 if matches!(steps.as_slice(), [DescriptorContentsStep::Element { .. }])
         ));
@@ -2621,7 +2621,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
         let graph = terminal_borrowed_storage_graph(&module);
         assert_eq!(graph.len(), 1);
         assert!(matches!(
-            graph[0].payload_invalidations[&(body.entry, 0)].as_slice(),
+            &graph[0].payload_invalidations[&(body.entry, 0)],
             [Some(DescriptorContentsQuery { steps, .. })]
                 if matches!(steps.as_slice(), [DescriptorContentsStep::Element { .. }, DescriptorContentsStep::Element { .. }])
         ));

@@ -798,9 +798,374 @@ impl<T: Ord, const N: usize> From<[T; N]> for FlatIdSet<T> {
     }
 }
 
+/// Flat sorted map from unique `K` to contiguous slices of `V`.
+///
+/// Replaces `FlatIdMap<K, Vec<V>>` on per-machine descriptor tables so every
+/// table stores one contiguous `values` arena instead of a heap `Vec<V>` per
+/// operation position.
+#[derive(Clone, Debug)]
+pub struct FlatIdSlices<K, V> {
+    /// Sorted by unique `K`; each `(key, start, len)` slices `values[start..start + len]`.
+    /// Empty slices (`len == 0`) always store `start == 0`; non-empty slices partition `values`.
+    entries: Vec<(K, u32, u32)>,
+    values: Vec<V>,
+}
+
+impl<K, V> Default for FlatIdSlices<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+impl<K: PartialEq, V: PartialEq> PartialEq for FlatIdSlices<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries.len() == other.entries.len()
+            && self
+                .entries
+                .iter()
+                .zip(&other.entries)
+                .all(|((lk, ls, ll), (rk, rs, rl))| {
+                    lk == rk
+                        && ll == rl
+                        && self.values[*ls as usize..(*ls + *ll) as usize]
+                            == other.values[*rs as usize..(*rs + *rl) as usize]
+                })
+    }
+}
+
+impl<K: Eq, V: Eq> Eq for FlatIdSlices<K, V> {}
+
+impl<K: Ord, V> FlatIdSlices<K, V> {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.values.clear();
+    }
+
+    #[inline]
+    pub fn contains_key(&self, key: &K) -> bool {
+        self.entries
+            .binary_search_by(|(entry, _, _)| entry.cmp(key))
+            .is_ok()
+    }
+
+    #[inline]
+    pub fn get(&self, key: &K) -> Option<&[V]> {
+        let index = self
+            .entries
+            .binary_search_by(|(entry, _, _)| entry.cmp(key))
+            .ok()?;
+        let (_, start, len) = self.entries[index];
+        Some(&self.values[start as usize..(start + len) as usize])
+    }
+
+    #[inline]
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut [V]> {
+        let index = self
+            .entries
+            .binary_search_by(|(entry, _, _)| entry.cmp(key))
+            .ok()?;
+        let (_, start, len) = self.entries[index];
+        Some(&mut self.values[start as usize..(start + len) as usize])
+    }
+
+    fn free_range(&mut self, skip_index: Option<usize>, start: u32, len: u32) {
+        if len == 0 {
+            return;
+        }
+        let end = start + len;
+        if end as usize == self.values.len() {
+            self.values.truncate(start as usize);
+            return;
+        }
+        self.values.drain(start as usize..end as usize);
+        for (idx, (_, entry_start, entry_len)) in self.entries.iter_mut().enumerate() {
+            if Some(idx) != skip_index && *entry_len > 0 && *entry_start >= end {
+                *entry_start -= len;
+            }
+        }
+    }
+
+    fn append_values(&mut self, items: impl IntoIterator<Item = V>) -> (u32, u32) {
+        let start = self.values.len();
+        self.values.extend(items);
+        let len = self.values.len() - start;
+        if len == 0 {
+            (0, 0)
+        } else {
+            (
+                u32::try_from(start).expect("FlatIdSlices start fits in u32"),
+                u32::try_from(len).expect("FlatIdSlices len fits in u32"),
+            )
+        }
+    }
+
+    pub fn insert(&mut self, key: K, items: impl IntoIterator<Item = V>) {
+        if self.entries.last().is_none_or(|(last, _, _)| *last < key) {
+            let (start, len) = self.append_values(items);
+            self.entries.push((key, start, len));
+            return;
+        }
+        match self
+            .entries
+            .binary_search_by(|(entry, _, _)| entry.cmp(&key))
+        {
+            Ok(index) => {
+                let (_, old_start, old_len) = self.entries[index];
+                self.entries[index].1 = 0;
+                self.entries[index].2 = 0;
+                self.free_range(Some(index), old_start, old_len);
+                let (start, len) = self.append_values(items);
+                self.entries[index].1 = start;
+                self.entries[index].2 = len;
+            }
+            Err(index) => {
+                let (start, len) = self.append_values(items);
+                self.entries.insert(index, (key, start, len));
+            }
+        }
+    }
+
+    pub fn push(&mut self, key: K, value: V) {
+        if let Some((last_key, start, len)) = self.entries.last_mut()
+            && *last_key == key
+        {
+            if *len == 0 {
+                *start = u32::try_from(self.values.len()).expect("FlatIdSlices start fits in u32");
+                self.values.push(value);
+                *len = 1;
+                return;
+            }
+            if (*start as usize + *len as usize) == self.values.len() {
+                self.values.push(value);
+                *len += 1;
+                return;
+            }
+        }
+        self.extend_key(key, std::iter::once(value));
+    }
+
+    pub fn extend_key(&mut self, key: K, items: impl IntoIterator<Item = V>) {
+        let index = if let Some((last_key, _, _)) = self.entries.last() {
+            match last_key.cmp(&key) {
+                std::cmp::Ordering::Equal => Ok(self.entries.len() - 1),
+                std::cmp::Ordering::Less => Err(self.entries.len()),
+                std::cmp::Ordering::Greater => self
+                    .entries
+                    .binary_search_by(|(entry, _, _)| entry.cmp(&key)),
+            }
+        } else {
+            Err(0)
+        };
+        match index {
+            Err(insert_at) => {
+                let (start, len) = self.append_values(items);
+                self.entries.insert(insert_at, (key, start, len));
+            }
+            Ok(idx) => {
+                let (_, start, len) = self.entries[idx];
+                if len == 0 {
+                    let (new_start, new_len) = self.append_values(items);
+                    self.entries[idx].1 = new_start;
+                    self.entries[idx].2 = new_len;
+                    return;
+                }
+                let end = start + len;
+                if end as usize == self.values.len() {
+                    let before = self.values.len();
+                    self.values.extend(items);
+                    let added = u32::try_from(self.values.len() - before)
+                        .expect("FlatIdSlices len fits in u32");
+                    self.entries[idx].2 = len
+                        .checked_add(added)
+                        .expect("FlatIdSlices len fits in u32");
+                    return;
+                }
+                let before = self.values.len();
+                self.values.splice(end as usize..end as usize, items);
+                let added = u32::try_from(self.values.len() - before)
+                    .expect("FlatIdSlices len fits in u32");
+                if added == 0 {
+                    return;
+                }
+                self.entries[idx].2 = len
+                    .checked_add(added)
+                    .expect("FlatIdSlices len fits in u32");
+                for (j, (_, entry_start, entry_len)) in self.entries.iter_mut().enumerate() {
+                    if j != idx && *entry_len > 0 && *entry_start >= end {
+                        *entry_start += added;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn retain_key(&mut self, key: &K, mut predicate: impl FnMut(&V) -> bool) {
+        let Ok(idx) = self
+            .entries
+            .binary_search_by(|(entry, _, _)| entry.cmp(key))
+        else {
+            return;
+        };
+        let (_, start, len) = self.entries[idx];
+        if len == 0 {
+            return;
+        }
+        let start_usize = start as usize;
+        let end_usize = start_usize + len as usize;
+        let mut write = start_usize;
+        for read in start_usize..end_usize {
+            if predicate(&self.values[read]) {
+                if write != read {
+                    self.values.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        let removed = end_usize - write;
+        if removed == 0 {
+            return;
+        }
+        let new_len = (write - start_usize) as u32;
+        if end_usize == self.values.len() {
+            self.values.truncate(write);
+        } else {
+            self.values.drain(write..end_usize);
+            let end_u32 = start + len;
+            let removed_u32 = removed as u32;
+            for (j, (_, entry_start, entry_len)) in self.entries.iter_mut().enumerate() {
+                if j != idx && *entry_len > 0 && *entry_start >= end_u32 {
+                    *entry_start -= removed_u32;
+                }
+            }
+        }
+        if new_len == 0 {
+            self.entries[idx].1 = 0;
+            self.entries[idx].2 = 0;
+        } else {
+            self.entries[idx].2 = new_len;
+        }
+    }
+
+    pub fn remove(&mut self, key: &K) -> bool {
+        let Ok(index) = self
+            .entries
+            .binary_search_by(|(entry, _, _)| entry.cmp(key))
+        else {
+            return false;
+        };
+        let (_, start, len) = self.entries.remove(index);
+        self.free_range(None, start, len);
+        true
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &[V])> {
+        self.entries
+            .iter()
+            .map(|(key, start, len)| (key, &self.values[*start as usize..(*start + *len) as usize]))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.entries.iter().map(|(key, _, _)| key)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &[V]> {
+        self.entries
+            .iter()
+            .map(|(_, start, len)| &self.values[*start as usize..(*start + *len) as usize])
+    }
+}
+
+pub struct FlatIdSlicesIter<'a, K, V> {
+    entries: std::slice::Iter<'a, (K, u32, u32)>,
+    values: &'a [V],
+}
+
+impl<'a, K, V> Iterator for FlatIdSlicesIter<'a, K, V> {
+    type Item = (&'a K, &'a [V]);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let (key, start, len) = self.entries.next()?;
+        Some((key, &self.values[*start as usize..(*start + *len) as usize]))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.entries.size_hint()
+    }
+}
+
+impl<K, V> ExactSizeIterator for FlatIdSlicesIter<'_, K, V> {}
+
+impl<'a, K, V> IntoIterator for &'a FlatIdSlices<K, V> {
+    type Item = (&'a K, &'a [V]);
+    type IntoIter = FlatIdSlicesIter<'a, K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        FlatIdSlicesIter {
+            entries: self.entries.iter(),
+            values: &self.values,
+        }
+    }
+}
+
+impl<K: Ord, V> std::ops::Index<&K> for FlatIdSlices<K, V> {
+    type Output = [V];
+
+    fn index(&self, key: &K) -> &Self::Output {
+        self.get(key).expect("key not found in FlatIdSlices")
+    }
+}
+
+impl<K: Ord, V, I: IntoIterator<Item = V>> Extend<(K, I)> for FlatIdSlices<K, V> {
+    fn extend<T: IntoIterator<Item = (K, I)>>(&mut self, iter: T) {
+        for (key, values) in iter {
+            self.insert(key, values);
+        }
+    }
+}
+
+impl<K: Ord, V, I: IntoIterator<Item = V>> FromIterator<(K, I)> for FlatIdSlices<K, V> {
+    fn from_iter<T: IntoIterator<Item = (K, I)>>(iter: T) -> Self {
+        let mut out = Self::new();
+        out.extend(iter);
+        out
+    }
+}
+
+impl<K: Ord, V, I: IntoIterator<Item = V>, const N: usize> From<[(K, I); N]>
+    for FlatIdSlices<K, V>
+{
+    fn from(rows: [(K, I); N]) -> Self {
+        rows.into_iter().collect()
+    }
+}
+
 #[cfg(test)]
 mod flat_id_set_tests {
-    use super::{FlatIdMap, FlatIdSet};
+    use super::{FlatIdMap, FlatIdSet, FlatIdSlices};
 
     #[test]
     fn flat_id_set_maintains_sorted_uniqueness_and_removal() {
@@ -833,6 +1198,36 @@ mod flat_id_set_tests {
         );
         map.clear();
         assert!(map.is_empty());
+    }
+
+    #[test]
+    fn flat_id_slices_handles_out_of_order_push_retain_overwrite_and_remove() {
+        let mut slices: FlatIdSlices<u32, u32> = FlatIdSlices::new();
+        slices.push(2, 20);
+        slices.push(5, 50);
+        slices.push(5, 51);
+        slices.push(1, 10);
+        slices.push(2, 21);
+        slices.extend_key(2, [22, 23]);
+        slices.insert(3, []);
+        assert_eq!(slices.get(&3), Some(&[][..]));
+        assert!(slices.contains_key(&3));
+
+        // Retain middle and tail slices while preserving order and packing values tightly.
+        slices.retain_key(&2, |&v| v != 21 && v != 22);
+        assert_eq!(slices.get(&2), Some(&[20, 23][..]));
+        slices.retain_key(&5, |&v| v == 51);
+        assert_eq!(slices.get(&5), Some(&[51][..]));
+
+        // Overwrite an existing middle key and remove another.
+        slices.insert(1, [100, 101]);
+        assert!(slices.remove(&3));
+        assert!(!slices.remove(&3));
+
+        let expected =
+            FlatIdSlices::from([(1u32, vec![100u32, 101]), (2, vec![20, 23]), (5, vec![51])]);
+        assert_eq!(slices, expected);
+        assert_eq!(slices.values.len(), 5);
     }
 }
 
@@ -901,31 +1296,30 @@ pub struct DescriptorMachine {
     pub place_types: FlatIdMap<PlaceId, StructuralTypeId>,
     pub entry: DescriptorPosition,
     pub flow: FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
-    pub case_constructors: FlatIdMap<DescriptorPosition, Vec<DescriptorCasePredicate>>,
+    pub case_constructors: FlatIdSlices<DescriptorPosition, DescriptorCasePredicate>,
     /// `EstablishZeroedStructural` operations whose result type contains at
     /// least one zero-initialized sum. Kept symbolically as `(place, type)`
     /// rather than expanding every fixed-array element into `case_constructors`.
     pub zeroed_case_roots: FlatIdMap<DescriptorPosition, (PlaceId, StructuralTypeId)>,
-    pub case_successors: FlatIdMap<DescriptorPosition, Vec<(DescriptorCasePredicate, bool)>>,
-    pub originations:
-        FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, DescriptorCallOrigin)>>,
+    pub case_successors: FlatIdSlices<DescriptorPosition, (DescriptorCasePredicate, bool)>,
+    pub originations: FlatIdSlices<DescriptorPosition, (DescriptorLocation, DescriptorCallOrigin)>,
     pub projections:
         FlatIdMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), Projection>,
     pub contents_queries: DescriptorReadQueries,
-    pub contents_transfers: FlatIdMap<DescriptorPosition, Vec<DescriptorContentsTransfer>>,
+    pub contents_transfers: FlatIdSlices<DescriptorPosition, DescriptorContentsTransfer>,
     pub payload_producers: FlatIdMap<DescriptorPosition, PlaceId>,
     pub payload_entry_predicates: Option<(PropositionContext, Vec<Proposition>)>,
     /// Only literal definitions have rows. Their value IDs are sorted and
     /// unique within this machine. Their ordinals survive calls.
     pub unsigned_index_literals: Vec<(ValueId, u64)>,
     pub payload_scalar_definitions: FlatIdMap<DescriptorPosition, ScalarIdList>,
-    pub payload_scalar_postconditions: FlatIdMap<DescriptorPosition, Vec<Proposition>>,
+    pub payload_scalar_postconditions: FlatIdSlices<DescriptorPosition, Proposition>,
     pub payload_scalar_parameters: FlatIdMap<semantic_vocabulary::BlockId, ScalarIdList>,
-    pub scalar_payload_reads: FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
-    pub payload_edge_predicates: FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
-    pub payload_scalar_bindings: FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
-    pub scalar_payload_writes: FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
-    pub payload_invalidations: FlatIdMap<DescriptorPosition, Vec<Option<DescriptorContentsQuery>>>,
+    pub scalar_payload_reads: FlatIdSlices<DescriptorPosition, (DescriptorLocation, ScalarTerm)>,
+    pub payload_edge_predicates: FlatIdSlices<DescriptorPosition, Option<Proposition>>,
+    pub payload_scalar_bindings: FlatIdSlices<(DescriptorPosition, usize), (ValueId, ScalarTerm)>,
+    pub scalar_payload_writes: FlatIdSlices<DescriptorPosition, (DescriptorLocation, ScalarTerm)>,
+    pub payload_invalidations: FlatIdSlices<DescriptorPosition, Option<DescriptorContentsQuery>>,
     /// Private caller inputs and inline tags that a checked call cannot reach through its arguments.
     pub private_storage: PrivateStorage,
     pub unresolved_contents_writes: FlatIdSet<DescriptorPosition>,

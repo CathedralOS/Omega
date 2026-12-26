@@ -1732,9 +1732,9 @@ pub fn descriptor_scalar_arguments(
 
 pub struct DescriptorStoreFlow<'a> {
     pub position: crate::descriptor_lifetimes::DescriptorPosition,
-    pub transfers: &'a mut super::FlatIdMap<
+    pub transfers: &'a mut super::FlatIdSlices<
         crate::descriptor_lifetimes::DescriptorPosition,
-        Vec<DescriptorContentsTransfer>,
+        DescriptorContentsTransfer,
     >,
     pub unresolved: &'a mut super::FlatIdSet<crate::descriptor_lifetimes::DescriptorPosition>,
 }
@@ -1784,13 +1784,14 @@ pub fn descriptor_leaf_store(
                     .inline_layout(types, destination.root_type)
                     .is_some_and(InlineLayout::is_inline)
         }) {
-            transfers
-                .entry_or_default(position)
-                .push(DescriptorContentsTransfer {
+            transfers.push(
+                position,
+                DescriptorContentsTransfer {
                     source: DescriptorContentsQuery::from_location(&from),
                     destination: query,
                     removes_source: false,
-                });
+                },
+            );
         } else {
             unresolved.insert(position);
             step.definitions.extend(slot_kind.overwritten_slots(
@@ -1851,13 +1852,14 @@ pub fn descriptor_leaf_store_indexed(
                     .inline_layout_indexed(types, destination.root_type)
                     .is_some_and(InlineLayout::is_inline)
         }) {
-            transfers
-                .entry_or_default(position)
-                .push(DescriptorContentsTransfer {
+            transfers.push(
+                position,
+                DescriptorContentsTransfer {
                     source: DescriptorContentsQuery::from_location(&from),
                     destination: query,
                     removes_source: false,
-                });
+                },
+            );
         } else {
             unresolved.insert(position);
             step.definitions.extend(slot_kind.overwritten_slots_indexed(

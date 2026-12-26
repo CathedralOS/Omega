@@ -391,8 +391,8 @@ pub(crate) fn predecessor_edge_mask_with_incoming(
 struct QueryFlow<'flow> {
     #[cfg(test)]
     flow: &'flow FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
-    predicates: &'flow FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
-    bindings: &'flow FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
+    predicates: &'flow super::FlatIdSlices<DescriptorPosition, Option<Proposition>>,
+    bindings: &'flow super::FlatIdSlices<(DescriptorPosition, usize), (ValueId, ScalarTerm)>,
     parameters: &'flow FlatIdMap<semantic_vocabulary::BlockId, ScalarIdList>,
     definitions: &'flow FlatIdMap<DescriptorPosition, ScalarIdList>,
 }
@@ -603,11 +603,7 @@ impl QueryFlow<'_> {
                 if let Some(parameters) = self.parameters.get(&destination.0) {
                     cloned.retain(|value, _| !parameters.contains(value));
                 }
-                if let Some(bindings) = self
-                    .bindings
-                    .get(&position)
-                    .and_then(|edges| edges.get(ordinal))
-                {
+                if let Some(bindings) = self.bindings.get(&(position, ordinal)) {
                     for (parameter, actual) in bindings {
                         if let Some(&polarity) = after.get(parameter) {
                             require(&mut cloned, actual, polarity)?;

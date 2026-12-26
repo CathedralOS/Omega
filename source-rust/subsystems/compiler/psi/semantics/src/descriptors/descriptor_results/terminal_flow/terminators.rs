@@ -169,18 +169,15 @@ impl FlowAdapter<'_> {
             ));
             self.graph.case_successors.insert(
                 position,
-                cases
-                    .iter()
-                    .map(|case| {
-                        (
-                            DescriptorCasePredicate {
-                                subject: subject.clone(),
-                                case: case.case,
-                            },
-                            true,
-                        )
-                    })
-                    .collect(),
+                cases.iter().map(|case| {
+                    (
+                        DescriptorCasePredicate {
+                            subject: subject.clone(),
+                            case: case.case,
+                        },
+                        true,
+                    )
+                }),
             );
         }
 
@@ -190,7 +187,7 @@ impl FlowAdapter<'_> {
         {
             self.graph.payload_edge_predicates.insert(
                 position,
-                vec![
+                [
                     Some(semantic_vocabulary::Proposition::Equal(
                         ScalarTerm::Boolean(true),
                         term.clone(),
@@ -293,8 +290,7 @@ impl FlowAdapter<'_> {
             };
             self.graph
                 .payload_scalar_bindings
-                .entry_or_default(position)
-                .push(scalar_bindings);
+                .insert((position, step.successors.len()), scalar_bindings);
             let parameters = block
                 .structural_parameters
                 .iter()

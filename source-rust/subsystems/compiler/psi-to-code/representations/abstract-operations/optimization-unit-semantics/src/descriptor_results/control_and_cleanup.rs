@@ -281,8 +281,7 @@ where
             };
             self.graph
                 .payload_scalar_bindings
-                .entry_or_default(position)
-                .push(scalar_bindings);
+                .insert((position, step.successors.len()), scalar_bindings);
             let parameters = target
                 .structural_parameters
                 .iter()

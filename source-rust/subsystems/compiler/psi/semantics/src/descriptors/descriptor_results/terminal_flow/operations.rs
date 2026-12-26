@@ -70,10 +70,13 @@ impl FlowAdapter<'_> {
                     declaration.has_erased_lifetimes && !declaration.shape.is_borrowed_descriptor()
                 })
         {
-            self.graph.originations.entry_or_default(position).push((
-                DescriptorLocation::whole(result.place),
-                DescriptorCallOrigin::Empty,
-            ));
+            self.graph.originations.push(
+                position,
+                (
+                    DescriptorLocation::whole(result.place),
+                    DescriptorCallOrigin::Empty,
+                ),
+            );
         }
 
         match &operation.kind {
@@ -103,13 +106,16 @@ impl FlowAdapter<'_> {
                 let destination =
                     native_code_layout_regions_indexed(self.zeroed_cases.types(), result)?;
                 step.definitions.push(destination.clone());
-                self.graph.originations.entry_or_default(position).push((
-                    destination,
-                    DescriptorCallOrigin::Literal {
-                        machine: self.machine.id,
-                        place: result.place,
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        destination,
+                        DescriptorCallOrigin::Literal {
+                            machine: self.machine.id,
+                            place: result.place,
+                        },
+                    ),
+                );
             }
             OperationKind::EstablishZeroedStructural {} => {
                 let result = result?;
@@ -123,17 +129,18 @@ impl FlowAdapter<'_> {
                     result.structural_type,
                 )?;
                 if !template.slots.is_empty() {
-                    let entries = self.graph.originations.entry_or_default(position);
-                    entries.reserve(template.slots.len());
-                    for path in &template.slots {
-                        entries.push((
-                            DescriptorLocation {
-                                root: result.place,
-                                path: path.clone(),
-                            },
-                            DescriptorCallOrigin::Empty,
-                        ));
-                    }
+                    self.graph.originations.extend_key(
+                        position,
+                        template.slots.iter().map(|path| {
+                            (
+                                DescriptorLocation {
+                                    root: result.place,
+                                    path: path.clone(),
+                                },
+                                DescriptorCallOrigin::Empty,
+                            )
+                        }),
+                    );
                 }
             }
             // A claim's bytes are activation storage the attempt's result
@@ -146,33 +153,37 @@ impl FlowAdapter<'_> {
                     result.structural_type,
                 )?;
                 if !template.slots.is_empty() {
-                    let entries = self.graph.originations.entry_or_default(position);
-                    entries.reserve(template.slots.len());
-                    for path in &template.slots {
-                        entries.push((
-                            DescriptorLocation {
-                                root: result.place,
-                                path: path.clone(),
-                            },
-                            DescriptorCallOrigin::Argument {
-                                source: result.place,
-                                projection: Projection::new(&[]),
-                            },
-                        ));
-                    }
+                    self.graph.originations.extend_key(
+                        position,
+                        template.slots.iter().map(|path| {
+                            (
+                                DescriptorLocation {
+                                    root: result.place,
+                                    path: path.clone(),
+                                },
+                                DescriptorCallOrigin::Argument {
+                                    source: result.place,
+                                    projection: Projection::new(&[]),
+                                },
+                            )
+                        }),
+                    );
                 }
             }
             OperationKind::EstablishByteSequenceLiteral { destination, .. } => {
                 self.graph.payload_producers.insert(position, *destination);
                 let destination = DescriptorLocation::whole(*destination);
                 step.definitions.push(destination.clone());
-                self.graph.originations.entry_or_default(position).push((
-                    destination,
-                    DescriptorCallOrigin::Literal {
-                        machine: self.machine.id,
-                        place: *destination_root(&operation.kind)?,
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        destination,
+                        DescriptorCallOrigin::Literal {
+                            machine: self.machine.id,
+                            place: *destination_root(&operation.kind)?,
+                        },
+                    ),
+                );
             }
             OperationKind::BorrowAt { address, .. } => {
                 let origin = crate::storage::native_borrows::address_origin(
@@ -221,16 +232,19 @@ impl FlowAdapter<'_> {
                 } else {
                     Projection::new(&[])
                 };
-                self.graph.originations.entry_or_default(position).push((
-                    DescriptorLocation::whole(result.place),
-                    DescriptorCallOrigin::AccessFormation {
-                        machine: self.machine.id,
-                        operation: operation.id,
-                        place: result.place,
-                        carrier,
-                        projection,
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        DescriptorLocation::whole(result.place),
+                        DescriptorCallOrigin::AccessFormation {
+                            machine: self.machine.id,
+                            operation: operation.id,
+                            place: result.place,
+                            carrier,
+                            projection,
+                        },
+                    ),
+                );
             }
             element_view_establish_pair_pattern!(source, ..)
             | OperationKind::EstablishAccessReference { source, .. }
@@ -422,8 +436,7 @@ impl FlowAdapter<'_> {
                 {
                     self.graph
                         .scalar_payload_writes
-                        .entry_or_default(position)
-                        .push((destination, value));
+                        .push(position, (destination, value));
                 }
             }
             OperationKind::EstablishScalarArray { elements } => {
@@ -447,8 +460,7 @@ impl FlowAdapter<'_> {
                         {
                             self.graph
                                 .scalar_payload_writes
-                                .entry_or_default(position)
-                                .push((destination, value));
+                                .push(position, (destination, value));
                         }
                     }
                 }
@@ -628,13 +640,16 @@ impl FlowAdapter<'_> {
                 .slot_kind
                 .is_slot_indexed(types, result.structural_type)
         {
-            self.graph.originations.entry_or_default(position).push((
-                DescriptorLocation::whole(result.place),
-                DescriptorCallOrigin::Argument {
-                    source: result.place,
-                    projection: Projection::new(&[]),
-                },
-            ));
+            self.graph.originations.push(
+                position,
+                (
+                    DescriptorLocation::whole(result.place),
+                    DescriptorCallOrigin::Argument {
+                        source: result.place,
+                        projection: Projection::new(&[]),
+                    },
+                ),
+            );
         }
         Some(())
     }
@@ -647,7 +662,7 @@ impl FlowAdapter<'_> {
     ) -> Option<()> {
         self.graph.case_constructors.insert(
             position,
-            vec![DescriptorCasePredicate {
+            [DescriptorCasePredicate {
                 subject: DescriptorLocation::whole(result.place).into(),
                 case: result_case,
             }],
@@ -671,8 +686,7 @@ impl FlowAdapter<'_> {
             ) {
                 self.graph
                     .originations
-                    .entry_or_default(position)
-                    .push((slot, DescriptorCallOrigin::Empty));
+                    .push(position, (slot, DescriptorCallOrigin::Empty));
             }
         }
         Some(())
@@ -817,9 +831,9 @@ impl FlowAdapter<'_> {
                 .projections
                 .insert((position, source_location, destination.clone()), projection);
         }
-        if let Some(origins) = self.graph.originations.get_mut(&position) {
-            origins.retain(|(location, _)| location != &destination);
-        }
+        self.graph
+            .originations
+            .retain_key(&position, |(location, _)| location != &destination);
         Some(())
     }
 
@@ -891,13 +905,14 @@ impl FlowAdapter<'_> {
         } else {
             step.may_escape = true;
         }
-        if (types.is_descriptor(result.structural_type)
+        if types.is_descriptor(result.structural_type)
             || types.any_with_id(result.structural_type, |ty| {
                 matches!(ty.shape, StructuralTypeShape::Reference { .. })
-            }))
-            && let Some(origins) = self.graph.originations.get_mut(&position)
+            })
         {
-            origins.retain(|(location, _)| location != &destination);
+            self.graph
+                .originations
+                .retain_key(&position, |(location, _)| location != &destination);
         }
         Some(())
     }
@@ -955,13 +970,16 @@ impl FlowAdapter<'_> {
                 && !types.is_descriptor(destination_root_type)
                 && !self.slot_kind.is_slot_indexed(types, destination_root_type)
             {
-                self.graph.originations.entry_or_default(position).push((
-                    destination.clone(),
-                    DescriptorCallOrigin::Argument {
-                        source: destination.root,
-                        projection: Projection::new(&[]),
-                    },
-                ));
+                self.graph.originations.push(
+                    position,
+                    (
+                        destination.clone(),
+                        DescriptorCallOrigin::Argument {
+                            source: destination.root,
+                            projection: Projection::new(&[]),
+                        },
+                    ),
+                );
             }
         } else {
             step.definitions
@@ -1009,13 +1027,16 @@ impl FlowAdapter<'_> {
             // These ordinals belong to this constructor's
             // real operand roster. They are not unchecked
             // source indexes under a view descriptor.
-            self.graph.originations.entry_or_default(position).push((
-                DescriptorLocation::whole(result.place),
-                DescriptorCallOrigin::Argument {
-                    source: result.place,
-                    projection: Projection::new(&[]),
-                },
-            ));
+            self.graph.originations.push(
+                position,
+                (
+                    DescriptorLocation::whole(result.place),
+                    DescriptorCallOrigin::Argument {
+                        source: result.place,
+                        projection: Projection::new(&[]),
+                    },
+                ),
+            );
         }
         for (index, source) in elements.iter().enumerate() {
             if source.access != StructuralAccess::Owned
@@ -1086,8 +1107,7 @@ impl FlowAdapter<'_> {
                 {
                     self.graph
                         .scalar_payload_writes
-                        .entry_or_default(position)
-                        .push((destination.clone(), value));
+                        .push(position, (destination.clone(), value));
                 }
             }
             if let Some(source) = field.value.as_structural() {
