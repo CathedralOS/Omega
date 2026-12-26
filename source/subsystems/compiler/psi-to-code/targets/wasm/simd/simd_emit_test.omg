@@ -67,14 +67,7 @@ machine require_bytes_match(
     crashes? Trap {
     require_true(actual_len == expected_bytes.length);
     require_true(actual_len <= actual_bytes.length);
-    match expected_bytes.length <= actual_bytes.length {
-        true -> {
-            require_true(bytes_equal_loop(actual_bytes, 0u64, expected_bytes, 0u64));
-        },
-        _ -> {
-            crash Trap;
-        }
-    }
+    require_true(bytes_equal_loop(actual_bytes, 0u64, expected_bytes, 0u64));
 }
 
 machine require_bytes_slice_at(

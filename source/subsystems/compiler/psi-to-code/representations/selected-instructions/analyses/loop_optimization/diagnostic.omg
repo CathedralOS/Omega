@@ -208,6 +208,49 @@ public machine decision_write_summary_tag(
         }
     }
 
+    machine collect_u64_digits(
+        digits: @mutable [u8],
+        count: u64,
+        value: u64
+    ) -> u64
+        requires digits.length == 20u64 && count <= 20u64
+        ensures result <= 20u64
+        reaches none
+        terminates by 20u64 - count {
+        match count < 20u64 {
+            false -> count,
+            true -> {
+                digits[count] = ((value % 10u64) as u8) + 48u8;
+                let next_count: u64 = count + 1u64;
+                let rest: u64 = value / 10u64;
+                match rest == 0u64 {
+                    true -> next_count,
+                    false -> collect_u64_digits(digits, next_count, rest)
+                }
+            }
+        }
+    }
+
+    machine write_reversed_digits(
+        buf: @mutable [u8],
+        cap: u64,
+        pos: u64,
+        digits: @[u8],
+        remaining: u64
+    ) -> u64
+        requires cap <= buf.length && pos <= cap && remaining <= digits.length
+        ensures result <= cap
+        reaches none
+        terminates by remaining {
+        match remaining == 0u64 {
+            true -> pos,
+            false -> {
+                let next_pos: u64 = write_byte(buf, cap, pos, digits[remaining - 1u64]);
+                write_reversed_digits(buf, cap, next_pos, digits, remaining - 1u64)
+            }
+        }
+    }
+
     machine write_u64_decimal(
         buf: @mutable [u8],
         cap: u64,
@@ -216,14 +259,9 @@ public machine decision_write_summary_tag(
     ) -> u64
         requires cap <= buf.length && pos <= cap
         ensures result <= cap
-        reaches none
-        terminates by value {
-        match value < 10u64 {
-            true -> write_byte(buf, cap, pos, (value as u8) + 48u8),
-            false -> {
-                let next_pos: u64 = write_u64_decimal(buf, cap, pos, value / 10u64);
-                write_byte(buf, cap, next_pos, ((value % 10u64) as u8) + 48u8)
-            }
-        }
+        reaches none {
+        mutable digits: [u8; 20];
+        let count: u64 = collect_u64_digits(@mutable digits[..], 0u64, value);
+        write_reversed_digits(buf, cap, pos, @digits[..], count)
     }
 }

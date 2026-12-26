@@ -6,7 +6,6 @@ use {native_machine_forms}/entry.omg as entry_contract;
 use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
 use {target_vocabulary}/facts/execution_facts.omg as ef;
-use {target_vocabulary}/publication.omg as pubf;
 
 // LegalizedExactIntegerOperator tags.
 public const EXACT_OP_ADD: u8 = 0u8;

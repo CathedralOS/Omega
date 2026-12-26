@@ -213,13 +213,11 @@ machine frag_contains_point(
     fpos: u64,
     point: u32
 ) -> bool8 {
-    transition (fpos > 0u64 && start <= frags.length && fpos - 1u64 < frags.length - start) {
+    transition (fpos > 0u64 && fpos - 1u64 <= 18446744073709551615u64 - start) {
         true -> {
             let index: u64 = start + (fpos - 1u64);
             transition (index < frags.length) {
-                true -> {
-                    point < frags[index].end
-                },
+                true -> point < frags[index].end,
                 false -> false
             }
         },
@@ -234,7 +232,7 @@ machine frag_contains_block_point(
     block: u32,
     point: u32
 ) -> bool8 {
-    transition (fpos > 0u64 && start <= frags.length && fpos - 1u64 < frags.length - start) {
+    transition (fpos > 0u64 && fpos - 1u64 <= 18446744073709551615u64 - start) {
         true -> {
             let index: u64 = start + (fpos - 1u64);
             transition (index < frags.length) {
