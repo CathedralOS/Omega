@@ -405,6 +405,105 @@ public machine test_conditional_order_forwards_stable_slice_lengths()
     };
 }
 
+public machine test_conditional_order_checks_constant_limits_on_every_path()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "machine take(flag: bool8, buckets: @mutable [u64]) requires !flag || buckets.length > 0u64 {} machine step(flag: bool8, buckets: @mutable [u64])  { transition flag && buckets.length == 0u64 { true -> {}, false ->  { take(flag, buckets); } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, buckets: @mutable [u64]) requires !flag || buckets.length > 0u64 {} machine step(flag: bool8, buckets: @mutable [u64])  { transition !flag || buckets.length > 0u64 { true ->  { take(flag, buckets); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, buckets: @mutable [u64]) requires !flag || buckets.length > 0u64 {} machine step(flag: bool8, buckets: @mutable [u64])  { transition flag && buckets.length == 0u64 { true -> {}, false ->  { match flag { true -> {}, false -> {} }; take(flag, buckets); } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count <= 15u64 {} machine step(flag: bool8, count: u64)  { transition flag && count >= 16u64 { true -> {}, false ->  { take(flag, count); } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count >= 8u64 {} machine step(flag: bool8, count: u64)  { transition flag && 7u64 >= count { true -> {}, false ->  { take(flag, count); } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count == 7u64 {} machine step(flag: bool8, count: u64)  { transition !flag || count == 7u64 { true ->  { take(flag, count); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count > 6u64 {} machine step(flag: bool8, count: u64)  { transition flag && 7u64 > count { true -> {}, false ->  { take(flag, count); } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, buckets: @mutable [u64]) requires !flag || buckets.length < 16u64 {} machine step(flag: bool8, buckets: @mutable [u64])  { transition flag && buckets.length >= 16u64 { true -> {}, false ->  { take(flag, buckets); } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, buckets: @mutable [u64]) requires !flag || buckets.length > 0u64 {} machine step(flag: bool8, buckets: @mutable [u64], skip: bool8)  { transition !skip && flag && buckets.length == 0u64 { true -> {}, false ->  { take(flag, buckets); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count > 0u64 {} machine step(flag: bool8, count: u64, active: bool8)  { transition flag && count == 0u64 { true -> {}, false ->  { take(active, count); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count > 0u64 {} machine step(flag: bool8, count: u64, other: u64)  { transition flag && count == 0u64 { true -> {}, false ->  { take(flag, other); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count > 0u64 {} machine step(flag: bool8, count: u64)  { transition !flag && count == 0u64 { true -> {}, false ->  { take(flag, count); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count > 0u64 {} machine step(flag: bool8, count: u64)  { mutable local: u64 = count; transition flag && local == 0u64 { true -> {}, false ->  { local = 0u64; take(flag, local); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count < 8u64 {} machine step(flag: bool8, count: u64)  { transition !flag || count <= 8u64 { true ->  { take(flag, count); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count > 7u64 {} machine step(flag: bool8, count: u64)  { transition !flag || count != 7u64 { true ->  { take(flag, count); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count > 0u64 {} machine step(flag: bool8, count: u64) requires count < 18446744073709551615u64 { transition flag && count + 1u64 == 0u64 { true -> {}, false ->  { take(flag, count); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, count: u64) requires !flag || count >= 8u64 {} machine step(flag: bool8, count: u64)  { transition flag && 6u64 >= count { true -> {}, false ->  { take(flag, count); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_conditional_order_needs_the_flag_or_bound_on_every_edge()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
