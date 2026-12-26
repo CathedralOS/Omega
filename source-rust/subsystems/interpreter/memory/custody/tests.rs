@@ -1152,7 +1152,7 @@ fn active_qualifications_preserve_case_and_argument_error_order() {
             arguments,
             &[Default::default(), Default::default()],
             &|index, path| {
-                assert_eq!(path, required.path);
+                assert_eq!(path, required.path.as_ref());
                 active[index].ok_or_else(super::malformed)
             },
             &types,

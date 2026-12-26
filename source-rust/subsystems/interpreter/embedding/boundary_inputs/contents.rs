@@ -1469,7 +1469,7 @@ mod tests {
                     domain,
                 });
             if control == 2 {
-                root.projected_qualifications[0].path.clear();
+                root.projected_qualifications[0].path = [].into();
             }
             if control == 3 {
                 root.qualifications.push(domain);

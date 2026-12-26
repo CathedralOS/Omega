@@ -1927,7 +1927,7 @@ mod tests {
         let mut replaced = projection(2);
         replaced.domain = domain;
         let mut child = projection(5);
-        child.path.insert(0, FixedIndex(2));
+        child.path = [FixedIndex(2), FixedIndex(5)].into();
         assert_eq!(
             repaired.projected_qualifications,
             [projection(1), replaced, child, projection(3)]
@@ -1948,7 +1948,7 @@ mod tests {
     fn field_store_rejects_an_all_elements_ancestor_but_allows_the_element() {
         use StructuralPathSegment::{AllElements, FixedIndex};
         let mut membership = projection(1);
-        membership.path[0] = AllElements;
+        membership.path = [AllElements].into();
         let rows = [membership];
         assert!(StructuralPathQualification::is_selection_restorable(
             &[],
