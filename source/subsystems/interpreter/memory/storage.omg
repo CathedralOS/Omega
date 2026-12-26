@@ -1630,6 +1630,8 @@ public machine reset_interpreter_state(
     vm.remaining_wait_ms = 0;
     vm.live_stdin = false;
     vm.pending_read.count = 0;
+    vm.pending_file.host_kind = 0;
+    vm.filesystem = FilesystemMode::Disabled;
     vm.stdin_len = 0u64;
     vm.stdin_pos = 0u64;
     vm.provider_count = 0u64;

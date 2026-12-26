@@ -1008,6 +1008,7 @@ machine retire_entry(
 ) {
     vm.waiting.call.available = false;
     vm.waiting.process_stream = false;
+    vm.pending_file.host_kind = 0;
     vm.pending_read.count = 0;
     vm.prepared_record.machine_id = 0;
     vm.entry_result = |st|::EntryResult::Absent;

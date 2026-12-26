@@ -145,7 +145,6 @@ public machine store_fs_result(
     }
 }
 
-
 // The host never receives a native handle from a guest. Open paths and
 // writes use out_buf. Reads fill the same scratch and commit only the
 // returned prefix into the borrowed destination.
@@ -157,13 +156,44 @@ public data Operation [copy] {
     case Write(fd: i32);
 }
 
-public machine prepare(artifact: @[u8], vm: @mutable |st|::InterpreterState) -> Operation
+// A fixed array carries its extent on the declaration. A byte slice
+// already carries the caller's window, even if the underlying array is larger.
+machine transfer_place(
+    vm: @|st|::InterpreterState,
+    pending: |st|::PendingFilesystem
+) -> |st|::PlaceBinding {
+    mutable place: |st|::PlaceBinding = place_at(vm, 0);
+    match place.kind == |st|::PLACE_HOME && place.len == 0 {
+        true -> {
+            place.len = |st|::lookup_array_extent(vm, place.type_id);
+        },
+        false -> {}
+    };
+    transition pending.scalar_count == 2 {
+        true -> {
+            let count: u64 = scalar_lo(vm, 1);
+            transition count <= place.len {
+                false -> |st|::empty_place(),
+                true -> {
+                    place.len = count;
+                    place
+                }
+            }
+        },
+        false -> place
+    }
+}
+
+public machine prepare(
+    artifact: @[u8],
+    vm: @mutable |st|::InterpreterState
+) -> Operation
     reaches |vmem|::OsPageMemory {
     let pending: |st|::PendingFilesystem = vm.pending_file;
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let length: u64 = vm.waiting.summary.sections.semantic_len;
     let fd: i32 = scalar_i32(vm, 0);
-    let place: |st|::PlaceBinding = place_at(vm, 0);
+    let place: |st|::PlaceBinding = transfer_place(vm, pending);
     let kind: u8 = pending.host_kind;
     transition {
         !(vm.filesystem in |st|::FilesystemMode::Product) || !vm.waiting.process_stream -> Operation::Refused,
@@ -173,11 +203,17 @@ public machine prepare(artifact: @[u8], vm: @mutable |st|::InterpreterState) -> 
         kind == |bounds|::HOST_BOUNDARY_FS_OPENAT && pending.scalar_count == 3 -> {
             transition |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) {
                 false -> Operation::Refused,
-                true -> Operation::Open { directory: fd, flags: (scalar_lo(vm, 1) & 4294967295u64) as u32, mode: (scalar_lo(vm, 2) & 4294967295u64) as u32 }
+                true -> Operation::Open {
+                        directory: fd,
+                        flags: (scalar_lo(vm, 1) & 4294967295u64) as u32,
+                        mode: (scalar_lo(vm, 2) & 4294967295u64) as u32
+                    }
             }
         },
-        pending.scalar_count != 1 -> Operation::Refused,
-        kind == |bounds|::HOST_BOUNDARY_FS_WRITE && |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) -> Operation::Write { fd: fd },
+        pending.scalar_count != 1 && pending.scalar_count != 2 -> Operation::Refused,
+        pending.scalar_count == 2 && place.kind != |st|::PLACE_HOME -> Operation::Refused,
+        kind == |bounds|::HOST_BOUNDARY_FS_WRITE && |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) ->
+            Operation::Write { fd: fd },
         kind != |bounds|::HOST_BOUNDARY_FS_READ || place.access != |tags|::ACCESS_MUTABLE_BORROW -> Operation::Refused,
         place.kind != |st|::PLACE_BYTES_ARENA && place.kind != |st|::PLACE_ELEM_VIEW && place.kind != |st|::PLACE_HOME -> Operation::Refused,
         place.layout.backing_bytes != 0 || !|st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, place.len) -> Operation::Refused,
@@ -185,10 +221,13 @@ public machine prepare(artifact: @[u8], vm: @mutable |st|::InterpreterState) -> 
     }
 }
 
-public machine complete(vm: @mutable |st|::InterpreterState, result: i64) -> bool8
+public machine complete(
+    vm: @mutable |st|::InterpreterState,
+    result: i64
+) -> bool8
     reaches |vmem|::OsPageMemory {
     let pending: |st|::PendingFilesystem = vm.pending_file;
-    let destination: |st|::PlaceBinding = place_at(vm, 0);
+    let destination: |st|::PlaceBinding = transfer_place(vm, pending);
     vm.pending_file.host_kind = 0;
     transition {
         pending.host_kind == 0 || !(vm.filesystem in |st|::FilesystemMode::Product) || !vm.waiting.process_stream -> false,
@@ -198,7 +237,12 @@ public machine complete(vm: @mutable |st|::InterpreterState, result: i64) -> boo
     }
 }
 
-machine commit_bytes(vm: @mutable |st|::InterpreterState, destination: |st|::PlaceBinding, count: u64, index: u64) -> bool8
+machine commit_bytes(
+    vm: @mutable |st|::InterpreterState,
+    destination: |st|::PlaceBinding,
+    count: u64,
+    index: u64
+) -> bool8
     requires index <= count
     reaches |vmem|::OsPageMemory
     terminates by count - index {
