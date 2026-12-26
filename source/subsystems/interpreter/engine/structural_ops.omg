@@ -360,7 +360,7 @@ machine construct_member(
     path: |st|::PathKey,
     target: u64
 ) -> bool8 {
-    let arg: |paths|::StructArgRead = |paths|::eval_constructor_structural_argument(reader, semantic, stypes, vm);
+    let arg: |paths|::StructArgRead = |paths|::read_argument(reader, semantic, stypes, vm, |paths|::ArgumentPolicy { constructor: true,.. });
     let value: |st|::PlaceBinding = arg.binding;
     transition {
         arg.status != |codec|::CODEC_OK -> false,
