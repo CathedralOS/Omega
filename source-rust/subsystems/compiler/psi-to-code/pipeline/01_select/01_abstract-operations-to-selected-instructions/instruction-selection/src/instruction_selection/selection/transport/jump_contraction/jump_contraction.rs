@@ -140,37 +140,56 @@ impl CopySpec {
     }
 }
 
+const NONE_SLOT: u32 = u32::MAX;
+const FLAG_REACHABLE: u8 = 1 << 0;
+const FLAG_LIVE_BLOCK: u8 = 1 << 1;
+const FLAG_FALLTHROUGH_CLAIMED: u8 = 1 << 2;
+const FLAG_HAS_SETTLEMENT: u8 = 1 << 3;
+
+#[derive(Clone, Copy)]
+struct ContractionBlockSlot {
+    // Indexed by `SelectedBlockId`: position in `function.blocks`, or `NONE_SLOT`.
+    id_to_pos: u32,
+    // Indexed by block position in `function.blocks`.
+    pred_count: u32,
+    // Indexed by block position: conditional fallthrough successor position, or `NONE_SLOT`.
+    fallthrough_next: u32,
+    // Indexed by `SelectedBlockId` (`0..=max_block_id + 1`): CSR offset into `block_param_vregs`.
+    block_param_offset: u32,
+    // Bit flags shared by phase: `FLAG_REACHABLE` & `FLAG_FALLTHROUGH_CLAIMED`
+    // are indexed by block position; `FLAG_LIVE_BLOCK` & `FLAG_HAS_SETTLEMENT`
+    // are indexed by `SelectedBlockId`.
+    flags: u8,
+}
+
+impl ContractionBlockSlot {
+    const EMPTY: Self = Self {
+        id_to_pos: NONE_SLOT,
+        pred_count: 0,
+        fallthrough_next: NONE_SLOT,
+        block_param_offset: 0,
+        flags: 0,
+    };
+}
+
+/// Reusable per-block scratch table for jump contraction and unreachable-block
+/// pruning.
+#[derive(Default)]
+pub(crate) struct JumpContractionScratch {
+    slots: Vec<ContractionBlockSlot>,
+}
+
 /// Removes blocks unreachable from `function.entry_block` (for example dead
 /// arms after folding a statically-decided branch comparison to `Jump`),
 /// dropping their calls, memory accesses, boundary settlements, and block
 /// parameter virtual registers before compacting and renumbering.
-#[derive(Default)]
-pub(crate) struct JumpContractionScratch {
-    id_to_pos: Vec<usize>,
-    reachable: Vec<bool>,
-    worklist: Vec<usize>,
-    live_blocks: Vec<bool>,
-    live_insts: Vec<bool>,
-    pred_counts: Vec<u32>,
-    removed: Vec<bool>,
-    fallthrough_next: Vec<u32>,
-    fallthrough_claimed: Vec<bool>,
-    has_mem_access: Vec<bool>,
-    block_access_owner: Vec<Option<BlockId>>,
-    has_boundary_settlement: Vec<bool>,
-    block_param_offsets: Vec<u32>,
-    block_param_vregs: Vec<VirtualRegisterId>,
-    block_param_cursor_scratch: Vec<u32>,
-    bound_param_scratch: Vec<VirtualRegisterId>,
-}
-
 fn prune_unreachable_blocks(
     function: &mut SelectedFunction,
     register_flags: Option<&mut Vec<bool>>,
     scratch: &mut JumpContractionScratch,
 ) -> (bool, usize) {
-    if function.blocks.len() <= 1 {
-        scratch.id_to_pos.clear();
+    if function.blocks.len() <= 1 || function.blocks.len() >= NONE_SLOT as usize {
+        scratch.slots.clear();
         return (false, 0);
     }
     let max_block_id = function
@@ -179,59 +198,52 @@ fn prune_unreachable_blocks(
         .map(|block| block.id.0 as usize)
         .max()
         .unwrap_or(0);
-    scratch.id_to_pos.clear();
-    scratch.id_to_pos.resize(max_block_id + 1, usize::MAX);
-    let id_to_pos = &mut scratch.id_to_pos;
+    let slot_len = (max_block_id + 2).max(function.blocks.len());
+    scratch.slots.clear();
+    scratch.slots.resize(slot_len, ContractionBlockSlot::EMPTY);
+    let slots = &mut scratch.slots;
     for (block_pos, block) in function.blocks.iter().enumerate() {
-        id_to_pos[block.id.0 as usize] = block_pos;
+        slots[block.id.0 as usize].id_to_pos = block_pos as u32;
     }
-    let Some(&entry_pos) = id_to_pos.get(function.entry_block.0 as usize) else {
+    let Some(entry_slot) = slots.get(function.entry_block.0 as usize).copied() else {
         return (false, max_block_id);
     };
-    if entry_pos == usize::MAX {
+    if entry_slot.id_to_pos == NONE_SLOT {
         return (false, max_block_id);
     }
-    scratch.reachable.clear();
-    scratch.reachable.resize(function.blocks.len(), false);
-    let reachable = &mut scratch.reachable;
-    scratch.worklist.clear();
-    let worklist = &mut scratch.worklist;
-    reachable[entry_pos] = true;
+    let entry_pos = entry_slot.id_to_pos as usize;
+    let mut worklist: Vec<usize> = Vec::with_capacity(function.blocks.len().min(64));
+    slots[entry_pos].flags |= FLAG_REACHABLE;
     worklist.push(entry_pos);
     let mut reachable_count = 1usize;
     while let Some(block_pos) = worklist.pop() {
         for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&function.blocks[block_pos].terminator) {
-            let dest_pos = id_to_pos
+            let dest_pos = slots
                 .get(succ.block.0 as usize)
-                .copied()
-                .unwrap_or(usize::MAX);
-            if dest_pos != usize::MAX && !reachable[dest_pos] {
-                reachable[dest_pos] = true;
-                reachable_count += 1;
-                worklist.push(dest_pos);
+                .map_or(NONE_SLOT, |slot| slot.id_to_pos);
+            if dest_pos != NONE_SLOT {
+                let dest_idx = dest_pos as usize;
+                if slots[dest_idx].flags & FLAG_REACHABLE == 0 {
+                    slots[dest_idx].flags |= FLAG_REACHABLE;
+                    reachable_count += 1;
+                    worklist.push(dest_idx);
+                }
             }
         }
     }
     if reachable_count == function.blocks.len() {
         return (false, max_block_id);
     }
-    scratch.live_blocks.clear();
-    scratch.live_blocks.resize(max_block_id + 1, false);
-    let live_blocks = &mut scratch.live_blocks;
     let max_inst_id = function
         .instructions_and_terminators()
         .map(|inst| inst.id.0 as usize)
         .max()
         .unwrap_or(0);
-    scratch.live_insts.clear();
-    scratch.live_insts.resize(max_inst_id + 1, false);
-    let live_insts = &mut scratch.live_insts;
-    scratch.removed.clear();
-    scratch.removed.resize(function.blocks.len(), false);
-    let removed = &mut scratch.removed;
+    let mut live_insts = vec![false; max_inst_id + 1];
+    let mut removed = vec![false; function.blocks.len()];
     for (block_pos, block) in function.blocks.iter().enumerate() {
-        if reachable[block_pos] {
-            live_blocks[block.id.0 as usize] = true;
+        if slots[block_pos].flags & FLAG_REACHABLE != 0 {
+            slots[block.id.0 as usize].flags |= FLAG_LIVE_BLOCK;
             for inst in selected_instructions::compaction::block_instructions(block) {
                 live_insts[inst.id.0 as usize] = true;
             }
@@ -239,7 +251,7 @@ fn prune_unreachable_blocks(
             removed[block_pos] = true;
         }
     }
-    remove_blocks(&mut function.blocks, removed);
+    remove_blocks(&mut function.blocks, &removed);
     function.calls.retain(|call| {
         live_insts
             .get(call.instruction.0 as usize)
@@ -259,15 +271,14 @@ fn prune_unreachable_blocks(
             .unwrap_or(false)
     });
     function.boundary_settlements.retain(|settlement| {
-        live_blocks
+        slots
             .get(settlement.block.0 as usize)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|slot| slot.flags & FLAG_LIVE_BLOCK != 0)
     });
     function.virtual_registers.retain(|reg| match reg.origin {
-        VirtualRegisterOrigin::BlockParameter { block, .. } => {
-            live_blocks.get(block.0 as usize).copied().unwrap_or(false)
-        }
+        VirtualRegisterOrigin::BlockParameter { block, .. } => slots
+            .get(block.0 as usize)
+            .is_some_and(|slot| slot.flags & FLAG_LIVE_BLOCK != 0),
         VirtualRegisterOrigin::ActivationOwner
         | VirtualRegisterOrigin::InstructionScratch { .. }
         | VirtualRegisterOrigin::StructuralObservation { .. }
@@ -327,7 +338,7 @@ fn contract_inner(
         scratch,
     );
     let copy_spec = CopySpec::from_constraints(constraints, catalog)?;
-    if function.blocks.len() <= 1 {
+    if function.blocks.len() <= 1 || function.blocks.len() >= NONE_SLOT as usize {
         return Ok(());
     }
     let mut any_changed = false;
@@ -340,7 +351,7 @@ fn contract_inner(
         .unwrap_or(0)
         .saturating_add(1);
 
-    let max_block_id = if !pruned_unreachable && !scratch.id_to_pos.is_empty() {
+    let max_block_id = if !pruned_unreachable && !scratch.slots.is_empty() {
         pruned_max_block_id
     } else {
         function
@@ -350,98 +361,64 @@ fn contract_inner(
             .max()
             .unwrap_or(0)
     };
-    const NONE_FALLTHROUGH: u32 = u32::MAX;
-    if function.blocks.len() >= NONE_FALLTHROUGH as usize {
-        return Ok(());
-    }
-    if scratch.id_to_pos.len() != max_block_id + 1 {
-        scratch.id_to_pos.resize(max_block_id + 1, usize::MAX);
-    }
-    let id_to_pos = &mut scratch.id_to_pos;
-    scratch.pred_counts.clear();
-    scratch.pred_counts.resize(function.blocks.len(), 0);
-    let pred_counts = &mut scratch.pred_counts;
-    scratch.removed.clear();
-    scratch.removed.resize(function.blocks.len(), false);
-    let removed = &mut scratch.removed;
-    scratch.fallthrough_next.clear();
-    scratch
-        .fallthrough_next
-        .resize(function.blocks.len(), NONE_FALLTHROUGH);
-    let fallthrough_next = &mut scratch.fallthrough_next;
-    scratch.fallthrough_claimed.clear();
-    scratch
-        .fallthrough_claimed
-        .resize(function.blocks.len(), false);
-    let fallthrough_claimed = &mut scratch.fallthrough_claimed;
+    let slot_len = (max_block_id + 2).max(function.blocks.len());
+    scratch.slots.clear();
+    scratch.slots.resize(slot_len, ContractionBlockSlot::EMPTY);
+    let slots = &mut scratch.slots;
+    let mut removed = vec![false; function.blocks.len()];
     let mut tables_clean = true;
 
     let max_inst_id = next_inst_id as usize;
-    let (has_mem_access, block_access_owner): (&mut Vec<bool>, &mut Vec<Option<BlockId>>) =
+    let (has_mem_access, block_access_owner): (Vec<bool>, Vec<Option<BlockId>>) =
         if function.memory_accesses.is_empty() {
-            scratch.has_mem_access.clear();
-            scratch.block_access_owner.clear();
-            (&mut scratch.has_mem_access, &mut scratch.block_access_owner)
+            (Vec::new(), Vec::new())
         } else {
-            scratch.has_mem_access.clear();
-            scratch.has_mem_access.resize(max_inst_id, false);
+            let mut has_access = vec![false; max_inst_id];
             let mut has_block_owner = false;
             for access in &function.memory_accesses {
                 let inst_index = access.instruction.0 as usize;
-                if inst_index < scratch.has_mem_access.len() {
-                    scratch.has_mem_access[inst_index] = true;
+                if inst_index < has_access.len() {
+                    has_access[inst_index] = true;
                     if matches!(access.origin, SelectedMemoryAccessOrigin::Block(_)) {
                         has_block_owner = true;
                     }
                 }
             }
-            if has_block_owner {
-                scratch.block_access_owner.clear();
-                scratch.block_access_owner.resize(max_inst_id, None);
+            let owners = if has_block_owner {
+                let mut block_owners = vec![None; max_inst_id];
                 for access in &function.memory_accesses {
                     let inst_index = access.instruction.0 as usize;
-                    if inst_index < scratch.block_access_owner.len()
+                    if inst_index < block_owners.len()
                         && let SelectedMemoryAccessOrigin::Block(owner) = access.origin
                     {
-                        scratch.block_access_owner[inst_index] = Some(owner);
+                        block_owners[inst_index] = Some(owner);
                     }
                 }
+                block_owners
             } else {
-                scratch.block_access_owner.clear();
-            }
-            (&mut scratch.has_mem_access, &mut scratch.block_access_owner)
+                Vec::new()
+            };
+            (has_access, owners)
         };
 
-    if function.boundary_settlements.is_empty() {
-        scratch.has_boundary_settlement.clear();
-    } else {
-        scratch.has_boundary_settlement.clear();
-        scratch
-            .has_boundary_settlement
-            .resize(max_block_id + 1, false);
+    if !function.boundary_settlements.is_empty() {
         for settlement in &function.boundary_settlements {
-            let block_index = settlement.block.0 as usize;
-            if block_index < scratch.has_boundary_settlement.len() {
-                scratch.has_boundary_settlement[block_index] = true;
+            if let Some(slot) = slots.get_mut(settlement.block.0 as usize) {
+                slot.flags |= FLAG_HAS_SETTLEMENT;
             }
         }
     }
-    let has_boundary_settlement = &mut scratch.has_boundary_settlement;
-    scratch.block_param_offsets.clear();
-    scratch.block_param_offsets.resize(max_block_id + 2, 0);
-    let block_param_offsets = &mut scratch.block_param_offsets;
-    scratch.block_param_vregs.clear();
-    let block_param_vregs = &mut scratch.block_param_vregs;
-    scratch.block_param_cursor_scratch.clear();
-    let block_param_cursor_scratch = &mut scratch.block_param_cursor_scratch;
+    let block_slot_count = max_block_id + 1;
+    let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
     let mut block_params_dirty = true;
-    scratch.bound_param_scratch.clear();
-    let bound_param_scratch = &mut scratch.bound_param_scratch;
+    let mut bound_param_scratch: Vec<VirtualRegisterId> = Vec::new();
 
     loop {
         let mut round_changed = false;
 
-        if function.blocks.len() > 1 && thread_boolean_joins(function, has_mem_access, removed) {
+        if function.blocks.len() > 1
+            && thread_boolean_joins(function, &has_mem_access, &mut removed)
+        {
             any_changed = true;
             any_pruned_vregs = true;
             round_changed = true;
@@ -452,9 +429,9 @@ fn contract_inner(
             if block_params_dirty {
                 rebuild_block_param_table(
                     &function.virtual_registers,
-                    block_param_offsets,
-                    block_param_vregs,
-                    block_param_cursor_scratch,
+                    slots,
+                    block_slot_count,
+                    &mut block_param_vregs,
                 );
                 block_params_dirty = false;
             }
@@ -462,17 +439,17 @@ fn contract_inner(
             // contraction phase and maintain them in O(1) as each action folds or
             // bypasses blocks (avoiding O(B^2) full-table rebuilds on long jump chains).
             if !tables_clean {
-                id_to_pos.fill(usize::MAX);
-                pred_counts.fill(0);
-                fallthrough_next.resize(function.blocks.len(), NONE_FALLTHROUGH);
-                fallthrough_next.fill(NONE_FALLTHROUGH);
-                fallthrough_claimed.resize(function.blocks.len(), false);
-                fallthrough_claimed.fill(false);
+                for slot in slots.iter_mut() {
+                    slot.id_to_pos = NONE_SLOT;
+                    slot.pred_count = 0;
+                    slot.fallthrough_next = NONE_SLOT;
+                    slot.flags &= !FLAG_FALLTHROUGH_CLAIMED;
+                }
             }
             tables_clean = false;
             for (block_pos, block) in function.blocks.iter().enumerate() {
                 if !removed[block_pos] {
-                    id_to_pos[block.id.0 as usize] = block_pos;
+                    slots[block.id.0 as usize].id_to_pos = block_pos as u32;
                 }
             }
             for (block_pos, block) in function.blocks.iter().enumerate() {
@@ -481,24 +458,23 @@ fn contract_inner(
                 }
                 let succs = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator);
                 for succ in &succs {
-                    let dest_pos = id_to_pos
+                    let dest_pos = slots
                         .get(succ.block.0 as usize)
-                        .copied()
-                        .unwrap_or(usize::MAX);
-                    if dest_pos != usize::MAX {
-                        pred_counts[dest_pos] = pred_counts[dest_pos].saturating_add(1);
+                        .map_or(NONE_SLOT, |slot| slot.id_to_pos);
+                    if dest_pos != NONE_SLOT {
+                        let dest_idx = dest_pos as usize;
+                        slots[dest_idx].pred_count = slots[dest_idx].pred_count.saturating_add(1);
                     }
                 }
                 if is_conditional_branch(&block.terminator)
                     && let Some(ft) = succs.get(1)
                 {
-                    let dest_pos = id_to_pos
+                    let dest_pos = slots
                         .get(ft.block.0 as usize)
-                        .copied()
-                        .unwrap_or(usize::MAX);
-                    if dest_pos != usize::MAX {
-                        fallthrough_next[block_pos] = dest_pos as u32;
-                        fallthrough_claimed[dest_pos] = true;
+                        .map_or(NONE_SLOT, |slot| slot.id_to_pos);
+                    if dest_pos != NONE_SLOT {
+                        slots[block_pos].fallthrough_next = dest_pos;
+                        slots[dest_pos as usize].flags |= FLAG_FALLTHROUGH_CLAIMED;
                     }
                 }
             }
@@ -557,25 +533,24 @@ fn contract_inner(
                             {
                                 continue;
                             }
-                            let e_pos = id_to_pos
+                            let e_pos_u32 = slots
                                 .get(a_succ.block.0 as usize)
-                                .copied()
-                                .unwrap_or(usize::MAX);
-                            if e_pos == usize::MAX || e_pos == a_pos {
+                                .map_or(NONE_SLOT, |slot| slot.id_to_pos);
+                            if e_pos_u32 == NONE_SLOT || e_pos_u32 as usize == a_pos {
                                 continue;
                             }
+                            let e_pos = e_pos_u32 as usize;
                             let e_block = &function.blocks[e_pos];
                             if e_block.id == function.entry_block
-                                || pred_counts[e_pos] != 1
+                                || slots[e_pos].pred_count != 1
                                 || !matches!(
                                     e_block.origin,
                                     SelectedBlockOrigin::EdgeTransfer { .. }
                                 )
                                 || !e_block.instructions.is_empty()
-                                || has_boundary_settlement
+                                || slots
                                     .get(e_block.id.0 as usize)
-                                    .copied()
-                                    .unwrap_or(false)
+                                    .is_some_and(|slot| slot.flags & FLAG_HAS_SETTLEMENT != 0)
                             {
                                 continue;
                             }
@@ -586,39 +561,39 @@ fn contract_inner(
                             else {
                                 continue;
                             };
-                            if !jump_instruction_is_plain(e_jump, has_mem_access)
+                            if !jump_instruction_is_plain(e_jump, &has_mem_access)
                                 || has_live_value_bindings(e_succ)
                                 || has_live_structural_bindings(e_succ)
                                 || e_succ.structural_case.is_some()
                             {
                                 continue;
                             }
-                            let b_pos = id_to_pos
+                            let b_pos_u32 = slots
                                 .get(e_succ.block.0 as usize)
-                                .copied()
-                                .unwrap_or(usize::MAX);
-                            if b_pos == usize::MAX || b_pos == e_pos {
+                                .map_or(NONE_SLOT, |slot| slot.id_to_pos);
+                            if b_pos_u32 == NONE_SLOT || b_pos_u32 as usize == e_pos {
                                 continue;
                             }
+                            let b_pos = b_pos_u32 as usize;
                             // Redirecting the fallthrough edge (`succ_idx == 1`) must
                             // preserve `encoding-and-layout`'s unique acyclic
                             // fallthrough chain invariant.
                             if succ_idx == 1 {
                                 if b_pos == a_pos
                                     || function.blocks[b_pos].id == function.entry_block
-                                    || fallthrough_claimed[b_pos]
+                                    || slots[b_pos].flags & FLAG_FALLTHROUGH_CLAIMED != 0
                                 {
                                     continue;
                                 }
-                                let mut walk = fallthrough_next[b_pos];
+                                let mut walk = slots[b_pos].fallthrough_next;
                                 let mut closes_cycle = false;
-                                while walk != NONE_FALLTHROUGH {
+                                while walk != NONE_SLOT {
                                     let next_ft = walk as usize;
                                     if next_ft == a_pos {
                                         closes_cycle = true;
                                         break;
                                     }
-                                    walk = fallthrough_next[next_ft];
+                                    walk = slots[next_ft].fallthrough_next;
                                 }
                                 if closes_cycle {
                                     continue;
@@ -640,17 +615,17 @@ fn contract_inner(
                         instruction: a_jump,
                         successor: a_succ,
                     } = &first_block.terminator
-                        && jump_instruction_is_plain(a_jump, has_mem_access)
+                        && jump_instruction_is_plain(a_jump, &has_mem_access)
                         && !has_live_structural_bindings(a_succ)
                         && a_succ.structural_case.is_none()
                     {
-                        let next_pos = id_to_pos
+                        let next_pos_u32 = slots
                             .get(a_succ.block.0 as usize)
-                            .copied()
-                            .unwrap_or(usize::MAX);
-                        if next_pos != usize::MAX && next_pos != a_pos {
+                            .map_or(NONE_SLOT, |slot| slot.id_to_pos);
+                        if next_pos_u32 != NONE_SLOT && next_pos_u32 as usize != a_pos {
+                            let next_pos = next_pos_u32 as usize;
                             let next = &function.blocks[next_pos];
-                            if next.id != function.entry_block && pred_counts[next_pos] == 1 {
+                            if next.id != function.entry_block && slots[next_pos].pred_count == 1 {
                                 // Case 1: Direct `A -> Jump -> B` where `B` is Source or Operation.
                                 if matches!(
                                     next.origin,
@@ -665,11 +640,11 @@ fn contract_inner(
                                         a_succ,
                                         None,
                                         &copy_spec,
-                                        has_boundary_settlement,
-                                        block_access_owner,
-                                        block_param_offsets,
-                                        block_param_vregs,
-                                        bound_param_scratch,
+                                        slots,
+                                        block_slot_count,
+                                        &block_access_owner,
+                                        &block_param_vregs,
+                                        &mut bound_param_scratch,
                                     ) {
                                         action = Some(Action::FoldDirect {
                                             a_pos,
@@ -684,24 +659,24 @@ fn contract_inner(
                                         instruction: e_jump,
                                         successor: e_succ,
                                     } = &next.terminator
-                                    && jump_instruction_is_plain(e_jump, has_mem_access)
+                                    && jump_instruction_is_plain(e_jump, &has_mem_access)
                                     && !has_live_structural_bindings(e_succ)
                                     && e_succ.structural_case.is_none()
                                 {
                                     // Case 2: `A -> Jump -> E (EdgeTransfer) -> Jump -> B`.
-                                    let b_pos = id_to_pos
+                                    let b_pos_u32 = slots
                                         .get(e_succ.block.0 as usize)
-                                        .copied()
-                                        .unwrap_or(usize::MAX);
-                                    if b_pos != usize::MAX && b_pos != next_pos {
+                                        .map_or(NONE_SLOT, |slot| slot.id_to_pos);
+                                    if b_pos_u32 != NONE_SLOT && b_pos_u32 as usize != next_pos {
+                                        let b_pos = b_pos_u32 as usize;
                                         let second_block = &function.blocks[b_pos];
                                         // If `E` is completely empty and carries no live bindings, bypass `E`
                                         // directly to `B` even when `B` has multiple predecessors.
                                         let e_has_live_bindings = has_live_value_bindings(e_succ);
-                                        let e_has_settlement = has_boundary_settlement
-                                            .get(next.id.0 as usize)
-                                            .copied()
-                                            .unwrap_or(false);
+                                        let e_has_settlement =
+                                            slots.get(next.id.0 as usize).is_some_and(|slot| {
+                                                slot.flags & FLAG_HAS_SETTLEMENT != 0
+                                            });
                                         if next.instructions.is_empty()
                                             && !e_has_live_bindings
                                             && !e_has_settlement
@@ -719,7 +694,7 @@ fn contract_inner(
                                             });
                                         } else if b_pos != a_pos
                                             && second_block.id != function.entry_block
-                                            && pred_counts[b_pos] == 1
+                                            && slots[b_pos].pred_count == 1
                                             && matches!(
                                                 second_block.origin,
                                                 SelectedBlockOrigin::Source(_)
@@ -733,11 +708,11 @@ fn contract_inner(
                                                 e_succ,
                                                 Some((next, a_jump, a_succ)),
                                                 &copy_spec,
-                                                has_boundary_settlement,
-                                                block_access_owner,
-                                                block_param_offsets,
-                                                block_param_vregs,
-                                                bound_param_scratch,
+                                                slots,
+                                                block_slot_count,
+                                                &block_access_owner,
+                                                &block_param_vregs,
+                                                &mut bound_param_scratch,
                                             )
                                         {
                                             action = Some(Action::FoldThroughEdge {
@@ -796,10 +771,9 @@ fn contract_inner(
                                 | SelectedTerminator::Return { .. }
                                 | SelectedTerminator::TailCall { .. } => unreachable!(),
                             };
-                            let b_pos = id_to_pos
+                            let b_pos_u32 = slots
                                 .get(new_succ.block.0 as usize)
-                                .copied()
-                                .unwrap_or(usize::MAX);
+                                .map_or(NONE_SLOT, |slot| slot.id_to_pos);
                             let e_jump_work = std::mem::take(&mut e_prov.work);
                             let e_edge = new_succ.psi_edge;
                             new_succ.role = SelectedSuccessorRole::Semantic;
@@ -821,15 +795,15 @@ fn contract_inner(
                                 &e_prov,
                             );
                             removed[e_pos] = true;
-                            id_to_pos[e_id.0 as usize] = usize::MAX;
-                            pred_counts[e_pos] = 0;
+                            slots[e_id.0 as usize].id_to_pos = NONE_SLOT;
+                            slots[e_pos].pred_count = 0;
                             if succ_idx == 1 {
-                                fallthrough_claimed[e_pos] = false;
-                                if b_pos != usize::MAX {
-                                    fallthrough_next[a_pos] = b_pos as u32;
-                                    fallthrough_claimed[b_pos] = true;
+                                slots[e_pos].flags &= !FLAG_FALLTHROUGH_CLAIMED;
+                                if b_pos_u32 != NONE_SLOT {
+                                    slots[a_pos].fallthrough_next = b_pos_u32;
+                                    slots[b_pos_u32 as usize].flags |= FLAG_FALLTHROUGH_CLAIMED;
                                 } else {
-                                    fallthrough_next[a_pos] = NONE_FALLTHROUGH;
+                                    slots[a_pos].fallthrough_next = NONE_SLOT;
                                 }
                             }
                         }
@@ -881,8 +855,8 @@ fn contract_inner(
                                 *successor = new_succ;
                             }
                             removed[e_pos] = true;
-                            id_to_pos[e_id.0 as usize] = usize::MAX;
-                            pred_counts[e_pos] = 0;
+                            slots[e_id.0 as usize].id_to_pos = NONE_SLOT;
+                            slots[e_pos].pred_count = 0;
                         }
                         Action::FoldDirect { a_pos, b_pos } => {
                             let a_id = function.blocks[a_pos].id;
@@ -924,7 +898,7 @@ fn contract_inner(
                             };
                             a_prov.edges.extend(a_edge);
                             merge_work_settlements(&mut a_prov.work, a_work);
-                            let copies = emit_binding_copies(
+                            let (copy_instructions, copy_leftover) = emit_binding_copies(
                                 function,
                                 &bindings,
                                 &copy_spec,
@@ -934,12 +908,12 @@ fn contract_inner(
                                 a_prov,
                             )?;
                             let a_prefix_len = (function.blocks[a_pos].instructions.len()
-                                + copies.instructions.len())
+                                + copy_instructions.len())
                                 as u32;
                             let mut b_instructions =
                                 std::mem::take(&mut function.blocks[b_pos].instructions);
                             let mut b_terminator = function.blocks[b_pos].terminator.clone();
-                            if let Some(leftover) = copies.leftover {
+                            if let Some(leftover) = copy_leftover {
                                 if let Some(first) = b_instructions.first_mut().filter(|inst| {
                                     matches!(
                                         inst.kind,
@@ -958,7 +932,7 @@ fn contract_inner(
                             let a_source_origin = function.blocks[a_pos].origin;
                             let b_source_origin = function.blocks[b_pos].origin;
                             let a_block = &mut function.blocks[a_pos];
-                            a_block.instructions.extend(copies.instructions);
+                            a_block.instructions.extend(copy_instructions);
                             a_block.instructions.extend(b_instructions);
                             a_block.terminator = b_terminator;
                             if let (
@@ -972,18 +946,13 @@ fn contract_inner(
                                     folded_source_block,
                                 );
                             }
-                            shift_settlements(
-                                function,
-                                b_id,
-                                a_id,
-                                a_prefix_len,
-                                has_boundary_settlement,
-                            );
+                            shift_settlements(function, b_id, a_id, a_prefix_len, slots);
                             removed[b_pos] = true;
-                            id_to_pos[b_id.0 as usize] = usize::MAX;
-                            pred_counts[b_pos] = 0;
-                            fallthrough_next[a_pos] =
-                                std::mem::replace(&mut fallthrough_next[b_pos], NONE_FALLTHROUGH);
+                            slots[b_id.0 as usize].id_to_pos = NONE_SLOT;
+                            slots[b_pos].pred_count = 0;
+                            let next_ft =
+                                std::mem::replace(&mut slots[b_pos].fallthrough_next, NONE_SLOT);
+                            slots[a_pos].fallthrough_next = next_ft;
                         }
                         Action::FoldThroughEdge {
                             a_pos,
@@ -1068,7 +1037,7 @@ fn contract_inner(
                             let a_orig_len = function.blocks[a_pos].instructions.len() as u32;
                             let e_instructions =
                                 std::mem::take(&mut function.blocks[e_pos].instructions);
-                            let copies = emit_binding_copies(
+                            let (copy_instructions, copy_leftover) = emit_binding_copies(
                                 function,
                                 &bindings,
                                 &copy_spec,
@@ -1079,12 +1048,12 @@ fn contract_inner(
                             )?;
                             let a_prefix_len = (a_orig_len as usize
                                 + e_instructions.len()
-                                + copies.instructions.len())
+                                + copy_instructions.len())
                                 as u32;
                             let mut b_instructions =
                                 std::mem::take(&mut function.blocks[b_pos].instructions);
                             let mut b_terminator = function.blocks[b_pos].terminator.clone();
-                            if let Some(leftover) = copies.leftover {
+                            if let Some(leftover) = copy_leftover {
                                 if let Some(first) = b_instructions.first_mut().filter(|inst| {
                                     matches!(
                                         inst.kind,
@@ -1104,7 +1073,7 @@ fn contract_inner(
                             let b_source_origin = function.blocks[b_pos].origin;
                             let a_block = &mut function.blocks[a_pos];
                             a_block.instructions.extend(e_instructions);
-                            a_block.instructions.extend(copies.instructions);
+                            a_block.instructions.extend(copy_instructions);
                             a_block.instructions.extend(b_instructions);
                             a_block.terminator = b_terminator;
                             if let (
@@ -1118,28 +1087,17 @@ fn contract_inner(
                                     folded_source_block,
                                 );
                             }
-                            shift_settlements(
-                                function,
-                                e_id,
-                                a_id,
-                                a_orig_len,
-                                has_boundary_settlement,
-                            );
-                            shift_settlements(
-                                function,
-                                b_id,
-                                a_id,
-                                a_prefix_len,
-                                has_boundary_settlement,
-                            );
+                            shift_settlements(function, e_id, a_id, a_orig_len, slots);
+                            shift_settlements(function, b_id, a_id, a_prefix_len, slots);
                             removed[e_pos] = true;
-                            id_to_pos[e_id.0 as usize] = usize::MAX;
-                            pred_counts[e_pos] = 0;
+                            slots[e_id.0 as usize].id_to_pos = NONE_SLOT;
+                            slots[e_pos].pred_count = 0;
                             removed[b_pos] = true;
-                            id_to_pos[b_id.0 as usize] = usize::MAX;
-                            pred_counts[b_pos] = 0;
-                            fallthrough_next[a_pos] =
-                                std::mem::replace(&mut fallthrough_next[b_pos], NONE_FALLTHROUGH);
+                            slots[b_id.0 as usize].id_to_pos = NONE_SLOT;
+                            slots[b_pos].pred_count = 0;
+                            let next_ft =
+                                std::mem::replace(&mut slots[b_pos].fallthrough_next, NONE_SLOT);
+                            slots[a_pos].fallthrough_next = next_ft;
                         }
                     }
                     // Keep `a_pos` unchanged so newly exposed outgoing chains
@@ -1151,14 +1109,19 @@ fn contract_inner(
             }
         }
 
-        if fuse_materialized_boolean_branches(function, removed) {
+        if fuse_materialized_boolean_branches(function, &removed) {
             any_changed = true;
             any_pruned_vregs = true;
             round_changed = true;
         }
 
         if function.blocks.len() > 1
-            && tail_duplicate_empty_returns(function, has_mem_access, removed, &mut next_inst_id)
+            && tail_duplicate_empty_returns(
+                function,
+                &has_mem_access,
+                &mut removed,
+                &mut next_inst_id,
+            )
         {
             any_changed = true;
             any_pruned_vregs = true;
@@ -1171,7 +1134,7 @@ fn contract_inner(
     }
 
     if removed.iter().any(|&is_removed| is_removed) {
-        remove_blocks(&mut function.blocks, removed);
+        remove_blocks(&mut function.blocks, &removed);
     }
     // `thread_boolean_joins` can retarget an `EdgeTransfer` block onto a
     // `Semantic` successor (for example when the threaded target carries live
@@ -1292,33 +1255,37 @@ fn terminator_accepts_merged_edges(terminator: &SelectedTerminator) -> bool {
 
 fn rebuild_block_param_table(
     virtual_registers: &[selected_instructions::VirtualRegister],
-    offsets: &mut [u32],
+    slots: &mut [ContractionBlockSlot],
+    block_slot_count: usize,
     vregs: &mut Vec<VirtualRegisterId>,
-    cursors: &mut Vec<u32>,
 ) {
-    let block_slot_count = offsets.len().saturating_sub(1);
-    offsets.fill(0);
+    for slot in &mut slots[..=block_slot_count] {
+        slot.block_param_offset = 0;
+    }
     let mut total = 0usize;
     for reg in virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
             let block_index = block.0 as usize;
             if block_index < block_slot_count {
-                offsets[block_index + 1] = offsets[block_index + 1].saturating_add(1);
+                slots[block_index + 1].block_param_offset =
+                    slots[block_index + 1].block_param_offset.saturating_add(1);
                 total += 1;
             }
         }
     }
     let mut running = 0u32;
-    for slot in offsets.iter_mut() {
-        running = running.saturating_add(*slot);
-        *slot = running;
+    for slot in &mut slots[..=block_slot_count] {
+        running = running.saturating_add(slot.block_param_offset);
+        slot.block_param_offset = running;
     }
     vregs.resize(total, VirtualRegisterId(0));
     if total == 0 {
         return;
     }
-    cursors.clear();
-    cursors.extend_from_slice(&offsets[..block_slot_count]);
+    let mut cursors: Vec<u32> = slots[..block_slot_count]
+        .iter()
+        .map(|slot| slot.block_param_offset)
+        .collect();
     for reg in virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
             let block_index = block.0 as usize;
@@ -1357,12 +1324,11 @@ fn bypass_empty_edge_work_ok(
 fn block_has_terminator_settlement(
     function: &SelectedFunction,
     block: &selected_instructions::SelectedBlock,
-    has_boundary_settlement: &[bool],
+    slots: &[ContractionBlockSlot],
 ) -> bool {
-    if !has_boundary_settlement
+    if !slots
         .get(block.id.0 as usize)
-        .copied()
-        .unwrap_or(false)
+        .is_some_and(|slot| slot.flags & FLAG_HAS_SETTLEMENT != 0)
     {
         return false;
     }
@@ -1385,9 +1351,9 @@ fn can_fold_target(
         &selected_instructions::SelectedSuccessor,
     )>,
     copy_spec: &CopySpec,
-    has_boundary_settlement: &[bool],
+    slots: &[ContractionBlockSlot],
+    block_slot_count: usize,
     block_access_owner: &[Option<BlockId>],
-    block_param_offsets: &[u32],
     block_param_vregs: &[VirtualRegisterId],
     bound_params: &mut Vec<VirtualRegisterId>,
 ) -> bool {
@@ -1398,10 +1364,9 @@ fn can_fold_target(
     ) {
         return false;
     }
-    if block_has_terminator_settlement(function, first_block, has_boundary_settlement)
-        || via_edge.is_some_and(|(edge, _, _)| {
-            block_has_terminator_settlement(function, edge, has_boundary_settlement)
-        })
+    if block_has_terminator_settlement(function, first_block, slots)
+        || via_edge
+            .is_some_and(|(edge, _, _)| block_has_terminator_settlement(function, edge, slots))
     {
         return false;
     }
@@ -1491,9 +1456,9 @@ fn can_fold_target(
 
     // Every `BlockParameter` of `B` must be bound by this single incoming edge.
     let b_idx = second_block.id.0 as usize;
-    let b_params = if b_idx + 1 < block_param_offsets.len() {
-        let start = block_param_offsets[b_idx] as usize;
-        let end = block_param_offsets[b_idx + 1] as usize;
+    let b_params = if b_idx < block_slot_count {
+        let start = slots[b_idx].block_param_offset as usize;
+        let end = slots[b_idx + 1].block_param_offset as usize;
         &block_param_vregs[start..end]
     } else {
         &[]
@@ -1596,11 +1561,6 @@ fn can_fold_target(
     true
 }
 
-struct EmittedCopies {
-    instructions: Vec<SelectedInstruction>,
-    leftover: Option<SelectedInstructionProvenance>,
-}
-
 fn emit_binding_copies(
     function: &mut SelectedFunction,
     bindings: &[selected_instructions::SelectedValueBinding],
@@ -1609,7 +1569,13 @@ fn emit_binding_copies(
     next_inst_id: &mut u32,
     source_edge: Option<semantic_vocabulary::EdgeId>,
     pending: SelectedInstructionProvenance,
-) -> Result<EmittedCopies, SelectedInstructionError> {
+) -> Result<
+    (
+        Vec<SelectedInstruction>,
+        Option<SelectedInstructionProvenance>,
+    ),
+    SelectedInstructionError,
+> {
     let mut copies = Vec::new();
     let mut pending = Some(pending);
 
@@ -1656,10 +1622,7 @@ fn emit_binding_copies(
             || prov.has_any_obligations()
             || !prov.work.is_empty()
     });
-    Ok(EmittedCopies {
-        instructions: copies,
-        leftover,
-    })
+    Ok((copies, leftover))
 }
 
 fn sort_dedup_provenance(data: &mut selected_instructions::SelectedInstructionProvenanceData) {
@@ -1766,14 +1729,13 @@ fn shift_settlements(
     from: SelectedBlockId,
     to: SelectedBlockId,
     offset: u32,
-    has_boundary_settlement: &mut [bool],
+    slots: &mut [ContractionBlockSlot],
 ) {
     let from_idx = from.0 as usize;
     if function.boundary_settlements.is_empty()
-        || !has_boundary_settlement
+        || !slots
             .get(from_idx)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|slot| slot.flags & FLAG_HAS_SETTLEMENT != 0)
     {
         return;
     }
@@ -1784,9 +1746,9 @@ fn shift_settlements(
             settlement.instruction_index += offset;
         }
     }
-    has_boundary_settlement[from_idx] = false;
-    if let Some(slot) = has_boundary_settlement.get_mut(to.0 as usize) {
-        *slot = true;
+    slots[from_idx].flags &= !FLAG_HAS_SETTLEMENT;
+    if let Some(slot) = slots.get_mut(to.0 as usize) {
+        slot.flags |= FLAG_HAS_SETTLEMENT;
     }
 }
 
