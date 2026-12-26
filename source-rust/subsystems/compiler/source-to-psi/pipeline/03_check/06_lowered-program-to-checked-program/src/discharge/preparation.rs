@@ -538,9 +538,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                     edges_len: tables.edges.len(),
                     invocations_len: tables.invocations.len(),
                     obligations_len: tables.obligations.len(),
-                    layout_calls: Vec::new(),
-                    layout_returns: Vec::new(),
-                    content_returns: Vec::new(),
+                    conditions: super::PrecomputedMachineConditions::default(),
                 });
                 super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
             } else {
