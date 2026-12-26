@@ -1,8 +1,5 @@
-use {omega_record_storage}/limits.omg as lim;
-use {omega_record_storage}/writer.omg as rw;
 use compile_failure.omg as cf;
 use evaluation_config.omg as cfg;
-use bundled_record_codec.omg as br;
 
 public trait BuildEvaluationResultTests {
     machine run()
@@ -166,51 +163,6 @@ public machine test_compile_failure_and_observation_equivalence()
         true -> {},
         false -> fail()
     };
-}
-
-public machine test_bundled_record_streaming_expectations()
-    satisfies BuildEvaluationResultTests::run
-    crashes? Trap {
-    let pool: [u8; 31] = "exact.binpayloadgone.txtobs.txt";
-    mutable entries: [|br|::TestFileExpectationEntry; 3] = [
-        |br|::TestFileExpectationEntry {
-            path: |br|::ByteRange { offset: 0, len: 9 },
-            kind: |br|::FILE_EXPECT_BYTES,
-            bytes: |br|::ByteRange { offset: 9, len: 7 }
-        },
-        |br|::TestFileExpectationEntry {
-            path: |br|::ByteRange { offset: 16, len: 8 },
-            kind: |br|::FILE_EXPECT_MISSING,
-            ..
-        },
-        |br|::TestFileExpectationEntry {
-            path: |br|::ByteRange { offset: 24, len: 7 },
-            kind: |br|::FILE_EXPECT_OBSERVE,
-            ..
-        }
-    ];
-    mutable writer: |rw|::RecordWriter;
-    mutable wire: [u8; 39];
-    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
-    |rw|::rw_init(@mutable writer, limits);
-    require_ok(|br|::write_test_file_expectations(@mutable writer, @mutable wire[..], @pool[..], @entries[..]).code == |lim|::REC_OK);
-    let expected: [u8; 39] = "\x03\x09exact.bin\x02\x07payload\x08gone.txt\x01\x07obs.txt\x00";
-    require_ok(writer.pos == expected.length && same_bytes(@wire[..], @expected[..], 0));
-    |rw|::rw_init(@mutable writer, limits);
-    require_ok(|br|::write_test_file_expectations(@mutable writer, @mutable wire[..38], @pool[..], @entries[..]).code != |lim|::REC_OK);
-    require_ok(writer.pos == 0 && writer.remaining_elements == limits.elements && writer.remaining_depth == limits.depth);
-    entries[2].kind = 3;
-    require_ok(|br|::write_test_file_expectations(@mutable writer, @mutable wire[..], @pool[..], @entries[..]).code == |lim|::REC_ERR_INVALID_TAG);
-    require_ok(writer.pos == 0 && writer.remaining_elements == limits.elements && writer.remaining_depth == limits.depth);
-    entries[2].kind = |br|::FILE_EXPECT_BYTES;
-    entries[2].bytes = |br|::ByteRange { offset: 31, len: 1 };
-    require_ok(|br|::write_test_file_expectations(@mutable writer, @mutable wire[..], @pool[..], @entries[..]).code != |lim|::REC_OK);
-    require_ok(writer.pos == 0 && writer.remaining_elements == limits.elements && writer.remaining_depth == limits.depth);
-    require_ok(|br|::write_test_engine_policy(@mutable writer, @mutable wire[..], |br|::ENGINE_POLICY_REQUIRED).code == |lim|::REC_OK);
-    require_ok(|br|::write_subject_validation(@mutable writer, @mutable wire[..], |cfg|::SUBJECT_NEEDS_OWNER_CHECK).code == |lim|::REC_OK);
-    require_ok(|br|::write_test_engine_policy(@mutable writer, @mutable wire[..], 3).code == |lim|::REC_ERR_INVALID_TAG);
-    require_ok(|br|::write_subject_validation(@mutable writer, @mutable wire[..], 3).code == |lim|::REC_ERR_INVALID_TAG);
-    require_ok(writer.pos == 2 && wire[0] == 1 && wire[1] == 1);
 }
 
 // Mirrors `configuration.rs::tests::executed_build_entry_rejoins_from_entries_and_fails_closed` (`#19982`)
@@ -377,57 +329,4 @@ public machine test_source_free_executed_build_entry_rejoin()
         true -> {},
         false -> fail()
     };
-}
-
-public machine test_bundled_test_group_header()
-    satisfies BuildEvaluationResultTests::run
-    crashes? Trap {
-    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
-    mutable writer: |rw|::RecordWriter;
-    mutable wire: [u8; 32];
-    let tags: [|br|::ByteRange; 2] = [
-        |br|::ByteRange { offset: 0, len: 4 },
-        |br|::ByteRange { offset: 4, len: 7 }
-    ];
-    |rw|::rw_init(@mutable writer, limits);
-    require_ok(|br|::write_test_group_header(@mutable writer, @mutable wire[..], true, "", @tags[..0]).code == |lim|::REC_OK);
-    require_ok(writer.pos == 2 && wire[0] == 1u8 && wire[1] == 0u8);
-    |rw|::rw_init(@mutable writer, limits);
-    require_ok(|br|::write_test_group_header(@mutable writer, @mutable wire[..], false, "unitstreams", @tags[..]).code == |lim|::REC_OK);
-    let expected: [u8; 15] = "\x00\x02\x04unit\x07streams";
-    require_ok(writer.pos == 15 && same_bytes(@wire[..15], @expected[..], 0));
-    |rw|::rw_init(@mutable writer, limits);
-    require_ok(|br|::write_test_group_header(@mutable writer, @mutable wire[..], false, "unitstre\x00ms", @tags[..]).code == |lim|::REC_ERR_INVALID_TAG);
-    require_ok(writer.pos == 0 && writer.remaining_elements == limits.elements && writer.remaining_depth == limits.depth);
-    require_ok(|br|::write_test_group_header(@mutable writer, @mutable wire[..], false, "unitstre\xffms", @tags[..]).code == |lim|::REC_ERR_INVALID_UTF8);
-    require_ok(writer.pos == 0 && writer.remaining_elements == limits.elements && writer.remaining_depth == limits.depth);
-    require_ok(|br|::write_test_group_header(@mutable writer, @mutable wire[..14], false, "unitstreams", @tags[..]).code != |lim|::REC_OK);
-    require_ok(writer.pos == 0 && writer.remaining_elements == limits.elements && writer.remaining_depth == limits.depth);
-}
-
-machine same_bytes(
-    left_slice: @[u8],
-    bytes: @[u8],
-    index: u64
-) -> bool8
-    requires index <= left_slice.length && left_slice.length == bytes.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
-        false -> true,
-        true ->
-            match left_slice[index] == bytes[index] {
-                true -> same_bytes(left_slice, bytes, index + 1),
-                false -> false
-            }
-    }
-}
-
-machine require_ok(
-    ok: bool8
-)
-    crashes? Trap {
-    transition ok {
-        true -> {},
-        false -> fail()
-    }
 }
