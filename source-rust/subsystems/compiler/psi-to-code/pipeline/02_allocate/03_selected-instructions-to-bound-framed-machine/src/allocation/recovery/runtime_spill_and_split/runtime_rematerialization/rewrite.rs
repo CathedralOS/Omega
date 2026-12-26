@@ -40,7 +40,8 @@ pub fn rematerialize_selected_runtime_value(
 #[derive(Default)]
 pub(crate) struct PendingRematBatch {
     function: Option<usize>,
-    templates: Vec<admission::OwnedRematTemplate>,
+    templates: selected_instructions::scratch::StampMap<admission::OwnedRematTemplate>,
+    template_count: u32,
     added_uses: usize,
 }
 
@@ -48,11 +49,12 @@ impl PendingRematBatch {
     pub(crate) fn clear_for_next_function(&mut self) {
         self.function = None;
         self.templates.clear();
+        self.template_count = 0;
         self.added_uses = 0;
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.templates.is_empty()
+        self.template_count == 0
     }
 
     pub(crate) fn function(&self) -> Option<usize> {
@@ -67,7 +69,9 @@ impl PendingRematBatch {
         debug_assert!(self.function.is_none() || self.function == Some(function));
         self.function = Some(function);
         self.added_uses = self.added_uses.saturating_add(template.uses);
-        self.templates.push(template);
+        let slot = self.template_count;
+        self.template_count += 1;
+        self.templates.insert(slot, template);
     }
 
     pub(crate) fn flush_into_plan(
@@ -77,11 +81,18 @@ impl PendingRematBatch {
         let Some(function_index) = self.function.take() else {
             return Ok(plan);
         };
-        if self.templates.is_empty() {
+        let count = std::mem::take(&mut self.template_count);
+        self.added_uses = 0;
+        if count == 0 {
             return Ok(plan);
         }
-        let templates = std::mem::take(&mut self.templates);
-        self.added_uses = 0;
+        let mut templates = Vec::with_capacity(count as usize);
+        for slot in 0..count {
+            if let Some(template) = self.templates.remove(slot) {
+                templates.push(template);
+            }
+        }
+        self.templates.clear();
         let first_instruction = plan
             .functions
             .get(function_index)

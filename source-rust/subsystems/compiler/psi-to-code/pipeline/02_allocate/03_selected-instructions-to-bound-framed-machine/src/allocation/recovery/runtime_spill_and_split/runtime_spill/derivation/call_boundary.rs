@@ -158,42 +158,57 @@ fn block_has_unpinned_end_use(
     false
 }
 
+#[derive(Clone, Copy, Default)]
+struct BlockBoundaryInfo {
+    first_clobber: u32,
+    has_clobber: bool,
+    loop_depth: u32,
+}
+
 pub(crate) struct CallBoundarySnapshot {
-    first_clobber: Vec<u32>,
-    block_has_clobber: Vec<bool>,
+    blocks: arena::CsrTable<BlockBoundaryInfo>,
     any_clobber: bool,
-    succ_offsets: Vec<usize>,
-    succ_targets: Vec<usize>,
+    succs: arena::CsrTable<u32>,
     preds: arena::CsrTable<u32>,
     latches: arena::CsrTable<u32>,
     total_backedges: usize,
-    block_loop_depth: Vec<u32>,
 }
 
 const NO_CLOBBER: u32 = u32::MAX;
 
 impl CallBoundarySnapshot {
+    #[inline]
+    fn block_info(&self) -> &[BlockBoundaryInfo] {
+        self.blocks.items()
+    }
+
     fn build(function: &SelectedFunction, dominance: &BlockDominance) -> Self {
         let block_count = function.blocks.len();
-        let mut first_clobber: Vec<u32> = vec![NO_CLOBBER; block_count];
-        let mut block_has_clobber: Vec<bool> = vec![false; block_count];
+        let mut block_info = vec![
+            BlockBoundaryInfo {
+                first_clobber: NO_CLOBBER,
+                has_clobber: false,
+                loop_depth: 0,
+            };
+            block_count
+        ];
         let mut any_clobber = false;
         for (b, block) in function.blocks.iter().enumerate() {
             for (idx, inst) in block.instructions.iter().enumerate() {
                 if is_call_or_heavy_clobber(inst) {
-                    first_clobber[b] = u32::try_from(idx)
+                    block_info[b].first_clobber = u32::try_from(idx)
                         .ok()
                         .filter(|&slot| slot != NO_CLOBBER)
                         .expect("instruction index fits in u32");
-                    block_has_clobber[b] = true;
+                    block_info[b].has_clobber = true;
                     any_clobber = true;
                     break;
                 }
             }
-            if !block_has_clobber[b]
+            if !block_info[b].has_clobber
                 && is_call_or_heavy_clobber(terminator_instruction(&block.terminator))
             {
-                block_has_clobber[b] = true;
+                block_info[b].has_clobber = true;
                 any_clobber = true;
             }
         }
@@ -208,63 +223,84 @@ impl CallBoundarySnapshot {
                 function.block_index(id)
             }
         };
-        let mut succ_offsets = Vec::with_capacity(block_count + 1);
-        let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+        let mut succ_builder = arena::CsrBuilder::new(block_count as u32);
         let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
         let mut latch_builder = arena::CsrBuilder::new(block_count as u32);
         let mut total_backedges = 0usize;
+        let mut edge_buf: Vec<u32> = Vec::with_capacity(block_count.saturating_mul(2));
+        let mut row_seen: Vec<u32> = Vec::new();
         for (src, block) in function.blocks.iter().enumerate() {
-            let edge_start = succ_targets.len();
-            succ_offsets.push(edge_start);
+            row_seen.clear();
             for succ in terminator_successors(&block.terminator) {
-                if let Some(tgt) = position(succ.block)
-                    && !succ_targets[edge_start..].contains(&tgt)
-                {
-                    succ_targets.push(tgt);
-                    pred_builder
-                        .count(tgt as u32)
-                        .expect("predecessor CSR count fits in u32");
-                    if dominance.dominates(tgt, src) {
-                        latch_builder
-                            .count(tgt as u32)
-                            .expect("latch CSR count fits in u32");
-                        total_backedges += 1;
+                if let Some(tgt) = position(succ.block) {
+                    let tgt_u32 = tgt as u32;
+                    if !row_seen.contains(&tgt_u32) {
+                        row_seen.push(tgt_u32);
+                        edge_buf.push(tgt_u32);
+                        succ_builder
+                            .count(src as u32)
+                            .expect("successor CSR count fits in u32");
+                        pred_builder
+                            .count(tgt_u32)
+                            .expect("predecessor CSR count fits in u32");
+                        if dominance.dominates(tgt, src) {
+                            latch_builder
+                                .count(tgt_u32)
+                                .expect("latch CSR count fits in u32");
+                            total_backedges += 1;
+                        }
                     }
                 }
             }
         }
-        succ_offsets.push(succ_targets.len());
+        let mut succ_fill = succ_builder
+            .start_fill::<u32>()
+            .expect("successor CSR offsets fit in u32");
         let mut pred_fill = pred_builder
             .start_fill::<u32>()
             .expect("predecessor CSR offsets fit in u32");
-        for src in 0..block_count {
-            for &tgt in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
-                pred_fill
-                    .push(tgt as u32, src as u32)
-                    .expect("predecessor CSR scatter matches count pass");
+        let mut edge_cursor = 0usize;
+        for (src, block) in function.blocks.iter().enumerate() {
+            row_seen.clear();
+            for succ in terminator_successors(&block.terminator) {
+                if let Some(tgt) = position(succ.block) {
+                    let tgt_u32 = tgt as u32;
+                    if !row_seen.contains(&tgt_u32) {
+                        row_seen.push(tgt_u32);
+                        let target = edge_buf[edge_cursor];
+                        edge_cursor += 1;
+                        succ_fill
+                            .push(src as u32, target)
+                            .expect("successor CSR scatter matches count pass");
+                        pred_fill
+                            .push(target, src as u32)
+                            .expect("predecessor CSR scatter matches count pass");
+                    }
+                }
             }
         }
+        let succs = succ_fill
+            .finish()
+            .expect("successor CSR fill matches count pass");
         let preds = pred_fill
             .finish()
             .expect("predecessor CSR fill matches count pass");
-        let (latches, block_loop_depth) = if total_backedges == 0 {
-            (
-                latch_builder
-                    .start_fill::<u32>()
-                    .expect("empty latch CSR")
-                    .finish()
-                    .expect("empty latch CSR"),
-                Vec::new(),
-            )
+        let latches = if total_backedges == 0 {
+            latch_builder
+                .start_fill::<u32>()
+                .expect("empty latch CSR")
+                .finish()
+                .expect("empty latch CSR")
         } else {
             let mut latch_fill = latch_builder
                 .start_fill::<u32>()
                 .expect("latch CSR offsets fit in u32");
             for latch in 0..block_count {
-                for &header in &succ_targets[succ_offsets[latch]..succ_offsets[latch + 1]] {
+                for &header_u32 in succs.row(latch as u32) {
+                    let header = header_u32 as usize;
                     if dominance.dominates(header, latch) {
                         latch_fill
-                            .push(header as u32, latch as u32)
+                            .push(header_u32, latch as u32)
                             .expect("latch CSR scatter matches count pass");
                     }
                 }
@@ -272,7 +308,6 @@ impl CallBoundarySnapshot {
             let latches = latch_fill
                 .finish()
                 .expect("latch CSR fill matches count pass");
-            let mut block_loop_depth = vec![0u32; block_count];
             let mut seen = arena::EpochMarks::new(block_count);
             let mut stack: Vec<usize> = Vec::new();
             for header in 0..block_count {
@@ -282,34 +317,50 @@ impl CallBoundarySnapshot {
                 }
                 seen.clear();
                 seen.mark(header as u32);
-                block_loop_depth[header] += 1;
+                block_info[header].loop_depth += 1;
                 for &latch in header_latches {
                     if seen.mark(latch) {
-                        block_loop_depth[latch as usize] += 1;
+                        block_info[latch as usize].loop_depth += 1;
                         stack.push(latch as usize);
                     }
                 }
                 while let Some(node) = stack.pop() {
                     for &pred in preds.row(node as u32) {
                         if seen.mark(pred) {
-                            block_loop_depth[pred as usize] += 1;
+                            block_info[pred as usize].loop_depth += 1;
                             stack.push(pred as usize);
                         }
                     }
                 }
             }
-            (latches, block_loop_depth)
+            latches
         };
+        let mut block_builder = arena::CsrBuilder::new(u32::from(!block_info.is_empty()));
+        if !block_info.is_empty() {
+            for _ in &block_info {
+                block_builder
+                    .count(0)
+                    .expect("block info count fits in u32");
+            }
+        }
+        let mut block_fill = block_builder
+            .start_fill::<BlockBoundaryInfo>()
+            .expect("block info CSR offsets");
+        for info in block_info {
+            block_fill
+                .push(0, info)
+                .expect("block info CSR scatter matches count pass");
+        }
+        let blocks = block_fill
+            .finish()
+            .expect("block info CSR fill matches count pass");
         Self {
-            first_clobber,
-            block_has_clobber,
+            blocks,
             any_clobber,
-            succ_offsets,
-            succ_targets,
+            succs,
             preds,
             latches,
             total_backedges,
-            block_loop_depth,
         }
     }
 }
@@ -379,19 +430,15 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
     let snapshot = snapshot_slot
         .unwrap_or(&mut local_snapshot)
         .get_or_insert_with(|| CallBoundarySnapshot::build(function, dominance));
-    let first_clobber = &snapshot.first_clobber;
-    let block_has_clobber = &snapshot.block_has_clobber;
+    let block_info = snapshot.block_info();
     let any_clobber = snapshot.any_clobber;
     if block_count == 1 && !any_clobber {
         return CallBoundaryPlan::empty();
     }
-    let succ_offsets = &snapshot.succ_offsets;
-    let succ_targets = &snapshot.succ_targets;
+    let succs = &snapshot.succs;
     let preds = &snapshot.preds;
     let total_backedges = snapshot.total_backedges;
-    let succs_of = |block_idx: usize| -> &[usize] {
-        &succ_targets[succ_offsets[block_idx]..succ_offsets[block_idx + 1]]
-    };
+    let succs_of = |block_idx: usize| -> &[u32] { succs.row(block_idx as u32) };
     let preds_of = |block_idx: usize| -> &[u32] { preds.row(block_idx as u32) };
 
     // First clobber at or after `def_start_idx` in `def_block`.
@@ -426,7 +473,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
         let mut queue: Vec<usize> = Vec::new();
 
         if !def_block_has_clobber_after_def {
-            for &succ in succs_of(def_block) {
+            for &succ_u32 in succs_of(def_block) {
+                let succ = succ_u32 as usize;
                 if !call_free_entry[succ] {
                     call_free_entry[succ] = true;
                     queue.push(succ);
@@ -437,8 +485,9 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
         while head < queue.len() {
             let b = queue[head];
             head += 1;
-            if !block_has_clobber[b] {
-                for &succ in succs_of(b) {
+            if !block_info[b].has_clobber {
+                for &succ_u32 in succs_of(b) {
+                    let succ = succ_u32 as usize;
                     if !call_free_entry[succ] {
                         call_free_entry[succ] = true;
                         queue.push(succ);
@@ -450,7 +499,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
         // Seed `via_clobber_entry` with successors of any reachable clobber.
         queue.clear();
         if def_block_has_clobber_after_def {
-            for &succ in succs_of(def_block) {
+            for &succ_u32 in succs_of(def_block) {
+                let succ = succ_u32 as usize;
                 if !via_clobber_entry[succ] {
                     via_clobber_entry[succ] = true;
                     queue.push(succ);
@@ -458,8 +508,9 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
             }
         }
         for b in 0..block_count {
-            if call_free_entry[b] && block_has_clobber[b] {
-                for &succ in succs_of(b) {
+            if call_free_entry[b] && block_info[b].has_clobber {
+                for &succ_u32 in succs_of(b) {
+                    let succ = succ_u32 as usize;
                     if !via_clobber_entry[succ] {
                         via_clobber_entry[succ] = true;
                         queue.push(succ);
@@ -471,7 +522,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
         while head < queue.len() {
             let b = queue[head];
             head += 1;
-            for &succ in succs_of(b) {
+            for &succ_u32 in succs_of(b) {
+                let succ = succ_u32 as usize;
                 if !via_clobber_entry[succ] {
                     via_clobber_entry[succ] = true;
                     queue.push(succ);
@@ -507,8 +559,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
             } else if via_clobber_entry[b] {
                 has_post_clobber_use = true;
                 break;
-            } else if call_free_entry[b] && first_clobber[b] != NO_CLOBBER {
-                let clobber_idx = first_clobber[b] as usize;
+            } else if call_free_entry[b] && block_info[b].first_clobber != NO_CLOBBER {
+                let clobber_idx = block_info[b].first_clobber as usize;
                 if pos.unpinned.iter().any(|&i| i > clobber_idx)
                     || pos.pinned.iter().any(|&i| i > clobber_idx)
                     || pos.dedicated.iter().any(|&i| i > clobber_idx)
@@ -532,12 +584,12 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
                     )
                 } else if call_free_entry[b] && !via_clobber_entry[b] {
                     (
-                        if first_clobber[b] != NO_CLOBBER {
-                            first_clobber[b] as usize
+                        if block_info[b].first_clobber != NO_CLOBBER {
+                            block_info[b].first_clobber as usize
                         } else {
                             usize::MAX
                         },
-                        !block_has_clobber[b],
+                        !block_info[b].has_clobber,
                     )
                 } else {
                     continue;
@@ -627,7 +679,6 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
     }
 
     let latches_table = &snapshot.latches;
-    let block_loop_depth = &snapshot.block_loop_depth;
     let mut seen = arena::EpochMarks::new(block_count);
     let mut stack: Vec<usize> = Vec::new();
 
@@ -636,7 +687,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
     let mut walk_seen = arena::EpochMarks::new(0);
     for header in 0..block_count {
         let latches = latches_table.row(header as u32);
-        if latches.is_empty() || block_has_clobber[header] || header == def_block {
+        if latches.is_empty() || block_info[header].has_clobber || header == def_block {
             continue;
         }
         seen.clear();
@@ -645,7 +696,9 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
         let mut loop_valid = true;
         for &latch_u32 in latches {
             let latch = latch_u32 as usize;
-            if latch == def_block || block_has_clobber[latch] || !dominance.dominates(header, latch)
+            if latch == def_block
+                || block_info[latch].has_clobber
+                || !dominance.dominates(header, latch)
             {
                 loop_valid = false;
                 break;
@@ -660,7 +713,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
                 let pred = pred_u32 as usize;
                 if !seen.is_marked(pred_u32) {
                     if pred == def_block
-                        || block_has_clobber[pred]
+                        || block_info[pred].has_clobber
                         || !dominance.dominates(header, pred)
                     {
                         loop_valid = false;
@@ -730,7 +783,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
                 if b == idom || !walk_seen.mark(b as u32) {
                     continue;
                 }
-                if block_has_clobber[b] || !dominance.dominates(idom, b) {
+                if block_info[b].has_clobber || !dominance.dominates(idom, b) {
                     path_call_free = false;
                     break;
                 }
@@ -747,7 +800,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
             }
             idom
         };
-        if block_loop_depth[preheader] >= block_loop_depth[header]
+        if block_info[preheader].loop_depth >= block_info[header].loop_depth
             || is_call_or_heavy_clobber(terminator_instruction(
                 &function.blocks[preheader].terminator,
             ))

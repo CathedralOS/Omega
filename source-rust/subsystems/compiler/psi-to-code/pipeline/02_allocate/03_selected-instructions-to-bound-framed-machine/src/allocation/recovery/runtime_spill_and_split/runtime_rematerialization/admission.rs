@@ -27,14 +27,13 @@ use crate::allocation::rewrites::selected_operands::selected_operand;
 /// `rematerialize_local_batch` pass, avoiding repeated O(M) memory-access
 /// scans and O(N) instruction/register scans per candidate.
 pub(crate) struct BatchAdmitContext {
-    inst_offsets: Vec<u32>, // CSR offsets into `inst_accesses`, indexed by `SelectedInstructionId.0`.
-    inst_accesses: Vec<u32>, // Indices into `function.memory_accesses` grouped by instruction.
+    inst_accesses: arena::CsrTable<u32>, // Indices into `function.memory_accesses` grouped by `SelectedInstructionId.0`.
     op_writes: Vec<(OperationId, PlaceId, u32)>, // Sorted `(operation, place, access_idx)` for O(log M) `WritePlace` lookup.
-    written_places: Vec<PlaceId>, // Sorted dedup list of places with any write memory access role.
-    base_scan: usize,             // Precomputed `rewrite_scan` step cost shared across the batch.
-    budget_limit: u64,            // Validation-step ceiling from `required_rewrite_budget`.
-    first_instruction: u32,       // First fresh `SelectedInstructionId` available for the batch.
-    first_register: u32,          // First fresh `VirtualRegisterId` available for the batch.
+    written_places: selected_instructions::scratch::SortedScratchSet<PlaceId>, // Sorted dedup set of places with any write memory access role.
+    base_scan: usize, // Precomputed `rewrite_scan` step cost shared across the batch.
+    budget_limit: u64, // Validation-step ceiling from `required_rewrite_budget`.
+    first_instruction: u32, // First fresh `SelectedInstructionId` available for the batch.
+    first_register: u32, // First fresh `VirtualRegisterId` available for the batch.
 }
 
 impl BatchAdmitContext {
@@ -51,27 +50,31 @@ impl BatchAdmitContext {
         let first_register = next_register_id(function)?;
 
         if function.memory_accesses.is_empty() {
+            let inst_accesses = arena::CsrBuilder::new(0)
+                .start_fill::<u32>()
+                .ok()?
+                .finish()
+                .ok()?;
             return Some(Self {
-                inst_offsets: Vec::new(),
-                inst_accesses: Vec::new(),
+                inst_accesses,
                 op_writes: Vec::new(),
-                written_places: Vec::new(),
+                written_places: selected_instructions::scratch::SortedScratchSet::new(),
                 base_scan,
                 budget_limit,
                 first_instruction,
                 first_register,
             });
         }
-        let mut max_inst = 0usize;
+        let mut max_inst = 0u32;
         let mut write_count = 0usize;
-        let mut written_places = Vec::new();
+        let mut written_places_buf = Vec::new();
         for access in &function.memory_accesses {
-            let slot = access.instruction.0 as usize;
-            if slot + 1 > max_inst {
-                max_inst = slot + 1;
+            let next_inst = access.instruction.0.checked_add(1)?;
+            if next_inst > max_inst {
+                max_inst = next_inst;
             }
             if is_write_memory_access_role(access.role) {
-                written_places.push(access.place);
+                written_places_buf.push(access.place);
                 if access.role == SelectedMemoryAccessRole::WritePlace
                     && matches!(access.origin, SelectedMemoryAccessOrigin::Operation(_))
                 {
@@ -79,38 +82,30 @@ impl BatchAdmitContext {
                 }
             }
         }
-        if written_places.len() > 1 {
-            written_places.sort_unstable();
-            written_places.dedup();
-        }
-        let mut inst_offsets = vec![0u32; max_inst + 1];
+        let mut written_places = selected_instructions::scratch::SortedScratchSet::new();
+        written_places.reset_from(written_places_buf);
+        let mut inst_builder = arena::CsrBuilder::new(max_inst);
         let mut op_writes = Vec::with_capacity(write_count);
         for (access_index, access) in function.memory_accesses.iter().enumerate() {
-            inst_offsets[access.instruction.0 as usize + 1] += 1;
+            inst_builder.count(access.instruction.0).ok()?;
             if access.role == SelectedMemoryAccessRole::WritePlace
                 && let SelectedMemoryAccessOrigin::Operation(operation) = access.origin
             {
                 op_writes.push((operation, access.place, access_index as u32));
             }
         }
-        for inst_index in 0..max_inst {
-            inst_offsets[inst_index + 1] += inst_offsets[inst_index];
-        }
-        let mut inst_accesses = vec![0u32; function.memory_accesses.len()];
+        let mut inst_fill = inst_builder.start_fill::<u32>().ok()?;
         for (access_index, access) in function.memory_accesses.iter().enumerate() {
-            let slot = access.instruction.0 as usize;
-            let write_pos = inst_offsets[slot] as usize;
-            inst_accesses[write_pos] = access_index as u32;
-            inst_offsets[slot] += 1;
+            inst_fill
+                .push(access.instruction.0, access_index as u32)
+                .ok()?;
         }
-        inst_offsets.copy_within(0..max_inst, 1);
-        inst_offsets[0] = 0;
+        let inst_accesses = inst_fill.finish().ok()?;
         if !op_writes.is_sorted_by_key(|&(operation, place, _)| (operation, place)) {
             op_writes.sort_unstable_by_key(|&(operation, place, _)| (operation, place));
         }
 
         Some(Self {
-            inst_offsets,
             inst_accesses,
             op_writes,
             written_places,
@@ -123,17 +118,11 @@ impl BatchAdmitContext {
 
     #[inline]
     fn is_place_written(&self, place: PlaceId) -> bool {
-        self.written_places.binary_search(&place).is_ok()
+        self.written_places.contains(&place)
     }
 
     fn accesses_for_instruction(&self, inst: SelectedInstructionId) -> &[u32] {
-        let inst_index = inst.0 as usize;
-        if inst_index + 1 >= self.inst_offsets.len() {
-            return &[];
-        }
-        let start = self.inst_offsets[inst_index] as usize;
-        let end = self.inst_offsets[inst_index + 1] as usize;
-        &self.inst_accesses[start..end]
+        self.inst_accesses.get(inst.0).unwrap_or(&[])
     }
 
     fn operation_writes(
@@ -1180,9 +1169,9 @@ pub(crate) struct OwnedRematTemplate {
     pub(crate) provenance: SelectedInstructionProvenance,
     pub(crate) row_key: register_model::RegisterConstraintKey,
     pub(crate) row_operand: register_model::RegisterOperandConstraint,
-    pub(crate) row_implicit_uses: Vec<register_model::RegisterUnitId>,
-    pub(crate) row_implicit_defs: Vec<register_model::RegisterUnitId>,
-    pub(crate) row_clobbers: Vec<register_model::RegisterUnitId>,
+    pub(crate) row_implicit_uses: register_model::RegisterUnitList,
+    pub(crate) row_implicit_defs: register_model::RegisterUnitList,
+    pub(crate) row_clobbers: register_model::RegisterUnitList,
 }
 
 impl OwnedRematTemplate {
@@ -1224,9 +1213,9 @@ impl OwnedRematTemplate {
                 kind: self.kind,
                 constraint: self.row_key,
                 operands: operands.into(),
-                implicit_uses: (self.row_implicit_uses.clone()).into(),
-                implicit_defs: (self.row_implicit_defs.clone()).into(),
-                clobbers: (self.row_clobbers.clone()).into(),
+                implicit_uses: self.row_implicit_uses,
+                implicit_defs: self.row_implicit_defs,
+                clobbers: self.row_clobbers,
                 provenance: self.provenance.clone(),
             },
         })
@@ -1263,9 +1252,13 @@ impl Admission<'_> {
             provenance: self.provenance,
             row_key: self.row.key,
             row_operand: self.row.operands[0],
-            row_implicit_uses: self.row.implicit_uses.clone(),
-            row_implicit_defs: self.row.implicit_defs.clone(),
-            row_clobbers: self.row.clobbers.clone(),
+            row_implicit_uses: register_model::RegisterUnitList::from_slice(
+                &self.row.implicit_uses,
+            ),
+            row_implicit_defs: register_model::RegisterUnitList::from_slice(
+                &self.row.implicit_defs,
+            ),
+            row_clobbers: register_model::RegisterUnitList::from_slice(&self.row.clobbers),
         }
     }
 }
