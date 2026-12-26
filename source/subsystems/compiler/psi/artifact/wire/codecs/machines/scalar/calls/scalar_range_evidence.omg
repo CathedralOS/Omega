@@ -645,11 +645,12 @@ machine ieee_guard(
         at >= ops.length || !|scalar|::is_boolean(ops[at].result.scalar_type) -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = ops[at];
+            let next: u64 = op.argument_start +| 1;
             transition {
                 op.kind == |structural|::OP_IEEE_FLOAT_COMPARE && op.constant <= (|structural|::FLOAT_CMP_GREATER_OR_EQUAL as u64) ->
                     matches(goal, ops, at, params, op.constant as u8, op.left, op.right, expected),
                 op.kind != |scalar|::SCALAR_CALL || op.argument_count != 2 -> false,
-                op.argument_start > arguments.length || 2 > arguments.length - op.argument_start -> false,
+                op.argument_start >= arguments.length || next >= arguments.length -> false,
                 _ ->
                     match op.external {
                         |scalar|::ExternalCall::NumericFloat { sub_op } -> {
@@ -658,8 +659,7 @@ machine ieee_guard(
                             let wide: bool8 = goal.ty.width == 64;
                             match sub_op >= 8 && sub_op <= 19 && ((sub_op & 1) == 1) == wide {
                                 false -> false,
-                                true ->
-                                    matches(goal, ops, at, params, (sub_op - 8) / 2, arguments[op.argument_start], arguments[op.argument_start + 1], expected)
+                                true -> matches(goal, ops, at, params, (sub_op - 8) / 2, arguments[op.argument_start], arguments[next], expected)
                             }
                         },
                         _ -> false

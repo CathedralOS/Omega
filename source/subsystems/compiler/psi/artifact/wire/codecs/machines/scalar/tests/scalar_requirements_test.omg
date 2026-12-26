@@ -6,6 +6,7 @@ use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/layout/place_set.omg as sets;
 use codecs/machines/scalar_machine_body.omg as body;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/machines/scalar/calls/scalar_range_evidence.omg as evidence;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
 use codecs/layout/record_inputs.omg as inputs;
@@ -1454,4 +1455,107 @@ machine test_ieee_order_keeps_signed_zero_and_unordered_semantics()
     |fixtures|::require_true(|conditions|::proved(@none, ieee_row(@wire[..])));
     wire[5] = 7;
     |fixtures|::require_true(ieee_row(@wire[..]).relation == 0);
+}
+
+machine test_ieee_guard_retains_operand_versions_and_branch_polarity()
+    satisfies ScalarRequirementsTests::run
+    crashes? Trap {
+    // A saved requirement on a caller value, x <= 4.0.
+    mutable wire: [u8; 36];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        0,
+        "\x01\0\0\0\x11\x04\x02\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x02\x01\0\0\0\x25\x02\0\0\0\0\0\0\x10\x40"
+    ).ok);
+    let goal: |conditions|::Comparison = ieee_row(@wire[..]);
+    let ty: |body|::ScalarType = |body|::float_type(64);
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
+        result: |body|::ScalarValue { id: 2, scalar_type: ty },
+        constant: 4616189618054758400u64,
+        ..
+    };
+    // The installed f64 >= provider compares 4.0 >= x.
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::SCALAR_CALL,
+        argument_count: 2,
+        external: |body|::ExternalCall::NumericFloat { sub_op: 19 },
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_type() },
+        ..
+    };
+    mutable args: [u64; 2] = [2, 1];
+    |fixtures|::require_true(guard(@ops[..], @args[..], goal, 1));
+    |fixtures|::require_true(!guard(@ops[..], @args[..], goal, 2));
+    |fixtures|::require_true(!guard(@ops[..], @args[..1], goal, 1));
+    args[1] = 4;
+    |fixtures|::require_true(!guard(@ops[..], @args[..], goal, 1));
+    args[1] = 1;
+    ops[0].constant = 4616189618054758401u64;
+    |fixtures|::require_true(!guard(@ops[..], @args[..], goal, 1));
+    ops[0].constant = 4616189618054758400u64;
+    ops[1].external = |body|::ExternalCall::NumericFloat { sub_op: 18 };
+    |fixtures|::require_true(!guard(@ops[..], @args[..], goal, 1));
+    ops[1].external = |body|::ExternalCall::None;
+    |fixtures|::require_true(!guard(@ops[..], @args[..], goal, 1));
+    ops[1].kind = |structural|::OP_IEEE_FLOAT_COMPARE;
+    ops[1].argument_count = 0;
+    ops[1].left = 1;
+    ops[1].right = 2;
+    ops[1].constant = |structural|::FLOAT_CMP_LESS_OR_EQUAL as u64;
+    |fixtures|::require_true(guard(@ops[..], @args[..], goal, 1));
+    // False x <= 4.0 establishes !(x <= 4.0), whereas false x > 4.0
+    // allows unordered inputs and cannot establish x <= 4.0.
+    wire[5] = 6;
+    |fixtures|::require_true(guard(@ops[..], @args[..], ieee_row(@wire[..]), 2));
+    ops[1].constant = |structural|::FLOAT_CMP_GREATER as u64;
+    |fixtures|::require_true(!guard(@ops[..], @args[..], goal, 2));
+
+    machine guard(
+        ops: @[|body|::ScalarOperation],
+        args: @[u64],
+        goal: |conditions|::Comparison,
+        block: u64
+    ) -> bool8 {
+        let ty: |body|::ScalarType = |body|::float_type(64);
+        let params: [|body|::ScalarValue; 2] = [
+            |body|::ScalarValue { id: 1, scalar_type: ty },
+            |body|::ScalarValue { id: 4, scalar_type: ty }
+        ];
+        let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+            ok: true,
+            entry_block: 1,
+            parameter_count: 2,
+            block_count: 3,
+            operation_count: 2,
+            ..
+        };
+        mutable rows: |body|::ScalarBlocks;
+        |body|::reset_blocks(@mutable rows);
+        rows.count = 3;
+        mutable blocks: [|body|::ScalarBlock; 3];
+        blocks[0] = |body|::ScalarBlock {
+            id: 1,
+            op_count: 2,
+            exit: |body|::ScalarExit::Conditional {
+                condition: 3,
+                when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
+                when_false: |body|::ScalarSuccessor { edge: 2, target: 3, .. }
+            },
+            ..
+        };
+        blocks[1] = |body|::ScalarBlock {
+            id: 2,
+            first_op: 2,
+            exit: |body|::ScalarExit::ReturnUnit { edge: 3 },
+            ..
+        };
+        blocks[2] = |body|::ScalarBlock {
+            id: 3,
+            first_op: 2,
+            exit: |body|::ScalarExit::ReturnUnit { edge: 4 },
+            ..
+        };
+        |evidence|::guarded_comparison(@rows, @blocks[..], @params[..0], @caller, ops, args, @params[..], block, goal)
+    }
 }
