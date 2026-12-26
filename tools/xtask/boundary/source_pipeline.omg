@@ -1824,7 +1824,7 @@ machine aligned_bucket_allowlist_text(
         15u64 ->
             "borrows, bounds, calls, control_flow, dataflow, discharge, effects, engine, invocations, obligations, proofs, publication, reports, results, storage, verdict",
         16u64 -> "build, production, provider_supply, source",
-        17u64 -> "alpha_native_pipeline, canonical_native_pipeline, front_half_pipeline, image, inputs, psiart_to_admitted_input, runtime, saved_psi_to_native",
+        17u64 -> "alpha_native_pipeline, canonical_native_pipeline, front_half_pipeline, psiart_to_admitted_input, saved_psi_to_native",
         18u64 ->
             "abstract_lowering, admit_pipeline, calling_policy_plans, execution-scope, native_bindings, native_execution, program_entry, providers, published_application, scalar-applications, target_supply",
         19u64 -> "bytes, call_abi, construction, edge_transfers, inputs, passes, scalar_graph, structural, transport",

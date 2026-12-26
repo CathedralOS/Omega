@@ -133,12 +133,6 @@
 60 source/subsystems/compiler/foundation/semantic-records/storage/value_ids.omg
 72 source/subsystems/compiler/foundation/source-provenance/source_provenance.omg
 64 source/subsystems/compiler/foundation/worker-budget/worker_budget.omg
-60 source/subsystems/compiler/psi-to-code/driver/image/callback_thunks/callback_thunks.omg
-56 source/subsystems/compiler/psi-to-code/driver/image/component_settlement/component_settlement.omg
-88 source/subsystems/compiler/psi-to-code/driver/image/handler_order/handler_order.omg
-68 source/subsystems/compiler/psi-to-code/driver/image/image_and_callables/image_and_callables.omg
-92 source/subsystems/compiler/psi-to-code/driver/inputs/inputs_and_suppliers/inputs_and_suppliers.omg
-72 source/subsystems/compiler/psi-to-code/driver/inputs/installation_inputs/installation_inputs.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/abstract_lowering/loop_fusion.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/abstract_lowering/selected-input-and-loop-lengths/selected_input_and_loop_lengths.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline/admit_pipeline.omg

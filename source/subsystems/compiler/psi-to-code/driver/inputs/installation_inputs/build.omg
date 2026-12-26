@@ -1,8 +1,0 @@
-use installation_inputs_test.omg as iitest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "native_driver_installation_inputs" };
-    _ = builder.tests.group::<|iitest|::InstallationInputsTests::run, |iitest|::run_installation_inputs_test>();
-}
