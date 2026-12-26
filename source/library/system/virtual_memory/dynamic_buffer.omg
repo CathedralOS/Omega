@@ -207,20 +207,25 @@ machine compute_growth_capacity(
     transition stride == 0u64 {
         true -> 0u64,
         false -> {
-            let max_elements: u64 = MAX_PAGE_ROUNDED_BYTES / stride;
-            transition required_capacity > max_elements {
-                true -> 0u64,
+            transition current_capacity == 0u64 {
+                true -> compute_initial_capacity(required_capacity, stride),
                 false -> {
-                    let half_limit: u64 = max_elements / 2u64;
-                    let doubled: u64 = match current_capacity <= half_limit && current_capacity <= 9223372036854773760u64 {
-                        true -> current_capacity + current_capacity,
-                        false -> max_elements
-                    };
-                    // Double from at least one growth unit on the first spill.
-                    // Subsequent growth keeps the same geometric bound.
-                    let first_growth: u64 = (2u64 * GROWTH_UNIT_BYTES) / stride;
-                    let target: u64 = max_u64(max_u64(doubled, first_growth), required_capacity);
-                    round_capacity_to_page(target, stride)
+                    let max_elements: u64 = MAX_PAGE_ROUNDED_BYTES / stride;
+                    transition required_capacity > max_elements {
+                        true -> 0u64,
+                        false -> {
+                            let half_limit: u64 = max_elements / 2u64;
+                            let doubled: u64 = match current_capacity <= half_limit && current_capacity <= 9223372036854773760u64 {
+                                true -> current_capacity + current_capacity,
+                                false -> max_elements
+                            };
+                            // Double from at least one growth unit on the first spill.
+                            // Subsequent growth keeps the same geometric bound.
+                            let first_growth: u64 = (2u64 * GROWTH_UNIT_BYTES) / stride;
+                            let target: u64 = max_u64(max_u64(doubled, first_growth), required_capacity);
+                            round_capacity_to_page(target, stride)
+                        }
+                    }
                 }
             }
         }
@@ -270,33 +275,47 @@ public machine allocate_zeroed<T [copy]>(
 ) -> CreateOutcome<T>
     ensures result in CreateOutcome::Failed || result.buffer.length == initial_length
     reaches |vm|::OsPageMemory {
-    let stride: u64 = size_of::<T>();
-    // A nonempty zeroed table already needs live rows. Fill one growth
-    // unit up front so a small extension stays in the same mapping.
-    let hint: u64 = match initial_length > 0u64 && stride > 0u64 {
-        true -> max_u64(initial_length, GROWTH_UNIT_BYTES / stride),
-        false -> initial_length
-    };
-    let target_capacity: u64 = compute_initial_capacity(hint, stride);
-    transition target_capacity == 0u64 || initial_length > target_capacity {
-        true -> CreateOutcome::<T>::Failed,
-        false -> {
-            transition |pages|::allocate_zeroed::<T>(target_capacity) {
+    transition initial_length == 0u64 {
+        true -> {
+            transition |pages|::allocate_empty_zeroed::<T>() {
                 |pages|::ZeroedAllocation::Failed -> CreateOutcome::<T>::Failed,
                 |pages|::ZeroedAllocation::Ready { storage } ->
-                    match initial_length <= storage.count {
-                        false -> {
-                            |pages|::release_plain::<T>(move storage);
-                            CreateOutcome::<T>::Failed
-                        },
-                        true -> CreateOutcome::<T>::Ok {
-                                buffer: DynamicBuffer::<T> {
-                                    run: move storage,
-                                    length: initial_length,
-                                    high_water: initial_length
-                                }
+                    CreateOutcome::<T>::Ok {
+                        buffer: DynamicBuffer::<T> { run: move storage, length: 0u64, high_water: 0u64 }
+                    }
+            }
+        },
+        false -> {
+            let stride: u64 = size_of::<T>();
+            // A nonempty zeroed table already needs live rows. Fill one growth
+            // unit up front so a small extension stays in the same mapping.
+            let hint: u64 = match stride > 0u64 {
+                true -> max_u64(initial_length, GROWTH_UNIT_BYTES / stride),
+                false -> initial_length
+            };
+            let target_capacity: u64 = compute_initial_capacity(hint, stride);
+            transition target_capacity == 0u64 || initial_length > target_capacity {
+                true -> CreateOutcome::<T>::Failed,
+                false -> {
+                    transition |pages|::allocate_zeroed::<T>(target_capacity) {
+                        |pages|::ZeroedAllocation::Failed -> CreateOutcome::<T>::Failed,
+                        |pages|::ZeroedAllocation::Ready { storage } ->
+                            match initial_length <= storage.count {
+                                false -> {
+                                    |pages|::release_plain::<T>(move storage);
+                                    CreateOutcome::<T>::Failed
+                                },
+                                true ->
+                                    CreateOutcome::<T>::Ok {
+                                        buffer: DynamicBuffer::<T> {
+                                            run: move storage,
+                                            length: initial_length,
+                                            high_water: initial_length
+                                        }
+                                    }
                             }
                     }
+                }
             }
         }
     }
