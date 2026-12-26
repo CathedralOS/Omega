@@ -1274,8 +1274,7 @@ pub(super) fn analyze_loop_at_header(
                         let rhs = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
                         let entry = match_base_plus_index(
-                            lhs,
-                            rhs,
+                            (lhs, rhs),
                             &iv_aliases,
                             &offset_iv,
                             &scaled_iv,
@@ -1984,8 +1983,7 @@ pub(super) fn analyze_loop_at_header(
                             }
                             // Case B: address calculation `base + iv`, `base + (iv + k)`, or `base + ((iv + k) << shift)`
                             if let Some(entry) = match_base_plus_index(
-                                lhs,
-                                rhs,
+                                (lhs, rhs),
                                 &iv_aliases,
                                 &offset_iv,
                                 &scaled_iv,
@@ -2707,10 +2705,8 @@ pub(super) fn analyze_loop_at_header(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn match_base_plus_index(
-    lhs: VirtualRegisterId,
-    rhs: VirtualRegisterId,
+    operands: (VirtualRegisterId, VirtualRegisterId),
     iv_aliases: &VregSet,
     offset_iv: &VregTable<(u32, bool)>,
     scaled_iv: &VregTable<(u8, u32, bool)>,
@@ -2718,6 +2714,7 @@ pub(super) fn match_base_plus_index(
     loop_defs: &VregSet,
     iv: VirtualRegisterId,
 ) -> Option<(BasePointerSource, Option<PlaceId>, u8, u32, bool)> {
+    let (lhs, rhs) = operands;
     let try_pair = |base_reg: VirtualRegisterId, idx_reg: VirtualRegisterId| {
         let (shift, tap_elements, offset_exact) = if iv_aliases.contains(&idx_reg) {
             (0, 0, true)

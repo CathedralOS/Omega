@@ -10,10 +10,7 @@ mod function;
 mod live_points;
 mod view_candidates;
 
-pub(crate) use function::{
-    LegalityScratch, compute_reusing as compute_function_reusing,
-    compute_reusing_with_scratch as compute_function_reusing_with_scratch,
-};
+pub(crate) use function::{FunctionLegalityInputs, LegalityScratch};
 
 use register_model::{
     PreparedRegisterConstraintCatalog, TargetRegisterEnvironmentConstraintKeys,
@@ -52,21 +49,24 @@ pub(crate) fn compute_terminal_allocation_legality(
         return Err(AllocationLegalityError::RootMismatch);
     }
     let evex = EvexVl::new(&ranges.plan().selected);
+    let mut scratch = LegalityScratch::default();
     let compute_one = |(function_index, live_ranges): (
         usize,
         &std::sync::Arc<selected_instructions::FunctionLiveRanges>,
     )| {
-        function::compute_reusing(
-            function_index,
-            live_ranges,
-            &ranges.plan().selected.functions[function_index].blocks,
-            &evex.eligible(function_index),
-            availability,
-            physical,
-            reservations,
-            None,
-        )
-        .map(std::sync::Arc::new)
+        let eligible = evex.eligible(function_index);
+        scratch
+            .compute_function(FunctionLegalityInputs {
+                function_index,
+                function: live_ranges,
+                blocks: &ranges.plan().selected.functions[function_index].blocks,
+                evex_eligible: &eligible,
+                availability,
+                physical,
+                reservations,
+                previous: None,
+            })
+            .map(std::sync::Arc::new)
     };
     let functions = ranges
         .plan()
@@ -143,20 +143,22 @@ pub(crate) fn compute_terminal_allocation_legality_partial(
         return Err(AllocationLegalityError::RootMismatch);
     }
     let evex = EvexVl::new(&ranges.plan().selected);
-    let compute_one = |(function_index, live_ranges): (
+    let mut scratch = LegalityScratch::default();
+    let mut compute_one = |(function_index, live_ranges): (
         usize,
         &std::sync::Arc<selected_instructions::FunctionLiveRanges>,
     )| {
-        match function::compute_reusing(
+        let eligible = evex.eligible(function_index);
+        match scratch.compute_function(FunctionLegalityInputs {
             function_index,
-            live_ranges,
-            &ranges.plan().selected.functions[function_index].blocks,
-            &evex.eligible(function_index),
+            function: live_ranges,
+            blocks: &ranges.plan().selected.functions[function_index].blocks,
+            evex_eligible: &eligible,
             availability,
             physical,
             reservations,
-            None,
-        ) {
+            previous: None,
+        }) {
             Ok(legality) => Ok(Some(std::sync::Arc::new(legality))),
             Err(AllocationLegalityError::NoCandidateViews { .. }) => Ok(None),
             Err(error) => Err(error),
@@ -174,11 +176,10 @@ pub(crate) fn compute_terminal_allocation_legality_partial(
         let slice_end = live_ranges.len().min(slice_start + slice_length);
         slice_length *= 2;
         let slice = &live_ranges[slice_start..slice_end];
-        let compute_at = |(offset, live_ranges)| compute_one((slice_start + offset, live_ranges));
         let computed = slice
             .iter()
             .enumerate()
-            .map(compute_at)
+            .map(|(offset, live_ranges)| compute_one((slice_start + offset, live_ranges)))
             .collect::<Result<Vec<_>, _>>()?;
         let recovers = computed.iter().any(Option::is_none)
             || slice_start == 0

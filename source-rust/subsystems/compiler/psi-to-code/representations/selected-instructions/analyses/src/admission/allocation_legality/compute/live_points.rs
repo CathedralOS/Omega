@@ -15,15 +15,18 @@ use selected_instructions::{
     VirtualLiveRange, VirtualOccurrence,
 };
 
-#[allow(clippy::too_many_arguments)]
-pub fn compute_with_scratch(
-    function_index: usize,
-    register: &VirtualLiveRange,
-    occurrences: &[VirtualOccurrence],
-    fixed_constraints: &[VirtualFixedConstraint],
-    fragments: &[LiveRangeFragment],
-    available: &[RegisterViewId],
-    entry_point: Option<(SelectedBlockId, LiveRangePoint)>,
+pub(super) struct LivePointInputs<'a> {
+    pub(super) function_index: usize,
+    pub(super) register: &'a VirtualLiveRange,
+    pub(super) occurrences: &'a [VirtualOccurrence],
+    pub(super) fixed_constraints: &'a [VirtualFixedConstraint],
+    pub(super) fragments: &'a [LiveRangeFragment],
+    pub(super) available: &'a [RegisterViewId],
+    pub(super) entry_point: Option<(SelectedBlockId, LiveRangePoint)>,
+}
+
+pub(super) fn compute(
+    inputs: LivePointInputs<'_>,
     views: &mut CandidateViews<'_>,
     after_direct_call: &impl Fn(SelectedBlockId, LiveRangePoint) -> bool,
     write_points: &mut Vec<LiveRangePoint>,
@@ -31,6 +34,15 @@ pub fn compute_with_scratch(
     spans_buf: &mut Vec<VirtualLegalitySpan>,
     candidate_sets: &mut Vec<Arc<[RegisterViewId]>>,
 ) -> Result<LegalitySpanSlice, AllocationLegalityError> {
+    let LivePointInputs {
+        function_index,
+        register,
+        occurrences,
+        fixed_constraints,
+        fragments,
+        available,
+        entry_point,
+    } = inputs;
     let physical = views.physical();
     let pinned_owner =
         fixed_views::pinned_execution_owner(fixed_constraints, available, views.physical());

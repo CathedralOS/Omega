@@ -591,16 +591,19 @@ fn compact_live_ranges_and_anchor_count_sealing_match_materialized_path() {
     // Reanalyze through PartialLegalityRecoveryFacts and seal using only anchor counts:
     // materialized sealing still reconstructs full FunctionLiveness from compact inputs,
     // and live ranges + legality match the full anchor path identically.
-    let partial = PartialLegalityRecoveryFacts::analyze_from_live_ranges(
-        compact_ranges.liveness(),
-        compact_ranges.ranges(),
-        compact_ranges.selected(),
-        &original,
-        &availability,
-        environment.physical(),
-        environment.reservations(),
-    )
-    .unwrap();
+    let partial =
+        PartialLegalityRecoveryFacts::analyze_from_live_ranges(crate::RecoveryReanalysisInputs {
+            base_liveness: compact_ranges.liveness(),
+            base_ranges: compact_ranges.ranges(),
+            previous: compact_ranges.selected(),
+            selected: &original,
+            availability: &availability,
+            physical: environment.physical(),
+            reservations: environment.reservations(),
+            cached_legality: &[],
+            base_flows: None,
+        })
+        .unwrap();
     let unsealed = partial
         .into_unsealed(original.shared_selected_plan(), std::iter::empty())
         .unwrap();

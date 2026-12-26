@@ -76,40 +76,28 @@ pub struct PartialLegalityRecoveryFacts {
     no_candidate_views: Vec<NoCandidateViewsSite>,
 }
 
-impl PartialLegalityRecoveryFacts {
-    pub fn analyze_from_live_ranges(
-        base_liveness: &ValidatedLiveness,
-        base_ranges: &ValidatedLiveRanges,
-        previous: &impl SelectedProgramView,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        physical: &register_model::ValidatedPhysicalRegisterModel,
-        reservations: &register_model::ValidatedRegisterReservationProfile,
-    ) -> Result<Self, RecoveryReanalysisError> {
-        Self::analyze_from_live_ranges_reusing(
-            base_liveness,
-            base_ranges,
-            previous,
-            selected,
-            availability,
-            physical,
-            reservations,
-            &[],
-        )
-    }
+/// Borrowed inputs for [`PartialLegalityRecoveryFacts::analyze_from_live_ranges`].
+pub struct RecoveryReanalysisInputs<'a, P: SelectedProgramView, S: SelectedProgramView> {
+    pub base_liveness: &'a ValidatedLiveness,
+    pub base_ranges: &'a ValidatedLiveRanges,
+    pub previous: &'a P,
+    pub selected: &'a S,
+    pub availability: &'a ValidatedAllocatorAvailability,
+    pub physical: &'a register_model::ValidatedPhysicalRegisterModel,
+    pub reservations: &'a register_model::ValidatedRegisterReservationProfile,
+    pub cached_legality: &'a [Option<Arc<register_homes::FunctionAllocationLegality>>],
+    pub base_flows: Option<&'a crate::live_ranges::CompactFlows>,
+}
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn analyze_from_live_ranges_reusing(
-        base_liveness: &ValidatedLiveness,
-        base_ranges: &ValidatedLiveRanges,
-        previous: &impl SelectedProgramView,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        physical: &register_model::ValidatedPhysicalRegisterModel,
-        reservations: &register_model::ValidatedRegisterReservationProfile,
-        cached_legality: &[Option<Arc<register_homes::FunctionAllocationLegality>>],
+impl PartialLegalityRecoveryFacts {
+    /// Incrementally reanalyzes live ranges and allocation legality against
+    /// `inputs.previous`, optionally reusing `inputs.cached_legality` for
+    /// unchanged functions and `inputs.base_flows` for functions that only
+    /// received pure intra-block fixed-occurrence copies.
+    pub fn analyze_from_live_ranges<P: SelectedProgramView, S: SelectedProgramView>(
+        inputs: RecoveryReanalysisInputs<'_, P, S>,
     ) -> Result<Self, RecoveryReanalysisError> {
-        Self::analyze_from_live_ranges_reusing_with_flows(
+        let RecoveryReanalysisInputs {
             base_liveness,
             base_ranges,
             previous,
@@ -118,25 +106,8 @@ impl PartialLegalityRecoveryFacts {
             physical,
             reservations,
             cached_legality,
-            None,
-        )
-    }
-
-    /// Same as `analyze_from_live_ranges_reusing`, reusing precomputed compact
-    /// `FunctionFlow` snapshots for functions that only received pure intra-block
-    /// fixed-occurrence register copies (zero implicit/clobber units, unchanged CFG).
-    #[allow(clippy::too_many_arguments)]
-    pub fn analyze_from_live_ranges_reusing_with_flows(
-        base_liveness: &ValidatedLiveness,
-        base_ranges: &ValidatedLiveRanges,
-        previous: &impl SelectedProgramView,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        physical: &register_model::ValidatedPhysicalRegisterModel,
-        reservations: &register_model::ValidatedRegisterReservationProfile,
-        cached_legality: &[Option<Arc<register_homes::FunctionAllocationLegality>>],
-        base_flows: Option<&crate::live_ranges::CompactFlows>,
-    ) -> Result<Self, RecoveryReanalysisError> {
+            base_flows,
+        } = inputs;
         let prev_plan = previous.selected_plan();
         let next_plan = selected.selected_plan();
         let prev_shared = previous.shared_selected_plan();
@@ -190,14 +161,10 @@ impl PartialLegalityRecoveryFacts {
                     .and_then(|flows| flows.get(index))
                     .filter(|flow| flow.blocks.len() == function.blocks.len());
                 let ranges = if let Some(flow) = reused_flow {
-                    live_ranges::compute::compute_function_from_flow_with_scratch(
-                        index,
-                        function,
-                        flow,
-                        abi,
-                        &mut scratch.from_flow,
-                    )
-                    .map_err(RecoveryReanalysisError::Ranges)?
+                    scratch
+                        .from_flow
+                        .compute_function(index, function, flow, abi)
+                        .map_err(RecoveryReanalysisError::Ranges)?
                 } else {
                     let mut flow = scratch.flow.take_flow();
                     liveness::compute::compute_function_flow_compact_into(
@@ -207,14 +174,9 @@ impl PartialLegalityRecoveryFacts {
                         &mut scratch.flow,
                     )
                     .map_err(RecoveryReanalysisError::Liveness)?;
-                    let ranges_result =
-                        live_ranges::compute::compute_function_from_flow_with_scratch(
-                            index,
-                            function,
-                            &flow,
-                            abi,
-                            &mut scratch.from_flow,
-                        );
+                    let ranges_result = scratch
+                        .from_flow
+                        .compute_function(index, function, &flow, abi);
                     liveness::compute::recycle_function_flow(&mut scratch.flow, flow);
                     ranges_result.map_err(RecoveryReanalysisError::Ranges)?
                 };
@@ -238,18 +200,18 @@ impl PartialLegalityRecoveryFacts {
                 (Some(Arc::clone(cached)), None)
             } else {
                 evex.eligible_into(index, &mut scratch.evex_eligible, &mut scratch.evex_scratch);
-                let legality_result =
-                    allocation_legality::compute::compute_function_reusing_with_scratch(
-                        index,
-                        &ranges,
-                        &function.blocks,
-                        &scratch.evex_eligible,
+                let legality_result = scratch.legality.compute_function(
+                    allocation_legality::compute::FunctionLegalityInputs {
+                        function_index: index,
+                        function: &ranges,
+                        blocks: &function.blocks,
+                        evex_eligible: &scratch.evex_eligible,
                         availability,
                         physical,
                         reservations,
-                        None,
-                        &mut scratch.legality,
-                    );
+                        previous: None,
+                    },
+                );
                 match legality_result {
                     Ok(legality) => {
                         allocation_legality::validate::count_function(&legality, index)
@@ -373,15 +335,18 @@ pub fn reanalyze_single_function_legality(
         .map_err(RecoveryReanalysisError::Liveness)?;
     let ranges = live_ranges::compute::compute_function_from_flow(0, function, &flow, abi)
         .map_err(RecoveryReanalysisError::Ranges)?;
-    match allocation_legality::compute::compute_function_reusing(
-        0,
-        &ranges,
-        &function.blocks,
-        &allocation_legality::compute::EvexVl::new(plan).eligible(0),
-        availability,
-        physical,
-        reservations,
-        None,
+    let evex_eligible = allocation_legality::compute::EvexVl::new(plan).eligible(0);
+    match allocation_legality::compute::LegalityScratch::default().compute_function(
+        allocation_legality::compute::FunctionLegalityInputs {
+            function_index: 0,
+            function: &ranges,
+            blocks: &function.blocks,
+            evex_eligible: &evex_eligible,
+            availability,
+            physical,
+            reservations,
+            previous: None,
+        },
     ) {
         Ok(legality) => {
             allocation_legality::validate::count_function(&legality, 0)
@@ -443,6 +408,137 @@ impl ReplacedRecoveryFacts {
     }
 }
 
+impl ReanalysisScratch {
+    /// Recomputes facts only for functions whose selected body changed
+    /// between `previous` and `selected`, reusing `self`'s buffers across rounds.
+    pub fn reanalyze_changed_functions(
+        &mut self,
+        current: &UnsealedRecoveryFacts,
+        previous: &impl SelectedProgramView,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        physical: &register_model::ValidatedPhysicalRegisterModel,
+        reservations: &register_model::ValidatedRegisterReservationProfile,
+    ) -> Result<UnsealedRecoveryFacts, RecoveryReanalysisError> {
+        if !current.belongs_to(previous)
+            || availability.receipt().physical() != physical.identity()
+            || availability.receipt().reservations != reservations.identity()
+            || selected.selected_plan().target != reservations.target()
+        {
+            return Err(RecoveryReanalysisError::Legality(
+                AllocationLegalityError::RootMismatch,
+            ));
+        }
+        let prev_plan = previous.selected_plan();
+        let next_plan = selected.selected_plan();
+        let count = next_plan.functions.len();
+        let availability_unchanged = current.availability == availability.receipt().identity();
+        let (previous_evex, evex) =
+            allocation_legality::compute::EvexVl::new_pair(prev_plan, next_plan);
+        let mut next = UnsealedRecoveryFacts {
+            selected: selected.shared_selected_plan(),
+            availability: availability.receipt().identity(),
+            liveness_functions: Vec::with_capacity(count),
+            range_functions: Vec::with_capacity(count),
+            legality_functions: Vec::with_capacity(count),
+            function_flags: Vec::with_capacity(count),
+        };
+        let analyze = |index: usize, scratch: &mut ReanalysisScratch| {
+            let function = &next_plan.functions[index];
+            let abi = next_plan.contracts.function_abi(function.machine);
+            let function_unchanged = (prev_plan
+                .functions
+                .shares_function_storage(&next_plan.functions, index)
+                || prev_plan.functions.get(index).is_some_and(|previous| {
+                    previous.machine == function.machine
+                        && previous.blocks.len() == function.blocks.len()
+                        && previous.virtual_registers.len() == function.virtual_registers.len()
+                        && previous == function
+                }))
+                && (Arc::ptr_eq(&prev_plan.contracts, &next_plan.contracts)
+                    || prev_plan.contracts.function_abi(function.machine) == abi);
+            let prior_flags = current.function_flags.get(index).copied().unwrap_or(0);
+            let (liveness, materialized, ranges) = if function_unchanged {
+                (
+                    Arc::clone(&current.liveness_functions[index]),
+                    (prior_flags & FLAG_LIVENESS_MATERIALIZED) != 0,
+                    Arc::clone(&current.range_functions[index]),
+                )
+            } else {
+                let mut flow = scratch.flow.take_flow();
+                liveness::compute::compute_function_flow_compact_into(
+                    &mut flow,
+                    index,
+                    function,
+                    &mut scratch.flow,
+                )
+                .map_err(RecoveryReanalysisError::Liveness)?;
+                let ranges_result = scratch
+                    .from_flow
+                    .compute_function(index, function, &flow, abi);
+                liveness::compute::recycle_function_flow(&mut scratch.flow, flow);
+                let ranges = ranges_result.map_err(RecoveryReanalysisError::Ranges)?;
+                let placeholder = selected_instructions::FunctionLiveness {
+                    machine: function.machine,
+                    entry_definitions: Vec::new(),
+                    operand_positions: arena::Arena::new(),
+                    blocks: Vec::new(),
+                };
+                (Arc::new(placeholder), false, Arc::new(ranges))
+            };
+            let range_carried = function_unchanged && (prior_flags & FLAG_RANGE_CARRIED) != 0;
+            // Changing a caller can change a private callee's VL proof.
+            let (legality, legality_carried) = if function_unchanged
+                && availability_unchanged
+                && evex.entry_features(index) == previous_evex.entry_features(index)
+            {
+                (
+                    Arc::clone(&current.legality_functions[index]),
+                    (prior_flags & FLAG_LEGALITY_CARRIED) != 0,
+                )
+            } else {
+                let prior = current
+                    .range_functions
+                    .get(index)
+                    .zip(current.legality_functions.get(index))
+                    .filter(|_| availability_unchanged)
+                    .map(|(ranges, legality)| (ranges.as_ref(), legality.as_ref()));
+                evex.eligible_into(index, &mut scratch.evex_eligible, &mut scratch.evex_scratch);
+                let legality = scratch
+                    .legality
+                    .compute_function(allocation_legality::compute::FunctionLegalityInputs {
+                        function_index: index,
+                        function: &ranges,
+                        blocks: &function.blocks,
+                        evex_eligible: &scratch.evex_eligible,
+                        availability,
+                        physical,
+                        reservations,
+                        previous: prior,
+                    })
+                    .map_err(RecoveryReanalysisError::Legality)?;
+                allocation_legality::validate::count_function(&legality, index)
+                    .map_err(RecoveryReanalysisError::Legality)?;
+                (Arc::new(legality), false)
+            };
+            Ok::<_, RecoveryReanalysisError>((
+                liveness,
+                ranges,
+                legality,
+                pack_function_flags(materialized, range_carried, legality_carried),
+            ))
+        };
+        for index in 0..count {
+            let (liveness, ranges, legality, flags) = analyze(index, self)?;
+            next.liveness_functions.push(liveness);
+            next.range_functions.push(ranges);
+            next.legality_functions.push(legality);
+            next.function_flags.push(flags);
+        }
+        Ok(next)
+    }
+}
+
 impl UnsealedRecoveryFacts {
     pub fn from_validated(
         liveness: &ValidatedLiveness,
@@ -490,164 +586,14 @@ impl UnsealedRecoveryFacts {
         physical: &register_model::ValidatedPhysicalRegisterModel,
         reservations: &register_model::ValidatedRegisterReservationProfile,
     ) -> Result<Self, RecoveryReanalysisError> {
-        let mut scratch = ReanalysisScratch::default();
-        self.reanalyze_functions(
+        ReanalysisScratch::default().reanalyze_changed_functions(
+            self,
             previous,
             selected,
             availability,
             physical,
             reservations,
-            &mut scratch,
         )
-    }
-
-    pub fn reanalyze_changed_functions_with_scratch(
-        &self,
-        previous: &impl SelectedProgramView,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        physical: &register_model::ValidatedPhysicalRegisterModel,
-        reservations: &register_model::ValidatedRegisterReservationProfile,
-        scratch: &mut ReanalysisScratch,
-    ) -> Result<Self, RecoveryReanalysisError> {
-        self.reanalyze_functions(
-            previous,
-            selected,
-            availability,
-            physical,
-            reservations,
-            scratch,
-        )
-    }
-
-    fn reanalyze_functions(
-        &self,
-        previous: &impl SelectedProgramView,
-        selected: &impl SelectedProgramView,
-        availability: &ValidatedAllocatorAvailability,
-        physical: &register_model::ValidatedPhysicalRegisterModel,
-        reservations: &register_model::ValidatedRegisterReservationProfile,
-        scratch: &mut ReanalysisScratch,
-    ) -> Result<Self, RecoveryReanalysisError> {
-        if !self.belongs_to(previous)
-            || availability.receipt().physical() != physical.identity()
-            || availability.receipt().reservations != reservations.identity()
-            || selected.selected_plan().target != reservations.target()
-        {
-            return Err(RecoveryReanalysisError::Legality(
-                AllocationLegalityError::RootMismatch,
-            ));
-        }
-        let prev_plan = previous.selected_plan();
-        let next_plan = selected.selected_plan();
-        let count = next_plan.functions.len();
-        let availability_unchanged = self.availability == availability.receipt().identity();
-        let (previous_evex, evex) =
-            allocation_legality::compute::EvexVl::new_pair(prev_plan, next_plan);
-        let mut next = Self {
-            selected: selected.shared_selected_plan(),
-            availability: availability.receipt().identity(),
-            liveness_functions: Vec::with_capacity(count),
-            range_functions: Vec::with_capacity(count),
-            legality_functions: Vec::with_capacity(count),
-            function_flags: Vec::with_capacity(count),
-        };
-        let analyze = |index: usize, scratch: &mut ReanalysisScratch| {
-            let function = &next_plan.functions[index];
-            let abi = next_plan.contracts.function_abi(function.machine);
-            let function_unchanged = (prev_plan
-                .functions
-                .shares_function_storage(&next_plan.functions, index)
-                || prev_plan.functions.get(index).is_some_and(|previous| {
-                    previous.machine == function.machine
-                        && previous.blocks.len() == function.blocks.len()
-                        && previous.virtual_registers.len() == function.virtual_registers.len()
-                        && previous == function
-                }))
-                && (Arc::ptr_eq(&prev_plan.contracts, &next_plan.contracts)
-                    || prev_plan.contracts.function_abi(function.machine) == abi);
-            let prior_flags = self.function_flags.get(index).copied().unwrap_or(0);
-            let (liveness, materialized, ranges) = if function_unchanged {
-                (
-                    Arc::clone(&self.liveness_functions[index]),
-                    (prior_flags & FLAG_LIVENESS_MATERIALIZED) != 0,
-                    Arc::clone(&self.range_functions[index]),
-                )
-            } else {
-                let mut flow = scratch.flow.take_flow();
-                liveness::compute::compute_function_flow_compact_into(
-                    &mut flow,
-                    index,
-                    function,
-                    &mut scratch.flow,
-                )
-                .map_err(RecoveryReanalysisError::Liveness)?;
-                let ranges_result = live_ranges::compute::compute_function_from_flow_with_scratch(
-                    index,
-                    function,
-                    &flow,
-                    abi,
-                    &mut scratch.from_flow,
-                );
-                liveness::compute::recycle_function_flow(&mut scratch.flow, flow);
-                let ranges = ranges_result.map_err(RecoveryReanalysisError::Ranges)?;
-                let placeholder = selected_instructions::FunctionLiveness {
-                    machine: function.machine,
-                    entry_definitions: Vec::new(),
-                    operand_positions: arena::Arena::new(),
-                    blocks: Vec::new(),
-                };
-                (Arc::new(placeholder), false, Arc::new(ranges))
-            };
-            let range_carried = function_unchanged && (prior_flags & FLAG_RANGE_CARRIED) != 0;
-            // Changing a caller can change a private callee's VL proof.
-            let (legality, legality_carried) = if function_unchanged
-                && availability_unchanged
-                && evex.entry_features(index) == previous_evex.entry_features(index)
-            {
-                (
-                    Arc::clone(&self.legality_functions[index]),
-                    (prior_flags & FLAG_LEGALITY_CARRIED) != 0,
-                )
-            } else {
-                let prior = self
-                    .range_functions
-                    .get(index)
-                    .zip(self.legality_functions.get(index))
-                    .filter(|_| availability_unchanged)
-                    .map(|(ranges, legality)| (ranges.as_ref(), legality.as_ref()));
-                evex.eligible_into(index, &mut scratch.evex_eligible, &mut scratch.evex_scratch);
-                let legality = allocation_legality::compute::compute_function_reusing_with_scratch(
-                    index,
-                    &ranges,
-                    &function.blocks,
-                    &scratch.evex_eligible,
-                    availability,
-                    physical,
-                    reservations,
-                    prior,
-                    &mut scratch.legality,
-                )
-                .map_err(RecoveryReanalysisError::Legality)?;
-                allocation_legality::validate::count_function(&legality, index)
-                    .map_err(RecoveryReanalysisError::Legality)?;
-                (Arc::new(legality), false)
-            };
-            Ok::<_, RecoveryReanalysisError>((
-                liveness,
-                ranges,
-                legality,
-                pack_function_flags(materialized, range_carried, legality_carried),
-            ))
-        };
-        for index in 0..count {
-            let (liveness, ranges, legality, flags) = analyze(index, scratch)?;
-            next.liveness_functions.push(liveness);
-            next.range_functions.push(ranges);
-            next.legality_functions.push(legality);
-            next.function_flags.push(flags);
-        }
-        Ok(next)
     }
 
     pub fn single_function(
@@ -953,13 +899,12 @@ pub fn reanalyze_rewritten_functions(
     RecoveryReanalysisError,
 > {
     UnsealedRecoveryFacts::from_validated(liveness, ranges, legality)
-        .reanalyze_functions(
+        .reanalyze_changed_functions(
             previous,
             selected,
             availability,
             environment.physical(),
             environment.reservations(),
-            &mut ReanalysisScratch::default(),
         )?
         .seal(
             previous,
