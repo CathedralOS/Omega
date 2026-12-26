@@ -1,3 +1,5 @@
+use {build_entry}/activation/decode_storage.omg as decode;
+use {system}/virtual_memory/pages.omg as vm_pages;
 // Pure build-planning, child-evaluation, and snapshot-checking helpers shared
 // by hosted builds (`project_build.omg`) and standalone Alpha (`standalone.omg`).
 use {compiler_source_to_psi}/driver/source_batch/support/adapter_requests.omg;
@@ -154,7 +156,7 @@ public machine resolve_retained_product(
     inputs: @mutable |build_sources|::Workspace,
     packages_bufs: @|packages|::ClosureBuffers,
     additional: @|packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
@@ -192,7 +194,7 @@ public machine resolve_retained_product(
                     retained_children,
                     inputs,
                     packages_bufs,
-                    @additional_bindings[..],
+                    |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                     product_pool,
                     resolved,
                     extras
@@ -208,7 +210,7 @@ public machine resolve_retained_product(
                             policy_bufs,
                             inputs,
                             packages_bufs,
-                            @additional_bindings[..],
+                            |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                             product_pool,
                             resolved
                         ) {
@@ -231,11 +233,12 @@ public machine resolve_unbound_product_no_children(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
-) -> ProductPass {
+) -> ProductPass
+    reaches |os_vm|::OsPageMemory {
     transition captured {
         |batch|::BatchResult::Complete { .. } -> {
             let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(
@@ -263,7 +266,7 @@ public machine resolve_unbound_product(
     inputs: @mutable |build_sources|::Workspace,
     packages_bufs: @|packages|::ClosureBuffers,
     additional: @|packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
@@ -289,7 +292,7 @@ public machine resolve_unbound_product(
                     retained_children,
                     inputs,
                     packages_bufs,
-                    @additional_bindings[..],
+                    |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                     product_pool,
                     resolved,
                     extras
@@ -363,7 +366,7 @@ machine finish_bodies(
     result: |resolver|::ModuleResult,
     inputs: @|build_sources|::Workspace,
     additional: @|packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
@@ -564,14 +567,14 @@ public machine advance(
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -693,13 +696,13 @@ public machine evaluate_child(
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -779,12 +782,12 @@ machine evaluate_retained(
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -840,12 +843,12 @@ machine evaluate_captured(
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -912,12 +915,12 @@ machine evaluate_stage(
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -964,7 +967,7 @@ machine evaluate_stage(
                                     entry,
                                     inputs,
                                     additional,
-                                    @additional_bindings[..],
+                                    |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                                     @$typed_pages,
                                     prepared_pages,
                                     scratch,
@@ -989,7 +992,7 @@ machine evaluate_stage(
                                             nested,
                                             arguments,
                                             runtime,
-                                            @mutable dec_scratch[..],
+                                            dec_scratch,
                                             vm,
                                             session_buffers
                                         )
@@ -1014,12 +1017,13 @@ public machine analyze_stage(
     plan: @|planner|::SelectedStage,
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> Analysis {
+) -> Analysis
+    reaches |os_vm|::OsPageMemory {
     let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(
         @frontend_workspace.parsed.roots,
         inputs,
@@ -1036,7 +1040,7 @@ public machine analyze_stage(
                 @frontend_workspace.parsed.roots,
                 inputs,
                 additional,
-                @additional_bindings[..],
+                |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                 typed_pages,
                 scratch,
                 product_pool,
@@ -1722,7 +1726,7 @@ public machine check_snapshot(
     inventory: @[|member|::Entry],
     target: u8,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
@@ -1773,7 +1777,7 @@ public machine check_snapshot(
                 roots,
                 pages,
                 additional,
-                @additional_bindings[..],
+                |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                 scratch,
                 target,
                 product,
@@ -1793,7 +1797,7 @@ machine prepare_snapshot(
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
@@ -1859,7 +1863,7 @@ machine prepare_snapshot(
                             |build_sources|::extra_members_release(move extras);
                             transition {
                                 !resolved_ok -> |bound|::Preparation::InvalidSources,
-                                !(lower_resolved(pages, additional, @additional_bindings[..], typed_pages, prepared_pages, scratch, @product_pool[..], checked) in ProductStep::Ready) ->
+                                !(lower_resolved(pages, additional, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), typed_pages, prepared_pages, scratch, @product_pool[..], checked) in ProductStep::Ready) ->
                                     |bound|::Preparation::InvalidSources,
                                 _ -> {
                                     let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @$typed_pages, @$prepared_pages, checked);
@@ -1871,7 +1875,7 @@ machine prepare_snapshot(
                                         children,
                                         pages,
                                         packages_bufs,
-                                        @additional_bindings[..],
+                                        |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
                                         @product_pool[..],
                                         path,
                                         body,
@@ -1909,7 +1913,7 @@ machine resolve_snapshot(
     pages: @mutable |build_sources|::Workspace,
     packages_bufs: @mutable |packages|::ClosureBuffers,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],

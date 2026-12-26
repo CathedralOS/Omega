@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
 use project_build/queries/bundled_view.omg as bundled;
 use {pm_bundled_build_store}/member.omg;
@@ -51,7 +52,7 @@ public machine read_member<'library>(
     library: |bundled|::View<'library>,
     owner: u64,
     name: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
@@ -79,7 +80,7 @@ public machine read_member<'library>(
                         |member|::FileLookup::Found { file } -> {
                             let first: u64 = file.body;
                             let last: u64 = file.limit;
-                            !file.directory && first <= last && last <= library.bytes.length && |local|::store(
+                            !file.directory && first <= last && last <= library.bytes.length && |local|::store_growing(
                                 name,
                                 @library.bytes[first..last],
                                 pool,
@@ -126,7 +127,7 @@ machine normalize_windows_slashes(
 machine read_local(
     root: @[u8],
     name: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
@@ -171,7 +172,7 @@ public machine read_file(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     name: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> |local|::Stored
@@ -204,7 +205,7 @@ public machine read_file(
 machine load(
     path: @[u8],
     name: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> |local|::Stored
@@ -222,7 +223,7 @@ machine load(
         |input|::Result::Loaded { buffer, length } -> {
             let storage: @[u8] = |input|::as_slice(@buffer);
             let result: |local|::Stored = match length <= storage.length {
-                true -> |local|::store(name, @storage[..length], pool, captured, slot),
+                true -> |local|::store_growing(name, @storage[..length], pool, captured, slot),
                 false -> |local|::Stored::Unavailable
             };
             captured.executable[slot] = executable;

@@ -2,6 +2,7 @@
 // The alias belongs to the issuer's registration, the package key to the
 // selected child. A closed graph alone cannot grant access to any source.
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
+use {pm_bundled_build_store}/member.omg;
 use host/dependencies/dependency_ceilings.omg as ceilings;
 use host/dependencies/staged_children.omg as children;
 use {build_host_requests}/workspace_catalogs.omg as catalogs;
@@ -94,6 +95,7 @@ public data ClosureBuffers [linear] {
     paths: |db|::DynamicBuffer<u8>;
     edges: |db|::DynamicBuffer<|graph|::PackageDependencyEdge>;
     aliases: |db|::DynamicBuffer<u8>;
+    members: |db|::DynamicBuffer<|member|::Entry>;
 }
 
 public data ClosureBuffersOutcome {
@@ -159,15 +161,28 @@ machine allocate_closure_buffers_tail(
                             ClosureBuffersOutcome::Failed
                         },
                         |db|::CreateOutcome::<u8>::Ok { buffer as aliases } ->
-                            ClosureBuffersOutcome::Ok {
-                                buffers: ClosureBuffers {
-                                    ceilings: move ceilings_buf,
-                                    packages: move packages,
-                                    locations: move locations,
-                                    paths: move paths,
-                                    edges: move edges,
-                                    aliases: move aliases
-                                }
+                            match |db|::allocate_zeroed::<|member|::Entry>(0u64) {
+                                |db|::CreateOutcome::<|member|::Entry>::Failed -> {
+                                    |db|::release::<u8>(move aliases);
+                                    |db|::release::<|graph|::PackageDependencyEdge>(move edges);
+                                    |db|::release::<u8>(move paths);
+                                    |db|::release::<Location>(move locations);
+                                    |db|::release::<|graph|::PackageKeyDigest>(move packages);
+                                    |ceilings|::release_table_buffers(move ceilings_buf);
+                                    ClosureBuffersOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<|member|::Entry>::Ok { buffer as members } ->
+                                    ClosureBuffersOutcome::Ok {
+                                        buffers: ClosureBuffers {
+                                            ceilings: move ceilings_buf,
+                                            packages: move packages,
+                                            locations: move locations,
+                                            paths: move paths,
+                                            edges: move edges,
+                                            aliases: move aliases,
+                                            members: move members
+                                        }
+                                    }
                             }
                     }
             }
@@ -184,8 +199,10 @@ public machine release_closure_buffers(
         locations,
         paths,
         edges,
-        aliases
+        aliases,
+        members
     } = move buffers;
+    |db|::release::<|member|::Entry>(move members);
     |db|::release::<u8>(move aliases);
     |db|::release::<|graph|::PackageDependencyEdge>(move edges);
     |db|::release::<u8>(move paths);
@@ -392,8 +409,7 @@ machine retain_requests_scoped(
         !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
         !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
         count > host_deps.length -> ADMISSION_DEPENDENCY_COUNT,
-        !ordinary(@host_deps[..count], reflected, host_service_ids.length, pending_services != 0, host_deferred.length, |requests|::MAX_DELEGATED_PROGRAMS, |requests|::MAX_DELEGATED_REMAPS, 0) ->
-            ADMISSION_NON_ORDINARY_DEPENDENCY,
+        !ordinary(@host_deps[..count], reflected, host_service_ids.length, pending_services != 0, host_deferred.length, 0) -> ADMISSION_NON_ORDINARY_DEPENDENCY,
         _ -> ADMISSION_NONE
     };
     match reason == ADMISSION_NONE {
@@ -446,8 +462,6 @@ machine retain_requests_scoped(
         capacity: u64,
         allow_deferred: bool8,
         deferred_capacity: u64,
-        program_capacity: u64,
-        remap_capacity: u64,
         index: u64
     ) -> bool8
         requires index <= rows.length
@@ -459,9 +473,9 @@ machine retain_requests_scoped(
             rows[index].inherit_network || rows[index].program_count != 0 || rows[index].remap_count != 0 -> false,
             rows[index].service_start > capacity || rows[index].service_count > capacity - rows[index].service_start -> false,
             rows[index].deferred_start > deferred_capacity || rows[index].deferred_count > deferred_capacity - rows[index].deferred_start -> false,
-            rows[index].program_start > program_capacity || rows[index].program_count > program_capacity - rows[index].program_start -> false,
-            rows[index].remap_start > remap_capacity || rows[index].remap_count > remap_capacity - rows[index].remap_start -> false,
-            _ -> ordinary(rows, reflected, capacity, allow_deferred, deferred_capacity, program_capacity, remap_capacity, index + 1)
+            // An ordinary closure has no delegated grant prefixes.
+            rows[index].program_start != 0 || rows[index].remap_start != 0 -> false,
+            _ -> ordinary(rows, reflected, capacity, allow_deferred, deferred_capacity, index + 1)
         }
     }
 }

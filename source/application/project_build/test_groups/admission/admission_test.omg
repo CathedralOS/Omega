@@ -502,8 +502,6 @@ machine check_selection_with_scratch(
     terminates?
     crashes? Trap {
     mutable bytes: [u8; 32768];
-    mutable identities: [|prefix|::IdentitySlot; 128];
-    mutable declarations: [u8; 65536];
     mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable stdout: [u8; 32];
@@ -558,8 +556,6 @@ machine check_selection_with_scratch(
                 workspace,
                 @mutable bytes[..],
                 10000,
-                @mutable identities[..],
-                @mutable declarations[..],
                 @mutable metadata,
                 @mutable tables,
                 @mutable catalog_bufs,

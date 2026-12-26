@@ -1,0 +1,76 @@
+// Decode scratch belongs to one invocation or test suite. Take the identity
+// extent from the Psi directory before borrowing either mutable view.
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {psi_artifact_codec}/inspection/inspection_records.omg as records;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+
+public data Storage [linear] {
+    identities: |db|::DynamicBuffer<|prefix|::IdentitySlot>;
+    declarations: |db|::DynamicBuffer<u8>;
+}
+
+public data Allocation {
+    case Ready(storage: Storage);
+    case Failed;
+}
+
+public machine allocate(
+) -> Allocation
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|prefix|::IdentitySlot>(0u64) {
+        |db|::CreateOutcome::Failed -> Allocation::Failed,
+        |db|::CreateOutcome::Ok { buffer as identities } ->
+            match |db|::allocate_zeroed::<u8>(0u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|prefix|::IdentitySlot>(move identities);
+                    Allocation::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as declarations } ->
+                    Allocation::Ready {
+                        storage: Storage { identities: move identities, declarations: move declarations }
+                    }
+            }
+    }
+}
+
+public machine release(
+    storage: Storage
+)
+    reaches |vm|::OsPageMemory {
+    let { identities, declarations } = move storage;
+    |db|::release::<u8>(move declarations);
+    |db|::release::<|prefix|::IdentitySlot>(move identities);
+}
+
+public machine identities<'view>(
+    storage: @'view Storage
+) -> @'view [|prefix|::IdentitySlot] {
+    |db|::as_slice::<|prefix|::IdentitySlot>(@storage.identities)
+}
+
+public machine prepare(
+    storage: @mutable Storage,
+    artifact: @[u8]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    prepare_with_limits(storage, artifact, |closed|::default_load_limits())
+}
+
+public machine prepare_with_limits(
+    storage: @mutable Storage,
+    artifact: @[u8],
+    limits: |closed|::PsiLoadLimits
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let needed: u64 = |records|::identity_slots(artifact, limits);
+    let slots: u64 = match needed > |prefix|::MAX_DECODE_IDENTITIES {
+        true -> |prefix|::MAX_DECODE_IDENTITIES,
+        false -> needed
+    };
+    |db|::ensure_len_zeroed_in_place::<|prefix|::IdentitySlot>(@mutable storage.identities, slots) && |db|::ensure_len_zeroed_in_place::<u8>(
+        @mutable storage.declarations,
+        artifact.length
+    )
+}

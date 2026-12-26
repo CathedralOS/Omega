@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 // typed_trees_methods.rs::trait_requirement_callable_identity_parts.
 // A requirement's key includes its complete ordered signature. A formal's
 // key uses its authored path and its descriptive type is qualified.
@@ -38,7 +40,8 @@ machine encode(
     child: @mutable |answers|::Declaration,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     mutable path: [u8; 4096];
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -53,14 +56,13 @@ machine encode(
     |encoding|::append(@mutable path[..], @mutable local, member);
     transition {
         !local.ok || local.length > path.length -> false,
-        _ -> encode_callable_tiered(file, @path[..local.length], label, parameters, parent, child, output, writer)
+        _ -> encode_callable(file, @path[..local.length], label, parameters, parent, child, output, writer)
     }
 }
 
-const NOMINAL_SMALL: u64 = 512u64;
-const CALLABLE_SMALL: u64 = 1024u64;
-const NOMINAL_MEDIUM: u64 = 2048u64;
-const CALLABLE_MEDIUM: u64 = 4096u64;
+// Only a full encoding destination can request more space. All other
+// signature failures keep their original diagnostics.
+public const OUTPUT_FULL: u8 = 26u8;
 
 machine encode_callable_in(
     file: @|custody|::SourceFile,
@@ -77,12 +79,18 @@ machine encode_callable_in(
     mutable item: |encoding|::Writer = |encoding|::start();
     |encoding|::nominal(nominal, @mutable item, @file.package_identity.digest, local_path);
     transition {
-        !item.ok || item.length > nominal.length -> false,
+        !item.ok || item.length > nominal.length -> {
+            writer.ok = false;
+            false
+        },
         _ -> {
             mutable key: |encoding|::Writer = |encoding|::start();
             |encoding|::named_callable(callable, @mutable key, @nominal[..item.length], parameters, "");
             transition {
-                !key.ok || key.length > callable.length -> false,
+                !key.ok || key.length > callable.length -> {
+                    writer.ok = false;
+                    false
+                },
                 _ -> {
                     let start: u64 = writer.length;
                     prefix(output, writer, file);
@@ -103,7 +111,7 @@ machine encode_callable_in(
     }
 }
 
-machine encode_callable_small(
+machine encode_callable(
     file: @|custody|::SourceFile,
     local_path: @[u8],
     label: @[u8],
@@ -112,60 +120,39 @@ machine encode_callable_small(
     child: @mutable |answers|::Declaration,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool8 {
-    mutable nominal: [u8; NOMINAL_SMALL];
-    mutable callable: [u8; CALLABLE_SMALL];
-    encode_callable_in(file, local_path, label, parameters, parent, child, output, writer, @mutable nominal[..], @mutable callable[..])
-}
-
-machine encode_callable_medium(
-    file: @|custody|::SourceFile,
-    local_path: @[u8],
-    label: @[u8],
-    parameters: @[u8],
-    parent: @mutable |answers|::Declaration,
-    child: @mutable |answers|::Declaration,
-    output: @mutable [u8],
-    writer: @mutable |encoding|::Writer
-) -> bool8 {
-    mutable nominal: [u8; NOMINAL_MEDIUM];
-    mutable callable: [u8; CALLABLE_MEDIUM];
-    encode_callable_in(file, local_path, label, parameters, parent, child, output, writer, @mutable nominal[..], @mutable callable[..])
-}
-
-machine encode_callable_large(
-    file: @|custody|::SourceFile,
-    local_path: @[u8],
-    label: @[u8],
-    parameters: @[u8],
-    parent: @mutable |answers|::Declaration,
-    child: @mutable |answers|::Declaration,
-    output: @mutable [u8],
-    writer: @mutable |encoding|::Writer
-) -> bool8 {
-    mutable nominal: [u8; 8448];
-    mutable callable: [u8; 16384];
-    encode_callable_in(file, local_path, label, parameters, parent, child, output, writer, @mutable nominal[..], @mutable callable[..])
-}
-
-machine encode_callable_tiered(
-    file: @|custody|::SourceFile,
-    local_path: @[u8],
-    label: @[u8],
-    parameters: @[u8],
-    parent: @mutable |answers|::Declaration,
-    child: @mutable |answers|::Declaration,
-    output: @mutable [u8],
-    writer: @mutable |encoding|::Writer
-) -> bool8 {
-    let nominal_bound: u64 = local_path.length +| 128u64;
-    let callable_bound: u64 = nominal_bound +| parameters.length +| 32u64;
-    transition {
-        nominal_bound <= NOMINAL_SMALL && callable_bound <= CALLABLE_SMALL ->
-            encode_callable_small(file, local_path, label, parameters, parent, child, output, writer),
-        nominal_bound <= NOMINAL_MEDIUM && callable_bound <= CALLABLE_MEDIUM ->
-            encode_callable_medium(file, local_path, label, parameters, parent, child, output, writer),
-        _ -> encode_callable_large(file, local_path, label, parameters, parent, child, output, writer)
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
+    // Both intermediate encodings are embedded in the final declaration.
+    // Bound each slice by the caller's remaining output space.
+    let available: u64 = output.length -| writer.length;
+    transition |db|::allocate_zeroed::<u8>(available) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer as first } ->
+            match |db|::allocate_zeroed::<u8>(available) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u8>(move first);
+                    false
+                },
+                |db|::CreateOutcome::Ok { buffer as second } -> {
+                    mutable nominal: |db|::DynamicBuffer<u8> = move first;
+                    mutable callable: |db|::DynamicBuffer<u8> = move second;
+                    let ok: bool8 = encode_callable_in(
+                        file,
+                        local_path,
+                        label,
+                        parameters,
+                        parent,
+                        child,
+                        output,
+                        writer,
+                        |db|::as_mut_slice::<u8>(@mutable nominal),
+                        |db|::as_mut_slice::<u8>(@mutable callable)
+                    );
+                    |db|::release::<u8>(move callable);
+                    |db|::release::<u8>(move nominal);
+                    ok
+                }
+            }
     }
 }
 
@@ -189,7 +176,8 @@ machine parameter_type(
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> ParamOut {
+) -> ParamOut
+    reaches |os_vm|::OsPageMemory {
     let reference: |syntax|::PageHandle = parameter.type_reference;
     let slot: u64 = (reference.arena_index as u64) -| 1;
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
@@ -278,6 +266,7 @@ machine signature_parameters(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> u8
+    reaches |os_vm|::OsPageMemory
     terminates by remaining {
     let offset: u32 = span.count -| remaining;
     let at: u64 = ((span.start.arena_index as u64) -| 1) + (offset as u64);
@@ -369,6 +358,7 @@ public machine prepare(
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> bool8
+    reaches |os_vm|::OsPageMemory
     requires 3 <= rows.length {
     prepare_reason(file, source_pool, product, typed, tables, definition, signatures, parameters, members, selected, rows, output) == 0u8
 }
@@ -387,6 +377,7 @@ public machine prepare_reason(
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> u8
+    reaches |os_vm|::OsPageMemory
     requires 3 <= rows.length {
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
@@ -441,8 +432,6 @@ public machine prepare_reason(
                             let span: |syntax|::PageHandleSpan = signature.parameters;
                             let start: u64 = (span.start.arena_index as u64) -| 1;
                             let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, at);
-                            mutable text: [u8; 8192];
-                            mutable names: |encoding|::Writer = |encoding|::start();
                             transition {
                                 !signature.bodyless || signature.native_callback_parameters.count != 0 || signature.generics.type_parameters.count != 0 || signature.generics.lifetime_parameters.count != 0 ->
                                     15u8,
@@ -458,54 +447,120 @@ public machine prepare_reason(
                                     20u8,
                                 !plain_return(tables, product, typed, signature.return_type, first.generation, |typing|::type_data_c(@typed.pool, header)) ->
                                     21u8,
-                                _ -> {
-                                    let sp_err: u8 = signature_parameters(
+                                _ ->
+                                    encode_signature(
                                         file,
                                         source,
+                                        source_pool,
                                         product,
                                         typed,
                                         tables,
-                                        parameters,
+                                        definition.name.source_span,
+                                        members[leaf],
+                                        parameter,
+                                        first.generation,
+                                        owner,
+                                        outer,
                                         requirement,
+                                        index,
+                                        selected,
+                                        slot,
+                                        at - start,
+                                        parameters,
                                         span,
                                         |typing|::type_data_a(@typed.pool, header),
-                                        span.count,
-                                        @mutable text[..],
-                                        @mutable names
-                                    );
-                                    transition {
-                                        sp_err != 0u8 -> 30u8 +| sp_err,
-                                        !names.ok || names.length > text.length -> 23u8,
-                                        _ ->
-                                            finish_prepared_signature(
-                                                file,
-                                                source,
-                                                source_pool,
-                                                product,
-                                                typed,
-                                                tables,
-                                                definition.name.source_span,
-                                                members[leaf],
-                                                parameter,
-                                                first.generation,
-                                                owner,
-                                                outer,
-                                                requirement,
-                                                index,
-                                                selected,
-                                                slot,
-                                                at - start,
-                                                @text[..names.length],
-                                                rows,
-                                                output
-                                            )
-                                    }
-                                }
+                                        rows,
+                                        output
+                                    )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+machine encode_signature(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    source_pool: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    owner_name_span: |syntax|::SyntaxSourceSpan,
+    member_ident: |ids|::Identifier,
+    parameter: |machines|::StateParameterNode,
+    generation: u32,
+    owner: u32,
+    outer: u64,
+    requirement: u32,
+    index: u64,
+    selected: u32,
+    slot: u64,
+    position: u64,
+    parameters: @|machines|::ParameterPage,
+    span: |syntax|::PageHandleSpan,
+    first_argument: u32,
+    rows: @mutable [|answers|::Declaration],
+    output: @mutable [u8]
+) -> u8
+    reaches |os_vm|::OsPageMemory
+    requires 3 <= rows.length
+        && outer < |symbols|::MAX_SYMBOLS
+        && index < |symbols|::MAX_SYMBOLS
+        && slot < |symbols|::MAX_SYMBOLS
+        && slot < typed.sym_types.length {
+    mutable names: |encoding|::Writer = |encoding|::start();
+    transition |db|::allocate_zeroed::<u8>(output.length) {
+        |db|::CreateOutcome::Failed -> 23u8,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable backing: |db|::DynamicBuffer<u8> = move buffer;
+            let text: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable backing);
+            let parameter_error: u8 = signature_parameters(
+                file,
+                source,
+                product,
+                typed,
+                tables,
+                parameters,
+                requirement,
+                span,
+                first_argument,
+                span.count,
+                @mutable text[..],
+                @mutable names
+            );
+            let result: u8 = match {
+                !names.ok -> OUTPUT_FULL,
+                parameter_error != 0u8 -> 30u8 +| parameter_error,
+                names.length > text.length -> 23u8,
+                _ ->
+                    finish_prepared_signature(
+                        file,
+                        source,
+                        source_pool,
+                        product,
+                        typed,
+                        tables,
+                        owner_name_span,
+                        member_ident,
+                        parameter,
+                        generation,
+                        owner,
+                        outer,
+                        requirement,
+                        index,
+                        selected,
+                        slot,
+                        position,
+                        @text[..names.length],
+                        rows,
+                        output
+                    )
+            };
+            |db|::release::<u8>(move backing);
+            result
         }
     }
 }
@@ -532,6 +587,7 @@ machine finish_prepared_signature(
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> u8
+    reaches |os_vm|::OsPageMemory
     requires 3 <= rows.length
         && outer < |symbols|::MAX_SYMBOLS
         && index < |symbols|::MAX_SYMBOLS
@@ -559,9 +615,13 @@ machine finish_prepared_signature(
         @mutable writer
     ).span;
     transition {
+        !writer.ok -> OUTPUT_FULL,
         child.qualified_type.len == 0 -> 24u8,
         !encode(file, source_pool, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, index)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)), param_names, @mutable parent, @mutable child, output, @mutable writer) ->
-            25u8,
+            match writer.ok {
+                true -> 25u8,
+                false -> OUTPUT_FULL
+            },
         _ -> {
             rows[0] = |answers|::Declaration { symbol: owner, name: owner_name_span, .. };
             rows[1] = parent;

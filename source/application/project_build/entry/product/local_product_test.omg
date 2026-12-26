@@ -994,8 +994,12 @@ public machine test_two_targets_select_different_local_machines(
         }
     };
     |types|::init_typed_side_table(@mutable typed);
-    |fixture|::check(primary > 0 && (primary as u64) <= typed.sym_types.length && (primary as u64) <= |symbols|::MAX_SYMBOLS);
-    |fixture|::check(other > 0 && (other as u64) <= typed.sym_types.length && (other as u64) <= |symbols|::MAX_SYMBOLS);
+    |fixture|::check(primary > 0);
+    |fixture|::check((primary as u64) <= typed.sym_types.length);
+    |fixture|::check((primary as u64) <= |symbols|::MAX_SYMBOLS);
+    |fixture|::check(other > 0);
+    |fixture|::check((other as u64) <= typed.sym_types.length);
+    |fixture|::check((other as u64) <= |symbols|::MAX_SYMBOLS);
     let main_row: u64 = (primary - 1) as u64;
     let start_row: u64 = (other - 1) as u64;
     mutable main_overload: |symbols|::MachineOverload = |symbols|::machine_overloads_get(product, main_row);

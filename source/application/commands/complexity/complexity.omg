@@ -45,7 +45,6 @@ use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/hashes/blake3.omg;
-use project_build/inputs/slab_views.omg;
 
 const ARTIFACT_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const REPORT_BUF_INITIAL_BYTES: u64 = 65536u64;
@@ -589,7 +588,7 @@ machine build_and_analyze_inner(
         ) {
         false -> fail_analysis(),
         true -> {
-            transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
+            transition allocate_bytes_buffer(0u64) {
                 |db|::CreateOutcome::Failed -> fail_analysis(),
                 |db|::CreateOutcome::Ok { buffer } -> {
                     mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
@@ -611,7 +610,7 @@ machine build_and_analyze_inner(
                         report_text,
                         frontend_workspace,
                         slabs,
-                        |db|::as_mut_slice::<u8>(@mutable library_bytes)
+                        @mutable library_bytes
                     );
                     |db|::release::<u8>(move library_bytes);
                     outcome
@@ -639,7 +638,7 @@ machine analyze_build_with_library_bytes(
     report_text: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
-    library_bytes: @mutable [u8]
+    library_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> SingleAnalysisOutcome
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -735,7 +734,7 @@ machine check_product_and_analyze_with_slabs(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |page_slabs|::allocate(|slab_views|::DEFAULT_PAGE_CAPACITY) {
+    transition |page_slabs|::allocate_root() {
         |page_slabs|::Allocation::Failed -> fail_analysis(),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;

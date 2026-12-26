@@ -265,18 +265,26 @@ public machine finish_staged_application(
     }
 }
 
-const APP_DECL_SCRATCH_CAP: u64 = 65536u64;
-const APP_GOALS_CAP: u64 = 16384u64;
-const APP_TYPES_CAP: u64 = 16384u64;
-const APP_GRAPH_ROWS_CAP: u64 = 4096u64;
-const APP_RL_PLACES_CAP: u64 = 16384u64;
-const APP_RL_FIELDS_CAP: u64 = 32768u64;
-const APP_RL_KEYS_CAP: u64 = 65536u64;
-const APP_RL_DOMAINS_CAP: u64 = 4096u64;
-const APP_RL_CLAUSES_CAP: u64 = 4096u64;
-const APP_SCALAR_PARAMS_CAP: u64 = 65536u64;
-const APP_SCALAR_OPS_CAP: u64 = 262144u64;
-const APP_SCALAR_ARGS_CAP: u64 = 262144u64;
+// Metadata is a slice of the artifact. The identity directory includes
+// the evidence keys, so it bounds the goal index on both verification paths.
+machine nonempty(
+    count: u64
+) -> u64
+    ensures result >= 1u64 {
+    match count == 0u64 {
+        true -> 1u64,
+        false -> count
+    }
+}
+
+// Start with a fraction of the payload for each retained column. A decode
+// retry can increase that share up to one row per input byte.
+machine initial_rows(
+    bytes: u64
+) -> u64
+    ensures result >= 1u64 {
+    nonempty(bytes / 256u64)
+}
 
 data ManifestScratchBuffers [linear] {
     decl: |dyn|::DynamicBuffer<u8>;
@@ -483,12 +491,14 @@ data AppInspectionBuffersOutcome {
 }
 
 machine alloc_app_inspection_tail(
+    rows: u64,
     decl_buf: |dyn|::DynamicBuffer<u8>,
     goals_buf: |dyn|::DynamicBuffer<|evidence|::GoalLink>,
     types_buf: |dyn|::DynamicBuffer<u32>
 ) -> AppInspectionBuffersOutcome
+    requires rows >= 1u64
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scope|::GraphMachine>(APP_GRAPH_ROWS_CAP) {
+    match |dyn|::allocate_zeroed::<|scope|::GraphMachine>(rows) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move decl_buf);
             |dyn|::release::<|evidence|::GoalLink>(move goals_buf);
@@ -496,7 +506,7 @@ machine alloc_app_inspection_tail(
             AppInspectionBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as graph_buf } ->
-            match alloc_app_retained_buffers(APP_RL_PLACES_CAP, APP_RL_FIELDS_CAP, APP_RL_KEYS_CAP, APP_RL_DOMAINS_CAP, APP_RL_CLAUSES_CAP) {
+            match alloc_app_retained_buffers(rows, rows, rows, rows, rows) {
                 AppRetainedBuffersOutcome::Failed -> {
                     |dyn|::release::<u8>(move decl_buf);
                     |dyn|::release::<|evidence|::GoalLink>(move goals_buf);
@@ -519,24 +529,27 @@ machine alloc_app_inspection_tail(
 }
 
 machine alloc_app_inspection_buffers(
+    bytes: u64,
+    identities: u64
 ) -> AppInspectionBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(APP_DECL_SCRATCH_CAP) {
+    match |dyn|::allocate_zeroed::<u8>(nonempty(bytes)) {
         |dyn|::CreateOutcome::Failed -> AppInspectionBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as decl_buf } ->
-            match |dyn|::allocate_zeroed::<|evidence|::GoalLink>(APP_GOALS_CAP) {
+            match |dyn|::allocate_zeroed::<|evidence|::GoalLink>(nonempty(identities)) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move decl_buf);
                     AppInspectionBuffersOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as goals_buf } ->
-                    match |dyn|::allocate_zeroed::<u32>(APP_TYPES_CAP) {
+                    match |dyn|::allocate_zeroed::<u32>(nonempty(identities)) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u8>(move decl_buf);
                             |dyn|::release::<|evidence|::GoalLink>(move goals_buf);
                             AppInspectionBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as types_buf } -> alloc_app_inspection_tail(move decl_buf, move goals_buf, move types_buf)
+                        |dyn|::CreateOutcome::Ok { buffer as types_buf } ->
+                            alloc_app_inspection_tail(initial_rows(bytes), move decl_buf, move goals_buf, move types_buf)
                     }
             }
     }
@@ -554,113 +567,31 @@ machine release_app_inspection_buffers(
     release_app_retained_buffers(move retained);
 }
 
-const APP_MAX_GROW_CAP: u64 = 1073741824u64;
-
-machine next_double_capacity(
-    current: u64
-) -> u64 {
-    transition current == 0u64 || current > APP_MAX_GROW_CAP / 2u64 {
-        true -> 0u64,
-        false -> current * 2u64
-    }
-}
-
-machine grow_app_inspection_and_scalar(
-    ibufs: @mutable AppInspectionBuffers,
-    sbufs: @mutable ScalarVerifyBuffers
+machine grow_column<Element [copy]>(
+    column: @mutable |dyn|::DynamicBuffer<Element>,
+    required: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    let decl_next: u64 = next_double_capacity(|dyn|::as_slice::<u8>(@ibufs.decl).length);
-    transition decl_next == 0u64 || !|dyn|::resize_zeroed_in_place::<u8>(@mutable ibufs.decl, decl_next) {
-        true -> false,
-        false -> {
-            let goals_next: u64 = next_double_capacity(|dyn|::as_slice::<|evidence|::GoalLink>(@ibufs.goals).length);
-            transition goals_next == 0u64 || !|dyn|::resize_zeroed_in_place::<|evidence|::GoalLink>(@mutable ibufs.goals, goals_next) {
-                true -> false,
-                false -> {
-                    let types_next: u64 = next_double_capacity(|dyn|::as_slice::<u32>(@ibufs.types).length);
-                    transition types_next == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable ibufs.types, types_next) {
-                        true -> false,
-                        false -> grow_app_inspection_tail(ibufs, sbufs)
-                    }
-                }
-            }
-        }
-    }
+    |dyn|::ensure_len_zeroed_in_place::<Element>(column, required)
 }
 
-machine grow_app_inspection_tail(
-    ibufs: @mutable AppInspectionBuffers,
-    sbufs: @mutable ScalarVerifyBuffers
+machine grow_inspection(
+    inspection: @mutable AppInspectionBuffers,
+    scalar: @mutable ScalarVerifyBuffers,
+    rows: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    let graph_next: u64 = next_double_capacity(|dyn|::as_slice::<|scope|::GraphMachine>(@ibufs.graph_rows).length);
-    transition graph_next == 0u64 || !|dyn|::resize_zeroed_in_place::<|scope|::GraphMachine>(@mutable ibufs.graph_rows, graph_next) {
-        true -> false,
-        false -> {
-            let places_next: u64 = next_double_capacity(|dyn|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places).length);
-            transition places_next == 0u64 || !|dyn|::resize_zeroed_in_place::<|retained|::Place>(@mutable ibufs.retained.rl_places, places_next) {
-                true -> false,
-                false -> {
-                    let fields_next: u64 = next_double_capacity(|dyn|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields).length);
-                    transition fields_next == 0u64 || !|dyn|::resize_zeroed_in_place::<|retained|::Field>(@mutable ibufs.retained.rl_fields, fields_next) {
-                        true -> false,
-                        false -> grow_app_retained_and_scalar(ibufs, sbufs)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine grow_app_retained_and_scalar(
-    ibufs: @mutable AppInspectionBuffers,
-    sbufs: @mutable ScalarVerifyBuffers
-) -> bool8
-    reaches |vm|::OsPageMemory {
-    let keys_next: u64 = next_double_capacity(|dyn|::as_slice::<u64>(@ibufs.retained.rl_keys).length);
-    transition keys_next == 0u64 || !|dyn|::resize_zeroed_in_place::<u64>(@mutable ibufs.retained.rl_keys, keys_next) {
-        true -> false,
-        false -> {
-            let domains_next: u64 = next_double_capacity(|dyn|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains).length);
-            transition domains_next == 0u64 || !|dyn|::resize_zeroed_in_place::<|retained|::DomainRow>(@mutable ibufs.retained.rl_domains, domains_next) {
-                true -> false,
-                false -> {
-                    let clauses_next: u64 = next_double_capacity(|dyn|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses).length);
-                    transition clauses_next == 0u64 || !|dyn|::resize_zeroed_in_place::<|conditions|::Comparison>(
-                            @mutable ibufs.retained.rl_clauses,
-                            clauses_next
-                        ) {
-                        true -> false,
-                        false -> grow_scalar_verify_buffers(sbufs)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine grow_scalar_verify_buffers(
-    sbufs: @mutable ScalarVerifyBuffers
-) -> bool8
-    reaches |vm|::OsPageMemory {
-    let params_next: u64 = next_double_capacity(|dyn|::as_slice::<|scalar_body|::ScalarValue>(@sbufs.parameters).length);
-    transition params_next == 0u64 || !|dyn|::resize_zeroed_in_place::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters, params_next) {
-        true -> false,
-        false -> {
-            let ops_next: u64 = next_double_capacity(|dyn|::as_slice::<|scalar_body|::ScalarOperation>(@sbufs.operations).length);
-            transition ops_next == 0u64 || !|dyn|::resize_zeroed_in_place::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations, ops_next) {
-                true -> false,
-                false -> {
-                    let args_next: u64 = next_double_capacity(|dyn|::as_slice::<u64>(@sbufs.arguments).length);
-                    transition args_next == 0u64 || !|dyn|::resize_zeroed_in_place::<u64>(@mutable sbufs.arguments, args_next) {
-                        true -> false,
-                        false -> true
-                    }
-                }
-            }
-        }
-    }
+    grow_column::<u32>(@mutable inspection.types, rows) && grow_column::<|scope|::GraphMachine>(@mutable inspection.graph_rows, rows) && grow_column::<|retained|::Place>(
+        @mutable inspection.retained.rl_places,
+        rows
+    ) && grow_column::<|retained|::Field>(@mutable inspection.retained.rl_fields, rows) && grow_column::<u64>(@mutable inspection.retained.rl_keys, rows)
+        && grow_column::<|retained|::DomainRow>(@mutable inspection.retained.rl_domains, rows) && grow_column::<|conditions|::Comparison>(
+        @mutable inspection.retained.rl_clauses,
+        rows
+    ) && grow_column::<|scalar_body|::ScalarValue>(@mutable scalar.parameters, rows) && grow_column::<|scalar_body|::ScalarOperation>(
+        @mutable scalar.operations,
+        rows
+    ) && grow_column::<u64>(@mutable scalar.arguments, rows)
 }
 
 // Check the completed publication before retaining its written prefix. The
@@ -818,7 +749,7 @@ public machine verify_saved_for_execution(
     scratch: @mutable SavedVerifyScratch
 ) -> SavedExecutionCheck
     reaches |vm|::OsPageMemory {
-    match alloc_manifest_scratch(APP_DECL_SCRATCH_CAP, APP_GOALS_CAP) {
+    match alloc_manifest_scratch(nonempty(artifact.length), nonempty(ids.length)) {
         ManifestScratchOutcome::Failed -> SavedExecutionCheck::Refused,
         ManifestScratchOutcome::Ok { bufs as ready_scratch } -> {
             mutable mscratch: ManifestScratchBuffers = move ready_scratch;
@@ -1060,10 +991,10 @@ machine admit_for_emit_with_grow(
     ibufs: @mutable AppInspectionBuffers,
     sbufs: @mutable ScalarVerifyBuffers,
     verification: @mutable |verify|::VerificationState,
-    remaining_grows: u64
+    rows: u64
 ) -> Admission
     reaches |vm|::OsPageMemory
-    terminates by remaining_grows {
+    terminates by artifact.length -| rows {
     let admission: Admission = admit_for_emit(
         artifact,
         origin,
@@ -1090,9 +1021,20 @@ machine admit_for_emit_with_grow(
             },
         Admission::Ready { .. } -> false
     };
-    transition can_grow && remaining_grows > 0u64 && grow_app_inspection_and_scalar(ibufs, sbufs) {
-        true -> admit_for_emit_with_grow(artifact, origin, imports, target, ids, vbufs, ibufs, sbufs, verification, remaining_grows - 1u64),
-        false -> admission
+    // Unsupported shape can also denote a real refusal. Bound growth by
+    // the supplied record stream even for malformed or adversarial input.
+    transition !can_grow || rows >= artifact.length {
+        true -> admission,
+        false -> {
+            let next: u64 = match rows <= artifact.length - rows {
+                true -> rows + rows,
+                false -> artifact.length
+            };
+            transition next > rows && next <= artifact.length && grow_inspection(ibufs, sbufs, next) {
+                true -> admit_for_emit_with_grow(artifact, origin, imports, target, ids, vbufs, ibufs, sbufs, verification, next),
+                false -> admission
+            }
+        }
     }
 }
 
@@ -1108,10 +1050,10 @@ machine decode_and_emit_with_grow(
     sbufs: @mutable ScalarVerifyBuffers,
     workspace: @mutable Workspace,
     image: @mutable [u8],
-    remaining_grows: u64
+    rows: u64
 ) -> Outcome
     reaches |vm|::OsPageMemory {
-    match admit_for_emit_with_grow(artifact, origin, @imports, target, ids, vbufs, ibufs, sbufs, @mutable workspace.verification, remaining_grows) {
+    match admit_for_emit_with_grow(artifact, origin, @imports, target, ids, vbufs, ibufs, sbufs, @mutable workspace.verification, rows) {
         Admission::Refused { outcome } -> outcome,
         Admission::Ready { entry, fingerprint } -> {
             let block_literals: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b);
@@ -1161,7 +1103,9 @@ machine emit_with_slots_with_ibufs(
     image: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory {
-    match alloc_scalar_verify_buffers(APP_SCALAR_PARAMS_CAP, APP_SCALAR_OPS_CAP, APP_SCALAR_ARGS_CAP) {
+    let rows: u64 = initial_rows(artifact.length);
+    let scalar_rows: u64 = nonempty(artifact.length / 20u64);
+    match alloc_scalar_verify_buffers(scalar_rows, scalar_rows, nonempty(artifact.length / 8u64)) {
         ScalarVerifyBuffersOutcome::Failed -> Outcome::PublicationFailed,
         ScalarVerifyBuffersOutcome::Ok { bufs as ready_sbufs } -> {
             mutable sbufs: ScalarVerifyBuffers = move ready_sbufs;
@@ -1177,7 +1121,7 @@ machine emit_with_slots_with_ibufs(
                 @mutable sbufs,
                 workspace,
                 image,
-                6u64
+                rows
             );
             release_scalar_verify_buffers(move sbufs);
             outcome
@@ -1197,7 +1141,7 @@ machine emit_with_slots_with_vbufs(
     image: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory {
-    match alloc_app_inspection_buffers() {
+    match alloc_app_inspection_buffers(artifact.length, ids.length) {
         AppInspectionBuffersOutcome::Failed -> Outcome::PublicationFailed,
         AppInspectionBuffersOutcome::Ok { bufs as ready_ibufs } -> {
             mutable ibufs: AppInspectionBuffers = move ready_ibufs;
@@ -1445,7 +1389,7 @@ machine inspect_saved_input(
     verification: @mutable |verify|::VerificationState
 ) -> SavedInspection
     reaches |vm|::OsPageMemory {
-    match alloc_manifest_scratch(APP_DECL_SCRATCH_CAP, APP_GOALS_CAP) {
+    match alloc_manifest_scratch(nonempty(artifact.length), nonempty(ids.length)) {
         ManifestScratchOutcome::Failed ->
             SavedInspection::Malformed {
                 reason: |inspection|::ModuleInspection::InvalidCatalog { status: 0u8, failed_section: 0u8, failed_offset: 0u64 }

@@ -1,3 +1,5 @@
+use {build_entry}/activation/decode_storage.omg as decode;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg;
 // OS-page-backed storage for retained source syntax and analysis pages.
 // Keeping the four per-page tables out of `build_sources::Workspace` keeps
@@ -13,13 +15,6 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 
-public machine borrow_resolved<'pages>(
-    buffer: @'pages mutable |pages|::PageBuffer<|resolver|::ResolvedPage>
-) -> @'pages mutable [|resolver|::ResolvedPage]
-    reaches none {
-    |pages|::as_mut_slice::<|resolver|::ResolvedPage>(buffer)
-}
-
 public machine slice_resolved<'pages>(
     buffer: @'pages |pages|::PageBuffer<|resolver|::ResolvedPage>
 ) -> @'pages [|resolver|::ResolvedPage]
@@ -28,26 +23,26 @@ public machine slice_resolved<'pages>(
 }
 
 public machine borrow_bytes<'pages>(
-    buffer: @'pages mutable |pages|::PageBuffer<u8>
+    buffer: @'pages mutable |db|::DynamicBuffer<u8>
 ) -> @'pages mutable [u8]
     reaches none {
-    |pages|::as_mut_slice::<u8>(buffer)
+    |db|::as_mut_slice::<u8>(buffer)
 }
 
 public machine slice_bytes<'pages>(
-    buffer: @'pages |pages|::PageBuffer<u8>
+    buffer: @'pages |db|::DynamicBuffer<u8>
 ) -> @'pages [u8]
     reaches none {
-    |pages|::as_slice::<u8>(buffer)
+    |db|::as_slice::<u8>(buffer)
 }
 
 public machine slice_bytes_prefix<'pages>(
-    buffer: @'pages |pages|::PageBuffer<u8>,
+    buffer: @'pages |db|::DynamicBuffer<u8>,
     end: u64
 ) -> @'pages [u8]
     reaches none
-    requires end <= buffer.count {
-    let bytes: @'pages [u8] = |pages|::as_slice::<u8>(buffer);
+    requires end <= buffer.length {
+    let bytes: @'pages [u8] = |db|::as_slice::<u8>(buffer);
     @bytes[..end]
 }
 
@@ -57,11 +52,11 @@ public data PageStorage [linear] {
     typed_pages: |typing|::TypedBatch;
     prepared_pages: |preparation|::PreparedBatch;
     scratch: |views|::Scratch;
-    product_pool: |pages|::PageBuffer<u8>;
-    successor_pool: |pages|::PageBuffer<u8>;
-    original_pool: |pages|::PageBuffer<u8>;
-    bound_pool: |pages|::PageBuffer<u8>;
-    dec_scratch: |pages|::PageBuffer<u8>;
+    product_pool: |db|::DynamicBuffer<u8>;
+    successor_pool: |db|::DynamicBuffer<u8>;
+    original_pool: |db|::DynamicBuffer<u8>;
+    bound_pool: |db|::DynamicBuffer<u8>;
+    dec_scratch: |decode|::Storage;
 }
 
 public data Allocation {
@@ -108,7 +103,7 @@ public machine release(
     release_bytes(move successor_pool);
     release_bytes(move original_pool);
     release_bytes(move bound_pool);
-    release_bytes(move dec_scratch);
+    |decode|::release(move dec_scratch);
 }
 
 public machine release_project(
@@ -128,11 +123,11 @@ data PageBuffers [linear] {
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>;
     typed_pages: |typing|::TypedBatch;
     prepared_pages: |preparation|::PreparedBatch;
-    product_pool: |pages|::PageBuffer<u8>;
-    successor_pool: |pages|::PageBuffer<u8>;
-    original_pool: |pages|::PageBuffer<u8>;
-    bound_pool: |pages|::PageBuffer<u8>;
-    dec_scratch: |pages|::PageBuffer<u8>;
+    product_pool: |db|::DynamicBuffer<u8>;
+    successor_pool: |db|::DynamicBuffer<u8>;
+    original_pool: |db|::DynamicBuffer<u8>;
+    bound_pool: |db|::DynamicBuffer<u8>;
+    dec_scratch: |decode|::Storage;
 }
 
 data PageBuffersOutcome {
@@ -163,58 +158,52 @@ machine release_page_buffers(
     release_bytes(move successor_pool);
     release_bytes(move original_pool);
     release_bytes(move bound_pool);
-    release_bytes(move dec_scratch);
+    |decode|::release(move dec_scratch);
 }
 
-public machine allocate(
-    page_count: u64
+public machine allocate_root(
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition page_count == 0 {
-        true -> Allocation::Failed,
-        false -> {
-            transition allocate_page_buffers(page_count) {
-                PageBuffersOutcome::Failed -> Allocation::Failed,
-                PageBuffersOutcome::Ready { buffers } -> {
-                    transition |packed|::block_create() {
-                        |packed|::BlockCreateOutcome::Failed -> {
+    transition allocate_page_buffers() {
+        PageBuffersOutcome::Failed -> Allocation::Failed,
+        PageBuffersOutcome::Ready { buffers } -> {
+            transition |packed|::block_create() {
+                |packed|::BlockCreateOutcome::Failed -> {
+                    release_page_buffers(move buffers);
+                    Allocation::Failed
+                },
+                |packed|::BlockCreateOutcome::Ok { block as additional } -> {
+                    transition |views|::create_scratch() {
+                        |views|::ScratchOutcome::Failed -> {
+                            release_parsed(move additional);
                             release_page_buffers(move buffers);
                             Allocation::Failed
                         },
-                        |packed|::BlockCreateOutcome::Ok { block as additional } -> {
-                            transition |views|::create_scratch() {
-                                |views|::ScratchOutcome::Failed -> {
-                                    release_parsed(move additional);
-                                    release_page_buffers(move buffers);
-                                    Allocation::Failed
-                                },
-                                |views|::ScratchOutcome::Ok { scratch } -> {
-                                    let {
-                                        additional_bindings,
-                                        typed_pages,
-                                        prepared_pages,
-                                        product_pool,
-                                        successor_pool,
-                                        original_pool,
-                                        bound_pool,
-                                        dec_scratch
-                                    } = move buffers;
-                                    Allocation::Ready {
-                                        slabs: PageStorage {
-                                            additional: move additional,
-                                            additional_bindings: move additional_bindings,
-                                            typed_pages: move typed_pages,
-                                            prepared_pages: move prepared_pages,
-                                            scratch: move scratch,
-                                            product_pool: move product_pool,
-                                            successor_pool: move successor_pool,
-                                            original_pool: move original_pool,
-                                            bound_pool: move bound_pool,
-                                            dec_scratch: move dec_scratch
-                                        }
-                                    }
+                        |views|::ScratchOutcome::Ok { scratch } -> {
+                            let {
+                                additional_bindings,
+                                typed_pages,
+                                prepared_pages,
+                                product_pool,
+                                successor_pool,
+                                original_pool,
+                                bound_pool,
+                                dec_scratch
+                            } = move buffers;
+                            Allocation::Ready {
+                                slabs: PageStorage {
+                                    additional: move additional,
+                                    additional_bindings: move additional_bindings,
+                                    typed_pages: move typed_pages,
+                                    prepared_pages: move prepared_pages,
+                                    scratch: move scratch,
+                                    product_pool: move product_pool,
+                                    successor_pool: move successor_pool,
+                                    original_pool: move original_pool,
+                                    bound_pool: move bound_pool,
+                                    dec_scratch: move dec_scratch
                                 }
                             }
                         }
@@ -226,12 +215,11 @@ public machine allocate(
 }
 
 machine allocate_page_buffers(
-    page_count: u64
 ) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_resolved(page_count) {
+    transition allocate_resolved() {
         ResolvedAllocation::Failed -> PageBuffersOutcome::Failed,
         ResolvedAllocation::Ready { storage as additional_bindings } -> allocate_buffers_typed(move additional_bindings)
     }
@@ -271,28 +259,27 @@ machine allocate_buffers_prepared(
 }
 
 data BytesAllocation {
-    case Ready(storage: |pages|::PageBuffer<u8>);
+    case Ready(storage: |db|::DynamicBuffer<u8>);
     case Failed;
 }
 
 machine release_bytes(
-    storage: |pages|::PageBuffer<u8>
+    storage: |db|::DynamicBuffer<u8>
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    |pages|::release_plain::<u8>(move storage);
+    |db|::release::<u8>(move storage);
 }
 
 machine allocate_bytes_pool(
-    needed: u64
 ) -> BytesAllocation
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed::<u8>(needed) {
-        |pages|::ZeroedAllocation::Failed -> BytesAllocation::Failed,
-        |pages|::ZeroedAllocation::Ready { storage } -> BytesAllocation::Ready { storage: move storage }
+    transition |db|::allocate_zeroed::<u8>(0u64) {
+        |db|::CreateOutcome::Failed -> BytesAllocation::Failed,
+        |db|::CreateOutcome::Ok { buffer as storage } -> BytesAllocation::Ready { storage: move storage }
     }
 }
 
@@ -304,7 +291,7 @@ machine allocate_buffers_product_pool(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_bytes_pool(|views|::PRODUCT_POOL_BYTES) {
+    transition allocate_bytes_pool() {
         BytesAllocation::Failed -> {
             release_resolved(move additional_bindings);
             |typing|::release_batch(move typed_pages);
@@ -320,12 +307,12 @@ machine allocate_buffers_successor_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
-    product_pool: |pages|::PageBuffer<u8>
+    product_pool: |db|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_bytes_pool(|views|::SUCCESSOR_POOL_BYTES) {
+    transition allocate_bytes_pool() {
         BytesAllocation::Failed -> {
             release_resolved(move additional_bindings);
             |typing|::release_batch(move typed_pages);
@@ -342,13 +329,13 @@ machine allocate_buffers_original_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
-    product_pool: |pages|::PageBuffer<u8>,
-    successor_pool: |pages|::PageBuffer<u8>
+    product_pool: |db|::DynamicBuffer<u8>,
+    successor_pool: |db|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_bytes_pool(|views|::ORIGINAL_POOL_BYTES) {
+    transition allocate_bytes_pool() {
         BytesAllocation::Failed -> {
             release_resolved(move additional_bindings);
             |typing|::release_batch(move typed_pages);
@@ -373,14 +360,14 @@ machine allocate_buffers_bound_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
-    product_pool: |pages|::PageBuffer<u8>,
-    successor_pool: |pages|::PageBuffer<u8>,
-    original_pool: |pages|::PageBuffer<u8>
+    product_pool: |db|::DynamicBuffer<u8>,
+    successor_pool: |db|::DynamicBuffer<u8>,
+    original_pool: |db|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_bytes_pool(|views|::BOUND_POOL_BYTES) {
+    transition allocate_bytes_pool() {
         BytesAllocation::Failed -> {
             release_resolved(move additional_bindings);
             |typing|::release_batch(move typed_pages);
@@ -407,16 +394,16 @@ machine allocate_buffers_dec_scratch(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
-    product_pool: |pages|::PageBuffer<u8>,
-    successor_pool: |pages|::PageBuffer<u8>,
-    original_pool: |pages|::PageBuffer<u8>,
-    bound_pool: |pages|::PageBuffer<u8>
+    product_pool: |db|::DynamicBuffer<u8>,
+    successor_pool: |db|::DynamicBuffer<u8>,
+    original_pool: |db|::DynamicBuffer<u8>,
+    bound_pool: |db|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_bytes_pool(|views|::DEC_SCRATCH_BYTES) {
-        BytesAllocation::Failed -> {
+    transition |decode|::allocate() {
+        |decode|::Allocation::Failed -> {
             release_resolved(move additional_bindings);
             |typing|::release_batch(move typed_pages);
             |preparation|::release_batch(move prepared_pages);
@@ -426,7 +413,7 @@ machine allocate_buffers_dec_scratch(
             release_bytes(move bound_pool);
             PageBuffersOutcome::Failed
         },
-        BytesAllocation::Ready { storage as dec_scratch } ->
+        |decode|::Allocation::Ready { storage as dec_scratch } ->
             PageBuffersOutcome::Ready {
                 buffers: PageBuffers {
                     additional_bindings: move additional_bindings,
@@ -440,17 +427,6 @@ machine allocate_buffers_dec_scratch(
                 }
             }
     }
-}
-
-// Root and child evaluations can retry on a larger slab. A suspended Build
-// keeps its query slab for the whole invocation. Reserve the hosted tier
-// here because packed syntax columns can fill before the file directory.
-public machine allocate_root(
-) -> Allocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    allocate(|views|::DEFAULT_PAGE_CAPACITY)
 }
 
 public machine allocate_project(
@@ -471,13 +447,13 @@ public machine extend_root(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate(|views|::CHILD_PAGE_CAPACITY) {
+    transition allocate_root() {
         Allocation::Failed -> {
             release(move root);
             ProjectAllocation::Failed
         },
         Allocation::Ready { slabs as child } -> {
-            transition allocate(|views|::HOSTED_PAGE_CAPACITY) {
+            transition allocate_root() {
                 Allocation::Failed -> {
                     release(move root);
                     release(move child);
@@ -503,19 +479,6 @@ public machine extend_root(
                     }
             }
         }
-    }
-}
-
-// --- Scaled Product slab sizing ---------------------------------------------
-
-public machine next_product_capacity(
-    current: u64
-) -> u64 {
-    transition {
-        current < |views|::HOSTED_PAGE_CAPACITY -> |views|::HOSTED_PAGE_CAPACITY,
-        current < |views|::PRODUCT_PAGE_CAPACITY -> |views|::PRODUCT_PAGE_CAPACITY,
-        current < |views|::MAX_PAGE_CAPACITY -> |views|::MAX_PAGE_CAPACITY,
-        _ -> 0u64
     }
 }
 
@@ -545,12 +508,11 @@ machine release_resolved(
 }
 
 machine allocate_resolved(
-    needed: u64
 ) -> ResolvedAllocation
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed::<|resolver|::ResolvedPage>(needed) {
+    transition |views|::empty_bindings() {
         |pages|::ZeroedAllocation::Failed -> ResolvedAllocation::Failed,
         |pages|::ZeroedAllocation::Ready { storage } -> ResolvedAllocation::Ready { storage: move storage }
     }

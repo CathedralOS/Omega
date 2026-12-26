@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use arguments/build_inputs.omg as capture;
 use project_build/inputs/build_sources.omg as build;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -17,7 +18,7 @@ public machine capture_entry(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     workspace: @mutable |bound|::Workspace,
-    bound_pool: @mutable [u8],
+    bound_pool: @mutable |db|::DynamicBuffer<u8>,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Member
@@ -31,7 +32,7 @@ public machine capture_entry(
         |bound|::Imports::Selected { primary, size } -> {
             transition {
                 workspace.capture_failed -> |bound|::Member::Failed { reason: |bound|::Preparation::ReadFailed },
-                workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !|bound|::same_members(workspace, bound_pool, 0)) ->
+                workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !|bound|::same_members(workspace, |db|::as_slice::<u8>(@$bound_pool), 0)) ->
                     |bound|::Member::Failed { reason: |bound|::Preparation::PathChanged },
                 workspace.files.used == 0 && !blocks? |hosted_sources|::read(|hosted_sources|::Origin::Bound { inputs: inputs, inputs_pool: inputs_pool, inputs_successor_pool: inputs_successor_pool, entries: |hosted_sources|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |hosted_sources|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, bound_pool, @mutable workspace.files, 0) -> {
                     workspace.capture_failed = true;

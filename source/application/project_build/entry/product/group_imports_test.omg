@@ -107,7 +107,10 @@ machine selects(
     match selected {
         |deferred|::Selection::Refused -> check(expected.length == 0 && output.count == 0 && output.local_count == 0 && output.used == 0),
         |deferred|::Selection::Local { ordinal } -> {
-            check(expected.length > 0 && output.count == 1 && output.local_count == 1 && output.edges[0].ordinal == ordinal);
+            check(expected.length > 0);
+            check(output.count == 1);
+            check(output.local_count == 1);
+            check(output.edges[0].ordinal == ordinal);
             check(
                 ordinal == match role {
                     |groups|::Role::Requirement -> 0u64,
@@ -156,7 +159,8 @@ machine resolve(
     |symbols|::module_in_build_scope_set(@mutable page.resolved, 0, true);
     let name: u32 = |symbols|::intern_name(@mutable page.resolved.names, "build");
     let id: u32 = |symbols|::insert_symbol_raw(@mutable page.resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, name, true, 0, 56, 61);
-    check(id > 0 && (id as u64) <= |symbols|::MAX_SYMBOLS);
+    check(id > 0);
+    check((id as u64) <= |symbols|::MAX_SYMBOLS);
     let slot: u64 = (id - 1) as u64;
     |symbols|::machine_name_spans_set(@mutable page.resolved, slot, span(56, 61));
     let requirement: |groups|::Role = |groups|::Role::Requirement;

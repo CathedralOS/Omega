@@ -23,8 +23,6 @@ use {system}/console/stderr.omg as err;
 
 use project_build/inputs/host_target.omg as hosted;
 use project_build/project_build.omg as build;
-use project_build/planning/check_subject.omg as subject;
-use project_build/queries/bundled_input.omg as bundled;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -1093,10 +1091,6 @@ machine prepare_saved_snapshot_with_emission(
     }
 }
 
-const SUBJECT_END: u64 = |subject|::SUBJECT_BYTES_CAPACITY;
-const LIBRARY_END: u64 = SUBJECT_END + |bundled|::LIBRARY_BYTES_CAPACITY;
-const ARTIFACT_END: u64 = LIBRARY_END + |executable|::MAX_ARTIFACT_BYTES;
-
 machine compile_batch(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
@@ -1132,21 +1126,26 @@ machine compile_batch(
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
-                    // Only a check can retain a subject during load. For other
-                    // modes read the root before reserving any target windows.
-                    // Keep both arms separate so their load claims do not merge.
-                    let checking: bool8 = !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check;
-                    transition checking {
-                        true -> {
-                            transition |db|::allocate_zeroed::<u8>(SUBJECT_END) {
+                    transition |db|::allocate_zeroed::<u8>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |page_slabs|::release(move root);
+                            |frontend|::stage06_workspace_release(move stage06);
+
+                            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                            |req_outcome|::outcome_internal_failure()
+                        },
+                        |db|::CreateOutcome::Ok { buffer as owned_subject_bytes } -> {
+                            mutable subject_bytes: |db|::DynamicBuffer<u8> = move owned_subject_bytes;
+                            transition |db|::allocate_zeroed::<u8>(0u64) {
                                 |db|::CreateOutcome::Failed -> {
                                     |page_slabs|::release(move root);
                                     |frontend|::stage06_workspace_release(move stage06);
+                                    |db|::release::<u8>(move subject_bytes);
                                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                                     |req_outcome|::outcome_internal_failure()
                                 },
-                                |db|::CreateOutcome::Ok { buffer as sized } -> {
-                                    mutable storage: |db|::DynamicBuffer<u8> = move sized;
+                                |db|::CreateOutcome::Ok { buffer as owned_library_bytes } -> {
+                                    mutable library_bytes: |db|::DynamicBuffer<u8> = move owned_library_bytes;
                                     blocks? load_batch(
                                         rows,
                                         result,
@@ -1155,67 +1154,48 @@ machine compile_batch(
                                         request,
                                         inputs,
                                         project,
-                                        |db|::as_mut_slice::<u8>(@mutable storage),
+                                        @mutable subject_bytes,
                                         @mutable stage06,
                                         @mutable root
                                     );
                                     let windows: BatchWindows = batch_windows(@($project), @request);
-                                    let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
-                                        artifact,
-                                        ids,
-                                        rows,
-                                        batch,
-                                        result,
-                                        entry,
-                                        path,
-                                        request,
-                                        inputs,
-                                        project,
-                                        @mutable storage,
-                                        windows,
-                                        @mutable stage06,
-                                        emission,
-                                        move root
-                                    );
-                                    |db|::release::<u8>(move storage);
-                                    |frontend|::stage06_workspace_release(move stage06);
-                                    built
-                                }
-                            }
-                        },
-                        false -> {
-                            mutable empty: [u8; 0];
-                            blocks? load_batch(rows, result, entry, path, request, inputs, project, @mutable empty[..], @mutable stage06, @mutable root);
-                            let windows: BatchWindows = batch_windows(@($project), @request);
-                            transition |db|::allocate_zeroed::<u8>(windows.capacity) {
-                                |db|::CreateOutcome::Failed -> {
-                                    |page_slabs|::release(move root);
-                                    |frontend|::stage06_workspace_release(move stage06);
-                                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                                    |req_outcome|::outcome_internal_failure()
-                                },
-                                |db|::CreateOutcome::Ok { buffer as sized } -> {
-                                    mutable storage: |db|::DynamicBuffer<u8> = move sized;
-                                    let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
-                                        artifact,
-                                        ids,
-                                        rows,
-                                        batch,
-                                        result,
-                                        entry,
-                                        path,
-                                        request,
-                                        inputs,
-                                        project,
-                                        @mutable storage,
-                                        windows,
-                                        @mutable stage06,
-                                        emission,
-                                        move root
-                                    );
-                                    |db|::release::<u8>(move storage);
-                                    |frontend|::stage06_workspace_release(move stage06);
-                                    built
+                                    transition |db|::allocate_zeroed::<u8>(windows.capacity) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            |page_slabs|::release(move root);
+                                            |frontend|::stage06_workspace_release(move stage06);
+                                            |db|::release::<u8>(move subject_bytes);
+                                            |db|::release::<u8>(move library_bytes);
+                                            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                                            |req_outcome|::outcome_internal_failure()
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as owned_storage } -> {
+                                            mutable storage: |db|::DynamicBuffer<u8> = move owned_storage;
+                                            let built_storage: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
+                                                artifact,
+                                                ids,
+                                                rows,
+                                                batch,
+                                                result,
+                                                entry,
+                                                path,
+                                                request,
+                                                inputs,
+                                                project,
+                                                @mutable subject_bytes,
+                                                @mutable library_bytes,
+                                                @mutable storage,
+                                                windows,
+                                                @mutable stage06,
+                                                emission,
+                                                move root
+                                            );
+                                            |db|::release::<u8>(move storage);
+                                            |db|::release::<u8>(move library_bytes);
+                                            |db|::release::<u8>(move subject_bytes);
+                                            |frontend|::stage06_workspace_release(move stage06);
+                                            built_storage
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1234,7 +1214,7 @@ machine load_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    subject: @mutable [u8],
+    subject: @mutable |db|::DynamicBuffer<u8>,
     workspace: @mutable |frontend|::Stage06Workspace,
     root: @mutable |page_slabs|::PageStorage
 )
@@ -1290,11 +1270,8 @@ machine load_batch(
     project.loaded = loaded;
 }
 
-// The planner only reads subject and library windows for a Build root.
-// Publication accepts a fixed slice, so reserve its full range when used.
+// Only published artifacts share a window. Source snapshots grow independently.
 data BatchWindows [copy] {
-    subject_end: u64;
-    library_end: u64;
     artifact_end: u64;
     capacity: u64;
 }
@@ -1306,17 +1283,7 @@ machine batch_windows(
     let retain: bool8 = request.mode in |compile|::ProjectBuildModeKind::EmitPsi;
     transition {
         request.input.saved || !project.loaded -> BatchWindows { .. },
-        project.roots.free_build_machine_count != 0 ->
-            BatchWindows {
-                subject_end: SUBJECT_END,
-                library_end: LIBRARY_END,
-                artifact_end: ARTIFACT_END,
-                capacity: match retain {
-                    true -> ARTIFACT_END + |executable|::MAX_ARTIFACT_BYTES,
-                    false -> ARTIFACT_END
-                }
-            },
-        request.mode in |compile|::ProjectBuildModeKind::Check && !request.verify -> BatchWindows { .. },
+        project.roots.free_build_machine_count == 0 && request.mode in |compile|::ProjectBuildModeKind::Check && !request.verify -> BatchWindows { .. },
         _ ->
             BatchWindows {
                 artifact_end: |executable|::MAX_ARTIFACT_BYTES,
@@ -1340,6 +1307,8 @@ machine compile_batch_in_storage(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    subject_bytes: @mutable |db|::DynamicBuffer<u8>,
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     storage: @mutable |db|::DynamicBuffer<u8>,
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
@@ -1371,6 +1340,8 @@ machine compile_batch_in_storage(
                 request,
                 inputs,
                 project,
+                subject_bytes,
+                library_bytes,
                 storage,
                 windows,
                 workspace,
@@ -1394,6 +1365,8 @@ machine compile_loaded_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    subject_bytes: @mutable |db|::DynamicBuffer<u8>,
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     storage: @mutable |db|::DynamicBuffer<u8>,
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
@@ -1406,24 +1379,16 @@ machine compile_loaded_batch(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let subject_end: u64 = windows.subject_end;
-    let library_end: u64 = windows.library_end;
     let artifact_end: u64 = windows.artifact_end;
     let capacity: u64 = windows.capacity;
-    // A check may have retained subject bytes. Grow once before borrowing
-    // disjoint windows and keep the same storage across every target.
-    match subject_end == 0u64 && storage.length != capacity {
-        true -> |db|::clear::<u8>(storage),
-        false -> {}
-    };
-    transition storage.length == capacity || (|db|::ensure_capacity_bytes_in_place(storage, capacity) && |db|::resize_zeroed_in_place::<u8>(storage, capacity)) {
+    transition storage.length == capacity {
         false -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()
         },
         true -> {
             let bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(storage);
-            transition subject_end <= library_end && library_end <= artifact_end && artifact_end <= bytes.length {
+            transition artifact_end <= bytes.length {
                 false -> |req_outcome|::outcome_internal_failure(),
                 true -> {
                     mutable failed: [bool8; 15];
@@ -1438,6 +1403,8 @@ machine compile_loaded_batch(
                         request,
                         inputs,
                         project,
+                        subject_bytes,
+                        library_bytes,
                         bytes,
                         windows,
                         workspace,
@@ -1529,6 +1496,8 @@ machine run_plan_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    subject_bytes: @mutable |db|::DynamicBuffer<u8>,
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     bytes: @mutable [u8],
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
@@ -1543,8 +1512,10 @@ machine run_plan_targets(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition {
-        windows.subject_end == SUBJECT_END && windows.library_end == LIBRARY_END && windows.artifact_end == ARTIFACT_END && bytes.length >= ARTIFACT_END ->
+    let end: u64 = windows.artifact_end;
+    transition end <= bytes.length {
+        false -> rows.length,
+        true ->
             blocks? plan_targets(
                 artifact,
                 ids,
@@ -1556,72 +1527,17 @@ machine run_plan_targets(
                 request,
                 inputs,
                 project,
-                @mutable bytes[..SUBJECT_END],
-                @mutable bytes[SUBJECT_END..LIBRARY_END],
+                subject_bytes,
+                library_bytes,
                 workspace,
                 emission,
-                @mutable bytes[LIBRARY_END..ARTIFACT_END],
-                @mutable bytes[ARTIFACT_END..],
-                slabs,
-                failed,
-                0,
-                0
-            ),
-        windows.subject_end == 0u64 && windows.library_end == 0u64 && windows.artifact_end == |executable|::MAX_ARTIFACT_BYTES && bytes.length >= |executable|::MAX_ARTIFACT_BYTES -> {
-            mutable empty_subject: [u8; 0];
-            mutable empty_library: [u8; 0];
-            blocks? plan_targets(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                inputs,
-                project,
-                @mutable empty_subject[..],
-                @mutable empty_library[..],
-                workspace,
-                emission,
-                @mutable bytes[..|executable|::MAX_ARTIFACT_BYTES],
-                @mutable bytes[|executable|::MAX_ARTIFACT_BYTES..],
+                @mutable bytes[..end],
+                @mutable bytes[end..],
                 slabs,
                 failed,
                 0,
                 0
             )
-        },
-        windows.subject_end == 0u64 && windows.library_end == 0u64 && windows.artifact_end == 0u64 -> {
-            mutable empty_subject: [u8; 0];
-            mutable empty_library: [u8; 0];
-            mutable empty_artifact: [u8; 0];
-            mutable empty_retained: [u8; 0];
-            blocks? plan_targets(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                inputs,
-                project,
-                @mutable empty_subject[..],
-                @mutable empty_library[..],
-                workspace,
-                emission,
-                @mutable empty_artifact[..],
-                @mutable empty_retained[..],
-                slabs,
-                failed,
-                0,
-                0
-            )
-        },
-        _ -> rows.length
     }
 }
 
@@ -1636,8 +1552,8 @@ machine plan_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    subject_bytes: @mutable [u8],
-    library_bytes: @mutable [u8],
+    subject_bytes: @mutable |db|::DynamicBuffer<u8>,
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],

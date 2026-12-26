@@ -699,47 +699,6 @@ public machine source_entry_metadata(
     }
 }
 
-machine inspect_unknown_child_slice(
-    dir_path: @[u8],
-    rel_dir: @[u8],
-    child_name: @[u8],
-    paths_buf: @mutable [u8],
-    scratch: @mutable PackageAuditScratch,
-    buffers: @mutable PackageAuditBuffers
-) -> bool8
-    reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |vmem|::OsPageMemory
-    blocks?
-    terminates? {
-    mutable child_buf: [u8; 4096];
-    let child_len: u64 = join_child_path(dir_path, child_name, @mutable child_buf[..]);
-    transition child_len > 0u64 && child_len <= child_buf.length {
-        false -> {
-            |err|::ErrorConsole::write_line("cannot inspect package source: child path exceeds hosted buffer");
-            false
-        },
-        true -> {
-            let child_path: @[u8] = @child_buf[0u64..child_len];
-            match blocks? source_entry_metadata(child_path) {
-                |fs|::MetadataResult::Error { kind as _ } -> {
-                    |err|::ErrorConsole::write_line("cannot inspect package source: missing directory entry");
-                    false
-                },
-                |fs|::MetadataResult::Ok { meta } -> {
-                    let directory: bool8 = |fs|::metadata_is_dir(@meta) == true;
-                    transition directory || |fs|::metadata_is_file(@meta) {
-                        false -> {
-                            |err|::ErrorConsole::write("cannot inspect package source: unsupported link or special file ");
-                            |err|::ErrorConsole::write_line(child_path);
-                            false
-                        },
-                        true -> remember_child_in_slice(rel_dir, child_name, directory, paths_buf, scratch, buffers)
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine inspect_unknown_child_dyn(
     dir_path: @[u8],
     rel_dir: @[u8],
@@ -922,10 +881,10 @@ machine top_entry_allowed(
 machine account_opened_file_retained(
     file_path: @[u8],
     relative_path: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable PackageAuditScratch
 ) -> bool8
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates? {
     transition |bytes|::no_nul(file_path) {
@@ -951,7 +910,12 @@ machine account_opened_file_retained(
                                             };
                                             scratch.executable = executable;
                                             |identity|::begin_file(@mutable scratch.identity_state, relative_path, executable, length);
-                                            blocks? stream_retained_file(file, length, payload, scratch) && blocks? verify_open_file(file, @meta)
+                                            |db|::ensure_len_zeroed_in_place::<u8>(payload, scratch.retained +| length) && blocks? stream_retained_file(
+                                                file,
+                                                length,
+                                                |db|::as_mut_slice::<u8>(payload),
+                                                scratch
+                                            ) && blocks? verify_open_file(file, @meta)
                                         }
                                     }
                                 }
@@ -1008,71 +972,6 @@ machine account_opened_file_audit(
                     complete
                 }
             }
-    }
-}
-
-machine scan_source_dir_slice(
-    directory: @mutable |fs|::ReadDir,
-    dir_path: @[u8],
-    rel_dir: @[u8],
-    paths_buf: @mutable [u8],
-    scratch: @mutable PackageAuditScratch,
-    buffers: @mutable PackageAuditBuffers
-) -> bool8
-    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
-    blocks?
-    terminates? {
-    let logical_dir_len: u64 = match rel_dir.length > 0u64 {
-        true -> rel_dir.length +| 1u64,
-        false -> 0u64
-    };
-    match blocks? |fs|::Filesystem::read_dir_next(directory) {
-        |fs|::DirEntryResult::End -> true,
-        |fs|::DirEntryResult::Error { kind as _ } -> {
-            |err|::ErrorConsole::write_line("cannot inspect package source: failed reading directory entries");
-            false
-        },
-        |fs|::DirEntryResult::Ok { entry } -> {
-            transition entry.name_len <= entry.name.length {
-                false -> false,
-                true -> {
-                    let entry_name: @[u8] = @entry.name[0u64..entry.name_len];
-                    let skip_dot: bool8 = |slice_ops|::bytes_equal(entry_name, ".") || |slice_ops|::bytes_equal(entry_name, "..");
-                    let filter_len: u64 = match scratch.top_filter_len <= scratch.top_filter_names.length {
-                        true -> scratch.top_filter_len,
-                        false -> 0u64
-                    };
-                    let filtered_out: bool8 = logical_dir_len == 0u64 && scratch.top_filter_active && !top_entry_allowed(
-                        entry_name,
-                        @scratch.top_filter_names[0u64..filter_len],
-                        0u64
-                    );
-                    let excluded: bool8 = skip_dot || filtered_out || |pm_driver|::is_local_entry_excluded(logical_dir_len, entry_name);
-                    transition excluded {
-                        true -> blocks? scan_source_dir_slice(directory, dir_path, rel_dir, paths_buf, scratch, buffers),
-                        false -> {
-                            match !|pm_driver|::is_valid_snapshot_entry_name(entry_name) {
-                                true -> {
-                                    |err|::ErrorConsole::write("cannot inspect package source: noncanonical snapshot entry ");
-                                    |err|::ErrorConsole::write_line(entry_name);
-                                    false
-                                },
-                                false -> {
-                                    let step_ok: bool8 = match entry.is_dir != entry.is_file {
-                                        true -> remember_child_in_slice(rel_dir, entry_name, entry.is_dir, paths_buf, scratch, buffers),
-                                        false -> blocks? inspect_unknown_child_slice(dir_path, rel_dir, entry_name, paths_buf, scratch, buffers)
-                                    };
-                                    match step_ok {
-                                        false -> false,
-                                        true -> blocks? scan_source_dir_slice(directory, dir_path, rel_dir, paths_buf, scratch, buffers)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1141,35 +1040,6 @@ machine scan_source_dir_dyn(
     }
 }
 
-machine open_and_scan_dir_slice(
-    path: @[u8],
-    rel_dir: @[u8],
-    paths_buf: @mutable [u8],
-    scratch: @mutable PackageAuditScratch,
-    buffers: @mutable PackageAuditBuffers
-) -> bool8
-    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
-    blocks?
-    terminates? {
-    transition |bytes|::no_nul(path) {
-        false -> false,
-        true ->
-            match blocks? |fs|::Filesystem::open_dir(path as + |fshost|::Path) {
-                |fs|::OpenDirResult::Error { kind as _ } -> {
-                    |err|::ErrorConsole::write("cannot inspect package source: could not open directory ");
-                    |err|::ErrorConsole::write_line(path);
-                    false
-                },
-                |fs|::OpenDirResult::Ok { directory } -> {
-                    mutable dir_handle: |fs|::ReadDir = move directory;
-                    let scanned_ok: bool8 = blocks? scan_source_dir_slice(@mutable dir_handle, path, rel_dir, paths_buf, scratch, buffers);
-                    _ = blocks? |fs|::Filesystem::close_dir(move dir_handle);
-                    scanned_ok
-                }
-            }
-    }
-}
-
 machine open_and_scan_dir_dyn(
     path: @[u8],
     rel_dir: @[u8],
@@ -1196,43 +1066,6 @@ machine open_and_scan_dir_dyn(
                     scanned_ok
                 }
             }
-    }
-}
-
-machine walk_dirs_slice(
-    path_buf: @mutable [u8],
-    prefix_len: u64,
-    index: u64,
-    paths_buf: @mutable [u8],
-    scratch: @mutable PackageAuditScratch,
-    buffers: @mutable PackageAuditBuffers
-) -> bool8
-    requires prefix_len <= path_buf.length
-    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
-    blocks?
-    terminates? {
-    let entries_view: @[|inventory|::Entry] = |db|::as_slice::<|inventory|::Entry>(@buffers.entries);
-    transition {
-        !(index < scratch.entry_count && index < MAX_TREE_ENTRIES) -> true,
-        index >= entries_view.length -> false,
-        _ -> {
-            let entry: |inventory|::Entry = entries_view[index];
-            transition {
-                !entry.directory -> blocks? walk_dirs_slice(path_buf, prefix_len, index + 1u64, paths_buf, scratch, buffers),
-                !(entry.start < entry.end && entry.end <= MAX_TREE_PATH_BYTES && entry.end <= paths_buf.length) -> false,
-                _ -> {
-                    let full_len: u64 = append_relative_suffix(path_buf, prefix_len, @paths_buf[entry.start..entry.end]);
-                    transition full_len > prefix_len && full_len <= path_buf.length {
-                        false -> false,
-                        true ->
-                            match blocks? open_and_scan_dir_slice(@path_buf[0u64..full_len], @path_buf[prefix_len..full_len], paths_buf, scratch, buffers) {
-                                false -> false,
-                                true -> blocks? walk_dirs_slice(path_buf, prefix_len, index + 1u64, paths_buf, scratch, buffers)
-                            }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1285,11 +1118,11 @@ machine visit_retained_inventory(
     count: u64,
     entries_view: @[|inventory|::Entry],
     records_mut: @mutable [|member|::Entry],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable PackageAuditScratch
 ) -> bool8
     requires prefix_len <= path_buf.length && count <= entries_view.length && count <= records_mut.length && index <= count
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates? {
     transition index == count {
@@ -1302,13 +1135,13 @@ machine visit_retained_inventory(
                     let body: u64 = scratch.retained;
                     let ok: bool8 = match entry.directory {
                         true -> {
-                            |identity|::add_directory(@mutable scratch.identity_state, @payload[entry.start..entry.end]);
+                            |identity|::add_directory(@mutable scratch.identity_state, @|db|::as_slice::<u8>(@$payload)[entry.start..entry.end]);
                             true
                         },
                         false -> {
                             // Copy only the short relative path into the hoisted buffer so
                             // the immutable borrow of `payload` ends before streaming file bytes.
-                            let full_len: u64 = append_relative_suffix(path_buf, prefix_len, @payload[entry.start..entry.end]);
+                            let full_len: u64 = append_relative_suffix(path_buf, prefix_len, @|db|::as_slice::<u8>(@$payload)[entry.start..entry.end]);
                             match full_len > prefix_len && full_len <= path_buf.length {
                                 false -> false,
                                 true -> blocks? account_opened_file_retained(@path_buf[0u64..full_len], @path_buf[prefix_len..full_len], payload, scratch)
@@ -1385,7 +1218,7 @@ machine visit_audit_inventory(
 // choose the root. Publish the spans only after the entire read succeeds.
 public machine capture_library(
     root: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable PackageAuditScratch,
     buffers: @mutable PackageAuditBuffers
 ) -> FrozenLibrary
@@ -1411,7 +1244,7 @@ public machine capture_library(
 public machine capture_library_filtered(
     root: @[u8],
     allowed_top_names: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable PackageAuditScratch,
     buffers: @mutable PackageAuditBuffers
 ) -> FrozenLibrary
@@ -1452,7 +1285,7 @@ public machine capture_library_filtered(
 // into `payload[at..at + length]` with zero intermediate path or chunk VM allocations.
 machine capture_retained(
     root: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable PackageAuditScratch,
     buffers: @mutable PackageAuditBuffers
 ) -> bool8
@@ -1471,8 +1304,8 @@ machine capture_retained(
     let prefix_len: u64 = prepare_root_prefix(root, @mutable path_buf[..]);
     transition {
         prefix_len == 0u64 -> false,
-        !blocks? open_and_scan_dir_slice(root, "", payload, scratch, buffers) -> false,
-        !blocks? walk_dirs_slice(@mutable path_buf[..], prefix_len, 0u64, payload, scratch, buffers) -> false,
+        !blocks? open_and_scan_dir_dyn(root, "", payload, scratch, buffers) -> false,
+        !blocks? walk_dirs_dyn(@mutable path_buf[..], prefix_len, 0u64, payload, scratch, buffers) -> false,
         _ -> {
             let count: u64 = scratch.entry_count;
             let used: u64 = scratch.paths_used;
@@ -1481,7 +1314,7 @@ machine capture_retained(
                 true -> {
                     let sorted_ok: bool8 = |inventory|::sort(
                         @mutable |db|::as_mut_slice::<|inventory|::Entry>(@mutable buffers.entries)[0u64..count],
-                        @payload[0u64..used]
+                        @|db|::as_slice::<u8>(@$payload)[0u64..used]
                     );
                     transition sorted_ok && |db|::ensure_len_zeroed_in_place::<|member|::Entry>(@mutable buffers.records, count) {
                         false -> false,

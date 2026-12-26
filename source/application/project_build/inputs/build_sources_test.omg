@@ -1,3 +1,7 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use project_build/inputs/slab_views.omg as slabs;
+use {system}/virtual_memory/pages.omg;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/hosted_sources.omg as hosted;
 use project_build/planning/local_build_imports.omg as local;
@@ -106,4 +110,61 @@ public machine test_request_root_uses_only_its_own_members()
     );
     |packages|::release_closure_buffers(move graph_bufs);
     check(ok0 && ok1 && ok2);
+}
+
+// The root owns its binding separately. Only the imported suffix needs pages.
+public machine test_resolution_storage_follows_the_selected_file_count()
+    satisfies CapturedSourceTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |slabs|::empty_bindings() {
+        |pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable bindings: |pages|::PageBuffer<|resolver|::ResolvedPage> = move storage;
+            check(|slabs|::prepare_bindings(@mutable bindings, 0u64));
+            check(bindings.count == 0u64 && bindings.byte_length == 0u64);
+            check(|slabs|::prepare_bindings(@mutable bindings, 91u64));
+            check(bindings.count == 91u64);
+            check(|slabs|::prepare_bindings(@mutable bindings, 385u64));
+            check(|slabs|::prepare_bindings(@mutable bindings, 1869u64));
+            check(|slabs|::prepare_bindings(@mutable bindings, 2433u64));
+            let rows: @mutable [|resolver|::ResolvedPage] = |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable bindings);
+            match rows.length > 2432u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    rows[2432u64].source_id = 2433u64;
+                }
+            };
+            check(|slabs|::prepare_bindings(@mutable bindings, 2433u64));
+            let retained: @[|resolver|::ResolvedPage] = |pages|::as_slice::<|resolver|::ResolvedPage>(@bindings);
+            check(retained.length > 2432u64 && retained[2432u64].source_id == 2433u64);
+            |pages|::release_plain::<|resolver|::ResolvedPage>(move bindings);
+        }
+    }
+}
+
+public machine test_capture_grows_without_losing_prior_source_bytes()
+    satisfies CapturedSourceTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |db|::allocate_zeroed::<u8>(0u64) {
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable pool: |db|::DynamicBuffer<u8> = move buffer;
+            mutable captured: |local|::Captured;
+            mutable body: [u8; 65537];
+            check(|local|::store_growing("a.omg", "A", @mutable pool, @mutable captured, 0u64) in |local|::Stored::Present);
+            check(|local|::store_growing("b.omg", @body[..], @mutable pool, @mutable captured, 1u64) in |local|::Stored::Present);
+            let bytes: @[u8] = |db|::as_slice::<u8>(@pool);
+            check(bytes.length >= 65548u64 && bytes[5] == 65u8 && bytes[6] == 98u8);
+            check(captured.used == 65548u64 && captured.files[1].source.start == 11u64);
+            |db|::release::<u8>(move pool);
+        }
+    }
 }

@@ -82,6 +82,8 @@ public data SessionBuffers [linear] {
     returned_native: |returned_native|::ExecutedBuffers;
     returned_providers: |returned_providers|::ExecutedBuffers;
     calls: |db|::DynamicBuffer<|requests|::Site>;
+    query_encoded: |db|::DynamicBuffer<u8>;
+    query_payload: |db|::DynamicBuffer<u8>;
 }
 
 public data SessionBuffersOutcome {
@@ -101,6 +103,40 @@ public machine calls_mut_slice<'view>(
     |db|::as_mut_slice::<|requests|::Site>(@mutable buffers.calls)
 }
 
+data RequestStorage {
+    case Failed;
+    case Ready(calls: |db|::DynamicBuffer<|requests|::Site>, encoded: |db|::DynamicBuffer<u8>, payload: |db|::DynamicBuffer<u8>);
+}
+
+machine request_storage(
+) -> RequestStorage
+    reaches |os_vm|::OsPageMemory {
+    transition |db|::allocate::<|requests|::Site>(0u64) {
+        |db|::CreateOutcome::Failed -> RequestStorage::Failed,
+        |db|::CreateOutcome::Ok { buffer as calls } ->
+            match |db|::allocate_zeroed::<u8>(0u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|requests|::Site>(move calls);
+                    RequestStorage::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as encoded } ->
+                    match |db|::allocate_zeroed::<u8>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u8>(move encoded);
+                            |db|::release::<|requests|::Site>(move calls);
+                            RequestStorage::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as payload } ->
+                            RequestStorage::Ready {
+                                calls: move calls,
+                                encoded: move encoded,
+                                payload: move payload
+                            }
+                    }
+            }
+    }
+}
+
 machine allocate_calls_for(
     activation: |tickets|::ActivationBuffers,
     groups_streams: |group_streams|::Expectations,
@@ -118,8 +154,8 @@ machine allocate_calls_for(
     returned_providers: |returned_providers|::ExecutedBuffers
 ) -> SessionBuffersOutcome
     reaches |os_vm|::OsPageMemory {
-    transition |db|::allocate::<|requests|::Site>(0u64) {
-        |db|::CreateOutcome::<|requests|::Site>::Failed -> {
+    transition request_storage() {
+        RequestStorage::Failed -> {
             |returned_providers|::release_buffers(move returned_providers);
             |returned_native|::release_buffers(move returned_native);
             |native|::release_buffers(move native_sites);
@@ -136,7 +172,7 @@ machine allocate_calls_for(
             |tickets|::release_activation_buffers(move activation);
             SessionBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::<|requests|::Site>::Ok { buffer as calls } ->
+        RequestStorage::Ready { calls, encoded, payload } ->
             SessionBuffersOutcome::Ok {
                 buffers: SessionBuffers {
                     activation: move activation,
@@ -153,7 +189,9 @@ machine allocate_calls_for(
                     native_sites: move native_sites,
                     returned_native: move returned_native,
                     returned_providers: move returned_providers,
-                    calls: move calls
+                    calls: move calls,
+                    query_encoded: move encoded,
+                    query_payload: move payload
                 }
             }
     }
@@ -474,7 +512,15 @@ public machine published_service_names<'view>(
     buffers: @'view SessionBuffers
 ) -> @'view |companion_names|::CompanionNames
     reaches none {
-    @buffers.published_names.services
+    service_names(@buffers.published_names)
+}
+
+// A suspended query also borrows its reply storage mutably.
+public machine service_names<'view>(
+    names: @'view |source|::CompanionNamePools
+) -> @'view |companion_names|::CompanionNames
+    reaches none {
+    @names.services
 }
 
 public machine retain_groups(
@@ -574,8 +620,12 @@ public machine release_session_buffers(
         native_sites,
         returned_native,
         returned_providers,
-        calls
+        calls,
+        query_encoded,
+        query_payload
     } = move buffers;
+    |db|::release::<u8>(move query_payload);
+    |db|::release::<u8>(move query_encoded);
     |db|::release::<|requests|::Site>(move calls);
     |returned_providers|::release_buffers(move returned_providers);
     |returned_native|::release_buffers(move returned_native);

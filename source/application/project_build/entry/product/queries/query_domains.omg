@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 // constraint_identity.rs::normalized_declared_domain_identity. A constraint
 // on a Product parameter belongs to the declaring file and its attachment.
 // Resolve each attachment in the parameter's file or its written import.
@@ -209,11 +211,21 @@ machine select(
 
 // Match the reference normalizer's byte order and collapse duplicate
 // coordinates before framing them as constraint atoms.
-data Names {
-    bytes: [u8; 16384];
+data Names [linear] {
+    bytes: |db|::DynamicBuffer<u8>;
+    window: u64;
     writer: |encoding|::Writer;
-    spans: [|records|::ByteSpan; 512];
+    spans: |db|::DynamicBuffer<|records|::ByteSpan>;
     count: u64;
+}
+
+machine release_names(
+    names: Names
+)
+    reaches |os_vm|::OsPageMemory {
+    let { bytes, spans, .. } = move names;
+    |db|::release::<u8>(move bytes);
+    |db|::release::<|records|::ByteSpan>(move spans);
 }
 
 machine compare(
@@ -243,21 +255,6 @@ machine order(
         left.start > bytes.length || left.len > bytes.length - left.start -> 3,
         buffer.start > bytes.length || buffer.len > bytes.length - buffer.start -> 3,
         _ -> compare(@bytes[left.start..left.start + left.len], @bytes[buffer.start..buffer.start + buffer.len], 0)
-    }
-}
-
-machine contains_span(
-    bytes: @[u8],
-    spans: @[|records|::ByteSpan],
-    item: |records|::ByteSpan,
-    index: u64
-) -> bool8
-    requires index <= spans.length
-    terminates by spans.length - index {
-    transition {
-        index == spans.length -> false,
-        order(bytes, item, spans[index]) == 1 -> true,
-        _ -> contains_span(bytes, spans, item, index + 1)
     }
 }
 
@@ -359,11 +356,13 @@ machine sort_names(
     names: @mutable Names
 ) {
     let count: u64 = names.count;
-    transition count > 1 && count <= names.spans.length {
+    let bytes: @[u8] = |db|::as_slice::<u8>(@names.bytes);
+    let spans: @mutable [|records|::ByteSpan] = |db|::as_mut_slice::<|records|::ByteSpan>(@mutable names.spans);
+    transition count > 1 && count <= spans.length {
         false -> {},
         true -> {
-            heapify_spans_loop(@names.bytes[..], @mutable names.spans[..count], count, count / 2);
-            heapsort_spans_extract_loop(@names.bytes[..], @mutable names.spans[..count], count)
+            heapify_spans_loop(@bytes[..], @mutable spans[..count], count, count / 2);
+            heapsort_spans_extract_loop(@bytes[..], @mutable spans[..count], count)
         }
     }
 }
@@ -380,28 +379,27 @@ machine collect(
     end: u64,
     names: @mutable Names
 ) -> bool8
+    reaches |os_vm|::OsPageMemory
     requires index <= end
     terminates by end - index {
     let start: u64 = names.writer.length;
     transition {
         index == end -> true,
-        index >= table.constraints.length -> false,
-        !select(file, source, product, table, generation, |types|::tref_constraints_get(table, index), carrier, qualified, @mutable names.bytes[..], @mutable names.writer) ->
+        index >= table.constraints.length || start > 18446744073709551615u64 - names.window -> false,
+        !|db|::ensure_len_zeroed_in_place::<u8>(@mutable names.bytes, start + names.window) -> false,
+        !select(file, source, product, table, generation, |types|::tref_constraints_get(table, index), carrier, qualified, |db|::as_mut_slice::<u8>(@mutable names.bytes), @mutable names.writer) ->
             false,
         _ -> {
             let length: u64 = names.writer.length;
-            let item: |records|::ByteSpan = |records|::ByteSpan { start: start, len: length -| start };
             let count: u64 = names.count;
+            let spans: @mutable [|records|::ByteSpan] = |db|::as_mut_slice::<|records|::ByteSpan>(@mutable names.spans);
             transition {
-                start >= length || length > names.bytes.length || count > names.spans.length -> false,
-                count < names.spans.length -> {
-                    names.spans[count] = item;
+                start >= length || length > names.bytes.length || count >= spans.length -> false,
+                _ -> {
+                    spans[count] = |records|::ByteSpan { start: start, len: length - start };
                     names.count = count + 1;
                     collect(file, source, product, table, generation, carrier, qualified, index + 1, end, names)
-                },
-                contains_span(@names.bytes[..], @names.spans[..count], item, 0) ->
-                    collect(file, source, product, table, generation, carrier, qualified, index + 1, end, names),
-                _ -> false
+                }
             }
         }
     }
@@ -413,21 +411,23 @@ machine write(
     writer: @mutable |encoding|::Writer,
     index: u64
 ) -> bool8
-    requires index <= 512
-    terminates by 512 - index {
+    requires index <= names.count
+    terminates by names.count - index {
+    let bytes: @[u8] = |db|::as_slice::<u8>(@names.bytes);
+    let spans: @[|records|::ByteSpan] = |db|::as_slice::<|records|::ByteSpan>(@names.spans);
     transition {
         !writer.ok -> false,
         index == names.count -> index != 0,
-        index >= names.spans.length -> false,
+        index >= spans.length -> false,
         _ -> {
-            let item: |records|::ByteSpan = names.spans[index];
-            let dup: bool8 = index > 0 && order(@names.bytes[..], names.spans[index - 1], item) == 1;
+            let item: |records|::ByteSpan = spans[index];
+            let dup: bool8 = index > 0 && order(@bytes[..], spans[index - 1], item) == 1;
             transition {
                 dup -> write(names, output, writer, index + 1),
-                item.start > names.bytes.length || item.len > names.bytes.length - item.start -> false,
+                item.start > bytes.length || item.len > bytes.length - item.start -> false,
                 _ -> {
                     |encoding|::append(output, writer, ",declared-domain(");
-                    |encoding|::atom(output, writer, "name", @names.bytes[item.start..item.start + item.len]);
+                    |encoding|::atom(output, writer, "name", @bytes[item.start..item.start + item.len]);
                     |encoding|::append(output, writer, ")");
                     write(names, output, writer, index + 1)
                 }
@@ -447,19 +447,52 @@ public machine append(
     span: |syntax|::PageHandleSpan,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let base: u64 = (span.start.arena_index as u64) -| 1;
     let end: u64 = base + (span.count as u64);
-    mutable names: Names;
-    names.count = 0;
-    names.writer = |encoding|::start();
     transition {
         generation == 0 || span.start.generation != generation || span.start.arena_index == 0 || span.count == 0 -> false,
         end > table.constraint_count || end > table.constraints.length -> false,
-        !collect(file, source, product, table, generation, carrier, qualified, base, end, @mutable names) -> false,
-        _ -> {
-            sort_names(@mutable names);
-            write(@names, output, writer, 0)
-        }
+        _ ->
+            match |db|::allocate_zeroed::<|records|::ByteSpan>(end - base) {
+                |db|::CreateOutcome::Failed -> false,
+                |db|::CreateOutcome::Ok { buffer as spans } ->
+                    match |db|::allocate_zeroed::<u8>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|records|::ByteSpan>(move spans);
+                            false
+                        },
+                        |db|::CreateOutcome::Ok { buffer as bytes } -> {
+                            // Each distinct name must fit the destination. Duplicates
+                            // share one output atom but still need a sortable span.
+                            mutable names: Names = Names {
+                                bytes: move bytes,
+                                window: output.length,
+                                writer: |encoding|::start(),
+                                spans: move spans,
+                                count: 0u64
+                            };
+                            transition collect(file, source, product, table, generation, carrier, qualified, base, end, @mutable names) {
+                                false -> {
+                                    match names.writer.ok {
+                                        false -> {
+                                            writer.ok = false;
+                                        },
+                                        true -> {}
+                                    };
+                                    release_names(move names);
+                                    false
+                                },
+                                true -> {
+                                    sort_names(@mutable names);
+                                    let valid: bool8 = write(@names, output, writer, 0);
+                                    release_names(move names);
+                                    valid
+                                }
+                            }
+                        }
+                    }
+            }
     }
 }

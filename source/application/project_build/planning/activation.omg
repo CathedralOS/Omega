@@ -1,3 +1,5 @@
+use {build_entry}/activation/decode_storage.omg as decode;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_facade}/publication/build_publication.omg;
 use {build_entry}/activation/group_catalog.omg;
@@ -23,7 +25,6 @@ public data InterpreterWorkspace {
     published_entry: u64;
     published_length: u64;
     dependencies: |installed|::Session;
-    identities: [|prefix|::IdentitySlot; 16384];
     metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
     product_text: [u8; 4096];
@@ -39,7 +40,7 @@ public machine start(
     nested: bool8,
     arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace,
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
@@ -61,6 +62,7 @@ public machine start(
     transition {
         written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication { reason: 30u8 },
         count > arguments.spans.length || used > arguments.bytes.length -> |receiver|::Invocation::Capacity,
+        !|decode|::prepare(dec_scratch, @artifact[..written]) -> |receiver|::Invocation::Capacity,
         _ -> {
             workspace.published_entry = machine_id as u64;
             workspace.published_length = written;
@@ -83,8 +85,8 @@ public machine start(
                 @arguments.spans[..count],
                 @arguments.bytes[..used],
                 INVOCATION_WORK,
-                @mutable workspace.identities[..],
-                dec_scratch,
+                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
                 @mutable workspace.metadata,
                 @mutable workspace.tables,
                 vm,

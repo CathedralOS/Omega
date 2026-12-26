@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {build_entry}/publication_inputs.omg as retained_inputs;
 use project_build/inputs/page_slabs.omg as hosted_pages;
 // Check one retained formation in the Product entry selected by the issuing
@@ -83,8 +85,9 @@ public machine resolve_prepared_batch_entry0(
     product_pool: @[u8],
     product: @|frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
-    contract_bytes: @mutable [u8]
-) -> Anchor {
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
+) -> Anchor
+    reaches |vm|::OsPageMemory {
     let missing: Anchor = Anchor { .. };
     let used: u64 = scratch.inputs.prepared.byte_count;
     let file_count: u64 = scratch.inputs.prepared.file_count;
@@ -110,7 +113,6 @@ public machine resolve_prepared_batch_entry0(
                         @product.parsed.roots,
                         @product.resolved,
                         @product.typed,
-                        @mutable scratch.encoded[..],
                         work,
                         contract_bytes
                     )
@@ -177,8 +179,9 @@ public machine resolve_prepared_batch(
     product_pool: @[u8],
     product: @|frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
-    contract_bytes: @mutable [u8]
-) -> Anchor {
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
+) -> Anchor
+    reaches |vm|::OsPageMemory {
     let missing: Anchor = Anchor { .. };
     let used: u64 = scratch.inputs.prepared.byte_count;
     let file_count: u64 = scratch.inputs.prepared.file_count;
@@ -203,7 +206,6 @@ public machine resolve_prepared_batch(
                         roots,
                         @product.resolved,
                         @product.typed,
-                        @mutable scratch.encoded[..],
                         work,
                         contract_bytes
                     )
@@ -223,8 +225,9 @@ public machine resolve_in_batch_entry0(
     product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
-    contract_bytes: @mutable [u8]
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let missing: Anchor = Anchor { .. };
     let used: u64 = scratch.inputs.prepared.byte_count;
@@ -272,7 +275,6 @@ public machine resolve_in_batch_entry0(
                                 @product.parsed.roots,
                                 @product.resolved,
                                 @product.typed,
-                                @mutable scratch.encoded[..],
                                 work,
                                 contract_bytes
                             )
@@ -298,8 +300,9 @@ public machine resolve_in_batch(
     product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
-    contract_bytes: @mutable [u8]
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let missing: Anchor = Anchor { .. };
     let used: u64 = scratch.inputs.prepared.byte_count;
@@ -345,7 +348,6 @@ public machine resolve_in_batch(
                                 roots,
                                 @product.resolved,
                                 @product.typed,
-                                @mutable scratch.encoded[..],
                                 work,
                                 contract_bytes
                             )
@@ -365,8 +367,9 @@ public machine resolve(
     scratch_slabs: @|hosted_pages|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
-    contract_bytes: @mutable [u8]
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let typed_pages: @|typing|::TypedBatch = @scratch_slabs.typed_pages;
     resolve_with_typed_pages(package, row, names, scratch, |hosted_pages|::slice_bytes(@scratch_slabs.product_pool), typed_pages, product, work, contract_bytes)
@@ -381,8 +384,9 @@ machine resolve_with_typed_pages(
     typed_pages: @|typing|::TypedBatch,
     product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
-    contract_bytes: @mutable [u8]
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let missing: Anchor = Anchor { .. };
     transition typed_pages.ranges.length == 0 {
@@ -432,7 +436,6 @@ machine resolve_with_typed_pages(
                                 @product.parsed.roots,
                                 @product.resolved,
                                 @product.typed,
-                                @mutable scratch.encoded[..],
                                 work,
                                 contract_bytes
                             )
@@ -621,10 +624,10 @@ machine locate(
     roots: @|parser|::ParsedRootItems,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    output: @mutable [u8],
     work: @mutable |contracts|::Storage,
-    contract_bytes: @mutable [u8]
-) -> Anchor {
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
+) -> Anchor
+    reaches |vm|::OsPageMemory {
     let missing: Anchor = Anchor { .. };
     let trait_name: u32 = |symbols|::lookup_name_id(@resolved.names, service);
     let owner: u32 = |symbols|::find_child_by_name_and_kind(resolved, binding.module_scope, trait_name, |symbols|::KIND_TRAIT);
@@ -653,7 +656,7 @@ machine locate(
                     let item: |parser|::Root = |parser|::root_items_get(roots, root);
                     match item {
                         |parser|::Root::Trait { declaration } ->
-                            signature(file, source, binding.generation, roots, resolved, typed, root, declaration, owner, state, output, work, contract_bytes),
+                            signature(file, source, binding.generation, roots, resolved, typed, root, declaration, owner, state, work, contract_bytes),
                         _ -> missing
                     }
                 }
@@ -673,10 +676,10 @@ machine signature(
     definition: |machines|::TraitDefinition,
     owner: u32,
     state: u32,
-    output: @mutable [u8],
     work: @mutable |contracts|::Storage,
-    contract_bytes: @mutable [u8]
-) -> Anchor {
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
+) -> Anchor
+    reaches |vm|::OsPageMemory {
     let missing: Anchor = Anchor { .. };
     let first: |syntax|::PageHandle = definition.machines.start;
     let base: u64 = (first.arena_index as u64) -| 1;
@@ -712,7 +715,6 @@ machine signature(
                                 generation,
                                 owner,
                                 state,
-                                output,
                                 work,
                                 contract_bytes
                             );

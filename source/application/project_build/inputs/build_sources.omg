@@ -1,3 +1,4 @@
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {compiler_facade}/source/build_edit.omg as literals;
 use {compiler_facade}/source/source_imports.omg as import_paths;
@@ -407,6 +408,26 @@ machine copy_source_files_into(
         },
         false -> {}
     }
+}
+
+// The installed Build vocabulary contributes both path and source bytes.
+// Count it from the same catalog used by seed_prelude and prepare_sources.
+machine catalog_bytes(
+    slot: u64,
+    used: u64
+) -> u64
+    requires slot <= |authored|::FILE_COUNT
+    terminates by |authored|::FILE_COUNT - slot {
+    transition slot == |authored|::FILE_COUNT {
+        true -> used,
+        false -> catalog_bytes(slot + 1u64, used +| |authored|::unit_path(slot).length +| |authored|::unit_source(slot).length)
+    }
+}
+
+public machine snapshot_bytes(
+    length: u64
+) -> u64 {
+    catalog_bytes(0u64, length)
 }
 
 public machine seed(
@@ -2634,11 +2655,12 @@ public machine resolve_entry(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable Workspace,
     additional: @|packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
-) -> |resolver|::ModuleResult {
+) -> |resolver|::ModuleResult
+    reaches |vm|::OsPageMemory {
     resolve_selected(roots, inputs, additional, additional_bindings, scratch, product_pool, resolved, false)
 }
 
@@ -2646,12 +2668,13 @@ public machine resolve_selected(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable Workspace,
     page_additional: @|packed|::Block,
-    page_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    page_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     declarations_only: bool8
-) -> |resolver|::ModuleResult {
+) -> |resolver|::ModuleResult
+    reaches |vm|::OsPageMemory {
     let additional: |packed|::View = |packed|::view(page_additional);
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
@@ -2662,7 +2685,6 @@ public machine resolve_selected(
         true -> 0,
         false -> 1
     };
-    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable page_additional_bindings[..];
     transition {
         inputs.prepared.file_count == 0 || length > used || used > product_pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count ->
@@ -2679,6 +2701,8 @@ public machine resolve_selected(
             |resolver|::ModuleResult::InvalidPage { index: 1 },
         declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || (inputs.prepared.roots.deferred_bodies in |sources|::DeferredBodies::Imported) || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
+        !|page_slabs|::prepare_bindings(page_additional_bindings, count) ->
+            |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourcePages, page_additional_bindings.count, count),
         _ ->
             |resolver|::resolve_imports(
                 @product_pool[..length],
@@ -2689,7 +2713,7 @@ public machine resolve_selected(
                 inputs.prepared.roots,
                 @inputs.prepared.imports[..import_count],
                 @mutable inputs.entry_binding,
-                additional_bindings,
+                |vm_pages|::as_mut_slice::<|resolver|::ResolvedPage>(page_additional_bindings),
                 resolved,
                 declarations_only,
                 "",
@@ -2701,7 +2725,7 @@ public machine resolve_selected(
 public machine complete_deferred_bodies(
     inputs: @Workspace,
     page_additional: @|packed|::Block,
-    page_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    page_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
@@ -2709,17 +2733,17 @@ public machine complete_deferred_bodies(
     let additional: |packed|::View = |packed|::view(page_additional);
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = additional_count(inputs);
-    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable page_additional_bindings[..];
     transition {
         used > product_pool.length -> |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::ProductBytes, product_pool.length, used),
         count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count ->
             |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourcePages, |packed|::length(additional), count),
-        count > additional_bindings.length -> |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourcePages, additional_bindings.length, count),
+        count > page_additional_bindings.count ->
+            |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourcePages, page_additional_bindings.count, count),
         _ ->
             |resolver|::complete_deferred_bodies(
                 @product_pool[..used],
                 |packed|::prefix(additional, count),
-                additional_bindings,
+                |vm_pages|::as_mut_slice::<|resolver|::ResolvedPage>(page_additional_bindings),
                 resolved,
                 @mutable scratch.parsed
             )

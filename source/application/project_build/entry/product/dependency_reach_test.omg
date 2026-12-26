@@ -93,6 +93,7 @@ machine run_reach_test_body(
     crashes? Trap {
     mutable scratch: |canonical|::CanonicalPublishInput;
     expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageKeyDigest>(@mutable graph_bufs.packages, 2u64));
+    expect(|db|::resize_zeroed_in_place::<|packages|::Location>(@mutable graph_bufs.locations, 2u64));
     expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageDependencyEdge>(@mutable graph_bufs.edges, 2u64));
     expect(|db|::resize_zeroed_in_place::<u8>(@mutable graph_bufs.aliases, 8u64));
     expect(|db|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable graph_bufs.ceilings.services, 2u64));
@@ -144,8 +145,8 @@ machine run_reach_test_body(
     program.machine_count = 3;
     expect(|ir|::set_service_row_count(@mutable program.reach, 0, 1));
     expect(|ir|::set_service_row_count(@mutable program.reach, 1, 1));
-    _ = |ir|::set_service_row_symbol(@mutable program.reach, 0u64, 0u64, service as u64);
-    _ = |ir|::set_service_row_symbol(@mutable program.reach, 1u64, 0u64, service as u64);
+    expect(|ir|::set_service_row_symbol(@mutable program.reach, 0u64, 0u64, service as u64));
+    expect(|ir|::set_service_row_symbol(@mutable program.reach, 1u64, 0u64, service as u64));
     verdict.admitted = true;
     verdict.checked_machine_count = 3;
     verdict.calls.count = 2;
@@ -246,12 +247,10 @@ machine run_reach_test_body(
     // still crosses the package edge and carries its own service row.
     let interface: u32 = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_TRAIT, "Shutdown");
     let imported: u32 = frozen_declaration(@mutable program.types.publication, interface, |symbols|::KIND_STATE, "exit");
-    match {
-        imported == 0 || (imported as u64) > |types|::MAX_SYMBOLS -> expect(false),
-        _ -> {
-            expect(|types|::set_boundary_owner(@mutable program.types, (imported as u64) - 1, interface));
-        }
-    };
+    let imported_id: u64 = imported as u64;
+    expect(imported_id > 0u64);
+    expect(imported_id <= |types|::MAX_SYMBOLS);
+    expect(|types|::set_boundary_owner(@mutable program.types, imported_id - 1u64, interface));
     mutable ba0: |types|::BoundaryApplication = |types|::boundary_application_at(@program.types, 0);
     ba0.symbol = imported;
     expect(|types|::set_boundary_application_at(@mutable program.types, 0, ba0));
@@ -262,7 +261,7 @@ machine run_reach_test_body(
     expect(|ir|::set_requirement_members_at(program, 0, imported));
     program.requirement_count = 1;
     expect(|ir|::set_service_row_count(@mutable program.requirement_reach, 0, 1));
-    _ = |ir|::set_service_row_symbol(@mutable program.requirement_reach, 0u64, 0u64, service as u64);
+    expect(|ir|::set_service_row_symbol(@mutable program.requirement_reach, 0u64, 0u64, service as u64));
     expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;
@@ -284,14 +283,10 @@ machine run_reach_test_body(
     expect(|types|::set_boundary_application_at(@mutable program.types, 0, ba0b));
     expect(|ir|::set_requirement_members_at(program, 0, write));
     program.native_binding_count = 0;
-    match write != 0 && (write as u64) <= |types|::MAX_SYMBOLS {
-        true -> {
-            expect(|types|::set_boundary_owner(@mutable program.types, (write as u64) - 1, service));
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let write_id: u64 = write as u64;
+    expect(write_id > 0u64);
+    expect(write_id <= |types|::MAX_SYMBOLS);
+    expect(|types|::set_boundary_owner(@mutable program.types, write_id - 1u64, service));
     expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;
@@ -334,6 +329,7 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
         }
     };
     expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageKeyDigest>(@mutable graph_bufs.packages, 2u64));
+    expect(|db|::resize_zeroed_in_place::<|packages|::Location>(@mutable graph_bufs.locations, 2u64));
     expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageDependencyEdge>(@mutable graph_bufs.edges, 1u64));
     expect(|db|::resize_zeroed_in_place::<u8>(@mutable graph_bufs.aliases, 4u64));
     expect(|db|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable graph_bufs.ceilings.services, 1u64));

@@ -1,3 +1,6 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {build_entry}/activation/decode_storage.omg as decode;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {compiler_facade}/publication/build_publication.omg;
 // Join the suspended Build to an admitted Product entry. The caller keeps
 // its Build publication, receiver, authored imports and source acquisition
@@ -7,7 +10,8 @@ use {omega_interpreter}/record_requests.omg as requests;
 use {build_entry}/host/queries/query_product.omg as named;
 use {build_entry}/host/queries/query_requests.omg as queries;
 use {build_entry}/host/queries/query_subject.omg as subject;
-use {build_entry}/publication_inputs.omg as retained_inputs;
+use {build_entry}/host/bindings/installed_requests.omg as installed;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {build_entry}/product/queries/query_answers.omg as answers;
 use {build_entry}/product/queries/query_identities.omg as identities;
 use {build_entry}/product/queries/query_signatures.omg as formals;
@@ -41,8 +45,9 @@ machine prepare_with_roots(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_table|::TypedSyntaxSideTable,
     rows: @mutable [|answers|::Declaration],
-    encoded: @mutable [u8]
+    encoded: @mutable |db|::DynamicBuffer<u8>
 ) -> Prepared
+    reaches |os_vm|::OsPageMemory
     requires 3 <= rows.length {
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
@@ -72,7 +77,14 @@ machine prepare_with_roots(
                             |typing|::load_page(page, typed);
                         }
                     };
-                    prepare_declaration(declaration, member, pool, member_roots, resolved, typed, symbol, rows, encoded)
+                    // Start with the selected text. A field or case can also name an
+                    // imported type. Its filename and label live in the resolved name pool.
+                    let source_bytes: u64 = member.path.len +| member.source.len;
+                    let initial: u64 = match declaration {
+                        |parser|::Root::Data { .. } -> source_bytes +| (resolved.names.byte_len as u64),
+                        _ -> source_bytes
+                    };
+                    prepare_declaration(declaration, member, pool, member_roots, resolved, typed, symbol, rows, encoded, (initial +| 128u64) *| 8u64)
                 }
             }
         }
@@ -88,49 +100,69 @@ machine prepare_declaration(
     typed: @|typed_table|::TypedSyntaxSideTable,
     symbol: u32,
     rows: @mutable [|answers|::Declaration],
-    encoded: @mutable [u8]
+    encoded: @mutable |db|::DynamicBuffer<u8>,
+    width: u64
 ) -> Prepared
-    requires 3 <= rows.length {
-    transition declaration {
-        |parser|::Root::Trait { declaration as definition } -> {
-            let total_count: u64 = member_roots.used as u64;
-            transition total_count <= member_roots.members.length {
-                false -> Prepared { count: 0, detail: 10u8 },
-                true -> {
-                    let sig_err: u8 = |formals|::prepare_reason(
-                        member,
-                        pool,
-                        resolved,
-                        typed,
-                        @member_roots.tables,
-                        definition,
-                        @member_roots.signatures,
-                        @member_roots.parameters,
-                        @|parser|::root_members_slice(member_roots)[..total_count],
-                        symbol,
-                        rows,
-                        encoded
-                    );
-                    match sig_err == 0u8 {
-                        true -> Prepared { count: 3, detail: 0u8 },
-                        false -> Prepared { count: 0, detail: 30u8 +| sig_err }
-                    }
-                }
-            }
-        },
-        |parser|::Root::Data { item } -> {
-            transition item {
-                |records|::DataItem::Definition { definition } -> {
-                    let out: u64 = |identities|::prepare_member(member, pool, resolved, typed, @member_roots.tables, definition, symbol, rows, encoded);
-                    match out == 0 {
-                        true -> Prepared { count: 0, detail: 11u8 },
-                        false -> Prepared { count: out, detail: 0u8 }
+    reaches |os_vm|::OsPageMemory
+    requires 3 <= rows.length
+    terminates by 18446744073709551615u64 - width {
+    transition |db|::ensure_len_zeroed_in_place::<u8>(encoded, width) {
+        false -> Prepared { count: 0, detail: 14u8 },
+        true ->
+            match declaration {
+                |parser|::Root::Trait { declaration as definition } -> {
+                    let total_count: u64 = member_roots.used as u64;
+                    transition total_count <= member_roots.members.length {
+                        false -> Prepared { count: 0, detail: 10u8 },
+                        true -> {
+                            let sig_err: u8 = |formals|::prepare_reason(
+                                member,
+                                pool,
+                                resolved,
+                                typed,
+                                @member_roots.tables,
+                                definition,
+                                @member_roots.signatures,
+                                @member_roots.parameters,
+                                @|parser|::root_members_slice(member_roots)[..total_count],
+                                symbol,
+                                rows,
+                                |db|::as_mut_slice::<u8>(encoded)
+                            );
+                            let next: u64 = encoded.length *| 2u64;
+                            transition {
+                                sig_err == 0u8 -> Prepared { count: 3, detail: 0u8 },
+                                sig_err == |formals|::OUTPUT_FULL && width < next ->
+                                    prepare_declaration(declaration, member, pool, member_roots, resolved, typed, symbol, rows, encoded, next),
+                                _ -> Prepared { count: 0, detail: 30u8 +| sig_err }
+                            }
+                        }
                     }
                 },
-                _ -> Prepared { count: 0, detail: 12u8 }
+                |parser|::Root::Data { item } -> {
+                    transition item {
+                        |records|::DataItem::Definition { definition } -> {
+                            let out: u64 = |identities|::prepare_member(
+                                member,
+                                pool,
+                                resolved,
+                                typed,
+                                @member_roots.tables,
+                                definition,
+                                symbol,
+                                rows,
+                                |db|::as_mut_slice::<u8>(encoded)
+                            );
+                            match out == 0 {
+                                true -> Prepared { count: 0, detail: 11u8 },
+                                false -> Prepared { count: out, detail: 0u8 }
+                            }
+                        },
+                        _ -> Prepared { count: 0, detail: 12u8 }
+                    }
+                },
+                _ -> Prepared { count: 0, detail: 13u8 }
             }
-        },
-        _ -> Prepared { count: 0, detail: 13u8 }
     }
 }
 
@@ -142,12 +174,27 @@ public data Outcome [copy] {
     reason: u8;
 }
 
+// Reply fields can overlap in the identity encoding. Charge copied spans
+// separately, plus the canonical source record and the selected spelling.
+machine declaration_bytes(
+    row: |answers|::Declaration
+) -> u64 {
+    row.identity.len +| row.application.len +| row.qualified_type.len
+}
+
+machine response_bytes(
+    member: @|custody|::SourceFile,
+    rows: @[|answers|::Declaration; 3]
+) -> u64 {
+    let revision: u64 = 128u64 +| member.path.len +| (8u64 *| |custody|::MAX_LOGICAL_PATH_SEGMENTS);
+    revision +| member.source.len +| declaration_bytes(rows[0]) +| declaration_bytes(rows[1]) +| declaration_bytes(rows[2])
+}
+
 public machine resume(
     source: @|named|::NamedSource,
     artifact: @[u8],
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    service_names: @|retained_inputs|::CompanionNames,
     build: @|custody|::SourceFile,
     author: @|parser|::ParsedRootItems,
     member: @|custody|::SourceFile,
@@ -155,34 +202,14 @@ public machine resume(
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     product: @mutable |frontend|::Stage03Workspace,
-    encoded: @mutable [u8],
-    payload: @mutable [u8],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    calls: @[|requests|::Site],
-    catalog_bufs: @|storage|::CatalogBuffers,
+    session_buffers: @mutable |installed|::SessionBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
+    reaches |os_vm|::OsPageMemory
     terminates? {
-    resume_checked(
-        source,
-        artifact,
-        entry,
-        publication,
-        service_names,
-        build,
-        author,
-        member,
-        pool,
-        binding,
-        page,
-        product,
-        encoded,
-        payload,
-        execution,
-        calls,
-        catalog_bufs,
-        vm
-    ).step
+    resume_checked(source, artifact, entry, publication, build, author, member, pool, binding, page, product, decoded, execution, session_buffers, vm).step
 }
 
 public machine resume_checked_loaded(
@@ -190,7 +217,6 @@ public machine resume_checked_loaded(
     artifact: @[u8],
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    service_names: @|retained_inputs|::CompanionNames,
     build: @|custody|::SourceFile,
     author: @|parser|::ParsedRootItems,
     member: @|custody|::SourceFile,
@@ -199,20 +225,18 @@ public machine resume_checked_loaded(
     page: @|typing|::TypedPage,
     page_loaded: bool8,
     product: @mutable |frontend|::Stage03Workspace,
-    encoded: @mutable [u8],
-    payload: @mutable [u8],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    calls: @[|requests|::Site],
-    catalog_bufs: @|storage|::CatalogBuffers,
+    session_buffers: @mutable |installed|::SessionBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
+    reaches |os_vm|::OsPageMemory
     terminates? {
     resume_checked_with_roots(
         source,
         artifact,
         entry,
         publication,
-        service_names,
         build,
         author,
         member,
@@ -223,11 +247,9 @@ public machine resume_checked_loaded(
         page_loaded,
         @mutable product.resolved,
         @mutable product.typed,
-        encoded,
-        payload,
+        decoded,
         execution,
-        calls,
-        catalog_bufs,
+        session_buffers,
         vm
     )
 }
@@ -237,7 +259,6 @@ public machine resume_checked(
     artifact: @[u8],
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    service_names: @|retained_inputs|::CompanionNames,
     build: @|custody|::SourceFile,
     author: @|parser|::ParsedRootItems,
     member: @|custody|::SourceFile,
@@ -245,20 +266,18 @@ public machine resume_checked(
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     product: @mutable |frontend|::Stage03Workspace,
-    encoded: @mutable [u8],
-    payload: @mutable [u8],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    calls: @[|requests|::Site],
-    catalog_bufs: @|storage|::CatalogBuffers,
+    session_buffers: @mutable |installed|::SessionBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
+    reaches |os_vm|::OsPageMemory
     terminates? {
     resume_checked_with_roots(
         source,
         artifact,
         entry,
         publication,
-        service_names,
         build,
         author,
         member,
@@ -269,11 +288,9 @@ public machine resume_checked(
         false,
         @mutable product.resolved,
         @mutable product.typed,
-        encoded,
-        payload,
+        decoded,
         execution,
-        calls,
-        catalog_bufs,
+        session_buffers,
         vm
     )
 }
@@ -283,7 +300,6 @@ public machine resume_checked_page_loaded(
     artifact: @[u8],
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    service_names: @|retained_inputs|::CompanionNames,
     build: @|custody|::SourceFile,
     author: @|parser|::ParsedRootItems,
     member: @|custody|::SourceFile,
@@ -293,20 +309,18 @@ public machine resume_checked_page_loaded(
     page: @|typing|::TypedPage,
     page_loaded: bool8,
     product: @mutable |frontend|::Stage03Workspace,
-    encoded: @mutable [u8],
-    payload: @mutable [u8],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    calls: @[|requests|::Site],
-    catalog_bufs: @|storage|::CatalogBuffers,
+    session_buffers: @mutable |installed|::SessionBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
+    reaches |os_vm|::OsPageMemory
     terminates? {
     resume_checked_with_roots(
         source,
         artifact,
         entry,
         publication,
-        service_names,
         build,
         author,
         member,
@@ -317,11 +331,9 @@ public machine resume_checked_page_loaded(
         page_loaded,
         @mutable product.resolved,
         @mutable product.typed,
-        encoded,
-        payload,
+        decoded,
         execution,
-        calls,
-        catalog_bufs,
+        session_buffers,
         vm
     )
 }
@@ -331,7 +343,6 @@ public machine resume_checked_page(
     artifact: @[u8],
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    service_names: @|retained_inputs|::CompanionNames,
     build: @|custody|::SourceFile,
     author: @|parser|::ParsedRootItems,
     member: @|custody|::SourceFile,
@@ -340,20 +351,18 @@ public machine resume_checked_page(
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     product: @mutable |frontend|::Stage03Workspace,
-    encoded: @mutable [u8],
-    payload: @mutable [u8],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    calls: @[|requests|::Site],
-    catalog_bufs: @|storage|::CatalogBuffers,
+    session_buffers: @mutable |installed|::SessionBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
+    reaches |os_vm|::OsPageMemory
     terminates? {
     resume_checked_with_roots(
         source,
         artifact,
         entry,
         publication,
-        service_names,
         build,
         author,
         member,
@@ -364,11 +373,9 @@ public machine resume_checked_page(
         false,
         @mutable product.resolved,
         @mutable product.typed,
-        encoded,
-        payload,
+        decoded,
         execution,
-        calls,
-        catalog_bufs,
+        session_buffers,
         vm
     )
 }
@@ -378,7 +385,6 @@ machine resume_checked_with_roots(
     artifact: @[u8],
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    service_names: @|retained_inputs|::CompanionNames,
     build: @|custody|::SourceFile,
     author: @|parser|::ParsedRootItems,
     member: @|custody|::SourceFile,
@@ -389,20 +395,22 @@ machine resume_checked_with_roots(
     page_loaded: bool8,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_table|::TypedSyntaxSideTable,
-    encoded: @mutable [u8],
-    payload: @mutable [u8],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
-    calls: @[|requests|::Site],
-    catalog_bufs: @|storage|::CatalogBuffers,
+    session_buffers: @mutable |installed|::SessionBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
+    reaches |os_vm|::OsPageMemory
     terminates? {
+    let calls: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@session_buffers.calls);
+    let catalog_bufs: @|storage|::CatalogBuffers = @session_buffers.catalog_bufs;
     let count: u64 = execution.dependencies.call_count;
     let names: u64 = vm.waiting.summary.identity_count;
+    let identity_rows: @[|prefix|::IdentitySlot] = |decode|::identities(decoded);
     let imports: u64 = author.import_count;
     let used: u64 = author.used as u64;
     transition {
-        count == 0 || count > calls.length || names > execution.identities.length -> refuse_with(vm, 1u8),
+        count == 0 || count > calls.length || names > identity_rows.length -> refuse_with(vm, 1u8),
         imports > author.imports.length || used > author.members.length || author.tables.text.count != 1 -> refuse_with(vm, 2u8),
         (author.tables.text.sources[0].text_len as u64) != build.source.len -> refuse_with(vm, 3u8),
         _ -> {
@@ -410,7 +418,7 @@ machine resume_checked_with_roots(
             let scope: u32 = binding.module_scope;
             let selection: |subject|::Subject = |subject|::select_in_scope(
                 |build_publication|::sites(publication),
-                service_names,
+                |installed|::service_names(@session_buffers.published_names),
                 entry,
                 @calls[..count],
                 @vm.waiting,
@@ -435,12 +443,13 @@ machine resume_checked_with_roots(
                 resolved,
                 typed,
                 @mutable rows[..],
-                encoded
+                @mutable session_buffers.query_encoded
             );
             let size: u64 = prepared.count;
             transition {
                 size == 0 || size > rows.length -> refuse_with(vm, 10u8 +| prepared.detail),
-                !|named|::admit(source, member, artifact, @execution.identities[..names], @execution.tables, catalog_bufs, @mutable execution.dependencies, vm) ->
+                !|db|::ensure_len_zeroed_in_place::<u8>(@mutable session_buffers.query_payload, response_bytes(member, @rows)) -> refuse_with(vm, 7u8),
+                !|named|::admit(source, member, artifact, @identity_rows[..names], @execution.tables, catalog_bufs, @mutable execution.dependencies, vm) ->
                     refuse_with(vm, 5u8),
                 _ -> {
                     let binding_ok: bool8 = match execution.dependencies.request_binding_ready {
@@ -470,7 +479,7 @@ machine resume_checked_with_roots(
                                 artifact,
                                 entry,
                                 |build_publication|::sites(publication),
-                                service_names,
+                                |installed|::service_names(@session_buffers.published_names),
                                 @calls[..count],
                                 @execution.dependencies.request_binding,
                                 build,
@@ -481,10 +490,10 @@ machine resume_checked_with_roots(
                                 resolved,
                                 scope,
                                 @rows[..size],
-                                encoded,
+                                |db|::as_slice::<u8>(@session_buffers.query_encoded),
                                 pool,
-                                payload,
-                                @execution.identities[..names],
+                                |db|::as_mut_slice::<u8>(@mutable session_buffers.query_payload),
+                                @identity_rows[..names],
                                 @execution.tables,
                                 catalog_bufs,
                                 vm

@@ -40,7 +40,6 @@ use {system}/console/stderr.omg as err;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
-use project_build/inputs/slab_views.omg;
 
 const ARTIFACT_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const ORIGINAL_BUF_INITIAL_BYTES: u64 = 8388608u64;
@@ -748,8 +747,8 @@ machine recheck_product_with_slabs(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |page_slabs|::allocate(|slab_views|::DEFAULT_PAGE_CAPACITY) {
-        |page_slabs|::Allocation::Failed -> |project_plan|::SourceCheck::PageAllocationFailed { pages: |slab_views|::DEFAULT_PAGE_CAPACITY },
+    transition |page_slabs|::allocate_root() {
+        |page_slabs|::Allocation::Failed -> |project_plan|::SourceCheck::PageAllocationFailed { pages: 0u64 },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
             let checked: |project_plan|::SourceCheck = blocks? |project|::check_product(
@@ -831,7 +830,7 @@ machine prepare_product(
     inventory: @|capture|::Inventory,
     target: u8,
     ws: @mutable RewriteWorkspace,
-    library_bytes: @mutable [u8],
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     frontend_workspace: @|frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
     build_buffers: @mutable |project|::BuildBuffers
@@ -988,7 +987,7 @@ machine build_and_rewrite_inner(
         ) {
         false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         true -> {
-            transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
+            transition allocate_bytes_buffer(0u64) {
                 |db|::CreateOutcome::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
                 |db|::CreateOutcome::Ok { buffer } -> {
                     mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
@@ -1009,7 +1008,7 @@ machine build_and_rewrite_inner(
                         updated_bytes,
                         frontend_workspace,
                         slabs,
-                        |db|::as_mut_slice::<u8>(@mutable library_bytes)
+                        @mutable library_bytes
                     );
                     |db|::release::<u8>(move library_bytes);
                     code
@@ -1036,7 +1035,7 @@ machine build_and_rewrite_with_library_bytes(
     updated_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
-    library_bytes: @mutable [u8]
+    library_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -1091,7 +1090,7 @@ machine rewrite_with_build_buffers(
     updated_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
-    library_bytes: @mutable [u8],
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     build_buffers: @mutable |project|::BuildBuffers
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -1218,7 +1217,7 @@ machine check_and_rewrite_with_slabs(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |page_slabs|::allocate(|slab_views|::DEFAULT_PAGE_CAPACITY) {
+    transition |page_slabs|::allocate_root() {
         |page_slabs|::Allocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;

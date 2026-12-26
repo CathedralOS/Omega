@@ -156,7 +156,7 @@ machine run_default_build_allocated(
 machine begin(
     library: @mutable |bundled|::Workspace,
     library_buffers: @mutable |bundled|::WorkspaceBuffers,
-    library_bytes: @mutable [u8],
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     workspace: @mutable Workspace,
     revision_rows: @mutable [[u8; 32]],
     revision_count: @mutable u64
@@ -178,13 +178,17 @@ machine begin(
             let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.audit.records);
             transition {
                 used > library_bytes.length || count > records_view.length -> false,
-                !core_entries(@library_bytes[..used], @records_view[..count], @mutable workspace.snapshot, 0) -> false,
+                !core_entries(@|db|::as_slice::<u8>(@$library_bytes)[..used], @records_view[..count], @mutable workspace.snapshot, 0) -> false,
                 workspace.snapshot.count > workspace.snapshot.rows.length -> false,
                 _ -> {
                     let rows: @[|tree|::TreeEntryRef] = @workspace.snapshot.rows[..workspace.snapshot.count];
-                    let core: |owner|::OwnerDigestResult = |owner|::core_snapshot_identity(@mutable workspace.encoder, @library_bytes[..used], rows);
+                    let core: |owner|::OwnerDigestResult = |owner|::core_snapshot_identity(
+                        @mutable workspace.encoder,
+                        @|db|::as_slice::<u8>(@$library_bytes)[..used],
+                        rows
+                    );
                     let saved: bool8 = run_default_build_with_scratch(
-                        @library_bytes[..used],
+                        @|db|::as_slice::<u8>(@$library_bytes)[..used],
                         rows,
                         core,
                         revision_rows,
@@ -300,29 +304,14 @@ machine direct_with_library_bytes(
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    transition |db|::allocate::<u8>(|bundled|::LIBRARY_BYTES_CAPACITY) {
+    transition |db|::allocate_zeroed::<u8>(0u64) {
         |db|::CreateOutcome::Failed -> Capture::Refused,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, |bundled|::LIBRARY_BYTES_CAPACITY) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    Capture::Refused
-                },
-                |db|::GrowOutcome::Ok { buffer as sized } -> {
-                    mutable library_bytes: |db|::DynamicBuffer<u8> = move sized;
-                    let captured: Capture = blocks? direct_with_slice(
-                        executable,
-                        inputs,
-                        inputs_pool,
-                        library,
-                        |db|::as_mut_slice::<u8>(@mutable library_bytes),
-                        workspace,
-                        used
-                    );
-                    |db|::release::<u8>(move library_bytes);
-                    captured
-                }
-            }
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
+            let captured: Capture = blocks? direct_with_slice(executable, inputs, inputs_pool, library, @mutable library_bytes, workspace, used);
+            |db|::release::<u8>(move library_bytes);
+            captured
+        }
     }
 }
 
@@ -331,7 +320,7 @@ machine direct_with_slice(
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
-    library_bytes: @mutable [u8],
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     workspace: @mutable Workspace,
     used: u64
 ) -> Capture
@@ -349,7 +338,7 @@ machine direct_with_revisions(
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
-    library_bytes: @mutable [u8],
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     workspace: @mutable Workspace,
     used: u64
 ) -> Capture

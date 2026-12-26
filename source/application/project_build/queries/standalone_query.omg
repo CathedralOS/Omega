@@ -1,3 +1,6 @@
+use {build_entry}/activation/decode_storage.omg as decode;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_facade}/publication/build_publication.omg;
@@ -26,6 +29,7 @@ use {build_inputs_build_execution_inputs}/local_sources.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg as members;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -41,7 +45,6 @@ use {wire}/record_views.omg as views;
 // must remain live while the Product gets checked in its own scope.
 public data Workspace {
     trace: |tracked|::Trace;
-    consumption: |consumed|::Workspace;
     capture: |consumed|::Start;
     resolution: |resolver|::ModuleResult;
     typing_result: |typing|::ModuleResult;
@@ -54,10 +57,7 @@ public data Workspace {
     dep_packages: |packages|::Closure;
     // Member slices for bundled dependencies acquired into `dep_packages`.
     // Indexed by `Location.root = Root::Snapshot { first, end }`.
-    dep_members: [|members|::Entry; 4096];
     dep_used: u64;
-    encoded: [u8; 65536];
-    payload: [u8; 65536];
     retained_query_valid: bool8;
     retained_query_build_id: u64;
     retained_query_build: |custody|::SourceFile;
@@ -126,11 +126,12 @@ public machine answer_captured(
     directory: |pages|::Directory,
     directory_bytes: @[u8],
     directory_files: @[|members|::Entry],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work_additional: @mutable |packed|::Block,
-    work_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    work_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8]
@@ -172,6 +173,7 @@ public machine answer_captured(
                                     directory,
                                     directory_bytes,
                                     directory_files,
+                                    decoded,
                                     execution,
                                     vm,
                                     session_buffers,
@@ -213,6 +215,7 @@ public machine drive(
     directory: |pages|::Directory,
     directory_bytes: @[u8],
     directory_files: @[|members|::Entry],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -220,7 +223,7 @@ public machine drive(
     work: @mutable Workspace,
     dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
-    work_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    work_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8],
@@ -265,13 +268,14 @@ public machine drive(
                         publication,
                         roots,
                         input_additional,
+                        decoded,
                         execution,
                         vm,
                         session_buffers,
                         trace_buffers,
                         work,
                         work_additional,
-                        @work_additional_bindings[..],
+                        |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$work_additional_bindings),
                         @$work_typed_pages,
                         work_scratch,
                         @work_product_pool[..],
@@ -290,6 +294,7 @@ public machine drive(
                         directory,
                         directory_bytes,
                         directory_files,
+                        decoded,
                         execution,
                         vm,
                         session_buffers,
@@ -370,13 +375,14 @@ public machine drive(
                                         publication,
                                         roots,
                                         input_additional,
+                                        decoded,
                                         execution,
                                         vm,
                                         session_buffers,
                                         trace_buffers,
                                         work,
                                         work_additional,
-                                        @work_additional_bindings[..],
+                                        |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$work_additional_bindings),
                                         @$work_typed_pages,
                                         work_scratch,
                                         @work_product_pool[..],
@@ -395,6 +401,7 @@ public machine drive(
                                         directory,
                                         directory_bytes,
                                         directory_files,
+                                        decoded,
                                         execution,
                                         vm,
                                         session_buffers,
@@ -937,6 +944,7 @@ machine reply_checked(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     input_additional: @|packed|::Block,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -982,6 +990,7 @@ machine reply_checked(
                         build,
                         member,
                         used,
+                        decoded,
                         execution,
                         vm,
                         session_buffers,
@@ -1000,6 +1009,7 @@ machine reply_checked(
                         member,
                         used,
                         file_index,
+                        decoded,
                         execution,
                         vm,
                         session_buffers,
@@ -1025,6 +1035,7 @@ machine reply_checked(
                 build,
                 member,
                 used,
+                decoded,
                 execution,
                 vm,
                 session_buffers,
@@ -1062,6 +1073,7 @@ machine reply_from_additional(
     build: |custody|::SourceFile,
     member: |custody|::SourceFile,
     used: u64,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -1098,6 +1110,7 @@ machine reply_from_additional(
                         build,
                         member,
                         used,
+                        decoded,
                         execution,
                         vm,
                         session_buffers,
@@ -1115,6 +1128,7 @@ machine reply_from_additional(
                         member,
                         used,
                         file_index,
+                        decoded,
                         execution,
                         vm,
                         session_buffers,
@@ -1156,6 +1170,7 @@ machine reply_discovered(
     member: |custody|::SourceFile,
     used: u64,
     file_index: u64,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -1187,6 +1202,7 @@ machine reply_discovered(
                         member,
                         used,
                         file_index,
+                        decoded,
                         execution,
                         vm,
                         session_buffers,
@@ -1216,6 +1232,7 @@ machine reply_discovered_with_member_parsed(
     member: |custody|::SourceFile,
     used: u64,
     file_index: u64,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -1248,6 +1265,7 @@ machine reply_discovered_with_member_parsed(
                 @member_parsed.roots,
                 @work_additional_bindings[file_index - 1u64],
                 @membership,
+                decoded,
                 execution,
                 vm,
                 session_buffers,
@@ -1266,6 +1284,7 @@ machine reply_discovered_with_author_in_scratch0(
     member: |custody|::SourceFile,
     used: u64,
     file_index: u64,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -1296,6 +1315,7 @@ machine reply_discovered_with_author_in_scratch0(
                         member,
                         used,
                         file_index,
+                        decoded,
                         execution,
                         vm,
                         session_buffers,
@@ -1324,6 +1344,7 @@ machine reply_discovered_with_author_and_member(
     member: |custody|::SourceFile,
     used: u64,
     file_index: u64,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -1356,6 +1377,7 @@ machine reply_discovered_with_author_and_member(
                 @member_parsed.roots,
                 @work_additional_bindings[file_index - 1u64],
                 @membership,
+                decoded,
                 execution,
                 vm,
                 session_buffers,
@@ -1377,6 +1399,7 @@ machine reply_with_discovered_page(
     member_roots: @|parser|::ParsedRootItems,
     binding: @|resolver|::ResolvedPage,
     typed_page: @|typing|::TypedPage,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -1403,7 +1426,6 @@ machine reply_with_discovered_page(
                 artifact,
                 entry,
                 publication,
-                |installed|::published_service_names(session_buffers),
                 @build,
                 author,
                 @member,
@@ -1413,11 +1435,9 @@ machine reply_with_discovered_page(
                 typed_page,
                 page_loaded,
                 product,
-                @mutable work.encoded[..],
-                @mutable work.payload[..],
+                decoded,
                 execution,
-                |installed|::calls_slice(session_buffers),
-                @session_buffers.catalog_bufs,
+                session_buffers,
                 vm
             );
             transition outcome.reason != 0u8 {
@@ -1437,7 +1457,7 @@ machine reply_with_discovered_page(
                         source.activation,
                         serial,
                         outcome.step,
-                        @execution.identities[..],
+                        |decode|::identities(decoded),
                         @execution.tables,
                         vm,
                         @mutable execution.product_text[..]
@@ -1458,7 +1478,8 @@ machine retain_pages(
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @[u8],
     product: @|frontend|::Stage03Workspace
-) {
+)
+    reaches |os_vm|::OsPageMemory {
     let count: u64 = work.inputs.prepared.file_count;
     let extent: u64 = work.inputs.prepared.byte_count;
     transition {
@@ -1476,10 +1497,10 @@ machine retain_pages(
                 count == 0 || count > work.inputs.files.length || extent == 0 || extent > work_product_pool.length -> {
                     work.capture = |consumed|::Start::Invalid;
                 },
-                !|consumed|::absorb(@work.inputs.files[..count], @work_product_pool[..extent], @mutable work.consumption) -> {
+                !|consumed|::absorb(@work.inputs.files[..count], @work_product_pool[..extent], @mutable work_scratch.consumption) -> {
                     work.capture = |consumed|::Start::Invalid;
                 },
-                work.consumption.build_files != 0 || work.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
+                work_scratch.consumption.build_files != 0 || work_scratch.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
                     // The leaf receipt covers the base prelude and Product queries only.
                     work.capture = |consumed|::Start::Pending;
                 },
@@ -1526,7 +1547,7 @@ public machine check_once(
     work: @mutable Workspace,
     dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
-    work_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    work_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8],
@@ -1592,7 +1613,7 @@ public machine check_once(
                                     use_deps,
                                     @work.dep_packages,
                                     dep_packages_bufs,
-                                    @work.dep_members[..],
+                                    |db|::as_slice::<|members|::Entry>(@dep_packages_bufs.members),
                                     work.dep_used,
                                     0u64,
                                     @mutable work.inputs,
@@ -1637,7 +1658,7 @@ public machine check_once(
                                                 @product.parsed.roots,
                                                 @mutable work.inputs,
                                                 work_additional,
-                                                @work_additional_bindings[..],
+                                                |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$work_additional_bindings),
                                                 work_typed_pages,
                                                 work_scratch,
                                                 @work_product_pool[..],
@@ -1673,7 +1694,7 @@ machine check_batch_loaded(
     work: @mutable Workspace,
     dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
-    work_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    work_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8],
@@ -1740,7 +1761,7 @@ machine check_batch_loaded(
                             use_deps,
                             @work.dep_packages,
                             dep_packages_bufs,
-                            @work.dep_members[..],
+                            |db|::as_slice::<|members|::Entry>(@dep_packages_bufs.members),
                             work.dep_used,
                             private_count,
                             @mutable work.inputs,
@@ -1770,7 +1791,7 @@ machine check_batch_loaded(
                                         @product.parsed.roots,
                                         @mutable work.inputs,
                                         work_additional,
-                                        @work_additional_bindings[..],
+                                        |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$work_additional_bindings),
                                         work_typed_pages,
                                         work_scratch,
                                         @work_product_pool[..],
@@ -1804,7 +1825,7 @@ public machine check_batch(
     work: @mutable Workspace,
     dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
-    work_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    work_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8],
@@ -1912,27 +1933,29 @@ machine resolve_member(
     name: @[u8],
     inputs: @mutable |sources|::Workspace,
     page_additional: @|packed|::Block,
-    page_additional_bindings: @mutable [|resolver|::ResolvedPage],
+    page_additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     scratch: @mutable |slabs|::Scratch,
     product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
-) -> |resolver|::ModuleResult {
+) -> |resolver|::ModuleResult
+    reaches |os_vm|::OsPageMemory {
     let additional: |packed|::View = |packed|::view(page_additional);
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = |sources|::additional_count(inputs);
     let edges: u64 = inputs.prepared.import_count;
-    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable page_additional_bindings[..];
     transition {
         !inputs.captured.product || inputs.prepared.file_count == 0 || inputs.prepared.file_count > inputs.files.length ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
-        length > used || used > product_pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
+        length > used || used > product_pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
         edges > inputs.prepared.imports.length || (count != 0 && edges == 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         inputs.prepared.units.count != 0 || inputs.prepared.units.has_alias || inputs.prepared.roots.namespace_count != 0 || inputs.prepared.roots.shared_count != 0 ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
         // An empty name would select every declaration.
         name.length == 0 -> |resolver|::ModuleResult::InvalidPage { index: 0 },
+        !|slabs|::prepare_bindings(page_additional_bindings, count) ->
+            |resolver|::module_capacity(@mutable product.resolved, 0, |symbols|::CapacityTable::SourcePages, page_additional_bindings.count, count),
         _ ->
             |resolver|::resolve_imports(
                 @product_pool[..length],
@@ -1943,7 +1966,7 @@ machine resolve_member(
                 inputs.prepared.roots,
                 @inputs.prepared.imports[..edges],
                 @mutable inputs.entry_binding,
-                additional_bindings,
+                |vm_pages|::as_mut_slice::<|resolver|::ResolvedPage>(page_additional_bindings),
                 @mutable product.resolved,
                 true,
                 name,
@@ -2207,6 +2230,7 @@ machine reply(
     build: |custody|::SourceFile,
     member: |custody|::SourceFile,
     used: u64,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -2226,6 +2250,7 @@ machine reply(
         build,
         member,
         used,
+        decoded,
         execution,
         vm,
         session_buffers,
@@ -2244,6 +2269,7 @@ machine reply_with_typed_pages(
     build: |custody|::SourceFile,
     member: |custody|::SourceFile,
     used: u64,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -2274,7 +2300,6 @@ machine reply_with_typed_pages(
                 artifact,
                 entry,
                 publication,
-                |installed|::published_service_names(session_buffers),
                 @build,
                 author,
                 @member,
@@ -2283,11 +2308,9 @@ machine reply_with_typed_pages(
                 @entry_types,
                 page_loaded,
                 product,
-                @mutable work.encoded[..],
-                @mutable work.payload[..],
+                decoded,
                 execution,
-                |installed|::calls_slice(session_buffers),
-                @session_buffers.catalog_bufs,
+                session_buffers,
                 vm
             );
             transition outcome.reason != 0u8 {
@@ -2307,7 +2330,7 @@ machine reply_with_typed_pages(
                         source.activation,
                         serial,
                         outcome.step,
-                        @execution.identities[..],
+                        |decode|::identities(decoded),
                         @execution.tables,
                         vm,
                         @mutable execution.product_text[..]
