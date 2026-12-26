@@ -139,13 +139,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn can_transfer_work
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion::cleanup) struct DseScratch {
     active_slot_index: SlotMap<usize>,
-    candidate_slots: Vec<(LocalStorageSlotId, usize)>,
-    slot_has_store: Vec<bool>,
-    slot_endpoints_flat: Vec<(usize, usize)>,
-    flat_endpoints: Vec<usize>,
     slot_base: SlotMap<CompressedSlotLayout>,
-    succ_offsets: Vec<usize>,
-    succ_targets: Vec<usize>,
     id_to_idx: StampMap<usize>,
 }
 
@@ -201,8 +195,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
 
     let active_slot_index = &mut dse_scratch.active_slot_index;
     active_slot_index.clear();
-    let candidate_slots = &mut dse_scratch.candidate_slots;
-    candidate_slots.clear();
+    let mut candidate_slots: Vec<(LocalStorageSlotId, usize)> = Vec::new();
     for &slot in local_slots {
         let slot_size = slot_sizes.get(&slot).copied().unwrap_or(0);
         if slot_size > 0 {
@@ -214,11 +207,8 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
     if candidate_slots.is_empty() {
         return false;
     }
-    let slot_has_store = &mut dse_scratch.slot_has_store;
-    slot_has_store.clear();
-    slot_has_store.resize(candidate_slots.len(), false);
-    let slot_endpoints_flat = &mut dse_scratch.slot_endpoints_flat;
-    slot_endpoints_flat.clear();
+    let mut slot_has_store: Vec<bool> = vec![false; candidate_slots.len()];
+    let mut slot_endpoints_flat: Vec<(usize, usize)> = Vec::new();
     let mut record_interval = |slot_idx: usize, lower: usize, upper: usize| {
         slot_endpoints_flat.push((slot_idx, lower));
         slot_endpoints_flat.push((slot_idx, upper));
@@ -333,8 +323,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
 
     let slot_base = &mut dse_scratch.slot_base;
     slot_base.clear();
-    let flat_endpoints = &mut dse_scratch.flat_endpoints;
-    flat_endpoints.clear();
+    let mut flat_endpoints: Vec<usize> = Vec::new();
     let mut total_bits = 0usize;
     let mut cursor = 0usize;
     while cursor < slot_endpoints_flat.len() {
@@ -389,10 +378,8 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
 
     let block_count = function.blocks.len();
     let words = total_bits.div_ceil(64);
-    let succ_offsets = &mut dse_scratch.succ_offsets;
-    succ_offsets.clear();
-    let succ_targets = &mut dse_scratch.succ_targets;
-    succ_targets.clear();
+    let mut succ_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
+    let mut succ_targets: Vec<usize> = Vec::new();
     if block_count == 1 {
         let single_id = function.blocks[0].id;
         succ_offsets.push(0);
@@ -610,8 +597,8 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
         solve_dead_store_liveness_worklist(
             block_count,
             words,
-            succ_offsets,
-            succ_targets,
+            &succ_offsets,
+            &succ_targets,
             &block_edge_reads,
             &block_gen,
             &block_not_kill,

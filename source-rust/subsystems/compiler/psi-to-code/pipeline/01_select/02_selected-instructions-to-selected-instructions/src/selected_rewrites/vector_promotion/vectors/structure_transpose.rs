@@ -297,196 +297,203 @@ enum PlaneSource {
     General(VirtualRegisterId),
 }
 
-/// Per-block forwarding state for interleave sources: the value that last
-/// wrote each 8-byte cell of a non-escaping local slot.
-#[derive(Default)]
-struct LocalCellWriters {
-    /// `(slot, cell byte offset, value)`, newest last.
-    cells: Vec<(LocalStorageSlotId, u32, CellValue)>,
+/// Per-block forwarding state for interleave sources: `(slot, cell byte offset, value)`, newest last.
+type CellWriterEntries = Vec<(LocalStorageSlotId, u32, CellValue)>;
+
+fn forget_cell_slot(cells: &mut CellWriterEntries, slot: LocalStorageSlotId) {
+    cells.retain(|cell| cell.0 != slot);
 }
 
-impl LocalCellWriters {
-    fn clear(&mut self) {
-        self.cells.clear();
-    }
+fn forget_cell_range(
+    cells: &mut CellWriterEntries,
+    slot: LocalStorageSlotId,
+    byte_offset: u32,
+    byte_count: u32,
+) {
+    let start = u64::from(byte_offset);
+    let end = start + u64::from(byte_count);
+    cells.retain(|cell| {
+        let cell_start = u64::from(cell.1);
+        cell.0 != slot || cell_start + 8 <= start || cell_start >= end
+    });
+}
 
-    fn forget_slot(&mut self, slot: LocalStorageSlotId) {
-        self.cells.retain(|cell| cell.0 != slot);
-    }
+fn record_cell(
+    cells: &mut CellWriterEntries,
+    slot: LocalStorageSlotId,
+    byte_offset: u32,
+    value: CellValue,
+) {
+    forget_cell_range(cells, slot, byte_offset, 8);
+    cells.push((slot, byte_offset, value));
+}
 
-    fn forget_range(&mut self, slot: LocalStorageSlotId, byte_offset: u32, byte_count: u32) {
-        let start = u64::from(byte_offset);
-        let end = start + u64::from(byte_count);
-        self.cells.retain(|cell| {
-            let cell_start = u64::from(cell.1);
-            cell.0 != slot || cell_start + 8 <= start || cell_start >= end
-        });
-    }
+fn cell_value(
+    cells: &[(LocalStorageSlotId, u32, CellValue)],
+    slot: LocalStorageSlotId,
+    byte_offset: u32,
+) -> Option<CellValue> {
+    cells
+        .iter()
+        .find(|cell| cell.0 == slot && cell.1 == byte_offset)
+        .map(|cell| cell.2)
+}
 
-    fn record(&mut self, slot: LocalStorageSlotId, byte_offset: u32, value: CellValue) {
-        self.forget_range(slot, byte_offset, 8);
-        self.cells.push((slot, byte_offset, value));
-    }
-
-    fn cell(&self, slot: LocalStorageSlotId, byte_offset: u32) -> Option<CellValue> {
-        self.cells
-            .iter()
-            .find(|cell| cell.0 == slot && cell.1 == byte_offset)
-            .map(|cell| cell.2)
-    }
-
-    /// The forwardable source of `[byte_offset, byte_offset + plane_bytes)`.
-    fn plane_source(
-        &self,
-        slot: LocalStorageSlotId,
-        byte_offset: u32,
-        plane_bytes: u32,
-    ) -> Option<PlaneSource> {
-        let low = self.cell(slot, byte_offset)?;
-        if plane_bytes == 8 {
-            return match low {
-                CellValue::VectorHalf {
-                    vector,
-                    high: false,
-                } => Some(PlaneSource::Vector(vector)),
-                CellValue::General(general) => Some(PlaneSource::General(general)),
-                CellValue::VectorHalf { high: true, .. } => None,
-            };
-        }
-        if plane_bytes != 16 {
-            return None;
-        }
-        let high = self.cell(slot, byte_offset.checked_add(8)?)?;
-        match (low, high) {
-            (
-                CellValue::VectorHalf {
-                    vector: low_vector,
-                    high: false,
-                },
-                CellValue::VectorHalf {
-                    vector: high_vector,
-                    high: true,
-                },
-            ) if low_vector == high_vector => Some(PlaneSource::Vector(low_vector)),
-            (CellValue::General(low_general), CellValue::General(high_general)) => {
-                Some(PlaneSource::GeneralPair {
-                    low: low_general,
-                    high: high_general,
-                })
-            }
-            (CellValue::VectorHalf { .. }, CellValue::VectorHalf { .. })
-            | (CellValue::VectorHalf { .. }, CellValue::General(_))
-            | (CellValue::General(_), CellValue::VectorHalf { .. }) => None,
-        }
-    }
-
-    /// Track the value each plain store writes into a local cell, and forget
-    /// every cell any other write may reach.
-    fn observe(
-        &mut self,
-        instruction: &SelectedInstruction,
-        local_pointers: &StampMap<LocalPointer>,
-        extracted_halves: &StampMap<CellValue>,
-        is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
-    ) {
-        if is_call_like_inst(&instruction.kind) {
-            self.clear();
-            return;
-        }
-        let local_at_operand = |operand_index: usize| {
-            instruction
-                .operands
-                .get(operand_index)
-                .and_then(|operand| local_pointers.get(operand.virtual_register.0).copied())
+/// The forwardable source of `[byte_offset, byte_offset + plane_bytes)`.
+fn plane_source_from_cells(
+    cells: &[(LocalStorageSlotId, u32, CellValue)],
+    slot: LocalStorageSlotId,
+    byte_offset: u32,
+    plane_bytes: u32,
+) -> Option<PlaneSource> {
+    let low = cell_value(cells, slot, byte_offset)?;
+    if plane_bytes == 8 {
+        return match low {
+            CellValue::VectorHalf {
+                vector,
+                high: false,
+            } => Some(PlaneSource::Vector(vector)),
+            CellValue::General(general) => Some(PlaneSource::General(general)),
+            CellValue::VectorHalf { high: true, .. } => None,
         };
-        let plain_store = instruction.operands.len() == 2
-            && instruction.operands.iter().all(operand_is_unconstrained);
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "only plain 128-bit vector and 64-bit GPR stores record forwardable cells"
-        )]
-        match instruction.kind {
-            SelectedInstructionKind::PackedStore128 { byte_offset } if plain_store => {
-                if let Some((slot, base_offset)) = local_at_operand(0) {
-                    let value = instruction.operands[1].virtual_register;
-                    let low_offset = base_offset.checked_add(byte_offset);
-                    let high_offset = low_offset.and_then(|offset| offset.checked_add(8));
-                    match (low_offset, high_offset) {
-                        (Some(low_offset), Some(high_offset)) if !is_multi_def(value) => {
-                            self.record(
-                                slot,
-                                low_offset,
-                                CellValue::VectorHalf {
-                                    vector: value,
-                                    high: false,
-                                },
-                            );
-                            self.record(
-                                slot,
-                                high_offset,
-                                CellValue::VectorHalf {
-                                    vector: value,
-                                    high: true,
-                                },
-                            );
-                        }
-                        (Some(low_offset), _) => self.forget_range(slot, low_offset, 16),
-                        (None, _) => self.forget_slot(slot),
+    }
+    if plane_bytes != 16 {
+        return None;
+    }
+    let high = cell_value(cells, slot, byte_offset.checked_add(8)?)?;
+    match (low, high) {
+        (
+            CellValue::VectorHalf {
+                vector: low_vector,
+                high: false,
+            },
+            CellValue::VectorHalf {
+                vector: high_vector,
+                high: true,
+            },
+        ) if low_vector == high_vector => Some(PlaneSource::Vector(low_vector)),
+        (CellValue::General(low_general), CellValue::General(high_general)) => {
+            Some(PlaneSource::GeneralPair {
+                low: low_general,
+                high: high_general,
+            })
+        }
+        (CellValue::VectorHalf { .. }, CellValue::VectorHalf { .. })
+        | (CellValue::VectorHalf { .. }, CellValue::General(_))
+        | (CellValue::General(_), CellValue::VectorHalf { .. }) => None,
+    }
+}
+
+/// Track the value each plain store writes into a local cell, and forget
+/// every cell any other write may reach.
+fn observe_cell_writers(
+    cells: &mut CellWriterEntries,
+    instruction: &SelectedInstruction,
+    local_pointers: &StampMap<LocalPointer>,
+    extracted_halves: &StampMap<CellValue>,
+    is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+) {
+    if is_call_like_inst(&instruction.kind) {
+        cells.clear();
+        return;
+    }
+    let local_at_operand = |operand_index: usize| {
+        instruction
+            .operands
+            .get(operand_index)
+            .and_then(|operand| local_pointers.get(operand.virtual_register.0).copied())
+    };
+    let plain_store = instruction.operands.len() == 2
+        && instruction.operands.iter().all(operand_is_unconstrained);
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only plain 128-bit vector and 64-bit GPR stores record forwardable cells"
+    )]
+    match instruction.kind {
+        SelectedInstructionKind::PackedStore128 { byte_offset } if plain_store => {
+            if let Some((slot, base_offset)) = local_at_operand(0) {
+                let value = instruction.operands[1].virtual_register;
+                let low_offset = base_offset.checked_add(byte_offset);
+                let high_offset = low_offset.and_then(|offset| offset.checked_add(8));
+                match (low_offset, high_offset) {
+                    (Some(low_offset), Some(high_offset)) if !is_multi_def(value) => {
+                        record_cell(
+                            cells,
+                            slot,
+                            low_offset,
+                            CellValue::VectorHalf {
+                                vector: value,
+                                high: false,
+                            },
+                        );
+                        record_cell(
+                            cells,
+                            slot,
+                            high_offset,
+                            CellValue::VectorHalf {
+                                vector: value,
+                                high: true,
+                            },
+                        );
                     }
-                    return;
+                    (Some(low_offset), _) => forget_cell_range(cells, slot, low_offset, 16),
+                    (None, _) => forget_cell_slot(cells, slot),
                 }
+                return;
             }
-            SelectedInstructionKind::Store {
-                byte_offset,
-                byte_size: 8,
-            } if plain_store => {
-                if let Some((slot, base_offset)) = local_at_operand(0) {
-                    let general = instruction.operands[1].virtual_register;
-                    match base_offset.checked_add(byte_offset) {
-                        Some(offset) if !is_multi_def(general) => {
-                            let value = extracted_halves
-                                .get(general.0)
-                                .copied()
-                                .unwrap_or(CellValue::General(general));
-                            self.record(slot, offset, value);
-                        }
-                        Some(offset) => self.forget_range(slot, offset, 8),
-                        None => self.forget_slot(slot),
+        }
+        SelectedInstructionKind::Store {
+            byte_offset,
+            byte_size: 8,
+        } if plain_store => {
+            if let Some((slot, base_offset)) = local_at_operand(0) {
+                let general = instruction.operands[1].virtual_register;
+                match base_offset.checked_add(byte_offset) {
+                    Some(offset) if !is_multi_def(general) => {
+                        let value = extracted_halves
+                            .get(general.0)
+                            .copied()
+                            .unwrap_or(CellValue::General(general));
+                        record_cell(cells, slot, offset, value);
                     }
-                    return;
+                    Some(offset) => forget_cell_range(cells, slot, offset, 8),
+                    None => forget_cell_slot(cells, slot),
                 }
+                return;
             }
-            _ => {}
         }
-        if let Some((frame_slot, is_write, byte_offset, byte_count)) =
-            direct_frame_access(&instruction.kind)
-        {
-            if is_write && let FrameStorageSlotId::Local(slot) = frame_slot {
-                match u32::try_from(byte_count) {
-                    Ok(byte_count) => self.forget_range(slot, byte_offset, byte_count),
-                    Err(_) => self.forget_slot(slot),
+        _ => {}
+    }
+    if let Some((frame_slot, is_write, byte_offset, byte_count)) =
+        direct_frame_access(&instruction.kind)
+    {
+        if is_write && let FrameStorageSlotId::Local(slot) = frame_slot {
+            match u32::try_from(byte_count) {
+                Ok(byte_count) => forget_cell_range(cells, slot, byte_offset, byte_count),
+                Err(_) => forget_cell_slot(cells, slot),
+            }
+        }
+        return;
+    }
+    if let Some((is_write, byte_offset, byte_count)) = pointer_access(&instruction.kind) {
+        if is_write {
+            let local_target = local_at_operand(0).and_then(|(slot, base_offset)| {
+                base_offset
+                    .checked_add(byte_offset)
+                    .zip(u32::try_from(byte_count).ok())
+                    .map(|(offset, byte_count)| (slot, offset, byte_count))
+            });
+            match local_target {
+                Some((slot, offset, byte_count)) => {
+                    forget_cell_range(cells, slot, offset, byte_count)
                 }
+                None => cells.clear(),
             }
-            return;
         }
-        if let Some((is_write, byte_offset, byte_count)) = pointer_access(&instruction.kind) {
-            if is_write {
-                let local_target = local_at_operand(0).and_then(|(slot, base_offset)| {
-                    base_offset
-                        .checked_add(byte_offset)
-                        .zip(u32::try_from(byte_count).ok())
-                        .map(|(offset, byte_count)| (slot, offset, byte_count))
-                });
-                match local_target {
-                    Some((slot, offset, byte_count)) => self.forget_range(slot, offset, byte_count),
-                    None => self.clear(),
-                }
-            }
-            return;
-        }
-        if instruction.kind.may_write_memory() {
-            self.clear();
-        }
+        return;
+    }
+    if instruction.kind.may_write_memory() {
+        cells.clear();
     }
 }
 
@@ -495,7 +502,6 @@ struct InstructionFactory<'environment> {
     environment: &'environment ValidatedTargetRegisterEnvironment,
     next_instruction_id: u32,
     next_register_id: u32,
-    added_registers: Vec<VirtualRegister>,
 }
 
 impl<'environment> InstructionFactory<'environment> {
@@ -527,7 +533,6 @@ impl<'environment> InstructionFactory<'environment> {
             environment,
             next_instruction_id,
             next_register_id,
-            added_registers: Vec::new(),
         }
     }
 
@@ -540,6 +545,7 @@ impl<'environment> InstructionFactory<'environment> {
     /// Allocate a fresh vector register for operand `operand_index` of `row`.
     fn allocate_register(
         &mut self,
+        added_registers: &mut Vec<VirtualRegister>,
         row: &RegisterInstructionConstraint,
         instruction: SelectedInstructionId,
         operand_index: usize,
@@ -547,7 +553,7 @@ impl<'environment> InstructionFactory<'environment> {
         let class = row.operands.get(operand_index)?.class;
         let register = VirtualRegisterId(self.next_register_id);
         self.next_register_id += 1;
-        self.added_registers.push(VirtualRegister {
+        added_registers.push(VirtualRegister {
             id: register,
             scalar_type: packed_vector_scalar_type(),
             class,
@@ -685,9 +691,10 @@ fn split_staged_transposes(
         }
     }
 
+    let mut added_registers: Vec<VirtualRegister> = Vec::new();
     let mut factory = InstructionFactory::new(function, environment);
     let mut record_splits: Vec<RecordSplit> = Vec::new();
-    let mut cell_writers = LocalCellWriters::default();
+    let mut cell_writers: CellWriterEntries = Vec::new();
     let mut any_changed = false;
 
     for block_index in 0..function.blocks.len() {
@@ -724,7 +731,12 @@ fn split_staged_transposes(
                             *plane_source = base_offset
                                 .checked_add(form.plane_bytes * plane_index as u32)
                                 .and_then(|plane_offset| {
-                                    cell_writers.plane_source(slot, plane_offset, form.plane_bytes)
+                                    plane_source_from_cells(
+                                        &cell_writers,
+                                        slot,
+                                        plane_offset,
+                                        form.plane_bytes,
+                                    )
                                 });
                         }
                     }
@@ -735,7 +747,13 @@ fn split_staged_transposes(
                     });
                 }
             }
-            cell_writers.observe(instruction, local_pointers, &extracted_halves, is_multi_def);
+            observe_cell_writers(
+                &mut cell_writers,
+                instruction,
+                local_pointers,
+                &extracted_halves,
+                is_multi_def,
+            );
         }
         if planned.is_empty() {
             continue;
@@ -758,6 +776,7 @@ fn split_staged_transposes(
             let emitted = match plan.form.direction {
                 TransposeDirection::Deinterleave => emit_register_deinterleave(
                     &mut factory,
+                    &mut added_registers,
                     packed_keys,
                     &instruction,
                     plan.form,
@@ -766,6 +785,7 @@ fn split_staged_transposes(
                 ),
                 TransposeDirection::Interleave => emit_register_interleave(
                     &mut factory,
+                    &mut added_registers,
                     packed_keys,
                     &instruction,
                     plan,
@@ -787,9 +807,7 @@ fn split_staged_transposes(
     if !any_changed {
         return false;
     }
-    function
-        .virtual_registers
-        .append(&mut factory.added_registers);
+    function.virtual_registers.append(&mut added_registers);
     split_staged_side_records(function, &record_splits);
     true
 }
@@ -798,6 +816,7 @@ fn split_staged_transposes(
 /// the staging slot for the existing readers.
 fn emit_register_deinterleave(
     factory: &mut InstructionFactory<'_>,
+    added_registers: &mut Vec<VirtualRegister>,
     packed_keys: &PackedRegKeys,
     instruction: &SelectedInstruction,
     form: TransposeForm,
@@ -809,8 +828,12 @@ fn emit_register_deinterleave(
     let staging = instruction.operands[1].virtual_register;
     let mut register_operands = [source; 5];
     for plane_index in 0..form.plane_count {
-        register_operands[1 + plane_index] =
-            factory.allocate_register(register_row, instruction.id, 1 + plane_index)?;
+        register_operands[1 + plane_index] = factory.allocate_register(
+            added_registers,
+            register_row,
+            instruction.id,
+            1 + plane_index,
+        )?;
     }
     rebuilt.push(factory.instruction(
         instruction.id,
@@ -845,6 +868,7 @@ fn emit_register_deinterleave(
 /// straight from registers to the destination.
 fn emit_register_interleave(
     factory: &mut InstructionFactory<'_>,
+    added_registers: &mut Vec<VirtualRegister>,
     packed_keys: &PackedRegKeys,
     instruction: &SelectedInstruction,
     plan: &PlannedTranspose,
@@ -864,7 +888,8 @@ fn emit_register_interleave(
                 let combine_row = factory
                     .environment
                     .constraint(packed_keys.from_gpr64_pair)?;
-                let combined = factory.allocate_register(combine_row, combine_id, 2)?;
+                let combined =
+                    factory.allocate_register(added_registers, combine_row, combine_id, 2)?;
                 rebuilt.push(factory.instruction(
                     combine_id,
                     SelectedInstructionKind::PackedFromGpr64Pair,
@@ -879,7 +904,7 @@ fn emit_register_interleave(
                 let move_row = factory
                     .environment
                     .constraint(packed_keys.from_gpr64_zero_extend)?;
-                let moved = factory.allocate_register(move_row, move_id, 1)?;
+                let moved = factory.allocate_register(added_registers, move_row, move_id, 1)?;
                 rebuilt.push(factory.instruction(
                     move_id,
                     SelectedInstructionKind::PackedFromGpr64ZeroExtend,
@@ -907,7 +932,7 @@ fn emit_register_interleave(
                 };
                 let load_id = factory.allocate_instruction_id();
                 let load_row = factory.environment.constraint(load_key)?;
-                let loaded = factory.allocate_register(load_row, load_id, 1)?;
+                let loaded = factory.allocate_register(added_registers, load_row, load_id, 1)?;
                 rebuilt.push(factory.instruction(
                     load_id,
                     load_kind,
@@ -973,18 +998,43 @@ fn split_staged_side_records(function: &mut SelectedFunction, record_splits: &[R
     function.memory_accesses = rewritten;
 }
 
+/// Maximum 16-byte chunks covered by any register-form interleave (64 bytes = 4 chunks).
+const MAX_COPY_OUT_CHUNKS: usize = 4;
+
 /// Memory-access record moves for one coalesced copy-out.
 struct CopyOutRetarget {
     interleave: SelectedInstructionId,
-    load_ids: Vec<SelectedInstructionId>,
-    store_ids: Vec<SelectedInstructionId>,
+    chunk_count: usize,
+    load_ids: [SelectedInstructionId; MAX_COPY_OUT_CHUNKS],
+    store_ids: [SelectedInstructionId; MAX_COPY_OUT_CHUNKS],
+}
+
+impl CopyOutRetarget {
+    fn load_ids(&self) -> &[SelectedInstructionId] {
+        &self.load_ids[..self.chunk_count]
+    }
+
+    fn store_ids(&self) -> &[SelectedInstructionId] {
+        &self.store_ids[..self.chunk_count]
+    }
 }
 
 /// A contiguous 16-byte copy from a staging slot to another pointer.
 struct CopyOut {
-    load_indices: Vec<usize>,
-    store_indices: Vec<usize>,
+    chunk_count: usize,
+    load_indices: [usize; MAX_COPY_OUT_CHUNKS],
+    store_indices: [usize; MAX_COPY_OUT_CHUNKS],
     destination: VirtualRegisterId,
+}
+
+impl CopyOut {
+    fn load_indices(&self) -> &[usize] {
+        &self.load_indices[..self.chunk_count]
+    }
+
+    fn store_indices(&self) -> &[usize] {
+        &self.store_indices[..self.chunk_count]
+    }
 }
 
 /// Step 3: when a register-form interleave writes a staging slot that is read
@@ -1042,7 +1092,7 @@ fn coalesce_interleave_copy_out(
                     function,
                     slot,
                     instructions[instruction_index].id,
-                    &copy_out.load_indices,
+                    copy_out.load_indices(),
                     block_index,
                     local_pointers,
                 )
@@ -1051,30 +1101,32 @@ fn coalesce_interleave_copy_out(
                 continue;
             };
             let block = &mut function.blocks[block_index];
-            let last_store = *copy_out.store_indices.last().unwrap_or(&instruction_index);
+            let last_store = *copy_out
+                .store_indices()
+                .last()
+                .unwrap_or(&instruction_index);
             let mut moved = block.instructions[instruction_index].clone();
             moved.operands[0].virtual_register = copy_out.destination;
-            let load_ids: Vec<_> = copy_out
-                .load_indices
-                .iter()
-                .map(|&index| block.instructions[index].id)
-                .collect();
-            let store_ids: Vec<_> = copy_out
-                .store_indices
-                .iter()
-                .map(|&index| block.instructions[index].id)
-                .collect();
+            let mut load_ids = [SelectedInstructionId(0); MAX_COPY_OUT_CHUNKS];
+            for (slot_out, &index) in load_ids.iter_mut().zip(copy_out.load_indices()) {
+                *slot_out = block.instructions[index].id;
+            }
+            let mut store_ids = [SelectedInstructionId(0); MAX_COPY_OUT_CHUNKS];
+            for (slot_out, &index) in store_ids.iter_mut().zip(copy_out.store_indices()) {
+                *slot_out = block.instructions[index].id;
+            }
             retargets.push(CopyOutRetarget {
                 interleave: moved.id,
+                chunk_count: copy_out.chunk_count,
                 load_ids,
                 store_ids,
             });
             let mut removed = vec![false; block.instructions.len()];
             removed[instruction_index] = true;
             for &index in copy_out
-                .load_indices
+                .load_indices()
                 .iter()
-                .chain(copy_out.store_indices.iter())
+                .chain(copy_out.store_indices().iter())
             {
                 removed[index] = true;
             }
@@ -1091,7 +1143,7 @@ fn coalesce_interleave_copy_out(
             any_changed = true;
             // Resume after the moved interleave; earlier indices are unchanged.
             instruction_index = last_store
-                .saturating_sub(copy_out.load_indices.len() + copy_out.store_indices.len())
+                .saturating_sub(copy_out.load_indices().len() + copy_out.store_indices().len())
                 + 1;
         }
     }
@@ -1117,9 +1169,13 @@ fn match_copy_out(
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
 ) -> Option<CopyOut> {
     let chunk_count = usize::try_from(footprint / 16).ok()?;
-    let mut loaded_chunks: Vec<(VirtualRegisterId, usize, usize)> = Vec::new();
-    let mut load_indices = vec![usize::MAX; chunk_count];
-    let mut store_indices = vec![usize::MAX; chunk_count];
+    if chunk_count == 0 || chunk_count > MAX_COPY_OUT_CHUNKS {
+        return None;
+    }
+    let mut loaded_chunks = [(VirtualRegisterId(0), 0usize); MAX_COPY_OUT_CHUNKS];
+    let mut loaded_count = 0usize;
+    let mut load_indices = [usize::MAX; MAX_COPY_OUT_CHUNKS];
+    let mut store_indices = [usize::MAX; MAX_COPY_OUT_CHUNKS];
     let mut destination: Option<VirtualRegisterId> = None;
     let mut stores_found = 0usize;
     for (index, instruction) in instructions.iter().enumerate().skip(interleave_index + 1) {
@@ -1148,12 +1204,15 @@ fn match_copy_out(
                     return None;
                 }
                 load_indices[chunk] = index;
-                loaded_chunks.push((loaded, chunk, index));
+                loaded_chunks[loaded_count] = (loaded, chunk);
+                loaded_count += 1;
             }
             SelectedInstructionKind::PackedStore128 { byte_offset } if plain_pair => {
                 let pointer = instruction.operands[0].virtual_register;
                 let value = instruction.operands[1].virtual_register;
-                let &(_, chunk, _) = loaded_chunks.iter().find(|loaded| loaded.0 == value)?;
+                let &(_, chunk) = loaded_chunks[..loaded_count]
+                    .iter()
+                    .find(|loaded| loaded.0 == value)?;
                 if byte_offset != 16 * u32::try_from(chunk).ok()?
                     || store_indices[chunk] != usize::MAX
                     || is_multi_def(pointer)
@@ -1169,8 +1228,9 @@ fn match_copy_out(
                 stores_found += 1;
                 if stores_found == chunk_count {
                     let mut ordered_stores = store_indices;
-                    ordered_stores.sort_unstable();
+                    ordered_stores[..chunk_count].sort_unstable();
                     return Some(CopyOut {
+                        chunk_count,
                         load_indices,
                         store_indices: ordered_stores,
                         destination: destination?,
@@ -1258,12 +1318,12 @@ fn retarget_copy_out_records(function: &mut SelectedFunction, retargets: &[CopyO
         let mut keep = true;
         for retarget in retargets {
             if access.instruction == retarget.interleave
-                || retarget.load_ids.contains(&access.instruction)
+                || retarget.load_ids().contains(&access.instruction)
             {
                 keep = false;
                 break;
             }
-            if retarget.store_ids.contains(&access.instruction) {
+            if retarget.store_ids().contains(&access.instruction) {
                 access.instruction = retarget.interleave;
                 break;
             }
