@@ -13,7 +13,7 @@ use crate::storage::element_views::ElementView;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::owned_value::FlatSegmentSpans;
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
-use crate::storage::structural_storage::{HostStructuralPayload, RetainedStorage};
+use crate::storage::structural_storage::{HostStructuralPayload, StorageLoans};
 use crate::{TerminalExecutionResult, TerminalScalarValue};
 use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{
@@ -116,7 +116,7 @@ impl RetainedBacking {
         1
     }
 
-    pub(crate) fn retain_storage(&self, retained: &mut RetainedStorage) {
+    pub(crate) fn retain_storage(&self, retained: &mut StorageLoans) {
         retained.value(&self.value);
         match &self.descriptor {
             RetainedDescriptor::Bytes(binding) => retained.byte_binding(binding),

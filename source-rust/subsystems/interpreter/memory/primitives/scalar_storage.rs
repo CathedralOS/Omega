@@ -533,6 +533,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     pub(crate) fn contains_key(&self, key: &Key) -> bool {
         self.rows.contains_key(key)
     }
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }
@@ -546,13 +547,6 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Key, &ScalarCell) -> bool) {
         self.version = self.version.wrapping_add(1);
         self.rows.retain(|key, cell| keep(key, cell));
-    }
-    pub(crate) fn retain_rooted(&mut self, roots: &crate::SortedIdSet<u64>)
-    where
-        Key: crate::storage::structural_storage::StorageKey,
-    {
-        self.version = self.version.wrapping_add(1);
-        crate::storage::structural_storage::retain_rooted(&mut self.rows, roots);
     }
     pub(crate) fn take(&mut self) -> Self {
         self.version = self.version.wrapping_add(1);

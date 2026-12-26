@@ -99,7 +99,7 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) fast_array_table: crate::instructions::vm::FastArrayTable,
     pub(crate) structural_primitive_entry_places: RuntimeRows<u32, StructuralRuntimePlace>,
     pub(crate) local_structural_identities: LocalStructuralIdentities,
-    pub(crate) next_scalar_collection_identity: u64,
+    pub(crate) storage_lifetimes: crate::storage::structural_storage::StorageLifetimes,
     pub(crate) structural_scalar_fields: ScalarStorageRows<StructuralScalarRuntimeField>,
     pub(crate) structural_byte_sequence_fields:
         RuntimeRows<StructuralByteSequenceRuntimeField, ByteSequenceBinding>,
@@ -126,7 +126,7 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) guest_address_table: crate::storage_primitives::guest_memory::GuestAddressTable,
     pub(crate) core_residents: crate::storage::provider_storage::core_resident::CoreResidentStorage,
     pub(crate) mem_arena: crate::memory::mem_arena::LeafPsiMemArena,
-    pub(crate) next_host_atom_collection_size: usize,
+
     pub(crate) scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings,
     pub(crate) byte_sequence_values: DensePlaceRows<ByteSequenceBinding>,
     pub(crate) primitive_loan_values:

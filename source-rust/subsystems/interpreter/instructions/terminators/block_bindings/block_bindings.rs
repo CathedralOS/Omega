@@ -236,7 +236,7 @@ impl BlockBindings {
 
     pub(crate) fn retain_storage(
         &self,
-        retained: &mut crate::storage::structural_storage::RetainedStorage,
+        retained: &mut crate::storage::structural_storage::StorageLoans,
     ) {
         for value in self.structural.values() {
             retained.value(value);
@@ -302,7 +302,7 @@ impl BlockBindings {
             execution.element_view_values.remove(destination);
             execution.byte_sequence_values.remove(destination);
         }
-        execution.collect_retired_successor_storage(&self);
+        execution.transfer_successor_storage(&self);
         if self
             .structural
             .keys()

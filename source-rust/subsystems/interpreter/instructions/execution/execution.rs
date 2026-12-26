@@ -250,7 +250,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         let mut needs_resolve = false;
         loop {
             if needs_resolve {
-                self.reclaim_orphan_scalar_records();
+                self.settle_storage_transfers();
                 block = resolve_block(self)?;
                 needs_resolve = false;
             }
@@ -276,7 +276,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     }
                 } else {
                     if self.retired_storage_dirty {
-                        self.collect_retired_descriptor_storage(None);
+                        self.end_binding_lifetimes(None);
                     }
                     let pending_component = matches!(
                         &operation.kind,
@@ -330,7 +330,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 }
                 // A directly charged operation can still decline the compiled path.
                 if direct_charge && self.retired_storage_dirty {
-                    self.collect_retired_descriptor_storage(None);
+                    self.end_binding_lifetimes(None);
                 }
                 let selected = self.select_operation_projections(operation)?;
                 projected::validate(operation, selected.as_ref())?;
@@ -746,7 +746,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 self.next_operation += 1;
             }
             if self.retired_storage_dirty {
-                self.collect_retired_descriptor_storage(None);
+                self.end_binding_lifetimes(None);
             }
             let (terminator, compiled) = block.terminator();
             if let Some((pools, compiled)) = compiled {

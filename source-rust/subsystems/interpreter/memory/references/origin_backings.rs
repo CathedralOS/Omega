@@ -7,7 +7,7 @@ use terminal_semantics::reference_storage_region;
 impl ReferenceBacking {
     pub(crate) fn retain_storage(
         &self,
-        retained: &mut crate::storage::structural_storage::RetainedStorage,
+        retained: &mut crate::storage::structural_storage::StorageLoans,
     ) {
         if let Some(binding) = &self.byte_binding {
             retained.byte_binding(binding);

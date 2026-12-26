@@ -45,7 +45,7 @@ impl TerminalExecution<'_> {
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         while let Some(action) = remaining.next() {
             if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = &action {
-                self.collect_retired_descriptor_storage(Some(&continuation));
+                self.end_binding_lifetimes(Some(&continuation));
                 self.begin_owned_cleanup_call(cleanup, remaining, continuation)?;
                 return Ok(TerminatorFlow::Continue);
             }
@@ -116,7 +116,7 @@ impl TerminalExecution<'_> {
             } else {
                 self.retire_plain_locals();
             }
-            self.collect_retired_descriptor_storage(Some(&continuation));
+            self.end_binding_lifetimes(Some(&continuation));
         }
         match continuation {
             CleanupContinuation::Return(result) => self.finish_return(result),

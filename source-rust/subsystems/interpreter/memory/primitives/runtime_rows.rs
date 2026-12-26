@@ -171,7 +171,10 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
 
     #[inline]
     pub(crate) fn tracking_owners(mut self, owner: fn(&Key) -> u64) -> Self {
-        self.changes = Some(OwnerChanges { owner, pending: Default::default() });
+        self.changes = Some(OwnerChanges {
+            owner,
+            pending: Default::default(),
+        });
         self
     }
 
@@ -308,7 +311,9 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
             return Ok(());
         }
         if let Some(changes) = &mut self.changes {
-            for (key, _) in &batch {changes.record(key);}
+            for (key, _) in &batch {
+                changes.record(key);
+            }
         }
         let mut strictly_ascending = batch.windows(2).all(|pair| pair[0].0 < pair[1].0);
         if !strictly_ascending && self.rows.is_empty() {
@@ -393,9 +398,11 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         Range: std::ops::RangeBounds<Key>,
     {
         let mut should_remove = should_remove;
-        if self.rows.remove_matching_in_range(range, |key,value| {
-            if let Some(changes) = &mut self.changes {changes.record(key);}
-            should_remove(key,value)
+        if self.rows.remove_matching_in_range(range, |key, value| {
+            if let Some(changes) = &mut self.changes {
+                changes.record(key);
+            }
+            should_remove(key, value)
         }) {
             self.retire_removed_rows();
         }
@@ -409,14 +416,18 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         Range: std::ops::RangeBounds<Key>,
     {
         let changes = &mut self.changes;
-        self.rows.range_mut(range).inspect(move |(key,_)| {
-            if let Some(changes) = changes {changes.record(key);}
+        self.rows.range_mut(range).inspect(move |(key, _)| {
+            if let Some(changes) = changes {
+                changes.record(key);
+            }
         })
     }
 
     pub(crate) fn clear(&mut self) {
         if let Some(changes) = &mut self.changes {
-            for key in self.rows.keys(){changes.record(key);}
+            for key in self.rows.keys() {
+                changes.record(key);
+            }
         }
         self.rows.clear();
         self.lease = None;
@@ -425,8 +436,10 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     pub(crate) fn retain(&mut self, keep: impl FnMut(&Key, &mut Value) -> bool) {
         let mut keep = keep;
         self.rows.retain(|key, value| {
-            if let Some(changes) = &mut self.changes {changes.record(key);}
-            keep(key,value)
+            if let Some(changes) = &mut self.changes {
+                changes.record(key);
+            }
+            keep(key, value)
         });
         self.retire_removed_rows();
     }
@@ -434,7 +447,9 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     pub(crate) fn take(&mut self) -> Self {
         let mut empty = Self::new_local(self.account.as_ref());
         if let Some(mut changes) = self.changes.take() {
-            for key in self.rows.keys(){changes.record(key);}
+            for key in self.rows.keys() {
+                changes.record(key);
+            }
             empty.changes = Some(changes);
         }
         std::mem::replace(self, empty)
@@ -467,7 +482,9 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         if self.changes.is_some() || other.changes.is_some() {
             for key in other.rows.keys() {
                 self.changing(key);
-                if let Some(changes) = &mut other.changes {changes.record(key);}
+                if let Some(changes) = &mut other.changes {
+                    changes.record(key);
+                }
             }
         }
         self.rows.append(&mut other.rows);
@@ -477,7 +494,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
 
     pub(crate) fn pop_first(&mut self) -> Option<(Key, Value)> {
         let entry = self.rows.pop_first();
-        if let Some((key,_)) = &entry {
+        if let Some((key, _)) = &entry {
             self.changing(key);
             self.retire_removed_rows();
         }
@@ -501,8 +518,12 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         pub(crate) fn get(&self, key: &Key) -> Option<&Value>;
 
         pub(crate) fn contains_key(&self, key: &Key) -> bool;
-        pub(crate) fn len(&self) -> usize;
         pub(crate) fn is_empty(&self) -> bool;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len()
     }
 
     pub(crate) fn keys(&self) -> impl Iterator<Item = &Key> {

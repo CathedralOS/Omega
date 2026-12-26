@@ -69,7 +69,7 @@ impl<T> Frames<T> {
 
     // Loan sets stay attached to suspended and parked frames. Only a
     // changed slot needs to publish new bindings at the next transfer.
-    pub(crate) fn changed_slots(&mut self) -> impl Iterator<Item=usize> + '_ {
+    pub(crate) fn changed_slots(&mut self) -> impl Iterator<Item = usize> + '_ {
         self.changed.drain(..)
     }
 
@@ -104,7 +104,9 @@ impl<T> Frames<T> {
 
     pub(crate) fn get_mut(&mut self, home: usize) -> Option<&mut T> {
         let saved = self.slots.get_mut(home)?.saved.as_mut()?;
-        if self.changed.back() != Some(&home) { self.changed.push_back(home); }
+        if self.changed.back() != Some(&home) {
+            self.changed.push_back(home);
+        }
         Some(saved)
     }
 
@@ -113,13 +115,6 @@ impl<T> Frames<T> {
             .iter()
             .enumerate()
             .filter_map(|(id, slot)| Some((id, slot.saved.as_ref()?)))
-    }
-
-    pub(crate) fn stored_mut(&mut self) -> impl Iterator<Item = (usize, &mut T)> {
-        self.slots
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(id, slot)| Some((id, slot.saved.as_mut()?)))
     }
 
     pub(crate) fn values(&self) -> impl Iterator<Item = &T> {

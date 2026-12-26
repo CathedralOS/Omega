@@ -340,24 +340,6 @@ impl ArrayInitialization {
         }
     }
 
-    pub(crate) fn reclaim_orphan_records(&mut self, roots: &mut crate::SortedIdSet<u64>) {
-        // An empty-array marker anywhere in an allocation keeps the whole
-        // identity live, including earlier zeroed siblings and other tables.
-        use crate::storage::structural_storage::{identity_cells, retain_identities};
-        retain_identities(&mut self.rows, |identity, rows| {
-            if roots.contains(&identity) {
-                return true;
-            }
-            if identity_cells(rows, identity)
-                .any(|(_, state)| state.value == InitialValue::EmptyArray)
-            {
-                roots.insert(identity);
-                return true;
-            }
-            false
-        });
-    }
-
     pub(crate) fn has_empty_array(&self, root: &StructuralRuntimePlace) -> bool {
         crate::storage::structural_storage::cells(&self.rows, root)
             .any(|(_, state)| state.value == InitialValue::EmptyArray)
@@ -651,7 +633,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_marker_retains_earlier_zeroed_sibling_and_publishes_root() {
+    fn retiring_one_array_releases_both_empty_and_zeroed_siblings() {
         let mut initialization = ArrayInitialization::new_local(None);
         let ty = StructuralTypeId::new(1).unwrap();
         let place = |opaque_identity, index| StructuralRuntimePlace {
@@ -674,12 +656,13 @@ mod tests {
                 },
             )
             .unwrap();
-        let mut roots = crate::SortedIdSet::from([8]);
-        initialization.reclaim_orphan_records(&mut roots);
-        assert_eq!(roots.as_slice(), &[7, 8]);
-        assert_eq!(initialization.rows.len(), 3);
-        for key in [place(7, 0), place(7, 1), place(8, 0)] {
-            assert!(initialization.rows.contains_key(&key));
-        }
+        let root = StructuralRuntimePlace {
+            opaque_identity: 7,
+            path: Vec::new(),
+        };
+        crate::storage::structural_storage::prune_rows(&mut initialization.rows, &root);
+        assert!(!initialization.rows.contains_key(&place(7, 0)));
+        assert!(!initialization.rows.contains_key(&place(7, 1)));
+        assert!(initialization.rows.contains_key(&place(8, 0)));
     }
 }

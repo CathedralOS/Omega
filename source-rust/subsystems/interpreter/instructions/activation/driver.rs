@@ -9,7 +9,7 @@ use crate::engine::execution::{
 };
 use crate::frame_store::ParkedFrames;
 use crate::storage::runtime_rows::RuntimeRows;
-use crate::storage::structural_storage::RetainedStorage;
+use crate::storage::structural_storage::StorageLoans;
 use terminal_psi::{
     BoundaryMachineDeclaration, ClaimTransfer, Operation, OperationKind,
     TerminalPreparedActivationEntry,
@@ -92,7 +92,7 @@ impl OwnedActivations {
         })
     }
 
-    pub(crate) fn retain_storage(&self, kept: &mut RetainedStorage) {
+    pub(crate) fn retain_storage(&self, kept: &mut StorageLoans) {
         for parked in self.parked.values() {
             parked.backing.retain_storage(kept);
             for source in parked.result_backings.all_items() {
@@ -116,7 +116,7 @@ impl OwnedActivations {
 }
 
 impl StepControl {
-    pub(crate) fn retain_storage(&self, kept: &mut RetainedStorage) {
+    pub(crate) fn retain_storage(&self, kept: &mut StorageLoans) {
         match self {
             Self::Running => {}
             Self::Waiting(parked) | Self::Leased(parked) => {
