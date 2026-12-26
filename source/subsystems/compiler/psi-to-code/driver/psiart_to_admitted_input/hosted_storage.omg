@@ -9,6 +9,8 @@ use {native_machine_forms}/entry.omg as publication;
 use {psi_artifact_codec}/inspection/callable_inputs.omg as callbacks;
 use {psi_artifact_codec}/inspection/call_components.omg as components;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/machines/records/closed_callbacks.omg as closed_cb;
@@ -432,6 +434,11 @@ machine fold_recursive_groups(
 public machine lower_input(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
@@ -467,6 +474,11 @@ public machine lower_input(
         @mutable has_recursive,
         selected_profile,
         program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         machines,
         external_imports,
         parameters,
@@ -503,6 +515,560 @@ public machine lower_input(
 }
 
 // Capacity plan doubled geometrically on capacity retry with no arbitrary cap.
+// Growable page-backed storage for all dynamic inspection, declaration, graph,
+// and retained-layout tables. Starts compact for fast cold startup and doubles
+// on demand with zero arbitrary fixed capacity caps.
+public data DynamicInspectionBuffers [linear] {
+    declaration_scratch: |dyn|::DynamicBuffer<u8>;
+    goals: |dyn|::DynamicBuffer<|evidence|::GoalLink>;
+    types: |dyn|::DynamicBuffer<u32>;
+    graph_rows: |dyn|::DynamicBuffer<|scope|::GraphMachine>;
+    rl_places: |dyn|::DynamicBuffer<|retained|::Place>;
+    rl_fields: |dyn|::DynamicBuffer<|retained|::Field>;
+    rl_key_segments: |dyn|::DynamicBuffer<u64>;
+    rl_domains: |dyn|::DynamicBuffer<|retained|::DomainRow>;
+    rl_clauses: |dyn|::DynamicBuffer<|conditions|::Comparison>;
+}
+
+public data DynamicInspectionBuffersOutcome {
+    case Failed;
+    case Ok(bufs: DynamicInspectionBuffers);
+}
+
+public machine release_dynamic_inspection_buffers(
+    bufs: DynamicInspectionBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let DynamicInspectionBuffers {
+        declaration_scratch,
+        goals,
+        types,
+        graph_rows,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses
+    } = move bufs;
+    |dyn|::release::<u8>(move declaration_scratch);
+    |dyn|::release::<|evidence|::GoalLink>(move goals);
+    |dyn|::release::<u32>(move types);
+    |dyn|::release::<|scope|::GraphMachine>(move graph_rows);
+    |dyn|::release::<|retained|::Place>(move rl_places);
+    |dyn|::release::<|retained|::Field>(move rl_fields);
+    |dyn|::release::<u64>(move rl_key_segments);
+    |dyn|::release::<|retained|::DomainRow>(move rl_domains);
+    |dyn|::release::<|conditions|::Comparison>(move rl_clauses);
+}
+
+machine alloc_dyn_insp_tail2(
+    declaration_scratch: |dyn|::DynamicBuffer<u8>,
+    goals: |dyn|::DynamicBuffer<|evidence|::GoalLink>,
+    types: |dyn|::DynamicBuffer<u32>,
+    graph_rows: |dyn|::DynamicBuffer<|scope|::GraphMachine>,
+    rl_places: |dyn|::DynamicBuffer<|retained|::Place>,
+    rl_fields: |dyn|::DynamicBuffer<|retained|::Field>,
+    key_cap: u64,
+    domain_cap: u64,
+    clause_cap: u64
+) -> DynamicInspectionBuffersOutcome
+    reaches |vm|::OsPageMemory
+    requires key_cap >= 1u64 && domain_cap >= 1u64 && clause_cap >= 1u64 {
+    match |dyn|::allocate_zeroed::<u64>(key_cap) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move declaration_scratch);
+            |dyn|::release::<|evidence|::GoalLink>(move goals);
+            |dyn|::release::<u32>(move types);
+            |dyn|::release::<|scope|::GraphMachine>(move graph_rows);
+            |dyn|::release::<|retained|::Place>(move rl_places);
+            |dyn|::release::<|retained|::Field>(move rl_fields);
+            DynamicInspectionBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as rl_key_segments } ->
+            match |dyn|::allocate_zeroed::<|retained|::DomainRow>(domain_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move declaration_scratch);
+                    |dyn|::release::<|evidence|::GoalLink>(move goals);
+                    |dyn|::release::<u32>(move types);
+                    |dyn|::release::<|scope|::GraphMachine>(move graph_rows);
+                    |dyn|::release::<|retained|::Place>(move rl_places);
+                    |dyn|::release::<|retained|::Field>(move rl_fields);
+                    |dyn|::release::<u64>(move rl_key_segments);
+                    DynamicInspectionBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as rl_domains } ->
+                    match |dyn|::allocate_zeroed::<|conditions|::Comparison>(clause_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move declaration_scratch);
+                            |dyn|::release::<|evidence|::GoalLink>(move goals);
+                            |dyn|::release::<u32>(move types);
+                            |dyn|::release::<|scope|::GraphMachine>(move graph_rows);
+                            |dyn|::release::<|retained|::Place>(move rl_places);
+                            |dyn|::release::<|retained|::Field>(move rl_fields);
+                            |dyn|::release::<u64>(move rl_key_segments);
+                            |dyn|::release::<|retained|::DomainRow>(move rl_domains);
+                            DynamicInspectionBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as rl_clauses } ->
+                            DynamicInspectionBuffersOutcome::Ok {
+                                bufs: DynamicInspectionBuffers {
+                                    declaration_scratch: move declaration_scratch,
+                                    goals: move goals,
+                                    types: move types,
+                                    graph_rows: move graph_rows,
+                                    rl_places: move rl_places,
+                                    rl_fields: move rl_fields,
+                                    rl_key_segments: move rl_key_segments,
+                                    rl_domains: move rl_domains,
+                                    rl_clauses: move rl_clauses
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_dyn_insp_tail1(
+    declaration_scratch: |dyn|::DynamicBuffer<u8>,
+    goals: |dyn|::DynamicBuffer<|evidence|::GoalLink>,
+    types: |dyn|::DynamicBuffer<u32>,
+    graph_cap: u64,
+    place_cap: u64,
+    field_cap: u64,
+    key_cap: u64,
+    domain_cap: u64,
+    clause_cap: u64
+) -> DynamicInspectionBuffersOutcome
+    reaches |vm|::OsPageMemory
+    requires graph_cap >= 1u64 && place_cap >= 1u64 && field_cap >= 1u64 && key_cap >= 1u64 && domain_cap >= 1u64 && clause_cap >= 1u64 {
+    match |dyn|::allocate_zeroed::<|scope|::GraphMachine>(graph_cap) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move declaration_scratch);
+            |dyn|::release::<|evidence|::GoalLink>(move goals);
+            |dyn|::release::<u32>(move types);
+            DynamicInspectionBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as graph_rows } ->
+            match |dyn|::allocate_zeroed::<|retained|::Place>(place_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move declaration_scratch);
+                    |dyn|::release::<|evidence|::GoalLink>(move goals);
+                    |dyn|::release::<u32>(move types);
+                    |dyn|::release::<|scope|::GraphMachine>(move graph_rows);
+                    DynamicInspectionBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as rl_places } ->
+                    match |dyn|::allocate_zeroed::<|retained|::Field>(field_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move declaration_scratch);
+                            |dyn|::release::<|evidence|::GoalLink>(move goals);
+                            |dyn|::release::<u32>(move types);
+                            |dyn|::release::<|scope|::GraphMachine>(move graph_rows);
+                            |dyn|::release::<|retained|::Place>(move rl_places);
+                            DynamicInspectionBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as rl_fields } ->
+                            alloc_dyn_insp_tail2(
+                                move declaration_scratch,
+                                move goals,
+                                move types,
+                                move graph_rows,
+                                move rl_places,
+                                move rl_fields,
+                                key_cap,
+                                domain_cap,
+                                clause_cap
+                            )
+                    }
+            }
+    }
+}
+
+public machine alloc_dynamic_inspection_buffers(
+    decl_cap: u64,
+    goal_cap: u64,
+    type_cap: u64,
+    graph_cap: u64,
+    place_cap: u64,
+    field_cap: u64,
+    key_cap: u64,
+    domain_cap: u64,
+    clause_cap: u64
+) -> DynamicInspectionBuffersOutcome
+    reaches |vm|::OsPageMemory
+    requires decl_cap >= 1u64
+        && goal_cap >= 1u64
+        && type_cap >= 1u64
+        && graph_cap >= 1u64
+        && place_cap >= 1u64
+        && field_cap >= 1u64
+        && key_cap >= 1u64
+        && domain_cap >= 1u64
+        && clause_cap >= 1u64 {
+    match |dyn|::allocate_zeroed::<u8>(decl_cap) {
+        |dyn|::CreateOutcome::Failed -> DynamicInspectionBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as declaration_scratch } ->
+            match |dyn|::allocate_zeroed::<|evidence|::GoalLink>(goal_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move declaration_scratch);
+                    DynamicInspectionBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as goals } ->
+                    match |dyn|::allocate_zeroed::<u32>(type_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move declaration_scratch);
+                            |dyn|::release::<|evidence|::GoalLink>(move goals);
+                            DynamicInspectionBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as types } ->
+                            alloc_dyn_insp_tail1(
+                                move declaration_scratch,
+                                move goals,
+                                move types,
+                                graph_cap,
+                                place_cap,
+                                field_cap,
+                                key_cap,
+                                domain_cap,
+                                clause_cap
+                            )
+                    }
+            }
+    }
+}
+
+public machine alloc_default_dynamic_inspection_buffers(
+) -> DynamicInspectionBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    alloc_dynamic_inspection_buffers(16384u64, 512u64, 128u64, 256u64, 1024u64, 2048u64, 4096u64, 256u64, 256u64)
+}
+
+machine doubled_cap(
+    current: u64
+) -> u64 {
+    match current == 0u64 {
+        true -> 64u64,
+        false ->
+            match current > 4611686018427387904u64 {
+                true -> current,
+                false -> current * 2u64
+            }
+    }
+}
+
+public machine grow_retained_layout_buffers(
+    bufs: @mutable DynamicInspectionBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let next_places: u64 = doubled_cap(|dyn|::as_slice::<|retained|::Place>(@bufs.rl_places).length);
+    transition !|dyn|::resize_zeroed_in_place::<|retained|::Place>(@mutable bufs.rl_places, next_places) {
+        true -> false,
+        false -> {
+            let next_fields: u64 = doubled_cap(|dyn|::as_slice::<|retained|::Field>(@bufs.rl_fields).length);
+            transition !|dyn|::resize_zeroed_in_place::<|retained|::Field>(@mutable bufs.rl_fields, next_fields) {
+                true -> false,
+                false -> {
+                    let next_keys: u64 = doubled_cap(|dyn|::as_slice::<u64>(@bufs.rl_key_segments).length);
+                    transition !|dyn|::resize_zeroed_in_place::<u64>(@mutable bufs.rl_key_segments, next_keys) {
+                        true -> false,
+                        false -> {
+                            let next_domains: u64 = doubled_cap(|dyn|::as_slice::<|retained|::DomainRow>(@bufs.rl_domains).length);
+                            transition !|dyn|::resize_zeroed_in_place::<|retained|::DomainRow>(@mutable bufs.rl_domains, next_domains) {
+                                true -> false,
+                                false -> {
+                                    let next_clauses: u64 = doubled_cap(|dyn|::as_slice::<|conditions|::Comparison>(@bufs.rl_clauses).length);
+                                    |dyn|::resize_zeroed_in_place::<|conditions|::Comparison>(@mutable bufs.rl_clauses, next_clauses)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine grow_dynamic_inspection_buffers(
+    bufs: @mutable DynamicInspectionBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let next_decl: u64 = doubled_cap(|dyn|::as_slice::<u8>(@bufs.declaration_scratch).length);
+    transition !|dyn|::resize_zeroed_in_place::<u8>(@mutable bufs.declaration_scratch, next_decl) {
+        true -> false,
+        false -> {
+            let next_goals: u64 = doubled_cap(|dyn|::as_slice::<|evidence|::GoalLink>(@bufs.goals).length);
+            transition !|dyn|::resize_zeroed_in_place::<|evidence|::GoalLink>(@mutable bufs.goals, next_goals) {
+                true -> false,
+                false -> {
+                    let next_types: u64 = doubled_cap(|dyn|::as_slice::<u32>(@bufs.types).length);
+                    transition !|dyn|::resize_zeroed_in_place::<u32>(@mutable bufs.types, next_types) {
+                        true -> false,
+                        false -> {
+                            let next_graph: u64 = doubled_cap(|dyn|::as_slice::<|scope|::GraphMachine>(@bufs.graph_rows).length);
+                            transition !|dyn|::resize_zeroed_in_place::<|scope|::GraphMachine>(@mutable bufs.graph_rows, next_graph) {
+                                true -> false,
+                                false -> grow_retained_layout_buffers(bufs)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine inspect_saved_program_dynamic(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    external_imports: @|publication|::ExternalImportTable,
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    dyn_bufs: @mutable DynamicInspectionBuffers
+) -> |bridge|::BlockTranslationStatus
+    reaches |vm|::OsPageMemory {
+    attempt(
+        artifact_bytes,
+        load_limits,
+        selected_profile,
+        external_imports,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        ids,
+        scratch,
+        dyn_bufs,
+        8u64
+    )
+
+    machine attempt(
+        artifact_bytes: @[u8],
+        load_limits: |closed_module|::PsiLoadLimits,
+        selected_profile: u8,
+        external_imports: @|publication|::ExternalImportTable,
+        machines: @mutable [|scalar_inspection|::MachineSummary],
+        parameters: @mutable [|scalar_body|::ScalarValue],
+        operations: @mutable [|scalar_body|::ScalarOperation],
+        arguments: @mutable [u64],
+        block_rows: @mutable [|scalar_body|::ScalarBlock],
+        block_params: @mutable [|scalar_body|::ScalarValue],
+        block_literals: @mutable [u8],
+        record_rows: @mutable [|inputs|::Input],
+        proof_rows: @mutable [[u64; 4]],
+        rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+        rr_rows: @mutable [|inputs|::RecordResult],
+        ids: @mutable [|semantic_prefix|::IdentitySlot],
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+        dyn_bufs: @mutable DynamicInspectionBuffers,
+        remaining_grows: u64
+    ) -> |bridge|::BlockTranslationStatus
+        reaches |vm|::OsPageMemory
+        terminates by remaining_grows {
+        let status: |bridge|::BlockTranslationStatus = |bridge|::inspect_saved_program(
+            artifact_bytes,
+            load_limits,
+            selected_profile,
+            external_imports,
+            machines,
+            parameters,
+            operations,
+            arguments,
+            block_rows,
+            block_params,
+            block_literals,
+            record_rows,
+            proof_rows,
+            rt_rows,
+            rr_rows,
+            ids,
+            scratch,
+            |dyn|::as_mut_slice::<u8>(@mutable dyn_bufs.declaration_scratch),
+            |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable dyn_bufs.goals),
+            |dyn|::as_mut_slice::<u32>(@mutable dyn_bufs.types),
+            |dyn|::as_mut_slice::<|scope|::GraphMachine>(@mutable dyn_bufs.graph_rows),
+            |dyn|::as_mut_slice::<|retained|::Place>(@mutable dyn_bufs.rl_places),
+            |dyn|::as_mut_slice::<|retained|::Field>(@mutable dyn_bufs.rl_fields),
+            |dyn|::as_mut_slice::<u64>(@mutable dyn_bufs.rl_key_segments),
+            |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable dyn_bufs.rl_domains),
+            |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable dyn_bufs.rl_clauses)
+        );
+        transition status.ok || remaining_grows == 0u64 || status.error_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY || status.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE {
+            true -> status,
+            false ->
+                match grow_dynamic_inspection_buffers(dyn_bufs) {
+                    false -> status,
+                    true ->
+                        attempt(
+                            artifact_bytes,
+                            load_limits,
+                            selected_profile,
+                            external_imports,
+                            machines,
+                            parameters,
+                            operations,
+                            arguments,
+                            block_rows,
+                            block_params,
+                            block_literals,
+                            record_rows,
+                            proof_rows,
+                            rt_rows,
+                            rr_rows,
+                            ids,
+                            scratch,
+                            dyn_bufs,
+                            remaining_grows - 1u64
+                        )
+                }
+        }
+    }
+}
+
+public machine inspect_program_dynamic(
+    artifact: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    target: @[u8],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    native_admission: bool8,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    dyn_bufs: @mutable DynamicInspectionBuffers
+) -> |scalar_inspection|::InspectionStatus
+    reaches |vm|::OsPageMemory {
+    attempt(
+        artifact,
+        limits,
+        target,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        native_admission,
+        ids,
+        scratch,
+        dyn_bufs,
+        8u64
+    )
+
+    machine attempt(
+        artifact: @[u8],
+        limits: |closed_module|::PsiLoadLimits,
+        target: @[u8],
+        machines: @mutable [|scalar_inspection|::MachineSummary],
+        parameters: @mutable [|scalar_body|::ScalarValue],
+        operations: @mutable [|scalar_body|::ScalarOperation],
+        arguments: @mutable [u64],
+        block_rows: @mutable [|scalar_body|::ScalarBlock],
+        block_params: @mutable [|scalar_body|::ScalarValue],
+        block_literals: @mutable [u8],
+        record_rows: @mutable [|inputs|::Input],
+        proof_rows: @mutable [[u64; 4]],
+        rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+        rr_rows: @mutable [|inputs|::RecordResult],
+        native_admission: bool8,
+        ids: @mutable [|semantic_prefix|::IdentitySlot],
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+        dyn_bufs: @mutable DynamicInspectionBuffers,
+        remaining_grows: u64
+    ) -> |scalar_inspection|::InspectionStatus
+        reaches |vm|::OsPageMemory
+        terminates by remaining_grows {
+        let status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
+            artifact,
+            limits,
+            target,
+            machines,
+            parameters,
+            operations,
+            arguments,
+            block_rows,
+            block_params,
+            block_literals,
+            record_rows,
+            proof_rows,
+            rt_rows,
+            rr_rows,
+            native_admission,
+            ids,
+            scratch,
+            |dyn|::as_mut_slice::<u8>(@mutable dyn_bufs.declaration_scratch),
+            |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable dyn_bufs.goals),
+            |dyn|::as_mut_slice::<u32>(@mutable dyn_bufs.types),
+            |dyn|::as_mut_slice::<|scope|::GraphMachine>(@mutable dyn_bufs.graph_rows),
+            |dyn|::as_mut_slice::<|retained|::Place>(@mutable dyn_bufs.rl_places),
+            |dyn|::as_mut_slice::<|retained|::Field>(@mutable dyn_bufs.rl_fields),
+            |dyn|::as_mut_slice::<u64>(@mutable dyn_bufs.rl_key_segments),
+            |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable dyn_bufs.rl_domains),
+            |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable dyn_bufs.rl_clauses)
+        );
+        transition (status in |scalar_inspection|::InspectionStatus::Program) || remaining_grows == 0u64 || (status in |scalar_inspection|::InspectionStatus::MissingEntry) {
+            true -> status,
+            false ->
+                match grow_dynamic_inspection_buffers(dyn_bufs) {
+                    false -> status,
+                    true ->
+                        attempt(
+                            artifact,
+                            limits,
+                            target,
+                            machines,
+                            parameters,
+                            operations,
+                            arguments,
+                            block_rows,
+                            block_params,
+                            block_literals,
+                            record_rows,
+                            proof_rows,
+                            rt_rows,
+                            rr_rows,
+                            native_admission,
+                            ids,
+                            scratch,
+                            dyn_bufs,
+                            remaining_grows - 1u64
+                        )
+                }
+        }
+    }
+}
+
 data HostedCapacities [copy] {
     machines: u64;
     params: u64;
@@ -1757,6 +2323,7 @@ machine run_hosted_attempt(
     cat_b: @mutable CatalogBuffersB,
     links: @mutable LinkBuffers,
     flow: @mutable FlowScratchBuffers,
+    dyn_bufs: @mutable DynamicInspectionBuffers,
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
@@ -1864,7 +2431,16 @@ machine run_hosted_attempt(
                 rr_rows_slice,
                 true,
                 ids_slice,
-                scratch
+                scratch,
+                |dyn|::as_mut_slice::<u8>(@mutable dyn_bufs.declaration_scratch),
+                |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable dyn_bufs.goals),
+                |dyn|::as_mut_slice::<u32>(@mutable dyn_bufs.types),
+                |dyn|::as_mut_slice::<|scope|::GraphMachine>(@mutable dyn_bufs.graph_rows),
+                |dyn|::as_mut_slice::<|retained|::Place>(@mutable dyn_bufs.rl_places),
+                |dyn|::as_mut_slice::<|retained|::Field>(@mutable dyn_bufs.rl_fields),
+                |dyn|::as_mut_slice::<u64>(@mutable dyn_bufs.rl_key_segments),
+                |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable dyn_bufs.rl_domains),
+                |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable dyn_bufs.rl_clauses)
             );
             match outcome {
                 |scalar_inspection|::HostedInspectOutcome::Retry -> HostedAttemptOutcome::Retry,
@@ -1876,6 +2452,11 @@ machine run_hosted_attempt(
                                 status: lower_input(
                                     selected_profile,
                                     @mutable scratch.summary,
+                                    |dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places),
+                                    |dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields),
+                                    |dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments),
+                                    |dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains),
+                                    |dyn|::as_slice::<|conditions|::Comparison>(@dyn_bufs.rl_clauses),
                                     @machines_slice[..],
                                     empty_imports,
                                     params_slice,
@@ -1923,6 +2504,78 @@ machine run_hosted_attempt(
                         _ -> HostedAttemptOutcome::Retry
                     }
             }
+        }
+    }
+}
+
+machine run_with_dyn_insp(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    caps: HostedCapacities,
+    core: @mutable DecodeCoreBuffers,
+    cat_a: @mutable CatalogBuffersA,
+    cat_b: @mutable CatalogBuffersB,
+    links: @mutable LinkBuffers,
+    flow: @mutable FlowScratchBuffers,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> HostedAttemptOutcome
+    reaches |vm|::OsPageMemory
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
+    let decl_cap: u64 = max_u64(16384u64, caps.block_literals);
+    let goal_cap: u64 = max_u64(512u64, caps.machines *| 4u64);
+    let type_cap: u64 = max_u64(128u64, caps.structural_types *| 2u64);
+    let graph_cap: u64 = max_u64(1u64, caps.machines);
+    let place_cap: u64 = max_u64(1024u64, caps.machines *| 4u64);
+    let field_cap: u64 = max_u64(2048u64, caps.machines *| 8u64);
+    let key_cap: u64 = max_u64(4096u64, caps.machines *| 16u64);
+    let domain_cap: u64 = max_u64(256u64, caps.machines *| 2u64);
+    let clause_cap: u64 = max_u64(256u64, caps.machines *| 2u64);
+    match alloc_dynamic_inspection_buffers(decl_cap, goal_cap, type_cap, graph_cap, place_cap, field_cap, key_cap, domain_cap, clause_cap) {
+        DynamicInspectionBuffersOutcome::Failed ->
+            HostedAttemptOutcome::Done {
+                status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+            },
+        DynamicInspectionBuffersOutcome::Ok { bufs as dyn_raw } -> {
+            mutable dyn_bufs: DynamicInspectionBuffers = move dyn_raw;
+            let outcome: HostedAttemptOutcome = run_hosted_attempt(
+                artifact_bytes,
+                load_limits,
+                selected_profile,
+                core,
+                cat_a,
+                cat_b,
+                links,
+                flow,
+                @mutable dyn_bufs,
+                input_program,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                scratch
+            );
+            release_dynamic_inspection_buffers(move dyn_bufs);
+            outcome
         }
     }
 }
@@ -2050,10 +2703,11 @@ machine inspect_and_lower_with_caps(
                     },
                     FlowScratchOutcome::Ok { bufs as raw_flow } -> {
                         mutable flow: FlowScratchBuffers = move raw_flow;
-                        let outcome: HostedAttemptOutcome = run_hosted_attempt(
+                        let outcome: HostedAttemptOutcome = run_with_dyn_insp(
                             artifact_bytes,
                             load_limits,
                             selected_profile,
+                            caps,
                             core,
                             cat_a,
                             cat_b,

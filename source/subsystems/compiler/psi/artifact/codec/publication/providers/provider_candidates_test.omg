@@ -1,6 +1,9 @@
 use {wire}/codec_bytes.omg as encoded_bytes;
 use publication/machines/graph/recursive_calls.omg;
 use inspection/scalar_inspection.omg as inspect;
+use inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use inspection/selected_providers.omg as install;
 use {wire}/cursor.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -250,6 +253,7 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     let end: u64 = tables.proof_scope_end;
     check(total_count <= ids.length && end <= bytes.length);
     mutable graph: |scope|::ScalarGraph;
+    mutable graph_rows: [|scope|::GraphMachine; 16];
     mutable graph_sites: [|scalar|::CallSite; 16];
     mutable graph_progress: [bool8; 16];
     mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
@@ -261,10 +265,11 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
         @mutable parameters[..],
         @slices.boundary_machines[..1],
         @mutable graph,
+        @mutable graph_rows[..],
         @mutable graph_sites[..],
         @mutable graph_progress[..]
     ));
-    check(cursor.offset == end && graph.count == 1 && graph.call_count == 2 && graph.rows[0].call_count == 2);
+    check(cursor.offset == end && graph.count == 1 && graph.call_count == 2 && graph_rows[0].call_count == 2);
     check(graph_sites[0].boundary == 2 && graph_sites[0].callee == 0);
     check(graph_sites[1].boundary == 2 && graph_sites[1].callee == 0);
     check(slices.machines[0].body.operation_count == 2 && bufs.scratch.direct_call_count[0] == 0);
@@ -458,6 +463,15 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
         @mutable bodies[..]
     ));
     mutable scratch: |inspect|::InspectionWorkspace;
+    mutable decl_scratch: [u8; 4096];
+    mutable goals: [|evidence|::GoalLink; 64];
+    mutable types: [u32; 64];
+    mutable graph_rows: [|scope|::GraphMachine; 16];
+    mutable rl_places: [|retained|::Place; 64];
+    mutable rl_fields: [|retained|::Field; 128];
+    mutable rl_key_segments: [u64; 256];
+    mutable rl_domains: [|retained|::DomainRow; 32];
+    mutable rl_clauses: [|conditions|::Comparison; 32];
     mutable machines: [|inspect|::MachineSummary; 4];
     mutable params: [|scalar|::ScalarValue; 1];
     mutable operations: [|scalar|::ScalarOperation; 3];
@@ -488,7 +502,16 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
         @mutable rr_rows[..],
         true,
         @mutable ids[..],
-        @mutable scratch
+        @mutable scratch,
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable types[..],
+        @mutable graph_rows[..],
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @mutable rl_clauses[..]
     ) in |inspect|::InspectionStatus::Program);
     check(operations[0].external in |scalar|::ExternalCall::AlphaReadByte);
     check(operations[2].external in |scalar|::ExternalCall::AlphaWriteByte && arguments[0] == 2);

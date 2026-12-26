@@ -40,6 +40,9 @@ use inspection/module_observation_profile.omg as mobs;
 use {psi_artifact_wire}/observation_profile.omg as obs;
 use inspection/module_psi_report.omg as mrep;
 use inspection/scalar_inspection.omg as si;
+use {psi_artifact_wire}/verification/operation_evidence.omg as op_ev;
+use inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use envelope.omg as env;
 use publication/sections/entries/entry_receipt.omg as er;
 use publication/sections/entries/entry_signatures.omg;
@@ -2078,6 +2081,15 @@ public machine test_scalar_leaf_program(
                 mutable join_proofs: [[u64; 4]; 16];
                 mutable join_rts: [|scalar|::RuntimeIndex; 16];
                 mutable join_rrs: [|rec_inputs|::RecordResult; 16];
+                mutable join_decl_scratch: [u8; 4096];
+                mutable join_goals: [|op_ev|::GoalLink; 64];
+                mutable join_types: [u32; 64];
+                mutable join_graph_rows: [|scope|::GraphMachine; 16];
+                mutable join_rl_places: [|retained|::Place; 64];
+                mutable join_rl_fields: [|retained|::Field; 64];
+                mutable join_rl_keys: [u64; 256];
+                mutable join_rl_domains: [|retained|::DomainRow; 64];
+                mutable join_rl_clauses: [|conditions|::Comparison; 64];
                 let inspected: |si|::InspectionStatus = |si|::inspect_program(
                     @bufs.artifact[0..used],
                     |cm|::default_load_limits(),
@@ -2095,7 +2107,16 @@ public machine test_scalar_leaf_program(
                     @mutable join_rrs[..],
                     false,
                     @mutable join_ids[..],
-                    @mutable join_scratch
+                    @mutable join_scratch,
+                    @mutable join_decl_scratch[..],
+                    @mutable join_goals[..],
+                    @mutable join_types[..],
+                    @mutable join_graph_rows[..],
+                    @mutable join_rl_places[..],
+                    @mutable join_rl_fields[..],
+                    @mutable join_rl_keys[..],
+                    @mutable join_rl_domains[..],
+                    @mutable join_rl_clauses[..]
                 );
                 transition inspected {
                     |si|::InspectionStatus::Program ->
@@ -2274,14 +2295,16 @@ machine check_opt_out(
 )
     crashes? Trap {
     mutable graph: |scope|::ScalarGraph;
-    read_published_graph(artifact, 1, @mutable graph);
-    require_ok(graph.rows[0].decl.local_terminates == terminates_locally && !graph.rows[0].decl.envelope_terminates);
+    mutable graph_rows: [|scope|::GraphMachine; 4];
+    read_published_graph(artifact, 1, @mutable graph, @mutable graph_rows[..]);
+    require_ok(graph_rows[0].decl.local_terminates == terminates_locally && !graph_rows[0].decl.envelope_terminates);
 }
 
 machine read_published_graph(
     artifact: @[u8],
     count: u64,
-    graph: @mutable |scope|::ScalarGraph
+    graph: @mutable |scope|::ScalarGraph,
+    graph_rows: @mutable [|scope|::GraphMachine]
 )
     crashes? Trap {
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
@@ -2316,6 +2339,7 @@ machine read_published_graph(
         0,
         @ids[..0],
         graph,
+        graph_rows,
         @mutable graph_sites[..],
         @mutable graph_progress[..]
     ));
@@ -2872,10 +2896,11 @@ public machine test_checked_integer_operations_share_one_machine_owner(
     bufs.input.op_count = 4;
     bufs.input.blocks.rows[1].op_count = 4;
     mutable graph: |scope|::ScalarGraph;
+    mutable graph_rows: [|scope|::GraphMachine; 4];
     let checked: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(checked.ok && checked.written <= bufs.artifact.length);
-    read_published_graph(@bufs.artifact[..checked.written], 2, @mutable graph);
-    require_ok(graph.obligation_owner_count == 1 && !graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
+    read_published_graph(@bufs.artifact[..checked.written], 2, @mutable graph, @mutable graph_rows[..]);
+    require_ok(graph.obligation_owner_count == 1 && !graph_rows[0].owns_obligations && graph_rows[1].owns_obligations);
     require_ok(bufs.scratch.crash_count[1] == 0);
 
     // The same values and operations under wrapping policies owe no checks.
@@ -2889,8 +2914,8 @@ public machine test_checked_integer_operations_share_one_machine_owner(
     bufs.input.struct_op_count = 0;
     let wrapping: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(wrapping.ok && wrapping.written <= bufs.artifact.length);
-    read_published_graph(@bufs.artifact[..wrapping.written], 2, @mutable graph);
-    require_ok(graph.obligation_owner_count == 0 && !graph.rows[1].owns_obligations);
+    read_published_graph(@bufs.artifact[..wrapping.written], 2, @mutable graph, @mutable graph_rows[..]);
+    require_ok(graph.obligation_owner_count == 0 && !graph_rows[1].owns_obligations);
 }
 
 machine with_helper(
@@ -3828,6 +3853,15 @@ public machine test_canonical_publish_roundtrip(
     mutable moved_proofs: [[u64; 4]; 16];
     mutable moved_rts: [|scalar|::RuntimeIndex; 16];
     mutable moved_rrs: [|rec_inputs|::RecordResult; 16];
+    mutable moved_decl_scratch: [u8; 4096];
+    mutable moved_goals: [|op_ev|::GoalLink; 64];
+    mutable moved_types: [u32; 64];
+    mutable moved_graph_rows: [|scope|::GraphMachine; 16];
+    mutable moved_rl_places: [|retained|::Place; 64];
+    mutable moved_rl_fields: [|retained|::Field; 64];
+    mutable moved_rl_keys: [u64; 256];
+    mutable moved_rl_domains: [|retained|::DomainRow; 64];
+    mutable moved_rl_clauses: [|conditions|::Comparison; 64];
     require_ok(
         match |si|::inspect_program(
                 @bufs.artifact[0..moved_size],
@@ -3846,7 +3880,16 @@ public machine test_canonical_publish_roundtrip(
                 @mutable moved_rrs[..],
                 false,
                 @mutable moved_ids[..],
-                @mutable moved_scratch
+                @mutable moved_scratch,
+                @mutable moved_decl_scratch[..],
+                @mutable moved_goals[..],
+                @mutable moved_types[..],
+                @mutable moved_graph_rows[..],
+                @mutable moved_rl_places[..],
+                @mutable moved_rl_fields[..],
+                @mutable moved_rl_keys[..],
+                @mutable moved_rl_domains[..],
+                @mutable moved_rl_clauses[..]
             ) {
             |si|::InspectionStatus::Program ->
                 (moved_scratch.summary.blocks.count == 3 && moved_blocks[1].op_count == 1 && bufs.machines[1].body.first_block == 2),
@@ -3913,7 +3956,16 @@ public machine test_canonical_publish_roundtrip(
                     @mutable moved_rrs[..],
                     false,
                     @mutable moved_ids[..],
-                    @mutable moved_scratch
+                    @mutable moved_scratch,
+                    @mutable moved_decl_scratch[..],
+                    @mutable moved_goals[..],
+                    @mutable moved_types[..],
+                    @mutable moved_graph_rows[..],
+                    @mutable moved_rl_places[..],
+                    @mutable moved_rl_fields[..],
+                    @mutable moved_rl_keys[..],
+                    @mutable moved_rl_domains[..],
+                    @mutable moved_rl_clauses[..]
                 ) {
                 |si|::InspectionStatus::Program ->
                     moved_scratch.summary.count == 1 && bufs.machines[0].body.entry_block == 4294967299u64 && match moved_blocks[0].exit {
@@ -4220,8 +4272,9 @@ public machine test_canonical_publish_crash_routes(
     let art_len: u64 = pub_res.written;
     require_ok(pub_res.ok && art_len > 35u64 && art_len <= 8192u64);
     mutable graph: |scope|::ScalarGraph;
-    read_published_graph(@bufs.artifact[..art_len], 2, @mutable graph);
-    require_ok(graph.obligation_owner_count == 2 && graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
+    mutable graph_rows: [|scope|::GraphMachine; 4];
+    read_published_graph(@bufs.artifact[..art_len], 2, @mutable graph, @mutable graph_rows[..]);
+    require_ok(graph.obligation_owner_count == 2 && graph_rows[0].owns_obligations && graph_rows[1].owns_obligations);
     mutable prof: [u8; 256];
     require_ok(
         match |si|::read_with_arguments(
@@ -4247,8 +4300,8 @@ public machine test_canonical_publish_crash_routes(
     let twice: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let used: u64 = twice.written;
     require_ok(twice.ok && used <= 8192);
-    read_published_graph(@bufs.artifact[..used], 2, @mutable graph);
-    require_ok(graph.obligation_owner_count == 2 && graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
+    read_published_graph(@bufs.artifact[..used], 2, @mutable graph, @mutable graph_rows[..]);
+    require_ok(graph.obligation_owner_count == 2 && graph_rows[0].owns_obligations && graph_rows[1].owns_obligations);
 
     // Both branches now crash. Round-trip field 17 for the guard without
     // strengthening its caller, which only permits a possible crash.

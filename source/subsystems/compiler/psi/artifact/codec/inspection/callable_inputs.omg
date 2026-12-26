@@ -43,6 +43,7 @@ public machine selected_target(
 // machine IDs on the wire and on resolved calls.
 public machine resolve(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     summary: @|program|::ScalarProgram,
     machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
@@ -52,10 +53,10 @@ public machine resolve(
     formals: @mutable [Formal]
 ) -> bool8 {
     transition {
-        graph.count != summary.count || graph.count > graph.rows.length || graph.count > machines.length || graph.count > formals.length -> false,
-        !has_inputs(graph, graph.count) -> true,
-        graph.count > |reach|::MAX_MASK_MACHINES -> resolve_unbounded(graph, summary, machines, params, ops, arguments, descriptors, formals),
-        _ -> resolve_active(graph, summary, machines, params, ops, arguments, descriptors, formals)
+        graph.count != summary.count || graph.count > graph_rows.length || graph.count > machines.length || graph.count > formals.length -> false,
+        !has_inputs(graph, graph_rows, graph.count) -> true,
+        graph.count > |reach|::MAX_MASK_MACHINES -> resolve_unbounded(graph, graph_rows, summary, machines, params, ops, arguments, descriptors, formals),
+        _ -> resolve_active(graph, graph_rows, summary, machines, params, ops, arguments, descriptors, formals)
     }
 }
 
@@ -64,6 +65,7 @@ public machine resolve(
 // fixed point for arbitrarily large graphs and call-site counts.
 public machine resolve_with_scratch(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     summary: @|program|::ScalarProgram,
     machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
@@ -76,17 +78,17 @@ public machine resolve_with_scratch(
     unresolved: @mutable [bool8]
 ) -> bool8 {
     transition {
-        graph.count != summary.count || graph.count > graph.rows.length || graph.count > machines.length || graph.count > formals.length -> false,
-        !has_inputs(graph, graph.count) -> true,
-        graph.count > |reach|::MAX_MASK_MACHINES -> resolve_unbounded(graph, summary, machines, params, ops, arguments, descriptors, formals),
+        graph.count != summary.count || graph.count > graph_rows.length || graph.count > machines.length || graph.count > formals.length -> false,
+        !has_inputs(graph, graph_rows, graph.count) -> true,
+        graph.count > |reach|::MAX_MASK_MACHINES -> resolve_unbounded(graph, graph_rows, summary, machines, params, ops, arguments, descriptors, formals),
         _ -> {
-            let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
+            let root: u64 = |scope|::machine_index(graph, graph_rows, summary.contract.entry);
             let total_sites: u64 = count_machine_call_sites(ops, 0u64, 0u64);
             transition {
                 root >= graph.count -> false,
                 total_sites <= site_rows.length && total_sites <= selected.length && total_sites <= unresolved.length ->
-                    resolve_with_site_scratch(graph, machines, params, ops, arguments, descriptors, formals, root, site_rows, selected, unresolved),
-                _ -> resolve_unbounded(graph, summary, machines, params, ops, arguments, descriptors, formals)
+                    resolve_with_site_scratch(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, root, site_rows, selected, unresolved),
+                _ -> resolve_unbounded(graph, graph_rows, summary, machines, params, ops, arguments, descriptors, formals)
             }
         }
     }
@@ -100,6 +102,7 @@ const CONTRACT_MASK: u64 = 9223372036854775807u64;
 // `formals` (using bit 63 of `contract` as the transient reachability bit).
 machine resolve_unbounded(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     summary: @|program|::ScalarProgram,
     machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
@@ -108,24 +111,25 @@ machine resolve_unbounded(
     descriptors: @[|callables|::MachineDescriptorRow],
     formals: @mutable [Formal]
 ) -> bool8 {
-    let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
-    transition root >= graph.count || root >= formals.length || !init_formals(graph, machines, params, ops, formals, 0) {
+    let root: u64 = |scope|::machine_index(graph, graph_rows, summary.contract.entry);
+    transition root >= graph.count || root >= formals.length || !init_formals(graph, graph_rows, machines, params, ops, formals, 0) {
         true -> false,
         false -> {
             formals[root].contract = formals[root].contract | REACHABLE_BIT;
             let fuel: u64 = graph.count *| 2u64 +| 2u64;
-            transition fixpoint(graph, machines, ops, arguments, descriptors, formals, fuel) {
+            transition fixpoint(graph, graph_rows, machines, ops, arguments, descriptors, formals, fuel) {
                 false -> {
                     clear_reach_bits(formals, graph.count);
                     false
                 },
-                true -> finalize_formals(graph, formals, graph.count)
+                true -> finalize_formals(graph, graph_rows, formals, graph.count)
             }
         }
     }
 
     machine init_formals(
         graph: @|scope|::ScalarGraph,
+        graph_rows: @[|scope|::GraphMachine],
         machines: @[|program|::MachineSummary],
         params: @[|scalar|::ScalarValue],
         ops: @[|scalar|::ScalarOperation],
@@ -136,10 +140,10 @@ machine resolve_unbounded(
         terminates by graph.count - index {
         transition {
             index == graph.count -> true,
-            index >= graph.rows.length || index >= machines.length || index >= formals.length -> false,
+            index >= graph_rows.length || index >= machines.length || index >= formals.length -> false,
             _ -> {
                 let row: |program|::MachineSummary = machines[index];
-                let position: u64 = graph.rows[index].decl.invoked_parameter;
+                let position: u64 = graph_rows[index].decl.invoked_parameter;
                 let slot: u64 = row.first_parameter +| (position -| 1);
                 let start: u64 = row.first_operation;
                 let end: u64 = start +| row.body.operation_count;
@@ -156,7 +160,7 @@ machine resolve_unbounded(
                                 },
                             false -> Formal { .. }
                         };
-                        init_formals(graph, machines, params, ops, formals, index + 1)
+                        init_formals(graph, graph_rows, machines, params, ops, formals, index + 1)
                     }
                 }
             }
@@ -208,6 +212,7 @@ machine resolve_unbounded(
 
     machine step_ops(
         graph: @|scope|::ScalarGraph,
+        graph_rows: @[|scope|::GraphMachine],
         ops: @[|scalar|::ScalarOperation],
         arguments: @[u64],
         descriptors: @[|callables|::MachineDescriptorRow],
@@ -223,7 +228,7 @@ machine resolve_unbounded(
         transition {
             index == ops.length -> true,
             (!(ops[index].external in |scalar|::ExternalCall::None)) || (!|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE) ->
-                step_ops(graph, ops, arguments, descriptors, caller, caller_value, caller_contract, formals, changed, index + 1),
+                step_ops(graph, graph_rows, ops, arguments, descriptors, caller, caller_value, caller_contract, formals, changed, index + 1),
             _ -> {
                 let op: |scalar|::ScalarOperation = ops[index];
                 let ok: bool8 = match op.kind == |scalar|::CALL_MACHINE {
@@ -237,16 +242,16 @@ machine resolve_unbounded(
                                 caller_contract == op.callee && (tgt == 0 || mark_reachable(formals, tgt - 1, changed))
                             },
                             false -> {
-                                let tgt: u64 = |scope|::machine_index(graph, selected_target(ops, descriptors, op.left, op.callee, 0));
+                                let tgt: u64 = |scope|::machine_index(graph, graph_rows, selected_target(ops, descriptors, op.left, op.callee, 0));
                                 tgt < graph.count && mark_reachable(formals, tgt, changed)
                             }
                         },
                     false -> {
-                        let callee: u64 = |scope|::machine_index(graph, op.callee);
-                        transition callee >= graph.count || callee >= graph.rows.length || !mark_reachable(formals, callee, changed) {
+                        let callee: u64 = |scope|::machine_index(graph, graph_rows, op.callee);
+                        transition callee >= graph.count || callee >= graph_rows.length || !mark_reachable(formals, callee, changed) {
                             true -> false,
                             false -> {
-                                let position: u64 = graph.rows[callee].decl.invoked_parameter;
+                                let position: u64 = graph_rows[callee].decl.invoked_parameter;
                                 let slot: u64 = op.argument_start +| (position -| 1);
                                 transition {
                                     position == 0 -> true,
@@ -259,7 +264,7 @@ machine resolve_unbounded(
                                         tgt == 0 || assign_target(formals, callee, tgt, changed)
                                     },
                                     _ -> {
-                                        let tgt: u64 = |scope|::machine_index(graph, selected_target(ops, descriptors, arguments[slot], 0, 0));
+                                        let tgt: u64 = |scope|::machine_index(graph, graph_rows, selected_target(ops, descriptors, arguments[slot], 0, 0));
                                         tgt < graph.count && assign_target(formals, callee, tgt + 1, changed)
                                     }
                                 }
@@ -269,7 +274,7 @@ machine resolve_unbounded(
                 };
                 transition ok {
                     false -> false,
-                    true -> step_ops(graph, ops, arguments, descriptors, caller, caller_value, caller_contract, formals, changed, index + 1)
+                    true -> step_ops(graph, graph_rows, ops, arguments, descriptors, caller, caller_value, caller_contract, formals, changed, index + 1)
                 }
             }
         }
@@ -277,6 +282,7 @@ machine resolve_unbounded(
 
     machine sweep_machines(
         graph: @|scope|::ScalarGraph,
+        graph_rows: @[|scope|::GraphMachine],
         machines: @[|program|::MachineSummary],
         ops: @[|scalar|::ScalarOperation],
         arguments: @[u64],
@@ -290,16 +296,29 @@ machine resolve_unbounded(
         transition {
             index == graph.count -> true,
             index >= machines.length || index >= formals.length -> false,
-            (formals[index].contract & REACHABLE_BIT) == 0 -> sweep_machines(graph, machines, ops, arguments, descriptors, formals, changed, index + 1),
+            (formals[index].contract & REACHABLE_BIT) == 0 ->
+                sweep_machines(graph, graph_rows, machines, ops, arguments, descriptors, formals, changed, index + 1),
             _ -> {
                 let row: |program|::MachineSummary = machines[index];
                 let start: u64 = row.first_operation;
                 let end: u64 = start +| row.body.operation_count;
                 let cv: u64 = formals[index].value;
                 let cc: u64 = formals[index].contract & CONTRACT_MASK;
-                transition start > end || end > ops.length || !step_ops(graph, @ops[start..end], arguments, descriptors, index, cv, cc, formals, changed, 0) {
+                transition start > end || end > ops.length || !step_ops(
+                        graph,
+                        graph_rows,
+                        @ops[start..end],
+                        arguments,
+                        descriptors,
+                        index,
+                        cv,
+                        cc,
+                        formals,
+                        changed,
+                        0
+                    ) {
                     true -> false,
-                    false -> sweep_machines(graph, machines, ops, arguments, descriptors, formals, changed, index + 1)
+                    false -> sweep_machines(graph, graph_rows, machines, ops, arguments, descriptors, formals, changed, index + 1)
                 }
             }
         }
@@ -307,6 +326,7 @@ machine resolve_unbounded(
 
     machine fixpoint(
         graph: @|scope|::ScalarGraph,
+        graph_rows: @[|scope|::GraphMachine],
         machines: @[|program|::MachineSummary],
         ops: @[|scalar|::ScalarOperation],
         arguments: @[u64],
@@ -319,12 +339,12 @@ machine resolve_unbounded(
             true -> false,
             false -> {
                 mutable changed: bool8 = false;
-                transition !sweep_machines(graph, machines, ops, arguments, descriptors, formals, @mutable changed, 0) {
+                transition !sweep_machines(graph, graph_rows, machines, ops, arguments, descriptors, formals, @mutable changed, 0) {
                     true -> false,
                     false -> {
                         transition changed {
                             false -> true,
-                            true -> fixpoint(graph, machines, ops, arguments, descriptors, formals, fuel - 1)
+                            true -> fixpoint(graph, graph_rows, machines, ops, arguments, descriptors, formals, fuel - 1)
                         }
                     }
                 }
@@ -348,28 +368,29 @@ machine resolve_unbounded(
 
     machine finalize_formals(
         graph: @|scope|::ScalarGraph,
+        graph_rows: @[|scope|::GraphMachine],
         formals: @mutable [Formal],
         remaining: u64
     ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            remaining > formals.length || remaining > graph.rows.length -> false,
+            remaining > formals.length || remaining > graph_rows.length -> false,
             _ -> {
                 let slot: u64 = remaining - 1;
                 formals[slot].contract = formals[slot].contract & CONTRACT_MASK;
                 transition formals[slot].value == 0 {
-                    true -> finalize_formals(graph, formals, slot),
+                    true -> finalize_formals(graph, graph_rows, formals, slot),
                     false -> {
                         let t_plus: u64 = formals[slot].target;
-                        transition t_plus == 0 || t_plus > graph.count || t_plus > graph.rows.length {
+                        transition t_plus == 0 || t_plus > graph.count || t_plus > graph_rows.length {
                             true -> false,
                             false -> {
-                                formals[slot].target = graph.rows[t_plus - 1].decl.
+                                formals[slot].target = graph_rows[t_plus - 1].decl.
 
                                 machine;
 
-                                finalize_formals(graph, formals, slot)
+                                finalize_formals(graph, graph_rows, formals, slot)
                             }
                         }
                     }
@@ -402,6 +423,7 @@ machine count_machine_call_sites(
 
 machine count_call_sites(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     ops: @[|scalar|::ScalarOperation],
     index: u64,
@@ -422,7 +444,7 @@ machine count_call_sites(
                         true -> |scalar|::MAX_CALL_SITES + 1u64,
                         false -> {
                             let next_total: u64 = count_machine_call_sites(@ops[start..end], 0u64, total);
-                            count_call_sites(graph, machines, ops, index + 1u64, next_total)
+                            count_call_sites(graph, graph_rows, machines, ops, index + 1u64, next_total)
                         }
                     }
                 }
@@ -433,6 +455,7 @@ machine count_call_sites(
 
 machine resolve_sites_small(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -448,6 +471,7 @@ machine resolve_sites_small(
     mutable unresolved: [bool8; SMALL_CALL_SITE_SCRATCH];
     resolve_with_site_scratch(
         graph,
+        graph_rows,
         machines,
         params,
         ops,
@@ -463,6 +487,7 @@ machine resolve_sites_small(
 
 machine resolve_sites_large(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -478,6 +503,7 @@ machine resolve_sites_large(
     mutable unresolved: [bool8; |scalar|::MAX_CALL_SITES];
     resolve_with_site_scratch(
         graph,
+        graph_rows,
         machines,
         params,
         ops,
@@ -493,6 +519,7 @@ machine resolve_sites_large(
 
 machine resolve_with_site_scratch(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -506,14 +533,15 @@ machine resolve_with_site_scratch(
 ) -> bool8 {
     mutable site_count: u64 = 0u64;
     transition {
-        !gather(graph, machines, params, ops, arguments, descriptors, formals, site_rows, @mutable site_count, 0) -> false,
+        !gather(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, site_rows, @mutable site_count, 0) -> false,
         site_count > site_rows.length -> false,
-        _ -> solve_with_scratch(graph, @site_rows[..site_count], root, formals, selected, unresolved)
+        _ -> solve_with_scratch(graph, graph_rows, @site_rows[..site_count], root, formals, selected, unresolved)
     }
 }
 
 machine resolve_active(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     summary: @|program|::ScalarProgram,
     machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
@@ -522,11 +550,11 @@ machine resolve_active(
     descriptors: @[|callables|::MachineDescriptorRow],
     formals: @mutable [Formal]
 ) -> bool8 {
-    let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
+    let root: u64 = |scope|::machine_index(graph, graph_rows, summary.contract.entry);
     transition root >= graph.count {
         true -> false,
         false -> {
-            let estimated: u64 = count_call_sites(graph, machines, ops, 0u64, 0u64);
+            let estimated: u64 = count_call_sites(graph, graph_rows, machines, ops, 0u64, 0u64);
             transition estimated == 0u64 {
                 true -> {
                     mutable empty_sites: [|reach|::CallSiteDesc; 0] = [];
@@ -534,6 +562,7 @@ machine resolve_active(
                     mutable empty_unresolved: [bool8; 0] = [];
                     resolve_with_site_scratch(
                         graph,
+                        graph_rows,
                         machines,
                         params,
                         ops,
@@ -548,8 +577,8 @@ machine resolve_active(
                 },
                 false -> {
                     transition estimated <= SMALL_CALL_SITE_SCRATCH {
-                        true -> resolve_sites_small(graph, machines, params, ops, arguments, descriptors, formals, root),
-                        false -> resolve_sites_large(graph, machines, params, ops, arguments, descriptors, formals, root)
+                        true -> resolve_sites_small(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, root),
+                        false -> resolve_sites_large(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, root)
                     }
                 }
             }
@@ -559,18 +588,20 @@ machine resolve_active(
 
 machine has_inputs(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     remaining: u64
 ) -> bool8
     terminates by remaining {
     transition {
-        remaining == 0 || remaining > graph.rows.length -> false,
-        graph.rows[remaining - 1].decl.invoked_parameter != 0 -> true,
-        _ -> has_inputs(graph, remaining - 1)
+        remaining == 0 || remaining > graph_rows.length -> false,
+        graph_rows[remaining - 1].decl.invoked_parameter != 0 -> true,
+        _ -> has_inputs(graph, graph_rows, remaining - 1)
     }
 }
 
 machine gather(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -585,10 +616,10 @@ machine gather(
     terminates by graph.count - index {
     transition {
         index == graph.count -> true,
-        index >= graph.rows.length || index >= machines.length || index >= formals.length -> false,
+        index >= graph_rows.length || index >= machines.length || index >= formals.length -> false,
         _ -> {
             let row: |program|::MachineSummary = machines[index];
-            let position: u64 = graph.rows[index].decl.invoked_parameter;
+            let position: u64 = graph_rows[index].decl.invoked_parameter;
             let slot: u64 = row.first_parameter +| (position -| 1);
             let start: u64 = row.first_operation;
             let end: u64 = start +| row.body.operation_count;
@@ -607,9 +638,9 @@ machine gather(
                         false -> Formal { .. }
                     };
                     formals[index] = input;
-                    transition collect(graph, @ops[start..end], arguments, descriptors, index, input, site_rows, site_count, 0) {
+                    transition collect(graph, graph_rows, @ops[start..end], arguments, descriptors, index, input, site_rows, site_count, 0) {
                         false -> false,
-                        true -> gather(graph, machines, params, ops, arguments, descriptors, formals, site_rows, site_count, index + 1)
+                        true -> gather(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, site_rows, site_count, index + 1)
                     }
                 }
             }
@@ -619,6 +650,7 @@ machine gather(
 
 machine collect(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     descriptors: @[|callables|::MachineDescriptorRow],
@@ -633,19 +665,19 @@ machine collect(
     transition {
         index == ops.length -> true,
         (!(ops[index].external in |scalar|::ExternalCall::None)) || (!|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE) ->
-            collect(graph, ops, arguments, descriptors, caller, input, site_rows, site_count, index + 1),
+            collect(graph, graph_rows, ops, arguments, descriptors, caller, input, site_rows, site_count, index + 1),
         ($site_count) >= site_rows.length -> false,
         _ -> {
             let operation: |scalar|::ScalarOperation = ops[index];
             mutable site: |reach|::CallSiteDesc = |reach|::CallSiteDesc { caller: caller, .. };
             let ok: bool8 = match {
-                operation.kind != |scalar|::CALL_MACHINE -> named(graph, ops, arguments, descriptors, input, operation, @mutable site),
+                operation.kind != |scalar|::CALL_MACHINE -> named(graph, graph_rows, ops, arguments, descriptors, input, operation, @mutable site),
                 input.value != 0 && operation.left == input.value -> {
                     site.target_kind = |reach|::TARGET_DYNAMIC_FORMAL;
                     input.contract == operation.callee
                 },
                 _ -> {
-                    let target: u64 = |scope|::machine_index(graph, selected_target(ops, descriptors, operation.left, operation.callee, 0));
+                    let target: u64 = |scope|::machine_index(graph, graph_rows, selected_target(ops, descriptors, operation.left, operation.callee, 0));
                     site.target_kind = |reach|::TARGET_DYNAMIC_CONSTRUCTED;
                     site.constructed_mask = |reach|::bit_u64(target);
                     target < graph.count
@@ -656,7 +688,7 @@ machine collect(
                 true -> {
                     site_rows[$site_count] = site;
                     $site_count = ($site_count) + 1;
-                    collect(graph, ops, arguments, descriptors, caller, input, site_rows, site_count, index + 1)
+                    collect(graph, graph_rows, ops, arguments, descriptors, caller, input, site_rows, site_count, index + 1)
                 }
             }
         }
@@ -665,6 +697,7 @@ machine collect(
 
 machine named(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     descriptors: @[|callables|::MachineDescriptorRow],
@@ -672,13 +705,13 @@ machine named(
     operation: |scalar|::ScalarOperation,
     site: @mutable |reach|::CallSiteDesc
 ) -> bool8 {
-    let callee: u64 = |scope|::machine_index(graph, operation.callee);
+    let callee: u64 = |scope|::machine_index(graph, graph_rows, operation.callee);
     site.target_kind = |reach|::TARGET_DIRECT;
     site.direct_callee = callee;
     transition {
-        callee >= graph.count || callee >= graph.rows.length -> false,
+        callee >= graph.count || callee >= graph_rows.length -> false,
         _ -> {
-            let position: u64 = graph.rows[callee].decl.invoked_parameter;
+            let position: u64 = graph_rows[callee].decl.invoked_parameter;
             let slot: u64 = operation.argument_start +| (position -| 1);
             transition {
                 position == 0 -> true,
@@ -688,7 +721,7 @@ machine named(
                     true
                 },
                 _ -> {
-                    let target: u64 = |scope|::machine_index(graph, selected_target(ops, descriptors, arguments[slot], 0, 0));
+                    let target: u64 = |scope|::machine_index(graph, graph_rows, selected_target(ops, descriptors, arguments[slot], 0, 0));
                     site.actual_kind = |reach|::ACTUAL_CONSTRUCTED;
                     site.actual_mask = |reach|::bit_u64(target);
                     target < graph.count
@@ -700,6 +733,7 @@ machine named(
 
 machine solve_with_scratch(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     sites: @[|reach|::CallSiteDesc],
     root: u64,
     formals: @mutable [Formal],
@@ -721,11 +755,12 @@ machine solve_with_scratch(
         @mutable active[..],
         @mutable ceilings[..]
     );
-    solved.ok && bind(graph, formals, @descriptors[..], @inputs[..], @ceilings[..], graph.count)
+    solved.ok && bind(graph, graph_rows, formals, @descriptors[..], @inputs[..], @ceilings[..], graph.count)
 }
 
 machine bind(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     formals: @mutable [Formal],
     descriptors: @[u64],
     inputs: @[u64],
@@ -740,14 +775,14 @@ machine bind(
             let slot: u64 = remaining - 1;
             let target: u64 = unique(descriptors[slot], graph.count);
             transition {
-                formals[slot].value == 0 -> bind(graph, formals, descriptors, inputs, ceilings, slot),
-                ceilings[slot] || inputs[slot] != 0 || target >= graph.count || target >= graph.rows.length -> false,
+                formals[slot].value == 0 -> bind(graph, graph_rows, formals, descriptors, inputs, ceilings, slot),
+                ceilings[slot] || inputs[slot] != 0 || target >= graph.count || target >= graph_rows.length -> false,
                 _ -> {
-                    formals[slot].target = graph.rows[target].decl.
+                    formals[slot].target = graph_rows[target].decl.
 
                     machine;
 
-                    bind(graph, formals, descriptors, inputs, ceilings, slot)
+                    bind(graph, graph_rows, formals, descriptors, inputs, ceilings, slot)
                 }
             }
         }

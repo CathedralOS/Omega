@@ -15,6 +15,10 @@ use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/literals.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_codec}/slab_stream.omg;
 use {wire}/hashes/digest_encoder.omg as de;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -1987,6 +1991,11 @@ machine translate_machines(
     arrays_buf: @mutable [|record_fields|::ArrayHome],
     has_recursive: @mutable bool8,
     summary: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: @|publication|::ExternalImportTable,
     params: @mutable [|scalar_body|::ScalarValue],
@@ -2040,7 +2049,17 @@ machine translate_machines(
                 total_ops: op_cursor
             },
         true -> {
-            let loaded_ok: bool8 = |scalar_inspection|::load_machine_into(summary, machines, machine_index, machine_summary);
+            let loaded_ok: bool8 = |scalar_inspection|::load_machine_into(
+                summary,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
+                machines,
+                machine_index,
+                machine_summary
+            );
             let machine_param_base: u64 = machine_summary.first_parameter;
             let machine_op_base: u64 = machine_summary.first_operation;
             let machine_op_count: u64 = machine_summary.body.operation_count;
@@ -2258,6 +2277,11 @@ machine translate_machines(
                                                 arrays_buf,
                                                 has_recursive,
                                                 summary,
+                                                rl_places,
+                                                rl_fields,
+                                                rl_key_segments,
+                                                rl_domains,
+                                                rl_clauses,
                                                 machines,
                                                 external_imports,
                                                 params,
@@ -2992,6 +3016,11 @@ machine translate_with_scratch(
     scratch: @mutable BridgeMachineScratch,
     has_recursive: @mutable bool8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: @|publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
@@ -3045,6 +3074,11 @@ machine translate_with_scratch(
         @mutable arrays[..],
         has_recursive,
         program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         machines,
         external_imports,
         parameters,
@@ -3078,6 +3112,11 @@ public machine translate_input(
     has_recursive: @mutable bool8,
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
@@ -3165,6 +3204,11 @@ public machine translate_input(
                                 @mutable scratch,
                                 has_recursive,
                                 program,
+                                rl_places,
+                                rl_fields,
+                                rl_key_segments,
+                                rl_domains,
+                                rl_clauses,
                                 machines,
                                 @external_imports,
                                 parameters,
@@ -3209,6 +3253,11 @@ public machine translate_input(
 public machine lower_input(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
@@ -3244,6 +3293,11 @@ public machine lower_input(
         @mutable has_recursive,
         selected_profile,
         program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         machines,
         external_imports,
         parameters,
@@ -3486,7 +3540,16 @@ public machine inspect_and_lower_to_admitted(
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison]
 ) -> BlockTranslationStatus
     reaches |vm|::OsPageMemory
     requires ad_ops.length <= 4294967295u64
@@ -3531,7 +3594,16 @@ public machine inspect_and_lower_to_admitted(
                 ad_blks,
                 ad_ops,
                 ids,
-                scratch
+                scratch,
+                declaration_scratch,
+                goals,
+                types,
+                graph_rows,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses
             );
             release_direct_decode_buffers(move bufs);
             outcome
@@ -3556,7 +3628,16 @@ public machine inspect_and_lower_to_admitted(
         ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
         ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
         ids: @mutable [|semantic_prefix|::IdentitySlot],
-        scratch: @mutable |scalar_inspection|::InspectionWorkspace
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+        declaration_scratch: @mutable [u8],
+        goals: @mutable [|evidence|::GoalLink],
+        types: @mutable [u32],
+        graph_rows: @mutable [|scope|::GraphMachine],
+        rl_places: @mutable [|retained|::Place],
+        rl_fields: @mutable [|retained|::Field],
+        rl_key_segments: @mutable [u64],
+        rl_domains: @mutable [|retained|::DomainRow],
+        rl_clauses: @mutable [|conditions|::Comparison]
     ) -> BlockTranslationStatus
         reaches |vm|::OsPageMemory
         requires ad_ops.length <= 4294967295u64
@@ -3592,13 +3673,27 @@ public machine inspect_and_lower_to_admitted(
             rt_rows_slice,
             rr_rows_slice,
             ids,
-            scratch
+            scratch,
+            declaration_scratch,
+            goals,
+            types,
+            graph_rows,
+            rl_places,
+            rl_fields,
+            rl_key_segments,
+            rl_domains,
+            rl_clauses
         );
         transition status.ok {
             true ->
                 lower_input(
                     selected_profile,
                     @mutable scratch.summary,
+                    @rl_places[..],
+                    @rl_fields[..],
+                    @rl_key_segments[..],
+                    @rl_domains[..],
+                    @rl_clauses[..],
                     @machines_slice[..],
                     empty_imports,
                     parameters,
@@ -3643,7 +3738,16 @@ public machine inspect_saved_program(
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison]
 ) -> BlockTranslationStatus {
     let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
     let ext_count: u64 = external_imports.count;
@@ -3677,7 +3781,16 @@ public machine inspect_saved_program(
                     rr_rows,
                     true,
                     ids,
-                    scratch
+                    scratch,
+                    declaration_scratch,
+                    goals,
+                    types,
+                    graph_rows,
+                    rl_places,
+                    rl_fields,
+                    rl_key_segments,
+                    rl_domains,
+                    rl_clauses
                 ) {
                 |scalar_inspection|::InspectionStatus::Program -> BlockTranslationStatus { ok: true, .. },
                 |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->

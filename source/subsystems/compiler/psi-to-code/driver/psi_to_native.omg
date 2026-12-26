@@ -12,6 +12,8 @@ use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {canonical_native_pipeline}/tier6b_incremental_backend.omg as tier6b;
 use {native_driver_saved_psi_to_native}/synchronization.omg as driver_sync;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -56,6 +58,11 @@ public machine compile_verified_psi_program_into_mapped_slice(
     optimizations: OptimizationSelections,
     imports: |psiart_bridge|::ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -76,6 +83,11 @@ public machine compile_verified_psi_program_into_mapped_slice(
         optimizations,
         imports,
         program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         machines,
         parameters,
         operations,
@@ -96,6 +108,11 @@ public machine compile_verified_psi_wasm_with_imports(
     selected_profile: u8,
     imports: |psiart_bridge|::ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -116,6 +133,11 @@ public machine compile_verified_psi_wasm_with_imports(
         selected_profile,
         imports,
         program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         machines,
         parameters,
         operations,

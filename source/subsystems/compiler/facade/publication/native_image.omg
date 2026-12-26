@@ -6,6 +6,10 @@ use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {compiler_psi_to_code}/driver/psi_to_native.omg as driver;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
@@ -105,7 +109,16 @@ public machine inspect_published_program(
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison]
 ) -> Inspection {
     let status: |admission|::BlockTranslationStatus = |admission|::inspect_saved_program(
         artifact_bytes,
@@ -124,7 +137,16 @@ public machine inspect_published_program(
         rt_rows,
         rr_rows,
         ids,
-        scratch
+        scratch,
+        declaration_scratch,
+        goals,
+        types,
+        graph_rows,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses
     );
     Inspection {
         ok: status.ok,
@@ -138,6 +160,11 @@ public machine compile_program(
     target: u8,
     optimizations: OptimizationSelections,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -161,6 +188,11 @@ public machine compile_program(
                     target,
                     imports,
                     program,
+                    rl_places,
+                    rl_fields,
+                    rl_key_segments,
+                    rl_domains,
+                    rl_clauses,
                     machines,
                     parameters,
                     operations,
@@ -182,6 +214,11 @@ public machine compile_program(
                     optimizations,
                     imports,
                     program,
+                    rl_places,
+                    rl_fields,
+                    rl_key_segments,
+                    rl_domains,
+                    rl_clauses,
                     machines,
                     parameters,
                     operations,

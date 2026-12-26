@@ -9,6 +9,8 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {wire}/codec_bytes.omg;
@@ -610,7 +612,91 @@ machine inspect_with_bufs(
     ab_bindings: @mutable [|ir|::ScalarBinding],
     ab_facts: @mutable [|proof|::AcceptedObligationFactRecord],
     ab_types: @mutable [u8]
-) -> u8 {
+) -> u8
+    reaches |vm|::OsPageMemory {
+    match |psiart_storage|::alloc_default_dynamic_inspection_buffers() {
+        |psiart_storage|::DynamicInspectionBuffersOutcome::Failed -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
+        |psiart_storage|::DynamicInspectionBuffersOutcome::Ok { bufs as dyn_raw } -> {
+            mutable dyn_bufs: |psiart_storage|::DynamicInspectionBuffers = move dyn_raw;
+            let status: u8 = inspect_with_bufs_with_dyn(
+                artifact,
+                limits,
+                mode,
+                machines,
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                ids,
+                inspection,
+                workspace,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                ab_functions,
+                ab_blocks,
+                ab_terminators,
+                ab_operations,
+                ab_arguments,
+                ab_bindings,
+                ab_facts,
+                ab_types,
+                @mutable dyn_bufs
+            );
+            |psiart_storage|::release_dynamic_inspection_buffers(move dyn_bufs);
+            status
+        }
+    }
+}
+
+machine inspect_with_bufs_with_dyn(
+    artifact: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    mode: |wasm|::CoreEntry,
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_params: @mutable [|scalar|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
+    workspace: @mutable ModuleWorkspace,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|ir|::IntegerEvidence],
+    ad_fns: @mutable [|ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|ir|::AdmittedOpInput],
+    ab_functions: @mutable [|ir|::AbstractFunctionEntry],
+    ab_blocks: @mutable [|ir|::AbstractBlockEntry],
+    ab_terminators: @mutable [|ir|::AbstractTerminatorEntry],
+    ab_operations: @mutable [|ir|::AbstractOperationEntry],
+    ab_arguments: @mutable [u32],
+    ab_bindings: @mutable [|ir|::ScalarBinding],
+    ab_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    ab_types: @mutable [u8],
+    dyn_bufs: @mutable |psiart_storage|::DynamicInspectionBuffers
+) -> u8
+    reaches |vm|::OsPageMemory {
     let profile: u8 = match mode {
         |wasm|::CoreEntry::Process { memory64: true } -> |profiles|::PROFILE_WASM64_FREESTANDING,
         _ -> |profiles|::PROFILE_WASM32_FREESTANDING
@@ -620,7 +706,7 @@ machine inspect_with_bufs(
         |wasm|::CoreEntry::Component { surface as _ } -> "",
         |wasm|::CoreEntry::Process { memory64 as _ } -> |profiles|::profile_target_name(profile)
     };
-    match |scalar_inspection|::inspect_program(
+    match |psiart_storage|::inspect_program_dynamic(
             artifact,
             limits,
             target,
@@ -637,7 +723,8 @@ machine inspect_with_bufs(
             rr_rows,
             true,
             ids,
-            inspection
+            inspection,
+            dyn_bufs
         ) {
         |scalar_inspection|::InspectionStatus::RecordRefusal { reason as _ } -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE,
@@ -652,6 +739,11 @@ machine inspect_with_bufs(
                     let lowered: |bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
                         profile,
                         @mutable inspection.summary,
+                        |dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places),
+                        |dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields),
+                        |dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments),
+                        |dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains),
+                        |dyn|::as_slice::<|conditions|::Comparison>(@dyn_bufs.rl_clauses),
                         @machines[..],
                         imports,
                         parameters,

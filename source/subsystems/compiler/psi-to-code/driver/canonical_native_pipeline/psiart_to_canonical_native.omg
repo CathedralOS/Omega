@@ -8,6 +8,8 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_machine_forms}/entry.omg as publication;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -258,6 +260,7 @@ data SavedRows [linear] {
     operations: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>;
     arguments: |dyn|::DynamicBuffer<u64>;
     blocks: SavedBlockBuffers;
+    dyn_bufs: |psiart_storage|::DynamicInspectionBuffers;
 }
 
 data RowsOutcome {
@@ -313,14 +316,26 @@ machine allocate_rows(
                 RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
             },
             SavedBlockBuffersOutcome::Ok { bufs } ->
-                RowsOutcome::Ok {
-                    rows: SavedRows {
-                        machines: move m_ready,
-                        parameters: move p_ready,
-                        operations: move o_ready,
-                        arguments: move a_ready,
-                        blocks: move bufs
-                    }
+                match |psiart_storage|::alloc_default_dynamic_inspection_buffers() {
+                    |psiart_storage|::DynamicInspectionBuffersOutcome::Failed -> {
+                        release_saved_block_bufs(move bufs);
+                        |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
+                        |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
+                        |dyn|::release::<|scalar_body|::ScalarOperation>(move o_ready);
+                        |dyn|::release::<u64>(move a_ready);
+                        RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
+                    },
+                    |psiart_storage|::DynamicInspectionBuffersOutcome::Ok { bufs as dyn_ready } ->
+                        RowsOutcome::Ok {
+                            rows: SavedRows {
+                                machines: move m_ready,
+                                parameters: move p_ready,
+                                operations: move o_ready,
+                                arguments: move a_ready,
+                                blocks: move bufs,
+                                dyn_bufs: move dyn_ready
+                            }
+                        }
                 }
         }
     }
@@ -330,7 +345,15 @@ machine release_rows(
     rows: SavedRows
 )
     reaches |vm|::OsPageMemory {
-    let SavedRows { machines, parameters, operations, arguments, blocks } = move rows;
+    let SavedRows {
+        machines,
+        parameters,
+        operations,
+        arguments,
+        blocks,
+        dyn_bufs
+    } = move rows;
+    |psiart_storage|::release_dynamic_inspection_buffers(move dyn_bufs);
     release_saved_block_bufs(move blocks);
     |dyn|::release::<u64>(move arguments);
     |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
@@ -344,8 +367,9 @@ machine inspect_rows(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     rows: @mutable SavedRows
-) -> |admitted_bridge|::BlockTranslationStatus {
-    |admitted_bridge|::inspect_saved_program(
+) -> |admitted_bridge|::BlockTranslationStatus
+    reaches |vm|::OsPageMemory {
+    |psiart_storage|::inspect_saved_program_dynamic(
         artifact_bytes,
         request.load_limits,
         request.selected_profile,
@@ -362,7 +386,8 @@ machine inspect_rows(
         |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable rows.blocks.slab.tree.hi.lo.a),
         |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable rows.blocks.slab.tree.hi.lo.b),
         ids,
-        scratch
+        scratch,
+        @mutable rows.dyn_bufs
     )
 }
 
@@ -411,6 +436,11 @@ public machine compile_saved_psi(
                 request.optimizations,
                 request.imports,
                 @mutable scratch.summary,
+                |dyn|::as_slice::<|retained|::Place>(@rows.dyn_bufs.rl_places),
+                |dyn|::as_slice::<|retained|::Field>(@rows.dyn_bufs.rl_fields),
+                |dyn|::as_slice::<u64>(@rows.dyn_bufs.rl_key_segments),
+                |dyn|::as_slice::<|retained|::DomainRow>(@rows.dyn_bufs.rl_domains),
+                |dyn|::as_slice::<|conditions|::Comparison>(@rows.dyn_bufs.rl_clauses),
                 |dyn|::as_slice::<|scalar_inspection|::MachineSummary>(@rows.machines),
                 |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.parameters),
                 |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable rows.operations),
@@ -453,6 +483,11 @@ public machine compile_saved_psi_wasm(
                 request.selected_profile,
                 request.imports,
                 @mutable scratch.summary,
+                |dyn|::as_slice::<|retained|::Place>(@rows.dyn_bufs.rl_places),
+                |dyn|::as_slice::<|retained|::Field>(@rows.dyn_bufs.rl_fields),
+                |dyn|::as_slice::<u64>(@rows.dyn_bufs.rl_key_segments),
+                |dyn|::as_slice::<|retained|::DomainRow>(@rows.dyn_bufs.rl_domains),
+                |dyn|::as_slice::<|conditions|::Comparison>(@rows.dyn_bufs.rl_clauses),
                 |dyn|::as_slice::<|scalar_inspection|::MachineSummary>(@rows.machines),
                 |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.parameters),
                 |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable rows.operations),
@@ -482,6 +517,11 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
     optimizations: SavedOptimizationSelections,
     imports: ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -513,6 +553,11 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
                 optimizations,
                 imports,
                 program,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
                 machines,
                 parameters,
                 operations,
@@ -534,6 +579,11 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
 public machine compile_program(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -553,6 +603,11 @@ public machine compile_program(
         |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
         no_imports(),
         program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         machines,
         parameters,
         operations,
@@ -574,6 +629,11 @@ machine emit_inspected_program(
     optimizations: |selections|::OptimizationSelections,
     imports: ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -612,6 +672,11 @@ machine emit_inspected_program(
                         optimizations,
                         imports,
                         program,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
                         machines,
                         parameters,
                         operations,
@@ -647,6 +712,11 @@ machine emit_inspected_program_with_ad(
     optimizations: |selections|::OptimizationSelections,
     imports: ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -689,6 +759,11 @@ machine emit_inspected_program_with_ad(
             let lowered: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
                 profile,
                 program,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
                 machines,
                 declarations,
                 parameters,
@@ -738,6 +813,11 @@ public machine compile_program_wasm_with_imports(
     selected_profile: u8,
     imports: ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -785,6 +865,11 @@ public machine compile_program_wasm_with_imports(
                             |psiart_storage|::lower_input(
                                 selected_profile,
                                 program,
+                                rl_places,
+                                rl_fields,
+                                rl_key_segments,
+                                rl_domains,
+                                rl_clauses,
                                 machines,
                                 declarations,
                                 parameters,
@@ -837,6 +922,11 @@ public machine compile_program_wasm_with_imports(
 public machine compile_program_wasm(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -857,6 +947,11 @@ public machine compile_program_wasm(
         selected_profile,
         no_imports(),
         program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         machines,
         parameters,
         operations,
@@ -930,7 +1025,81 @@ machine compile_saved_psi_incremental_with_bufs(
 ) -> |t6b|::Tier6bRunResult
     reaches |vm|::OsPageMemory {
     let profile: u8 = request.saved.selected_profile;
-    let inspected: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::inspect_saved_program(
+    match |psiart_storage|::alloc_default_dynamic_inspection_buffers() {
+        |psiart_storage|::DynamicInspectionBuffersOutcome::Failed -> failed_inc_capacity(0u64, profile),
+        |psiart_storage|::DynamicInspectionBuffersOutcome::Ok { bufs as dyn_raw } -> {
+            mutable dyn_bufs: |psiart_storage|::DynamicInspectionBuffers = move dyn_raw;
+            let res: |t6b|::Tier6bRunResult = compile_saved_psi_incremental_with_dyn(
+                artifact_bytes,
+                request,
+                prior_bytes,
+                machines,
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                workspace,
+                incremental_workspace,
+                image_output,
+                snapshot_output,
+                ids,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                scratch,
+                @mutable dyn_bufs
+            );
+            |psiart_storage|::release_dynamic_inspection_buffers(move dyn_bufs);
+            res
+        }
+    }
+}
+
+machine compile_saved_psi_incremental_with_dyn(
+    artifact_bytes: @[u8],
+    request: IncrementalRequest,
+    prior_bytes: @[u8],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    incremental_workspace: @mutable IncrementalBridgeWorkspace,
+    image_output: @mutable [u8],
+    snapshot_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    dyn_bufs: @mutable |psiart_storage|::DynamicInspectionBuffers
+) -> |t6b|::Tier6bRunResult
+    reaches |vm|::OsPageMemory {
+    let profile: u8 = request.saved.selected_profile;
+    let inspected: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::inspect_saved_program_dynamic(
         artifact_bytes,
         request.saved.load_limits,
         profile,
@@ -947,7 +1116,8 @@ machine compile_saved_psi_incremental_with_bufs(
         rt_rows,
         rr_rows,
         ids,
-        scratch
+        scratch,
+        dyn_bufs
     );
     transition !inspected.ok {
         true ->
@@ -994,6 +1164,11 @@ machine compile_saved_psi_incremental_with_bufs(
                             |psiart_storage|::lower_input(
                                 profile,
                                 @mutable scratch.summary,
+                                |dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places),
+                                |dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields),
+                                |dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments),
+                                |dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains),
+                                |dyn|::as_slice::<|conditions|::Comparison>(@dyn_bufs.rl_clauses),
                                 @machines[..],
                                 declarations,
                                 parameters,

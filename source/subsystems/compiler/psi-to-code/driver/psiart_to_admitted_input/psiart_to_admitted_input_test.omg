@@ -15,6 +15,10 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 use lowering/zeroed_record_fields.omg as record_fields;
 use hosted_storage.omg as hosted;
 use psiart_to_admitted_input.omg as bridge;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 
 public data BridgeLookupTestBufs {
     program: |scalar_inspection|::ScalarProgram;
@@ -41,6 +45,75 @@ public data BridgeLookupTestBufs {
 }
 
 public data BridgeLookupTestFn = machine(bufs: @mutable BridgeLookupTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+
+machine lower_test_input(
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    external_imports: |publication|::ExternalImportTable,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|record_inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|record_inputs|::RecordResult],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
+) -> |bridge|::BlockTranslationStatus
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
+    let no_places: [|retained|::Place; 0] = [];
+    let no_fields: [|retained|::Field; 0] = [];
+    let no_keys: [u64; 0] = [];
+    let no_domains: [|retained|::DomainRow; 0] = [];
+    let no_clauses: [|conditions|::Comparison; 0] = [];
+    |bridge|::lower_input(
+        selected_profile,
+        program,
+        @no_places[..],
+        @no_fields[..],
+        @no_keys[..],
+        @no_domains[..],
+        @no_clauses[..],
+        machines,
+        external_imports,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        input_program,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops
+    )
+}
 
 public machine with_bridge_lookup_bufs<const Test: BridgeLookupTestFn>()
     reaches |vm|::OsPageMemory
@@ -151,7 +224,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
         ..
     };
 
-    let fast_status: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let fast_status: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -196,7 +269,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
     };
     bufs.block_rows[2u64].id = 7u64;
 
-    let fallback_status: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let fallback_status: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -226,7 +299,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
 
     // Negative twin 1: Missing entry machine ID fails closed with BRIDGE_ERR_MISSING_ENTRY.
     bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 999u64 };
-    let missing_entry: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let missing_entry: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -263,7 +336,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
             argument_count: 1u64
         }
     };
-    let missing_target: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let missing_target: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -390,7 +463,7 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
         ..
     };
 
-    let status: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let status: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -637,7 +710,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
         ..
     };
 
-    let self_rec: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let self_rec: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -786,7 +859,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
         ..
     };
 
-    let multi_entry: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let multi_entry: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -1118,7 +1191,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     };
 
     // Positive twin: lowers all float constants, compares, and numeric float boundary calls.
-    let ok_res: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let ok_res: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -1152,7 +1225,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
 
     // Negative twin 1: unsupported NumericFloat sub_op (255u8 sentinel) fails closed.
     bufs.operations[8u64].external = |scalar_body|::ExternalCall::NumericFloat { sub_op: 255u8 };
-    let bad_sub: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let bad_sub: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -1182,7 +1255,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
 
     // Negative twin 2: out-of-range OP_IEEE_FLOAT_COMPARE constant (6u64) fails closed.
     bufs.operations[7u64].constant = 6u64;
-    let bad_cmp: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+    let bad_cmp: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -1437,9 +1510,19 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
             let lit_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable lit_buf);
             require_ok(lit_slice.length == 16384u64);
             lit_slice[16383u64] = 42u8;
+            let no_places: [|retained|::Place; 0] = [];
+            let no_fields: [|retained|::Field; 0] = [];
+            let no_keys: [u64; 0] = [];
+            let no_domains: [|retained|::DomainRow; 0] = [];
+            let no_clauses: [|conditions|::Comparison; 0] = [];
             let ok_status: |bridge|::BlockTranslationStatus = |hosted|::lower_input(
                 |target_profile_mod|::PROFILE_LINUX_X64,
                 @mutable bufs.program,
+                @no_places[..],
+                @no_fields[..],
+                @no_keys[..],
+                @no_domains[..],
+                @no_clauses[..],
                 @bufs.machines[..],
                 imports,
                 @mutable bufs.parameters[..],
@@ -1468,6 +1551,11 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
             let short_fns: |bridge|::BlockTranslationStatus = |hosted|::lower_input(
                 |target_profile_mod|::PROFILE_LINUX_X64,
                 @mutable bufs.program,
+                @no_places[..],
+                @no_fields[..],
+                @no_keys[..],
+                @no_domains[..],
+                @no_clauses[..],
                 @bufs.machines[..],
                 imports,
                 @mutable bufs.parameters[..],
@@ -1492,6 +1580,90 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
             );
             require_ok(!short_fns.ok && short_fns.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
             |dyn|::release::<u8>(move lit_buf);
+        }
+    }
+}
+
+// Positive + negative twins: DynamicInspectionBuffers starts at capacity 1 across
+// all 9 dynamic tables and doubles cleanly without fixed MAX_* ceilings, while pure
+// retained_layouts::retain fails closed without mutating cursors on undersized slices.
+public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let _unused: u64 = bufs.program.count;
+    match |hosted|::alloc_dynamic_inspection_buffers(1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64) {
+        |hosted|::DynamicInspectionBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |hosted|::DynamicInspectionBuffersOutcome::Ok { bufs as raw } -> {
+            mutable dyn_bufs: |hosted|::DynamicInspectionBuffers = move raw;
+            require_ok(|dyn|::as_slice::<u8>(@dyn_bufs.declaration_scratch).length == 1u64);
+            require_ok(|dyn|::as_slice::<|scope|::GraphMachine>(@dyn_bufs.graph_rows).length == 1u64);
+            require_ok(|dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places).length == 1u64);
+
+            // Negative twin: pure retained::retain with capacity-0 slices fails closed
+            // without corrupting table cursors when retaining a 1-place layout.
+            mutable tables: |retained|::Tables;
+            |retained|::reset(@mutable tables);
+            mutable layout: |scalar_body|::FieldLayout;
+            layout.place_count = 1u64;
+            layout.first[0] = 7u16;
+            mutable span: |retained|::Span;
+            mutable empty_places: [|retained|::Place; 0] = [];
+            mutable empty_fields: [|retained|::Field; 0] = [];
+            mutable empty_keys: [u64; 0] = [];
+            mutable empty_domains: [|retained|::DomainRow; 0] = [];
+            require_ok(!|retained|::retain(
+                @mutable tables,
+                @mutable empty_places[..],
+                @mutable empty_fields[..],
+                @mutable empty_keys[..],
+                @mutable empty_domains[..],
+                @layout,
+                @mutable span
+            ));
+            require_ok(tables.place_count == 0u64 && tables.field_count == 0u64 && tables.key_segment_count == 0u64 && tables.domain_count == 0u64);
+
+            // Positive twin: geometric growth expands all 9 buffers (1 -> 2 -> 4 -> 8)
+            // and retains + restores the layout cleanly in the grown DynamicBuffers.
+            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dyn_bufs));
+            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dyn_bufs));
+            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dyn_bufs));
+            require_ok(|dyn|::as_slice::<u8>(@dyn_bufs.declaration_scratch).length == 8u64);
+            require_ok(|dyn|::as_slice::<|evidence|::GoalLink>(@dyn_bufs.goals).length == 8u64);
+            require_ok(|dyn|::as_slice::<u32>(@dyn_bufs.types).length == 8u64);
+            require_ok(|dyn|::as_slice::<|scope|::GraphMachine>(@dyn_bufs.graph_rows).length == 8u64);
+            require_ok(|dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places).length == 8u64);
+            require_ok(|dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields).length == 8u64);
+            require_ok(|dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments).length == 8u64);
+            require_ok(|dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains).length == 8u64);
+            require_ok(|dyn|::as_slice::<|conditions|::Comparison>(@dyn_bufs.rl_clauses).length == 8u64);
+
+            require_ok(|retained|::retain(
+                @mutable tables,
+                |dyn|::as_mut_slice::<|retained|::Place>(@mutable dyn_bufs.rl_places),
+                |dyn|::as_mut_slice::<|retained|::Field>(@mutable dyn_bufs.rl_fields),
+                |dyn|::as_mut_slice::<u64>(@mutable dyn_bufs.rl_key_segments),
+                |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable dyn_bufs.rl_domains),
+                @layout,
+                @mutable span
+            ));
+            require_ok(tables.place_count == 1u64 && span.place_count == 1u64);
+            mutable restored: |scalar_body|::FieldLayout;
+            require_ok(|retained|::restore(
+                @tables,
+                |dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places),
+                |dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields),
+                |dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments),
+                |dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains),
+                span,
+                @mutable restored
+            ));
+            require_ok(restored.place_count == 1u64 && restored.first[0] == 7u16);
+            |hosted|::release_dynamic_inspection_buffers(move dyn_bufs);
         }
     }
 }

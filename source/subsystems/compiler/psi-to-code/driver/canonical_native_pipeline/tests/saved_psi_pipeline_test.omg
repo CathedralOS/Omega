@@ -5,6 +5,10 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
@@ -401,6 +405,15 @@ public machine test_arm64_process_exit_imports(
     mutable proof_rows: [[u64; 4]; 16];
     mutable rt_rows: [|scalar|::RuntimeIndex; 16];
     mutable rr_rows: [|rec_inputs|::RecordResult; 16];
+    mutable decl_scratch: [u8; 4096];
+    mutable goals: [|evidence|::GoalLink; 64];
+    mutable types: [u32; 64];
+    mutable graph_rows: [|scope|::GraphMachine; 16];
+    mutable rl_places: [|retained|::Place; 64];
+    mutable rl_fields: [|retained|::Field; 64];
+    mutable rl_keys: [u64; 256];
+    mutable rl_domains: [|retained|::DomainRow; 64];
+    mutable rl_clauses: [|conditions|::Comparison; 64];
     |fixtures|::require_ok(
         match |scalar_inspection|::inspect_program(
                 @bufs.psiart_bytes[..length],
@@ -419,7 +432,16 @@ public machine test_arm64_process_exit_imports(
                 @mutable rr_rows[..],
                 true,
                 @mutable bufs.ids[..],
-                @mutable bufs.inspection
+                @mutable bufs.inspection,
+                @mutable decl_scratch[..],
+                @mutable goals[..],
+                @mutable types[..],
+                @mutable graph_rows[..],
+                @mutable rl_places[..],
+                @mutable rl_fields[..],
+                @mutable rl_keys[..],
+                @mutable rl_domains[..],
+                @mutable rl_clauses[..]
             ) {
             |scalar_inspection|::InspectionStatus::Program -> true,
             _ -> false
@@ -428,6 +450,11 @@ public machine test_arm64_process_exit_imports(
     let again: |driver|::CanonicalNativeResult = |bridge|::compile_program(
         |profile|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.inspection.summary,
+        @rl_places[..],
+        @rl_fields[..],
+        @rl_keys[..],
+        @rl_domains[..],
+        @rl_clauses[..],
         @machines[..],
         @mutable parameters[..],
         @mutable operations[..],

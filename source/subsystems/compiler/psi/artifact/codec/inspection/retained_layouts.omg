@@ -325,23 +325,15 @@ public data DomainRow [copy] {
     prefix: u16;
 }
 
-public const RETAINED_KEY_SEGMENT_LIMIT: u64 = 65536u64;
-
-// Compact pooled storage for retained record layouts and clause spans.
-// Field path segments are stored flat in `key_segments` (paying only `depth`
-// words per field instead of 16 inline words), shrinking `Tables` from
-// 90.70 MiB to 3.47 MiB while preserving exact machine-local round-tripping.
-public data Tables {
+// Cursor record for caller-supplied retained layout and clause backing slices.
+// Backing storage lives in growable `DynamicBuffer<T>` pools in hosted drivers,
+// eliminating fixed-capacity array limits inside `ScalarProgram`.
+public data Tables [copy] {
     place_count: u64;
-    places: [Place; 16384];
     field_count: u64;
-    fields: [Field; 32768];
     key_segment_count: u64;
-    key_segments: [u64; 65536];
     domain_count: u64;
-    domains: [DomainRow; 4096];
     clause_count: u64;
-    clauses: [|conditions|::Comparison; 4096];
 }
 
 public machine reset(
@@ -416,20 +408,22 @@ machine count_field_key_segments(
 
 public machine retain(
     tables: @mutable Tables,
+    places: @mutable [Place],
+    fields: @mutable [Field],
+    key_segments: @mutable [u64],
+    domains: @mutable [DomainRow],
     layout: @|scalar|::FieldLayout,
     span: @mutable Span
 ) -> bool8 {
     transition {
-        layout.place_count > layout.first.length || tables.place_count > tables.places.length || layout.place_count > tables.places.length - tables.place_count ->
-            false,
-        layout.field_count > layout.fields.length || tables.field_count > tables.fields.length || layout.field_count > tables.fields.length - tables.field_count ->
-            false,
-        tables.key_segment_count > tables.key_segments.length -> false,
-        layout.domains.count > layout.domains.rows.length || tables.domain_count > tables.domains.length || layout.domains.count > tables.domains.length - tables.domain_count ->
+        layout.place_count > layout.first.length || tables.place_count > places.length || layout.place_count > places.length - tables.place_count -> false,
+        layout.field_count > layout.fields.length || tables.field_count > fields.length || layout.field_count > fields.length - tables.field_count -> false,
+        tables.key_segment_count > key_segments.length -> false,
+        layout.domains.count > layout.domains.rows.length || tables.domain_count > domains.length || layout.domains.count > domains.length - tables.domain_count ->
             false,
         !places_fit_compact(layout, layout.place_count) -> false,
         !domains_fit_compact(layout, layout.domains.count) -> false,
-        !count_field_key_segments(layout, 0u64, layout.field_count, tables.key_segments.length - tables.key_segment_count, 0u64) -> false,
+        !count_field_key_segments(layout, 0u64, layout.field_count, key_segments.length - tables.key_segment_count, 0u64) -> false,
         _ -> {
             let place_start: u64 = tables.place_count;
             let field_start: u64 = tables.field_count;
@@ -438,13 +432,13 @@ public machine retain(
             span.byte_views = layout.byte_views;
             span.first_place = place_start;
             span.place_count = layout.place_count;
-            store_places(@mutable tables.places[place_start..place_start + layout.place_count], layout, layout.place_count);
+            store_places(@mutable places[place_start..place_start + layout.place_count], layout, layout.place_count);
             tables.place_count = place_start + layout.place_count;
             span.first_field = field_start;
             span.field_count = layout.field_count;
             let next_seg: u64 = store_fields(
-                @mutable tables.fields[field_start..field_start + layout.field_count],
-                @mutable tables.key_segments[..],
+                @mutable fields[field_start..field_start + layout.field_count],
+                key_segments,
                 tables.key_segment_count,
                 layout,
                 0u64,
@@ -454,7 +448,7 @@ public machine retain(
             tables.key_segment_count = next_seg;
             span.first_domain = domain_start;
             span.domain_count = layout.domains.count;
-            store_domains(@mutable tables.domains[domain_start..domain_start + layout.domains.count], layout, layout.domains.count);
+            store_domains(@mutable domains[domain_start..domain_start + layout.domains.count], layout, layout.domains.count);
             tables.domain_count = domain_start + layout.domains.count;
             true
         }
@@ -463,32 +457,31 @@ public machine retain(
 
 public machine restore(
     tables: @Tables,
+    places: @[Place],
+    fields: @[Field],
+    key_segments: @[u64],
+    domains: @[DomainRow],
     span: @Span,
     layout: @mutable |scalar|::FieldLayout
 ) -> bool8 {
     transition {
-        tables.place_count > tables.places.length || span.first_place > tables.place_count || span.place_count > tables.place_count - span.first_place || span.place_count > layout.first.length ->
+        tables.place_count > places.length || span.first_place > tables.place_count || span.place_count > tables.place_count - span.first_place || span.place_count > layout.first.length ->
             false,
-        tables.field_count > tables.fields.length || span.first_field > tables.field_count || span.field_count > tables.field_count - span.first_field || span.field_count > layout.fields.length ->
+        tables.field_count > fields.length || span.first_field > tables.field_count || span.field_count > tables.field_count - span.first_field || span.field_count > layout.fields.length ->
             false,
-        tables.key_segment_count > tables.key_segments.length -> false,
-        tables.domain_count > tables.domains.length || span.first_domain > tables.domain_count || span.domain_count > tables.domain_count - span.first_domain || span.domain_count > layout.domains.rows.length ->
+        tables.key_segment_count > key_segments.length -> false,
+        tables.domain_count > domains.length || span.first_domain > tables.domain_count || span.domain_count > tables.domain_count - span.first_domain || span.domain_count > layout.domains.rows.length ->
             false,
-        !fields_keys_valid(@tables.fields[span.first_field..span.first_field + span.field_count], tables.key_segment_count, span.field_count) -> false,
+        !fields_keys_valid(@fields[span.first_field..span.first_field + span.field_count], tables.key_segment_count, span.field_count) -> false,
         _ -> {
             layout.parameters = span.parameters;
             layout.byte_views = span.byte_views;
             layout.place_count = span.place_count;
-            load_places(@tables.places[span.first_place..span.first_place + span.place_count], layout, span.place_count);
+            load_places(@places[span.first_place..span.first_place + span.place_count], layout, span.place_count);
             layout.field_count = span.field_count;
-            load_fields(
-                @tables.fields[span.first_field..span.first_field + span.field_count],
-                @tables.key_segments[..tables.key_segment_count],
-                layout,
-                span.field_count
-            );
+            load_fields(@fields[span.first_field..span.first_field + span.field_count], @key_segments[..tables.key_segment_count], layout, span.field_count);
             layout.domains.count = span.domain_count;
-            load_domains(@tables.domains[span.first_domain..span.first_domain + span.domain_count], layout, span.domain_count);
+            load_domains(@domains[span.first_domain..span.first_domain + span.domain_count], layout, span.domain_count);
             true
         }
     }
@@ -734,15 +727,16 @@ machine load_domains(
 
 public machine retain_clauses(
     tables: @mutable Tables,
+    clauses: @mutable [|conditions|::Comparison],
     input: @|conditions|::Conditions,
     span: @mutable Clauses
 ) -> bool8 {
     let first: u64 = tables.clause_count;
     let count: u64 = input.count;
     transition {
-        count > input.rows.length || first > tables.clauses.length || count > tables.clauses.length - first -> false,
+        count > input.rows.length || first > clauses.length || count > clauses.length - first -> false,
         _ -> {
-            copy_clauses(@input.rows[..count], @mutable tables.clauses[first..first + count], count);
+            copy_clauses(@input.rows[..count], @mutable clauses[first..first + count], count);
             span.first = first;
             span.count = count;
             tables.clause_count = first + count;
@@ -753,15 +747,16 @@ public machine retain_clauses(
 
 public machine restore_clauses(
     tables: @Tables,
+    clauses: @[|conditions|::Comparison],
     span: Clauses,
     output: @mutable |conditions|::Conditions
 ) -> bool8 {
     let first: u64 = span.first;
     let count: u64 = span.count;
     transition {
-        count > output.rows.length || tables.clause_count > tables.clauses.length || first > tables.clause_count || count > tables.clause_count - first -> false,
+        count > output.rows.length || tables.clause_count > clauses.length || first > tables.clause_count || count > tables.clause_count - first -> false,
         _ -> {
-            copy_clauses(@tables.clauses[first..first + count], @mutable output.rows[..count], count);
+            copy_clauses(@clauses[first..first + count], @mutable output.rows[..count], count);
             output.count = count;
             true
         }
