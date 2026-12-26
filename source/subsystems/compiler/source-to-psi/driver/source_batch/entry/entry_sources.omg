@@ -99,7 +99,7 @@ machine revision(
                 content
             );
             transition {
-                encoded.status == |provenance|::UNIT_ERR_CAPACITY -> revision_wide(relative, source, 64u64, 1024u64, 16u64),
+                encoded.status == |provenance|::UNIT_ERR_BUFFER_TOO_SMALL -> revision_wide(relative, source, 64u64, 1024u64, 16u64),
                 encoded.status != |provenance|::UNIT_OK || encoded.written > entry.length -> failed,
                 _ ->
                     |provenance|::DigestResult {
