@@ -1,0 +1,44 @@
+// Additional x86 ISA requirement to address high XMM/YMM operands via EVEX.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/operations/instructions/evex.rs` 1:1.
+// Feature ordinals match `analyses/feature_availability.omg`:
+//   X86_FEAT_AVX512BW = 11u8, X86_FEAT_AVX512VL = 13u8.
+
+use instructions/vector_metadata.omg as vm;
+
+public const EVEX_REQ_NONE: u8 = 0u8;
+public const EVEX_REQ_AVX512BW: u8 = 11u8;
+public const EVEX_REQ_AVX512VL: u8 = 13u8;
+
+public machine evex_vl_requirement(
+    op: |vm|::VectorOpDesc
+) -> u8 {
+    let tag: u16 = op.op_tag;
+    transition tag == |vm|::VOP_VPTERNLOGD_128 || tag == |vm|::VOP_VPTERNLOGD_256 || tag == |vm|::VOP_VEC128_FRAME_LOAD_VL || tag == |vm|::VOP_VEC128_FRAME_STORE_VL
+            || tag == |vm|::VOP_VEC256_FRAME_LOAD_VL || tag == |vm|::VOP_VEC256_FRAME_STORE_VL || tag == |vm|::VOP_VEC512_INSERT_HIGH_256 {
+        true -> EVEX_REQ_AVX512VL,
+        false -> check_extract_or_vl(op)
+    }
+
+    machine check_extract_or_vl(
+        desc: |vm|::VectorOpDesc
+    ) -> u8 {
+        let t: u16 = desc.op_tag;
+        let is_non_linear_extract: bool8 = t == |vm|::VOP_VEC512_EXTRACT_256 && !desc.linear_pack;
+        let is_vl_family: bool8 = t == |vm|::VOP_VEC128_PURE_VL || t == |vm|::VOP_VEC256_PURE_VL || t == |vm|::VOP_VEC128_LOAD_VL || t == |vm|::VOP_VEC256_LOAD_VL
+            || t == |vm|::VOP_VEC128_STORE_VL || t == |vm|::VOP_VEC256_STORE_VL || t == |vm|::VOP_VEC128_COPY_REG || t == |vm|::VOP_VEC256_COPY_REG
+            || t == |vm|::VOP_VEC128_MAT_ZERO || t == |vm|::VOP_VEC256_MAT_ZERO;
+        transition is_non_linear_extract || is_vl_family {
+            true -> EVEX_REQ_AVX512VL,
+            false -> check_bw(t)
+        }
+    }
+
+    machine check_bw(
+        t: u16
+    ) -> u8 {
+        match t == |vm|::VOP_VEC512_WIDEN_U8X32_TO_I16X32 || t == |vm|::VOP_VEC128_PURE_BW || t == |vm|::VOP_VEC256_PURE_BW {
+            true -> EVEX_REQ_AVX512BW,
+            false -> EVEX_REQ_NONE
+        }
+    }
+}

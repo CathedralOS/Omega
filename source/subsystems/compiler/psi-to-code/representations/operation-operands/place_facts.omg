@@ -1,0 +1,551 @@
+// Dense per-place layout, register-class, escape facts, and inlined provenance
+// origin lookup tables shared across AbstractOperations, TargetOperations,
+// LegalizedOperations, and Stage 01 instruction selection.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/place_facts.rs` 1:1.
+
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+
+// PlaceRegisterClass discriminant tags.
+public const PLACE_REG_CLASS_SCALAR: u8 = 0u8;
+public const PLACE_REG_CLASS_VECTOR_128: u8 = 1u8;
+public const PLACE_REG_CLASS_VECTOR_256: u8 = 2u8;
+public const PLACE_REG_CLASS_VECTOR_512: u8 = 3u8;
+public const PLACE_REG_CLASS_AGGREGATE: u8 = 4u8;
+
+public data PlaceRegisterClass [copy] {
+    kind: u8;
+    scalar: |sc|::ScalarTypeDesc;
+}
+
+public machine place_reg_class_scalar(
+    scalar: |sc|::ScalarTypeDesc
+) -> PlaceRegisterClass {
+    PlaceRegisterClass { kind: PLACE_REG_CLASS_SCALAR, scalar: scalar }
+}
+
+public machine place_reg_class_vector_128(
+) -> PlaceRegisterClass {
+    PlaceRegisterClass { kind: PLACE_REG_CLASS_VECTOR_128, .. }
+}
+
+public machine place_reg_class_vector_256(
+) -> PlaceRegisterClass {
+    PlaceRegisterClass { kind: PLACE_REG_CLASS_VECTOR_256, .. }
+}
+
+public machine place_reg_class_vector_512(
+) -> PlaceRegisterClass {
+    PlaceRegisterClass { kind: PLACE_REG_CLASS_VECTOR_512, .. }
+}
+
+public machine place_reg_class_aggregate(
+) -> PlaceRegisterClass {
+    PlaceRegisterClass { kind: PLACE_REG_CLASS_AGGREGATE, .. }
+}
+
+public machine place_reg_class_is_vector(
+    reg_class: PlaceRegisterClass
+) -> bool8 {
+    reg_class.kind == PLACE_REG_CLASS_VECTOR_128 || reg_class.kind == PLACE_REG_CLASS_VECTOR_256 || reg_class.kind == PLACE_REG_CLASS_VECTOR_512
+}
+
+public machine place_reg_class_is_float(
+    reg_class: PlaceRegisterClass
+) -> bool8 {
+    reg_class.kind == PLACE_REG_CLASS_SCALAR && reg_class.scalar.kind == |sc|::SCALAR_TYPE_IEEE_FLOAT
+}
+
+public data PlaceFact [copy] {
+    place: u64;
+    structural_type: u64;
+    byte_size: u32;
+    alignment: u16;
+    reg_class: PlaceRegisterClass;
+    escapes_address: bool8;
+}
+
+public data InlinedOperationOrigin [copy] {
+    operation: u64;
+    origin_machine: u64;
+    origin_operation: u64;
+}
+
+public data InlinedEdgeOrigin [copy] {
+    edge: u64;
+    origin_machine: u64;
+    origin_edge: u64;
+}
+
+public data InlinedBlockOrigin [copy] {
+    block: u64;
+    origin_machine: u64;
+    origin_block: u64;
+}
+
+public data InlinedObligationOrigin [copy] {
+    operation: u64;
+    obligation: u64;
+    origin_machine: u64;
+    origin_operation: u64;
+    origin_obligation: u64;
+}
+
+public data ResolvedIdOrigin [copy] {
+    machine_id: u64;
+    item_id: u64;
+}
+
+public data ResolvedObligationOrigin [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    obligation_id: u64;
+}
+
+public machine sort_inlined_operations(
+    rows: @mutable [InlinedOperationOrigin],
+    count: u64
+)
+    requires count <= rows.length {
+    outer(rows, count, 1u64);
+
+    machine outer(
+        items: @mutable [InlinedOperationOrigin],
+        length_limit: u64,
+        current: u64
+    )
+        requires length_limit <= items.length
+        terminates by length_limit -| current {
+        transition current >= length_limit {
+            true -> {},
+            false -> {
+                let key: InlinedOperationOrigin = items[current];
+                shift_down(items, current, key);
+                outer(items, length_limit, current + 1u64);
+            }
+        }
+    }
+
+    machine shift_down(
+        items: @mutable [InlinedOperationOrigin],
+        slot: u64,
+        key: InlinedOperationOrigin
+    )
+        requires slot < items.length
+        terminates by slot {
+        transition slot == 0u64 {
+            true -> {
+                items[0u64] = key;
+            },
+            false -> {
+                let prev: InlinedOperationOrigin = items[slot - 1u64];
+                match prev.operation > key.operation {
+                    true -> {
+                        items[slot] = prev;
+                        shift_down(items, slot - 1u64, key);
+                    },
+                    false -> {
+                        items[slot] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sort_inlined_edges(
+    rows: @mutable [InlinedEdgeOrigin],
+    count: u64
+)
+    requires count <= rows.length {
+    outer(rows, count, 1u64);
+
+    machine outer(
+        items: @mutable [InlinedEdgeOrigin],
+        length_limit: u64,
+        current: u64
+    )
+        requires length_limit <= items.length
+        terminates by length_limit -| current {
+        transition current >= length_limit {
+            true -> {},
+            false -> {
+                let key: InlinedEdgeOrigin = items[current];
+                shift_down(items, current, key);
+                outer(items, length_limit, current + 1u64);
+            }
+        }
+    }
+
+    machine shift_down(
+        items: @mutable [InlinedEdgeOrigin],
+        slot: u64,
+        key: InlinedEdgeOrigin
+    )
+        requires slot < items.length
+        terminates by slot {
+        transition slot == 0u64 {
+            true -> {
+                items[0u64] = key;
+            },
+            false -> {
+                let prev: InlinedEdgeOrigin = items[slot - 1u64];
+                match prev.edge > key.edge {
+                    true -> {
+                        items[slot] = prev;
+                        shift_down(items, slot - 1u64, key);
+                    },
+                    false -> {
+                        items[slot] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sort_inlined_blocks(
+    rows: @mutable [InlinedBlockOrigin],
+    count: u64
+)
+    requires count <= rows.length {
+    outer(rows, count, 1u64);
+
+    machine outer(
+        items: @mutable [InlinedBlockOrigin],
+        length_limit: u64,
+        current: u64
+    )
+        requires length_limit <= items.length
+        terminates by length_limit -| current {
+        transition current >= length_limit {
+            true -> {},
+            false -> {
+                let key: InlinedBlockOrigin = items[current];
+                shift_down(items, current, key);
+                outer(items, length_limit, current + 1u64);
+            }
+        }
+    }
+
+    machine shift_down(
+        items: @mutable [InlinedBlockOrigin],
+        slot: u64,
+        key: InlinedBlockOrigin
+    )
+        requires slot < items.length
+        terminates by slot {
+        transition slot == 0u64 {
+            true -> {
+                items[0u64] = key;
+            },
+            false -> {
+                let prev: InlinedBlockOrigin = items[slot - 1u64];
+                match prev.block > key.block {
+                    true -> {
+                        items[slot] = prev;
+                        shift_down(items, slot - 1u64, key);
+                    },
+                    false -> {
+                        items[slot] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine obligation_row_greater(
+    left: InlinedObligationOrigin,
+    right: InlinedObligationOrigin
+) -> bool8 {
+    left.operation > right.operation || (left.operation == right.operation && left.obligation > right.obligation)
+}
+
+public machine sort_inlined_obligations(
+    rows: @mutable [InlinedObligationOrigin],
+    count: u64
+)
+    requires count <= rows.length {
+    outer(rows, count, 1u64);
+
+    machine outer(
+        items: @mutable [InlinedObligationOrigin],
+        length_limit: u64,
+        current: u64
+    )
+        requires length_limit <= items.length
+        terminates by length_limit -| current {
+        transition current >= length_limit {
+            true -> {},
+            false -> {
+                let key: InlinedObligationOrigin = items[current];
+                shift_down(items, current, key);
+                outer(items, length_limit, current + 1u64);
+            }
+        }
+    }
+
+    machine shift_down(
+        items: @mutable [InlinedObligationOrigin],
+        slot: u64,
+        key: InlinedObligationOrigin
+    )
+        requires slot < items.length
+        terminates by slot {
+        transition slot == 0u64 {
+            true -> {
+                items[0u64] = key;
+            },
+            false -> {
+                let prev: InlinedObligationOrigin = items[slot - 1u64];
+                match obligation_row_greater(prev, key) {
+                    true -> {
+                        items[slot] = prev;
+                        shift_down(items, slot - 1u64, key);
+                    },
+                    false -> {
+                        items[slot] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_inlined_operation(
+    operations: @[InlinedOperationOrigin],
+    count: u64,
+    owner_machine: u64,
+    operation: u64
+) -> ResolvedIdOrigin
+    requires count <= operations.length {
+    search(operations, 0u64, count, owner_machine, operation)
+
+    machine search(
+        items: @[InlinedOperationOrigin],
+        low: u64,
+        high: u64,
+        fallback_machine: u64,
+        target: u64
+    ) -> ResolvedIdOrigin
+        requires high <= items.length && low <= high
+        terminates by high - low {
+        transition low >= high {
+            true -> ResolvedIdOrigin { machine_id: fallback_machine, item_id: target },
+            false -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let row: InlinedOperationOrigin = items[mid];
+                match row.operation == target {
+                    true -> ResolvedIdOrigin {
+                            machine_id: row.origin_machine,
+                            item_id: row.origin_operation
+                        },
+                    false ->
+                        match row.operation < target {
+                            true -> search(items, mid + 1u64, high, fallback_machine, target),
+                            false -> search(items, low, mid, fallback_machine, target)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_inlined_edge(
+    edges: @[InlinedEdgeOrigin],
+    count: u64,
+    owner_machine: u64,
+    edge: u64
+) -> ResolvedIdOrigin
+    requires count <= edges.length {
+    search(edges, 0u64, count, owner_machine, edge)
+
+    machine search(
+        items: @[InlinedEdgeOrigin],
+        low: u64,
+        high: u64,
+        fallback_machine: u64,
+        target: u64
+    ) -> ResolvedIdOrigin
+        requires high <= items.length && low <= high
+        terminates by high - low {
+        transition low >= high {
+            true -> ResolvedIdOrigin { machine_id: fallback_machine, item_id: target },
+            false -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let row: InlinedEdgeOrigin = items[mid];
+                match row.edge == target {
+                    true -> ResolvedIdOrigin { machine_id: row.origin_machine, item_id: row.origin_edge },
+                    false ->
+                        match row.edge < target {
+                            true -> search(items, mid + 1u64, high, fallback_machine, target),
+                            false -> search(items, low, mid, fallback_machine, target)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_inlined_block(
+    blocks: @[InlinedBlockOrigin],
+    count: u64,
+    owner_machine: u64,
+    block: u64
+) -> ResolvedIdOrigin
+    requires count <=
+    blocks.length {
+    search(blocks, 0u64, count, owner_machine, block)
+
+    machine search(
+        items: @[InlinedBlockOrigin],
+        low: u64,
+        high: u64,
+        fallback_machine: u64,
+        target: u64
+    ) -> ResolvedIdOrigin
+        requires high <= items.length && low <= high
+        terminates by high - low {
+        transition low >= high {
+            true -> ResolvedIdOrigin { machine_id: fallback_machine, item_id: target },
+            false -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let row: InlinedBlockOrigin = items[mid];
+                match row.block == target {
+                    true -> ResolvedIdOrigin { machine_id: row.origin_machine, item_id: row.origin_block },
+                    false ->
+                        match row.block < target {
+                            true -> search(items, mid + 1u64, high, fallback_machine, target),
+                            false -> search(items, low, mid, fallback_machine, target)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_inlined_obligation(
+    obligations: @[InlinedObligationOrigin],
+    obligation_count: u64,
+    operations: @[InlinedOperationOrigin],
+    operation_count: u64,
+    owner_machine: u64,
+    operation: u64,
+    obligation: u64
+) -> ResolvedObligationOrigin
+    requires obligation_count <= obligations.length && operation_count <= operations.length {
+    search(obligations, 0u64, obligation_count, operations, operation_count, owner_machine, operation, obligation)
+
+    machine search(
+        items: @[InlinedObligationOrigin],
+        low: u64,
+        high: u64,
+        ops: @[InlinedOperationOrigin],
+        op_count: u64,
+        fallback_machine: u64,
+        target_op: u64,
+        target_ob: u64
+    ) -> ResolvedObligationOrigin
+        requires high <= items.length && low <= high && op_count <= ops.length
+        terminates by high - low {
+        transition low >= high {
+            true -> {
+                let resolved_op: ResolvedIdOrigin = resolve_inlined_operation(ops, op_count, fallback_machine, target_op);
+                ResolvedObligationOrigin {
+                    machine_id: resolved_op.machine_id,
+                    operation_id: resolved_op.item_id,
+                    obligation_id: target_ob
+                }
+            },
+            false -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let row: InlinedObligationOrigin = items[mid];
+                match row.operation == target_op && row.obligation == target_ob {
+                    true ->
+                        ResolvedObligationOrigin {
+                            machine_id: row.origin_machine,
+                            operation_id: row.origin_operation,
+                            obligation_id: row.origin_obligation
+                        },
+                    false ->
+                        match row.operation < target_op || (row.operation == target_op && row.obligation < target_ob) {
+                            true -> search(items, mid + 1u64, high, ops, op_count, fallback_machine, target_op, target_ob),
+                            false -> search(items, low, mid, ops, op_count, fallback_machine, target_op, target_ob)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_inlined_obligation_unsorted(
+    obligations: @[InlinedObligationOrigin],
+    obligation_count: u64,
+    operations: @[InlinedOperationOrigin],
+    operation_count: u64,
+    owner_machine: u64,
+    operation: u64,
+    obligation: u64
+) -> ResolvedObligationOrigin
+    requires obligation_count <= obligations.length && operation_count <= operations.length {
+    scan_obligations(obligations, obligation_count, operations, operation_count, owner_machine, operation, obligation, 0u64)
+
+    machine scan_obligations(
+        items: @[InlinedObligationOrigin],
+        item_count: u64,
+        ops: @[InlinedOperationOrigin],
+        op_count: u64,
+        fallback_machine: u64,
+        target_op: u64,
+        target_ob: u64,
+        index: u64
+    ) -> ResolvedObligationOrigin
+        requires item_count <= items.length && op_count <= ops.length && index <= item_count
+        terminates by item_count - index {
+        transition index >= item_count {
+            true -> scan_operations(ops, op_count, fallback_machine, target_op, target_ob, 0u64),
+            false -> {
+                let row: InlinedObligationOrigin = items[index];
+                match row.operation == target_op && row.obligation == target_ob {
+                    true ->
+                        ResolvedObligationOrigin {
+                            machine_id: row.origin_machine,
+                            operation_id: row.origin_operation,
+                            obligation_id: row.origin_obligation
+                        },
+                    false -> scan_obligations(items, item_count, ops, op_count, fallback_machine, target_op, target_ob, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_operations(
+        ops: @[InlinedOperationOrigin],
+        op_count: u64,
+        fallback_machine: u64,
+        target_op: u64,
+        target_ob: u64,
+        index: u64
+    ) -> ResolvedObligationOrigin
+        requires op_count <= ops.length && index <= op_count
+        terminates by op_count - index {
+        transition index >= op_count {
+            true -> ResolvedObligationOrigin {
+                    machine_id: fallback_machine,
+                    operation_id: target_op,
+                    obligation_id: target_ob
+                },
+            false -> {
+                let row: InlinedOperationOrigin = ops[index];
+                match row.operation == target_op {
+                    true -> ResolvedObligationOrigin {
+                            machine_id: row.origin_machine,
+                            operation_id: row.origin_operation,
+                            obligation_id: target_ob
+                        },
+                    false -> scan_operations(ops, op_count, fallback_machine, target_op, target_ob, index + 1u64)
+                }
+            }
+        }
+    }
+}

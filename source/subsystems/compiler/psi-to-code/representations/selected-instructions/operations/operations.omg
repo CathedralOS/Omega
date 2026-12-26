@@ -13,9 +13,11 @@ use {native_machine_forms}/aarch64_logical_immediate.omg as op_a64;
 use atomic.omg as op_at;
 use calls/call_helpers.omg as op_ch;
 use calls/call_slots.omg as op_cs;
+use instructions/evex.omg as op_evex;
 use instructions/ieee_float_arithmetic.omg as op_fp;
 use {native_machine_forms}/instruction_forms.omg as op_forms;
 use instructions/instruction_introspection.omg as op_ii;
+use instructions/vector_metadata.omg as op_vm;
 use values.omg as op_vals;
 
 public machine ops_aarch64_logical_immediate_encoding(
@@ -113,4 +115,22 @@ public machine ops_is_control_flow_terminator(
     desc: |op_ii|::SelectedInstructionKindDesc
 ) -> bool8 {
     |op_ii|::is_control_flow_terminator(desc)
+}
+
+public machine ops_vector_metadata(
+    op: |op_vm|::VectorOpDesc
+) -> |op_vm|::OptionalVectorOpMetadata {
+    |op_vm|::vector_metadata(op)
+}
+
+public machine ops_requires_avx512dq(
+    op: |op_vm|::VectorOpDesc
+) -> bool8 {
+    |op_vm|::requires_avx512dq(op)
+}
+
+public machine ops_evex_vl_requirement(
+    op: |op_vm|::VectorOpDesc
+) -> u8 {
+    |op_evex|::evex_vl_requirement(op)
 }

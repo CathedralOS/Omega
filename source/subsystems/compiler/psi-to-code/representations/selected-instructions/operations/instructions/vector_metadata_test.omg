@@ -1,0 +1,126 @@
+// Unit tests for `vector_metadata.omg` and `evex.omg`.
+
+use instructions/evex.omg;
+use instructions/vector_metadata.omg as vm;
+
+public data VectorMetadataTestBufs {
+    sentinel: u8;
+}
+
+public trait VectorMetadataTests {
+    machine run(
+        bufs: @mutable VectorMetadataTestBufs
+    )
+        crashes? Trap;
+}
+
+public data VectorMetadataTestFn = machine(bufs: @mutable VectorMetadataTestBufs) crashes? Trap;
+
+public machine with_vector_metadata_bufs<const Test: VectorMetadataTestFn>()
+    crashes? Trap {
+    mutable bufs: VectorMetadataTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_op(
+    tag: u16
+) -> |vm|::VectorOpDesc {
+    |vm|::VectorOpDesc {
+        op_tag: tag,
+        half_width: false,
+        linear_pack: false,
+        vnni_encoding: |vm|::VNNI_ENC_NONE,
+        bin512_requires_avx512dq: false
+    }
+}
+
+public machine test_vector_metadata_widths_roles_and_avx512_flags(
+    bufs: @mutable VectorMetadataTestBufs
+)
+    satisfies VectorMetadataTests::run
+    crashes? Trap {
+    let _unused: u8 = bufs.sentinel;
+    require_true(!|vm|::vector_metadata(mk_op(|vm|::VOP_SCALAR_OR_BULK)).some);
+    require_true(!|vm|::vector_metadata(mk_op(9999u16)).some);
+
+    let bcast_half: |vm|::VectorOpDesc = |vm|::VectorOpDesc { op_tag: |vm|::VOP_BROADCAST_GPR, half_width: true, .. };
+    let bcast_full: |vm|::VectorOpDesc = |vm|::VectorOpDesc { op_tag: |vm|::VOP_BROADCAST_GPR, half_width: false, .. };
+    let m_half: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(bcast_half);
+    let m_full: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(bcast_full);
+    require_true(m_half.some && m_half.metadata.width_bits == |vm|::VEC_WIDTH_64 && !m_half.metadata.requires_avx512);
+    require_true(m_full.some && m_full.metadata.width_bits == |vm|::VEC_WIDTH_128 && !m_full.metadata.requires_avx512);
+
+    let sdot_vex: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
+        op_tag: |vm|::VOP_SDOT_I8X32_REG,
+        vnni_encoding: |vm|::VNNI_ENC_VEX,
+        ..
+    };
+    let sdot_evex: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
+        op_tag: |vm|::VOP_SDOT_I8X32_REG,
+        vnni_encoding: |vm|::VNNI_ENC_EVEX,
+        ..
+    };
+    let vnni_none: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
+        op_tag: |vm|::VOP_AVX_VNNI_DOT_U8I8X32_REG,
+        vnni_encoding: |vm|::VNNI_ENC_NONE,
+        ..
+    };
+    require_true(|vm|::vector_metadata(sdot_vex).some && !|vm|::vector_metadata(sdot_vex).metadata.requires_avx512);
+    require_true(|vm|::vector_metadata(sdot_evex).some && |vm|::vector_metadata(sdot_evex).metadata.requires_avx512);
+    require_true(!|vm|::vector_metadata(vnni_none).some);
+
+    let l128: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(mk_op(|vm|::VOP_VEC128_FRAME_LOAD_VL));
+    let s256: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(mk_op(|vm|::VOP_VEC256_FRAME_STORE_VL));
+    let s512: |vm|::OptionalVectorOpMetadata = |vm|::vector_metadata(mk_op(|vm|::VOP_VEC512_STORE));
+    require_true(l128.some && l128.metadata.width_bits == |vm|::VEC_WIDTH_128 && l128.metadata.memory_role == |vm|::VEC_MEM_FRAME_LOAD);
+    require_true(s256.some && s256.metadata.width_bits == |vm|::VEC_WIDTH_256 && s256.metadata.memory_role == |vm|::VEC_MEM_FRAME_STORE);
+    require_true(s512.some && s512.metadata.width_bits == |vm|::VEC_WIDTH_512 && s512.metadata.memory_role == |vm|::VEC_MEM_STORE && s512.metadata.requires_avx512);
+
+    let dq_yes: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
+        op_tag: |vm|::VOP_VEC512_INTEGER_BINARY,
+        bin512_requires_avx512dq: true,
+        ..
+    };
+    let dq_no: |vm|::VectorOpDesc = |vm|::VectorOpDesc {
+        op_tag: |vm|::VOP_VEC512_INTEGER_UNARY,
+        bin512_requires_avx512dq: true,
+        ..
+    };
+    require_true(|vm|::requires_avx512dq(dq_yes));
+    require_true(!|vm|::requires_avx512dq(dq_no));
+}
+
+public machine test_evex_vl_and_bw_requirements(
+    bufs: @mutable VectorMetadataTestBufs
+)
+    satisfies VectorMetadataTests::run
+    crashes? Trap {
+    let _unused: u8 = bufs.sentinel;
+    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VPTERNLOGD_128)) == |evex|::EVEX_REQ_AVX512VL);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC256_COPY_REG)) == |evex|::EVEX_REQ_AVX512VL);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC128_MAT_ZERO)) == |evex|::EVEX_REQ_AVX512VL);
+    let ext_non_linear: |vm|::VectorOpDesc = |vm|::VectorOpDesc { op_tag: |vm|::VOP_VEC512_EXTRACT_256, linear_pack: false, .. };
+    let ext_linear: |vm|::VectorOpDesc = |vm|::VectorOpDesc { op_tag: |vm|::VOP_VEC512_EXTRACT_256, linear_pack: true, .. };
+    require_true(|evex|::evex_vl_requirement(ext_non_linear) == |evex|::EVEX_REQ_AVX512VL);
+    require_true(|evex|::evex_vl_requirement(ext_linear) == |evex|::EVEX_REQ_NONE);
+
+    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC512_WIDEN_U8X32_TO_I16X32)) == |evex|::EVEX_REQ_AVX512BW);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC128_PURE_BW)) == |evex|::EVEX_REQ_AVX512BW);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC256_PURE_BW)) == |evex|::EVEX_REQ_AVX512BW);
+
+    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC128_PURE_BASE)) == |evex|::EVEX_REQ_NONE);
+    require_true(|evex|::evex_vl_requirement(mk_op(|vm|::VOP_VEC512_STORE)) == |evex|::EVEX_REQ_NONE);
+    require_true(|evex|::evex_vl_requirement(mk_op(9999u16)) == |evex|::EVEX_REQ_NONE);
+}

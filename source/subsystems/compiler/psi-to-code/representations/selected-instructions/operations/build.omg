@@ -5,6 +5,7 @@ use instructions/ieee_float_arithmetic_test.omg as fptest;
 use operations_test.omg as otest;
 use calls/call_helpers_test.omg as chtest;
 use instructions/instruction_introspection_test.omg as iitest;
+use instructions/vector_metadata_test.omg as vmtest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -17,4 +18,5 @@ machine build(
     _ = builder.tests.group::<|fptest|::IeeeFloatTests::run, |fptest|::with_ieee_float_bufs>();
     _ = builder.tests.group::<|chtest|::CallHelpersTests::run, |chtest|::with_call_helpers_bufs>();
     _ = builder.tests.group::<|iitest|::IntrospectionTests::run, |iitest|::with_introspection_bufs>();
+    _ = builder.tests.group::<|vmtest|::VectorMetadataTests::run, |vmtest|::with_vector_metadata_bufs>();
 }
