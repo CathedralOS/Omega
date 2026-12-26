@@ -1422,7 +1422,7 @@
 8 source-rust/subsystems/interpreter/instructions/calls/component_arguments/component_arguments.rs
 8 source-rust/subsystems/interpreter/instructions/calls/component_scalar_arguments.rs
 8 source-rust/subsystems/interpreter/instructions/execution/capabilities/capabilities.rs
-15 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
+14 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
 1 source-rust/subsystems/interpreter/instructions/frame_store.rs
 1 source-rust/subsystems/interpreter/instructions/structural.rs
 3 source-rust/subsystems/interpreter/instructions/vm.rs
@@ -1452,7 +1452,7 @@
 4 source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/scalar_array.rs
 1 source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/storage.rs
 4 source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/contents.rs
-7 source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/retirement.rs
+2 source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/retirement.rs
 4 source-rust/subsystems/interpreter/memory/references.rs
 1 source-rust/subsystems/interpreter/memory/references/aggregate_views.rs
 1 source-rust/subsystems/interpreter/memory/references/entry_returns.rs

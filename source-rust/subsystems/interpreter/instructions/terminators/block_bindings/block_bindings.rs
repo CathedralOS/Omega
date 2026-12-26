@@ -236,7 +236,7 @@ impl BlockBindings {
 
     pub(crate) fn retain_storage(
         &self,
-        retained: &mut crate::storage::structural_storage::RetainedStorage,
+        retained: &mut crate::storage::structural_storage::StorageLoans,
     ) {
         for value in self.structural.values() {
             retained.value(value);
@@ -294,7 +294,6 @@ impl BlockBindings {
                 let home = crate::boundary::values::StructuralRuntimePlace::from(&previous);
                 let origin = execution.reference_referents.get(&home).cloned();
                 execution.record_retired_structural_home(*destination, previous, origin);
-                execution.queue_retired_descriptor_home(home);
             }
             execution.aggregate_argument_backings.remove(destination);
             execution.scalar_array_values.remove(destination);
@@ -302,7 +301,7 @@ impl BlockBindings {
             execution.element_view_values.remove(destination);
             execution.byte_sequence_values.remove(destination);
         }
-        execution.collect_retired_successor_storage(&self);
+        execution.transfer_successor_storage(&self);
         if self
             .structural
             .keys()

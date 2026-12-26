@@ -13,7 +13,7 @@
 //
 // Submodules own the supporting lifecycles:
 // - `bindings` keeps removed frame bindings allocated in place until
-//   reachability collection proves no live loan still points at them.
+//   their final loan ends.
 // - `initialization` tracks zero-leaf empty arrays and bulk-zeroed subtrees
 //   without materializing per-element rows.
 // - `loans` captures borrowed fixed-array and element-view loans over packed

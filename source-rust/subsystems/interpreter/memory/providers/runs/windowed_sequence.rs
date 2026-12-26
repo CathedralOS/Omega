@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 
 const PAGE: usize = 64;
 
-// Group sparse pages so a collector can skip a whole untouched block
+// Group sparse pages so a range iterator can skip a whole untouched block
 // without scanning every page in a large view.
 const BLOCK: usize = PAGE * PAGE;
 type Slots<T> = ImmutableSequence<OnceLock<T>>;

@@ -1,8 +1,8 @@
 // Omega port of `source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/`
 // (`structural_storage.rs`, `original_allocation.rs`, `contents.rs`, `retirement.rs`, `tests.rs`).
 // Mirrors subtree range selection & pruning, guest-storage mutation guards, host-atom provenance
-// invalidation/export/forwarding, GC reclamation thresholds, shortest-prefix unique owned
-// allocation lookup, boundary storage contents validation, and RetainedStorage region subsumption.
+// invalidation/export/forwarding, shortest-prefix unique owned
+// allocation lookup, boundary storage contents validation, and borrowed region coverage.
 
 use bytes/byte_sequence_binding.omg as bsb;
 
@@ -84,13 +84,6 @@ public data HostExportOutcome [copy] {
     status: u32;
     rewritten: bool8;
     exported_identity: u64;
-}
-
-public data ReclaimDecision [copy] {
-    run_collection: bool8;
-    collect_scalars: bool8;
-    collect_atoms: bool8;
-    next_scalar_identity: u64;
 }
 
 public data AllocationCandidate [copy] {
@@ -445,42 +438,6 @@ public machine export_host_atom_admit(
     }
 }
 
-// Mirrors `reclaim_orphan_scalar_records` trigger and deferral thresholds.
-public machine plan_orphan_reclamation(
-    cursor: u64,
-    next_scalar_identity: u64,
-    host_atom_and_profile_count: u64,
-    next_atom_collection_size: u64,
-    awaiting_effect: bool8,
-    total_rows: u64
-) -> ReclaimDecision {
-    let collect_scalars: bool8 = cursor >= next_scalar_identity;
-    let collect_atoms: bool8 = host_atom_and_profile_count >= next_atom_collection_size;
-    let bumped_scalar: u64 = match collect_scalars {
-        false -> next_scalar_identity,
-        true ->
-            match cursor <= |bsb|::BSB_U64_MAX - 1024u64 {
-                true -> cursor + 1024u64,
-                false -> |bsb|::BSB_U64_MAX
-            }
-    };
-    let defer_scalars: bool8 = !collect_scalars || total_rows < 4096u64;
-    match (!collect_scalars && !collect_atoms) || awaiting_effect || (defer_scalars && !collect_atoms) {
-        true -> ReclaimDecision {
-                run_collection: false,
-                collect_scalars: false,
-                collect_atoms: false,
-                next_scalar_identity: bumped_scalar
-            },
-        false -> ReclaimDecision {
-                run_collection: true,
-                collect_scalars: !defer_scalars,
-                collect_atoms: collect_atoms,
-                next_scalar_identity: bumped_scalar
-            }
-    }
-}
-
 // =========================================================================
 // 2. Original Owned Allocation Lookup (`original_allocation.rs`)
 // =========================================================================
@@ -692,7 +649,7 @@ public machine admit_capture_leaf(
 }
 
 // =========================================================================
-// 4. RetainedStorage & Region Subsumption (`retirement.rs`)
+// 4. Borrowed Region Coverage (`retirement.rs`)
 // =========================================================================
 
 public machine origin_step_matches(

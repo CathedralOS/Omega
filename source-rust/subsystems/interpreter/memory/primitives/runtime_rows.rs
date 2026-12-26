@@ -114,9 +114,28 @@ fn accounts_compatible(left: Option<&LocalAccount>, right: Option<&LocalAccount>
     }
 }
 
+// Only tables of descriptors need to report changes to the loans held
+// by their containing allocation. Staged rows acquire no loans until
+// publication, so aborted writes need no corresponding release.
+#[derive(Debug)]
+struct OwnerChanges<K> {
+    owner: fn(&K) -> u64,
+    pending: std::collections::VecDeque<u64>,
+}
+
+impl<K> OwnerChanges<K> {
+    fn record(&mut self, key: &K) {
+        let id = (self.owner)(key);
+        if self.pending.back() != Some(&id) {
+            self.pending.push_back(id);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RuntimeRows<Key, Value> {
     rows: FlatOrderedMap<Key, Value>,
+    changes: Option<OwnerChanges<Key>>,
     lease: Option<EvaluationStorageLease>, // Always sized to `rows.len()` cells when `account` is `Some`.
     account: Option<LocalAccount>, // Checked for invocation identity before `append` absorbs another table's lease.
 }
@@ -125,6 +144,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
         Self {
             rows: FlatOrderedMap::new(),
+            changes: None,
             lease: None,
             account: LocalAccount::from_option(account),
         }
@@ -134,6 +154,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     pub(crate) fn new_local(account: Option<&LocalAccount>) -> Self {
         Self {
             rows: FlatOrderedMap::new(),
+            changes: None,
             lease: None,
             account: account.cloned(),
         }
@@ -142,12 +163,46 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     pub(crate) const fn new_detached() -> Self {
         Self {
             rows: FlatOrderedMap::new(),
+            changes: None,
             lease: None,
             account: None,
         }
     }
 
     #[inline]
+    pub(crate) fn tracking_owners(mut self, owner: fn(&Key) -> u64) -> Self {
+        self.changes = Some(OwnerChanges {
+            owner,
+            pending: Default::default(),
+        });
+        self
+    }
+
+    pub(crate) fn has_changed_owners(&self) -> bool {
+        self.changes
+            .as_ref()
+            .is_some_and(|changes| !changes.pending.is_empty())
+    }
+
+    pub(crate) fn drain_changed_owners(&mut self, into: &mut Vec<u64>) {
+        if let Some(changes) = &mut self.changes
+            && !changes.pending.is_empty()
+        {
+            into.extend(changes.pending.drain(..));
+        }
+    }
+
+    fn changing(&mut self, key: &Key) {
+        if let Some(changes) = &mut self.changes {
+            changes.record(key);
+        }
+    }
+
+    pub(crate) fn get_mut(&mut self, key: &Key) -> Option<&mut Value> {
+        self.changing(key);
+        self.rows.get_mut(key)
+    }
+
     pub(crate) fn attach_account(&mut self, account: Option<&EvaluationInvocationAccount>) {
         if self.account.is_none()
             && let Some(account) = account
@@ -185,6 +240,11 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
 
     #[inline]
     pub(crate) fn get_mut_by(&mut self, cmp: impl FnMut(&Key) -> Ordering) -> Option<&mut Value> {
+        if let Some(changes) = &mut self.changes {
+            let (key, value) = self.rows.get_key_value_mut_by(cmp)?;
+            changes.record(key);
+            return Some(value);
+        }
         self.rows.get_mut_by(cmp)
     }
 
@@ -198,6 +258,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         key: Key,
         value: Value,
     ) -> Result<Option<Value>, TerminalInterpretError> {
+        self.changing(&key);
         let lease = &mut self.lease;
         let account = self.account.as_ref();
         self.rows.insert_with(
@@ -215,6 +276,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         value: Value,
         budget: &mut Option<EvaluationStorageLease>,
     ) -> Result<Option<Value>, TerminalInterpretError> {
+        self.changing(&key);
         let lease = &mut self.lease;
         let account = self.account.as_ref();
         self.rows.insert_with(
@@ -233,6 +295,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         on_occupied: impl FnOnce(&mut Value, Arg) -> Result<Out, TerminalInterpretError>,
         on_vacant: impl FnOnce(Arg) -> Result<(Value, Out), TerminalInterpretError>,
     ) -> Result<Out, TerminalInterpretError> {
+        self.changing(&key);
         let lease = &mut self.lease;
         let account = self.account.as_ref();
         self.rows.insert_with(key, arg, on_occupied, on_vacant, || {
@@ -254,6 +317,11 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
             let (key, value) = batch.pop().expect("single batch row");
             self.insert(key, value)?;
             return Ok(());
+        }
+        if let Some(changes) = &mut self.changes {
+            for (key, _) in &batch {
+                changes.record(key);
+            }
         }
         let mut strictly_ascending = batch.windows(2).all(|pair| pair[0].0 < pair[1].0);
         if !strictly_ascending && self.rows.is_empty() {
@@ -292,6 +360,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         key: Key,
         value: Value,
     ) -> Result<&mut Value, TerminalInterpretError> {
+        self.changing(&key);
         let lease = &mut self.lease;
         let account = self.account.as_ref();
         self.rows
@@ -305,6 +374,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     }
 
     pub(crate) fn remove(&mut self, key: &Key) -> Option<Value> {
+        self.changing(key);
         let removed = self.rows.remove(key);
         if removed.is_some() {
             self.retire_removed_rows();
@@ -318,6 +388,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         }
         let mut removed_any = false;
         for key in keys {
+            self.changing(key);
             if self.rows.remove(key).is_some() {
                 removed_any = true;
             }
@@ -334,7 +405,13 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     ) where
         Range: std::ops::RangeBounds<Key>,
     {
-        if self.rows.remove_matching_in_range(range, should_remove) {
+        let mut should_remove = should_remove;
+        if self.rows.remove_matching_in_range(range, |key, value| {
+            if let Some(changes) = &mut self.changes {
+                changes.record(key);
+            }
+            should_remove(key, value)
+        }) {
             self.retire_removed_rows();
         }
     }
@@ -346,21 +423,43 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     where
         Range: std::ops::RangeBounds<Key>,
     {
-        self.rows.range_mut(range)
+        let changes = &mut self.changes;
+        self.rows.range_mut(range).inspect(move |(key, _)| {
+            if let Some(changes) = changes {
+                changes.record(key);
+            }
+        })
     }
 
     pub(crate) fn clear(&mut self) {
+        if let Some(changes) = &mut self.changes {
+            for key in self.rows.keys() {
+                changes.record(key);
+            }
+        }
         self.rows.clear();
         self.lease = None;
     }
 
     pub(crate) fn retain(&mut self, keep: impl FnMut(&Key, &mut Value) -> bool) {
-        self.rows.retain(keep);
+        let mut keep = keep;
+        self.rows.retain(|key, value| {
+            if let Some(changes) = &mut self.changes {
+                changes.record(key);
+            }
+            keep(key, value)
+        });
         self.retire_removed_rows();
     }
 
     pub(crate) fn take(&mut self) -> Self {
-        let empty = Self::new_local(self.account.as_ref());
+        let mut empty = Self::new_local(self.account.as_ref());
+        if let Some(mut changes) = self.changes.take() {
+            for key in self.rows.keys() {
+                changes.record(key);
+            }
+            empty.changes = Some(changes);
+        }
         std::mem::replace(self, empty)
     }
 
@@ -388,6 +487,14 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
             (None, Some(_)) | (None, None) => self.lease = other.lease.take(),
             (Some(_), None) => {}
         }
+        if self.changes.is_some() || other.changes.is_some() {
+            for key in other.rows.keys() {
+                self.changing(key);
+                if let Some(changes) = &mut other.changes {
+                    changes.record(key);
+                }
+            }
+        }
         self.rows.append(&mut other.rows);
         self.retire_removed_rows();
         Ok(())
@@ -395,7 +502,8 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
 
     pub(crate) fn pop_first(&mut self) -> Option<(Key, Value)> {
         let entry = self.rows.pop_first();
-        if entry.is_some() {
+        if let Some((key, _)) = &entry {
+            self.changing(key);
             self.retire_removed_rows();
         }
         entry
@@ -416,10 +524,14 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     super::delegate_methods! {
         to (rows);
         pub(crate) fn get(&self, key: &Key) -> Option<&Value>;
-        pub(crate) fn get_mut(&mut self, key: &Key) -> Option<&mut Value>;
+
         pub(crate) fn contains_key(&self, key: &Key) -> bool;
-        pub(crate) fn len(&self) -> usize;
         pub(crate) fn is_empty(&self) -> bool;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len()
     }
 
     pub(crate) fn keys(&self) -> impl Iterator<Item = &Key> {

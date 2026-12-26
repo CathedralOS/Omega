@@ -718,7 +718,7 @@ fn resident_rows_release_backing_after_the_last_reborrow_retires() {
             .unwrap();
         execution.structural_values.remove(&result.place);
         execution.reference_referents.remove(&(&first).into());
-        execution.collect_retired_descriptor_storage(None);
+        execution.end_binding_lifetimes(None);
         assert!(
             weak.upgrade().is_some(),
             "reborrow must retain the live backing"
@@ -736,7 +736,7 @@ fn resident_rows_release_backing_after_the_last_reborrow_retires() {
         );
         execution.structural_values.remove(&second_place);
         execution.reference_referents.remove(&(&second).into());
-        execution.collect_retired_descriptor_storage(None);
+        execution.end_binding_lifetimes(None);
         assert!(
             weak.upgrade().is_none(),
             "the last dead referent must release its resident cells"
@@ -1688,7 +1688,7 @@ fn live_reference_owner_survives_reborrow_and_retires_after_the_last_alias() {
     );
     execution.structural_values.remove(&result.place);
     execution.reference_referents.remove(&(&first).into());
-    execution.collect_retired_descriptor_storage(None);
+    execution.end_binding_lifetimes(None);
     assert_eq!(
         execution
             .live_reference_storage_owner(&root)
@@ -1713,7 +1713,7 @@ fn live_reference_owner_survives_reborrow_and_retires_after_the_last_alias() {
             .is_none()
     );
     assert!(execution.actual_storage_type_from_owner(&root).is_err());
-    execution.collect_retired_descriptor_storage(None);
+    execution.end_binding_lifetimes(None);
     assert!(weak.upgrade().is_none());
 }
 
@@ -2968,16 +2968,50 @@ fn repeated_zeroed_record_storage_is_reclaimed_when_its_array_leaves_scope() {
         OperationResult::Structural(Box::new(result)),
         OperationKind::EstablishZeroedStructural {},
     );
-    for _ in 0..4096 {
-        execution.structural_values.remove(&keep);
+    use crate::instructions::vm::{CompiledMachinePools, FastEdge, VmPoolRange};
+    let pools = CompiledMachinePools {
+        places: Arc::from([keep]),
+        ..Default::default()
+    };
+    let edge = FastEdge {
+        edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+        target_id: execution.current,
+        target_block_idx: 0,
+        arg_slots: VmPoolRange::EMPTY,
+        param_slots: VmPoolRange::EMPTY,
+        has_self_rebind: false,
+        rebind_places: VmPoolRange::EMPTY,
+        retire_places: VmPoolRange { start: 0, len: 1 },
+        retire_has_primitive_locals: false,
+        cleanup_actions: VmPoolRange::EMPTY,
+        records_retired_homes: false,
+    };
+    let jump = Terminator::Jump {
+        edge: edge.edge,
+        target: edge.target_id,
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    let mut meter = terminal_work::WorkMeter::with_budget(10_000_000);
+    for _ in 0..100_000 {
         execution
             .execute_establish_zeroed_structural(&operation)
             .unwrap();
+        let retained =
+            StructuralRuntimePlace::from(execution.structural_values.get(&keep).unwrap());
+        assert_eq!(execution.array_initialization.rows.len(), 1);
+        assert!(execution.array_initialization.rows.contains_key(&retained));
+        assert!(matches!(
+            execution
+                .try_execute_fast_edge(&edge, &pools, &jump, &mut meter)
+                .unwrap(),
+            Some(crate::engine::execution::TerminatorFlow::Continue)
+        ));
+        assert!(execution.array_initialization.rows.is_empty());
     }
-    let retained = StructuralRuntimePlace::from(execution.structural_values.get(&keep).unwrap());
-    execution.reclaim_orphan_scalar_records();
-    assert_eq!(execution.array_initialization.rows.len(), 1);
-    assert!(execution.array_initialization.rows.contains_key(&retained));
 }
 
 #[test]

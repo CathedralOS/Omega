@@ -212,7 +212,7 @@ impl RepresentationView {
 
     pub(crate) fn retain_storage(
         &self,
-        retained: &mut crate::storage::structural_storage::RetainedStorage,
+        retained: &mut crate::storage::structural_storage::StorageLoans,
     ) {
         match &self.storage {
             ByteStorage::Array { storage, .. } => retained.array_storage(storage),

@@ -188,9 +188,12 @@ impl<'artifact> TerminalExecution<'artifact> {
             aggregate_argument_backings: DensePlaceRows::new_local(local_account.as_ref()),
             original_storage_roots: RuntimeRows::new_local(local_account.as_ref()),
             original_byte_cells: RuntimeRows::new_local(local_account.as_ref()),
-            reference_referents: RuntimeRows::new_local(local_account.as_ref()),
-            structural_element_view_fields: RuntimeRows::new_local(local_account.as_ref()),
-            structural_byte_descriptors: RuntimeRows::new_local(local_account.as_ref()),
+            reference_referents: RuntimeRows::new_local(local_account.as_ref())
+                .tracking_owners(|key| key.opaque_identity),
+            structural_element_view_fields: RuntimeRows::new_local(local_account.as_ref())
+                .tracking_owners(|key| key.opaque_identity),
+            structural_byte_descriptors: RuntimeRows::new_local(local_account.as_ref())
+                .tracking_owners(|key| key.opaque_identity),
             structural_primitive_storage: ScalarStorageRows::new_local(local_account.as_ref()),
             scratch_array_place: StructuralRuntimePlace {
                 opaque_identity: 0,
@@ -200,8 +203,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             fast_array_table: Default::default(),
             structural_primitive_entry_places: RuntimeRows::new_local(local_account.as_ref()),
             local_structural_identities,
-            next_scalar_collection_identity: 1024,
-            retired_descriptor_homes: Vec::new(),
+            storage_lifetimes: Default::default(),
             retired_storage_dirty: false,
             retired_on_block_entry: crate::SortedIdMap::new(),
             retired_structural_homes: Vec::new(),
@@ -210,7 +212,8 @@ impl<'artifact> TerminalExecution<'artifact> {
             provider_storage: RuntimeProviderStorage::new_local(local_account.as_ref()),
             entry_storage_open: true,
             entry_reference_backings: None,
-            structural_byte_sequence_fields: RuntimeRows::new_local(local_account.as_ref()),
+            structural_byte_sequence_fields: RuntimeRows::new_local(local_account.as_ref())
+                .tracking_owners(|key| key.parent.opaque_identity),
             structural_byte_storage: RuntimeRows::new_local(local_account.as_ref()),
             byte_storage_may_have_residents: false,
             array_initialization: ArrayInitialization::new_local(local_account.as_ref()),
@@ -223,7 +226,6 @@ impl<'artifact> TerminalExecution<'artifact> {
             guest_address_table: Default::default(),
             core_residents: Default::default(),
             mem_arena: crate::memory::mem_arena::LeafPsiMemArena::new(),
-            next_host_atom_collection_size: 1024,
             scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings::new_local(
                 local_account.as_ref(),
             ),

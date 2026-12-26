@@ -20,7 +20,7 @@ pub(crate) struct TypedElementView {
 impl TypedElementView {
     pub(crate) fn retain_storage(
         &self,
-        retained: &mut crate::storage::structural_storage::RetainedStorage,
+        retained: &mut crate::storage::structural_storage::StorageLoans,
     ) {
         if let Some(home) = &self.home {
             retained.primitive_home(home.storage);

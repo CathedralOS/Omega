@@ -52,6 +52,13 @@ pub(crate) enum CoreResidentPayload {
 }
 
 impl CoreResidentPayload {
+    fn identity(&self) -> u64 {
+        match self {
+            Self::Structural { value, .. } => value.opaque_identity,
+            Self::Scalar { home, .. } => home.opaque_identity,
+        }
+    }
+
     fn element(
         &self,
         ty: StructuralTypeId,
@@ -92,6 +99,7 @@ pub(crate) struct CoreResidentStorage {
     regions: Vec<CoreBackingRegion>,
     cells: FlatOrderedMap<u64, CoreResidentPayload>,
     plans: DecodePlans,
+    transfers: std::collections::VecDeque<(u64, bool)>,
 }
 
 impl Default for CoreResidentStorage {
@@ -101,6 +109,7 @@ impl Default for CoreResidentStorage {
             regions: Vec::new(),
             cells: FlatOrderedMap::new(),
             plans: DecodePlans::default(),
+            transfers: Default::default(),
         }
     }
 }
@@ -110,16 +119,13 @@ impl CoreResidentStorage {
         !self.regions.is_empty() || !self.cells.is_empty()
     }
 
-    pub(crate) fn retain_storage(
-        &self,
-        retained: &mut crate::storage::structural_storage::RetainedStorage,
-    ) {
-        for (_, cell) in self.cells.iter() {
-            match cell {
-                CoreResidentPayload::Structural { value, .. } => retained.value(value),
-                CoreResidentPayload::Scalar { home, .. } => retained.place_ref(home),
-            }
-        }
+    pub(crate) fn has_ownership_transfers(&self) -> bool {
+        !self.transfers.is_empty()
+    }
+
+    // Relocation changes addresses but keeps exactly the same owners.
+    pub(crate) fn ownership_transfers(&mut self) -> impl Iterator<Item = (u64, bool)> + '_ {
+        self.transfers.drain(..)
     }
 
     fn reserve_stack_base(&mut self, byte_length: u64) -> Option<u64> {
@@ -151,6 +157,7 @@ impl CoreResidentStorage {
         address: u64,
         payload: CoreResidentPayload,
     ) -> Result<(), TerminalInterpretError> {
+        let id = payload.identity();
         self.cells.insert_vacant(
             address,
             payload,
@@ -161,6 +168,7 @@ impl CoreResidentStorage {
             },
             || Ok(()),
         )?;
+        self.transfers.push_back((id, true));
         Ok(())
     }
 
@@ -169,7 +177,9 @@ impl CoreResidentStorage {
     }
 
     fn take_cell(&mut self, address: u64) -> Option<CoreResidentPayload> {
-        self.cells.remove(&address)
+        let cell = self.cells.remove(&address)?;
+        self.transfers.push_back((cell.identity(), false));
+        Some(cell)
     }
 
     fn occupied(&self, base: u64, end: u64) -> bool {
@@ -196,7 +206,10 @@ impl CoreResidentStorage {
         byte_length: u64,
     ) -> Result<(), TerminalInterpretError> {
         let end = base.checked_add(byte_length).ok_or(malformed())?;
-        self.cells.remove_matching_in_range(base..end, |_, _| true);
+        self.cells.remove_matching_in_range(base..end, |_, cell| {
+            self.transfers.push_back((cell.identity(), false));
+            true
+        });
         Ok(())
     }
 }

@@ -363,7 +363,7 @@ impl TerminalExecution<'_> {
                 }
                 storage.publish(self)?;
                 self.local_structural_identities.commit_cursor(cursor);
-                self.queue_retired_descriptor_home(StructuralRuntimePlace::from(&view));
+                self.retired_storage_dirty = true;
             }
             crate::boundary::effects::results::TerminalReferencePayload::Zeroed => {
                 if supply.references.is_empty() {

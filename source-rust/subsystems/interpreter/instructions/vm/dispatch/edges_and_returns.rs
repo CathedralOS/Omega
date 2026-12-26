@@ -642,6 +642,15 @@ impl TerminalExecution<'_> {
                 }
             }
         }
+        // A compiled edge can jump directly to its successor without resolving
+        // the block again. Finish transfers after all parallel moves have landed.
+        if needs_retire
+            || has_cleanups
+            || !rebind_places.is_empty()
+            || self.has_pending_storage_transfers()
+        {
+            self.settle_storage_transfers();
+        }
         self.current = edge.target_id;
         self.next_operation = 0;
         Ok(Some(crate::engine::execution::TerminatorFlow::Continue))
@@ -722,9 +731,7 @@ impl TerminalExecution<'_> {
         }
         let caller = self.call_stack.pop().expect("checked non-empty");
         let _expected = self.restore_return_caller(caller);
-        if !self.retired_descriptor_homes.is_empty() || self.scalar_array_values.has_retired() {
-            self.retired_storage_dirty = true;
-        }
+        self.mark_retired_storage_dirty_if_needed();
         if let (Some(dst_id), Some(val)) = (caller_dst, returned_val) {
             self.values.insert(dst_id, val)?;
         }
@@ -870,9 +877,7 @@ impl TerminalExecution<'_> {
         }
         let caller = self.call_stack.pop().expect("checked non-empty");
         let _expected = self.restore_return_caller(caller);
-        if !self.retired_descriptor_homes.is_empty() || self.scalar_array_values.has_retired() {
-            self.retired_storage_dirty = true;
-        }
+        self.mark_retired_storage_dirty_if_needed();
         let needed_cells =
             1 + usize::from(byte_sequence.is_some()) + usize::from(element_view.is_some());
         let mut budget = self.reserve_cell_budget(needed_cells)?;

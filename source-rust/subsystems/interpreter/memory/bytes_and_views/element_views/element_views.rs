@@ -174,14 +174,14 @@ impl ElementView {
 
     pub(crate) fn retain_storage(
         &self,
-        retained: &mut crate::storage::structural_storage::RetainedStorage,
+        retained: &mut crate::storage::structural_storage::StorageLoans,
     ) {
         self.retain_projection_storage(retained, &[]);
     }
 
     pub(crate) fn retain_projection_storage(
         &self,
-        retained: &mut crate::storage::structural_storage::RetainedStorage,
+        retained: &mut crate::storage::structural_storage::StorageLoans,
         projection: &[terminal_psi::ReferenceOriginProjection],
     ) {
         if let Some(home) = &self.home {
@@ -204,12 +204,9 @@ impl ElementView {
                 }
                 return;
             }
-            ElementViewBacking::ProviderElements(elements) => {
-                for (_, element) in elements.iter_range(self.window.clone()) {
-                    retained.value(element);
-                }
-                return;
-            }
+            // The resident address owns each cell for the duration of the
+            // provider loan. Slicing the view does not transfer those owners.
+            ElementViewBacking::ProviderElements(_) => return,
             ElementViewBacking::Structural { .. } => {}
         }
         let ElementViewBacking::Structural { collection } = &self.backing else {

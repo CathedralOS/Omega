@@ -502,18 +502,6 @@ public machine retained_index_csr_is_whole_identity(
     }
 }
 
-// Mirrors the BFS queue skip guard in `collect_retired_storage` (#18875).
-public machine retained_index_csr_should_skip_queued(
-    buckets: @[IdentityBucket],
-    state: RetainedIndexCsrState,
-    region_kind: u64,
-    root_len: u64,
-    opaque_identity: u64
-) -> bool8 {
-    let whole: bool8 = region_kind == REGION_SUBTREE && root_len == 0u64;
-    !whole && retained_index_csr_is_whole_identity(buckets, state, opaque_identity)
-}
-
 machine copy_path_segments_loop(
     source: @[PathSegment],
     destination: @mutable [PathSegment],

@@ -1519,7 +1519,7 @@ public machine test_structural_storage_subtrees_atoms_and_allocations()
     let span: |sstor|::IdentitySpan = |sstor|::compute_identity_span(@rows[..]);
     assert_true(span.has_span && span.min_identity == max_id - 1u64 && span.max_identity == max_id);
 
-    // 2. Guest mutation guard, host atom provenance invalidation/export, and orphan reclamation.
+    // 2. Guest mutation guard and host atom provenance invalidation/export.
     let lent: [|sstor|::RefHome; 1] = [|sstor|::RefHome { opaque_identity: 10u64, seg: seg_0 }];
     assert_true(|sstor|::require_guest_storage_mutation(@lent[..], |sstor|::RefHome { opaque_identity: 10u64, seg: seg_0_1 }) == |sstor|::SS_ERR_UNSUPPORTED_VARIANT);
     assert_true(|sstor|::require_guest_storage_mutation(@lent[..], |sstor|::RefHome { opaque_identity: 10u64, seg: seg_1 }) == |sstor|::SS_OK);
@@ -1541,11 +1541,6 @@ public machine test_structural_storage_subtrees_atoms_and_allocations()
     |sstor|::invalidate_host_atom_provenance(@mutable atoms[..], |sstor|::RefHome { opaque_identity: 5u64, seg: seg_0 });
     assert_true(atoms[0u64].payload_kind == |sstor|::SS_HOST_ATOM_MODIFIED);
     assert_true(|sstor|::export_host_atom_admit(@atoms[..], |sstor|::RefHome { opaque_identity: 5u64, seg: seg_0 }).status == |sstor|::SS_ERR_UNSUPPORTED_VARIANT);
-
-    let defer_rec: |sstor|::ReclaimDecision = |sstor|::plan_orphan_reclamation(2000u64, 1024u64, 10u64, 1024u64, false, 500u64);
-    assert_true(!defer_rec.run_collection && defer_rec.next_scalar_identity == 3024u64);
-    let run_rec: |sstor|::ReclaimDecision = |sstor|::plan_orphan_reclamation(2000u64, 1024u64, 10u64, 1024u64, false, 4096u64);
-    assert_true(run_rec.run_collection && run_rec.collect_scalars);
 
     // 3. Original owned allocation: shortest prefix wins, equal-length tie errors unless beaten.
     let cands_tie: [|sstor|::AllocationCandidate; 2] = [
@@ -1731,7 +1726,7 @@ public machine test_scalar_array_bindings_retirement_and_funding()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap {
     // Mirrors `bindings.rs` unit tests: logical retirement preserves payload token & refuses
-    // rebinding, funding stays live until GC releases retired rows, and peak tracks 2 cells.
+    // rebinding, funding stays live until the final borrow ends, and peak tracks 2 cells.
     mutable bindings: [|sab|::PackedBindingRow; 2];
     mutable table: |sab|::ScalarArrayBindingHeader = |sab|::new_binding_header(2u64);
     assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 1u64, 7001u64, 1u64) == |sab|::SAB_OK);
@@ -1749,21 +1744,21 @@ public machine test_scalar_array_bindings_retirement_and_funding()
     assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 1u64, 7002u64, 1u64) == |sab|::SAB_ERR_MALFORMED);
     assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 2u64, 7003u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
 
-    // Retaining slot 1 during GC preserves payload and funding.
+    // Borrowing slot 1 preserves payload and funding.
     let keep_one: [u64; 1] = [1u64];
-    assert_true(|sab|::sab_collect_retired(@mutable table, @mutable bindings[..], @keep_one[..]) == 0u64);
+    assert_true(|sab|::sab_release_unborrowed(@mutable table, @mutable bindings[..], @keep_one[..]) == 0u64);
     assert_true(|sab|::sab_get_backing(@table, @bindings[..], 1u64).found && table.live_cells == 2u64);
 
     // Releasing slot 1 frees both row and payload cells, allowing clean re-publish.
     let keep_none: [u64; 1] = [999u64];
-    assert_true(|sab|::sab_collect_retired(@mutable table, @mutable bindings[..], @keep_none[..]) == 1u64);
+    assert_true(|sab|::sab_release_unborrowed(@mutable table, @mutable bindings[..], @keep_none[..]) == 1u64);
     assert_true(!|sab|::sab_get_backing(@table, @bindings[..], 1u64).found && table.live_cells == 0u64 && table.peak_live_cells == 2u64);
     assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 1u64, 7004u64, 1u64) == |sab|::SAB_OK);
     assert_true(!|sab|::sab_remove(@mutable table, @mutable bindings[..], 9u64));
     assert_true(|sab|::sab_remove(@mutable table, @mutable bindings[..], 1u64));
     assert_true(!|sab|::sab_remove(@mutable table, @mutable bindings[..], 1u64));
     bindings[0u64].cell_count = 18446744073709551615u64;
-    assert_true(|sab|::sab_collect_retired(@mutable table, @mutable bindings[..], @keep_none[..]) == 0u64);
+    assert_true(|sab|::sab_release_unborrowed(@mutable table, @mutable bindings[..], @keep_none[..]) == 0u64);
     assert_true(table.row_count == 1u64 && table.live_cells == 2u64 && bindings[0u64].payload_token == 7004u64);
     table = |sab|::new_binding_header(8u64);
     assert_true(!|sab|::sab_get_live(@table, @bindings[..], 1u64).found);
@@ -2288,7 +2283,7 @@ public machine test_scalar_array_bindings_unbounded_slices_48_and_coverage_100()
     assert_true(|sab|::sab_retains_retired(@hdr, @rows[..], 100u64));
 
     let retained: [u64; 4] = [100u64, 105u64, 110u64, 115u64];
-    let dropped: u64 = |sab|::sab_collect_retired(@mutable hdr, @mutable rows[..], @retained[..]);
+    let dropped: u64 = |sab|::sab_release_unborrowed(@mutable hdr, @mutable rows[..], @retained[..]);
     assert_true(dropped == 12u64 && hdr.row_count == 36u64 && hdr.live_count == 32u64 && hdr.live_cells == 144u64 && hdr.peak_live_cells == 192u64);
     assert_true(|sab|::sab_retains_retired(@hdr, @rows[..], 105u64));
     assert_true(!|sab|::sab_retains_retired(@hdr, @rows[..], 101u64));

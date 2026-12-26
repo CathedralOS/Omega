@@ -151,7 +151,7 @@ fn prune_rows_handles_empty_root_single_and_multi_child_subtrees() {
 }
 
 #[test]
-fn sweep_visits_each_present_identity_once_across_gaps_and_extremes() {
+fn release_removes_one_identity_at_a_time_across_gaps_and_extremes() {
     let field = StructuralFieldId::new(1).unwrap();
     let mut rows = crate::storage::runtime_rows::RuntimeRows::new(None);
     let identities = [0, 1, 800, u64::MAX - 1, u64::MAX];
@@ -177,27 +177,9 @@ fn sweep_visits_each_present_identity_once_across_gaps_and_extremes() {
             }
         }
     }
-    let mut visited = Vec::new();
-    retain_identities(&mut rows, |identity, _| {
-        visited.push(identity);
-        matches!(identity, 1 | 800 | u64::MAX)
-    });
-    assert_eq!(visited, identities);
-    assert_eq!(rows.len(), 3 * 256);
-    for identity in identities {
-        let expected = if matches!(identity, 1 | 800 | u64::MAX) {
-            256
-        } else {
-            0
-        };
-        assert_eq!(identity_cells(&rows, identity).count(), expected);
+    for (position, identity) in identities.into_iter().enumerate() {
+        prune_rows(&mut rows, &StructuralRuntimePlace::identity_start(identity));
+        assert_eq!(identity_cells(&rows, identity).count(), 0);
+        assert_eq!(rows.len(), (identities.len() - position - 1) * 256);
     }
-    let live = [0, 1, 2, 799, 801, u64::MAX].into_iter().collect();
-    retain_rooted(&mut rows, &live);
-    assert_eq!(rows.len(), 512);
-    assert_eq!(identity_cells(&rows, 1).count(), 256);
-    assert_eq!(identity_cells(&rows, 800).count(), 0);
-    assert_eq!(identity_cells(&rows, u64::MAX).count(), 256);
-    retain_rooted(&mut rows, &crate::SortedIdSet::new());
-    assert!(rows.is_empty());
 }
