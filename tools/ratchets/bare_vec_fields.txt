@@ -325,8 +325,8 @@
 4 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/prepared_affinities.rs
 12 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/prepared_conflicts.rs
 4 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/preservation_preference.rs
-16 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/research/solver.rs
-12 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/research/solver/certificate.rs
+15 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/research/solver.rs
+5 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/research/solver/certificate.rs
 6 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/research/solver/replay/structure.rs
 3 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/two_address.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/physical_requirement.rs
@@ -334,7 +334,7 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/fixed_view_copy_recovery/fixed_view_copy/emission.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/fixed_view_copy_recovery/fixed_view_copy/evidence.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/fixed_view_copy_recovery/fixed_view_copy/evidence/compute.rs
-11 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/cold_call_split.rs
+8 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/cold_call_split.rs
 4 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/cold_call_split/regions.rs
 4 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_rematerialization/admission.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_rematerialization/constants.rs
@@ -342,7 +342,7 @@
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/constraints.rs
 14 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/derivation.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/reload_spans.rs
-11 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/uses.rs
+10 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/uses.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/dominance.rs
 8 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/rewrite.rs
 3 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/runtime_spill.rs

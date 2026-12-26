@@ -4,56 +4,12 @@
 
 use std::collections::VecDeque;
 
-use super::{Cost, MAX_TRIALS, Problem, View, interferes, overlap};
+use super::{Cost, FlatCsr, MAX_TRIALS, Problem, View, interferes, overlap};
 
 const CONSTRAINT_INTERFERES: u8 = 0;
 const CONSTRAINT_EARLY_SOURCE_WRITES: u8 = 1;
 const CONSTRAINT_EARLY_TARGET_WRITES: u8 = 2;
 const UNOWNED_U32: u32 = u32::MAX;
-
-/// Flat compressed-sparse-row `u32` adjacency/group table (two allocations total).
-struct FlatCsr {
-    offsets: Vec<u32>,
-    entries: Vec<u32>,
-}
-
-impl FlatCsr {
-    #[inline]
-    fn row(&self, index: usize) -> &[u32] {
-        let start = self.offsets[index] as usize;
-        let end = self.offsets[index + 1] as usize;
-        &self.entries[start..end]
-    }
-
-    #[inline]
-    fn row_count(&self) -> usize {
-        self.offsets.len().saturating_sub(1)
-    }
-
-    fn from_undirected_edges(count: usize, edges: &[(usize, usize)]) -> Self {
-        let mut offsets = vec![0u32; count + 1];
-        for &(left, right) in edges {
-            offsets[left + 1] += 1;
-            offsets[right + 1] += 1;
-        }
-        let mut running = 0u32;
-        for slot in 0..count {
-            let deg = offsets[slot + 1];
-            offsets[slot + 1] = running;
-            running += deg;
-        }
-        let mut entries = vec![0u32; running as usize];
-        for &(left, right) in edges {
-            let lpos = offsets[left + 1] as usize;
-            entries[lpos] = right as u32;
-            offsets[left + 1] += 1;
-            let rpos = offsets[right + 1] as usize;
-            entries[rpos] = left as u32;
-            offsets[right + 1] += 1;
-        }
-        Self { offsets, entries }
-    }
-}
 
 /// Flat row-major view symmetry matrix (zero allocations when disabled).
 struct SymmetryTable {
@@ -72,20 +28,19 @@ impl SymmetryTable {
 /// per `certify` call so singleton propagation visits only neighbors of fixed
 /// variables instead of rescanning every edge on every fixpoint round.
 struct PropagationGraph {
-    self_interference: Vec<u32>,
+    first_self_interference: Option<u32>,
     self_early: Vec<u32>,
-    offsets: Vec<u32>,
-    edges: Vec<(u32, u8)>,
+    edges: FlatCsr<(u32, u8)>,
 }
 
 impl PropagationGraph {
     fn new(problem: &Problem, count: usize) -> Self {
-        let mut self_interference = Vec::new();
+        let mut first_self_interference = None;
         let mut self_early = Vec::new();
         let mut offsets = vec![0u32; count + 1];
         for &(left, right) in &problem.interference {
             if left == right {
-                self_interference.push(left as u32);
+                first_self_interference.get_or_insert(left as u32);
             } else {
                 offsets[left + 1] += 1;
                 offsets[right + 1] += 1;
@@ -105,37 +60,36 @@ impl PropagationGraph {
             offsets[slot + 1] = running;
             running += degree;
         }
-        let mut edges = vec![(0u32, 0u8); running as usize];
+        let mut entries = vec![(0u32, 0u8); running as usize];
         for &(left, right) in &problem.interference {
             if left != right {
                 let left_pos = offsets[left + 1] as usize;
-                edges[left_pos] = (right as u32, CONSTRAINT_INTERFERES);
+                entries[left_pos] = (right as u32, CONSTRAINT_INTERFERES);
                 offsets[left + 1] += 1;
                 let right_pos = offsets[right + 1] as usize;
-                edges[right_pos] = (left as u32, CONSTRAINT_INTERFERES);
+                entries[right_pos] = (left as u32, CONSTRAINT_INTERFERES);
                 offsets[right + 1] += 1;
             }
         }
         for &(left, right) in &problem.early {
             if left != right {
                 let left_pos = offsets[left + 1] as usize;
-                edges[left_pos] = (right as u32, CONSTRAINT_EARLY_SOURCE_WRITES);
+                entries[left_pos] = (right as u32, CONSTRAINT_EARLY_SOURCE_WRITES);
                 offsets[left + 1] += 1;
                 let right_pos = offsets[right + 1] as usize;
-                edges[right_pos] = (left as u32, CONSTRAINT_EARLY_TARGET_WRITES);
+                entries[right_pos] = (left as u32, CONSTRAINT_EARLY_TARGET_WRITES);
                 offsets[right + 1] += 1;
             }
         }
         Self {
-            self_interference,
+            first_self_interference,
             self_early,
-            offsets,
-            edges,
+            edges: FlatCsr { offsets, entries },
         }
     }
 
     fn prune_self_loops(&self, problem: &Problem, lists: &mut Lists) -> bool {
-        if let Some(&vertex) = self.self_interference.first() {
+        if let Some(vertex) = self.first_self_interference {
             lists[vertex as usize].clear();
             return false;
         }
@@ -176,9 +130,7 @@ impl PropagationGraph {
                 return false;
             }
             let fixed = &problem.views[lists[source][0]];
-            let start = self.offsets[source] as usize;
-            let end = self.offsets[source + 1] as usize;
-            for &(target_u32, constraint_kind) in &self.edges[start..end] {
+            for &(target_u32, constraint_kind) in self.edges.row(source) {
                 let target = target_u32 as usize;
                 lists[target].retain(|&candidate| {
                     let other = &problem.views[candidate];
@@ -214,9 +166,9 @@ struct Search<'problem> {
     propagation: PropagationGraph,
     prop_queue: VecDeque<u32>,
     prop_processed: Vec<bool>,
-    neighbors: FlatCsr,
-    cliques: FlatCsr,
-    incidence: FlatCsr,
+    neighbors: FlatCsr<u32>,
+    cliques: FlatCsr<u32>,
+    incidence: FlatCsr<u32>,
     symmetry: SymmetryTable,
     best: Cost,
     homes: Vec<usize>,
@@ -225,7 +177,7 @@ struct Search<'problem> {
 
 type Lists = Vec<Vec<usize>>;
 
-fn build_sorted_dedup_neighbors(problem: &Problem, lists: &Lists, count: usize) -> FlatCsr {
+fn build_sorted_dedup_neighbors(problem: &Problem, lists: &Lists, count: usize) -> FlatCsr<u32> {
     let mut degrees = vec![0u32; count];
     for &(left, right) in &problem.interference {
         degrees[left] += 1;
@@ -293,7 +245,7 @@ fn build_sorted_dedup_neighbors(problem: &Problem, lists: &Lists, count: usize) 
 
 // Greedy clique generation only affects tightness. Every member must be
 // adjacent to every preceding member, even on nonchordal input.
-fn cliques(neighbors: &FlatCsr) -> FlatCsr {
+fn cliques(neighbors: &FlatCsr<u32>) -> FlatCsr<u32> {
     let count = neighbors.row_count();
     let mut spans: Vec<(u32, u32)> = Vec::with_capacity(count);
     let mut raw_entries: Vec<u32> = Vec::with_capacity(count * 4);
@@ -344,7 +296,7 @@ fn cliques(neighbors: &FlatCsr) -> FlatCsr {
 // new marked units for a nonfree choice. A maximum matching on free
 // choices bounds how many members can avoid that charge. Interfering
 // members' writes are disjoint, so these charges cannot double count.
-fn augment(member: u32, free: &FlatCsr, owners: &mut [u32], seen: &mut [bool]) -> bool {
+fn augment(member: u32, free: &FlatCsr<u32>, owners: &mut [u32], seen: &mut [bool]) -> bool {
     for &color_u32 in free.row(member as usize) {
         let color = color_u32 as usize;
         if std::mem::replace(&mut seen[color], true) {
@@ -358,7 +310,7 @@ fn augment(member: u32, free: &FlatCsr, owners: &mut [u32], seen: &mut [bool]) -
     false
 }
 
-fn saved_bound(problem: &Problem, lists: &Lists, cliques: &FlatCsr) -> (usize, Vec<u16>) {
+fn saved_bound(problem: &Problem, lists: &Lists, cliques: &FlatCsr<u32>) -> (usize, Vec<u16>) {
     let mut forced = Vec::new();
     for choices in lists {
         for &unit in &problem.views[choices[0]].saved {
@@ -426,20 +378,6 @@ fn saved_bound(problem: &Problem, lists: &Lists, cliques: &FlatCsr) -> (usize, V
     (forced.len() + extra, forced)
 }
 
-struct FlatPenalties {
-    offsets: Vec<u32>,
-    values: Vec<usize>,
-}
-
-impl FlatPenalties {
-    #[inline]
-    fn row(&self, index: usize) -> &[usize] {
-        let start = self.offsets[index] as usize;
-        let end = self.offsets[index + 1] as usize;
-        &self.values[start..end]
-    }
-}
-
 fn write_message(
     lists: &Lists,
     source: usize,
@@ -461,7 +399,7 @@ fn write_message(
 // Keep every unary cost. Relax the remaining pairwise preferences to a
 // spanning forest. Missing rows (including duplicate edges) cost zero in
 // this relaxation only. They are always charged by the final scorer.
-fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, FlatPenalties) {
+fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, FlatCsr<usize>) {
     let count = lists.len();
     let mut floor = 0;
     let mut cost_offsets = Vec::with_capacity(count + 1);
@@ -586,9 +524,9 @@ fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, FlatPenalties) {
     }
     (
         floor,
-        FlatPenalties {
+        FlatCsr {
             offsets: cost_offsets,
-            values: cost_values,
+            entries: cost_values,
         },
     )
 }

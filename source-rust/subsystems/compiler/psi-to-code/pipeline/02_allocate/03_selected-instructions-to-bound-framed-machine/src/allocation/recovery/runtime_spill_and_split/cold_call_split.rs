@@ -164,13 +164,30 @@ struct IndexedCallSite {
     is_cold: bool, // True when `block_idx` is a conditional cold call block in a natural loop.
 }
 
+#[derive(Clone, Copy)]
+struct ColdCallRegSlot {
+    range_index: u32, // `u32::MAX` when unmapped.
+    rejected: bool,
+    component_non_cold: u8, // 0 = unknown, 1 = no non-cold call crossed, 2 = crosses non-cold call.
+}
+
+impl Default for ColdCallRegSlot {
+    fn default() -> Self {
+        Self {
+            range_index: u32::MAX,
+            rejected: false,
+            component_non_cold: 0,
+        }
+    }
+}
+
 /// Reusable per-function state for `try_split_cold_call_register_with_state`.
 ///
 /// `cold_blocks` depends only on CFG edges and dominance (invariant across the
 /// entire function recovery loop). The round state (`call_sites`, `pressure`,
-/// `range_by_reg`, and `rejected_candidates`) depends only on the immutable
-/// `(SelectedFunction, FunctionLiveRanges)` snapshot and is reused across every
-/// iteration within a round until a rewrite changes either `Arc`.
+/// and `regs`) depends only on the immutable `(SelectedFunction,
+/// FunctionLiveRanges)` snapshot and is reused across every iteration within a
+/// round until a rewrite changes either `Arc`.
 #[derive(Default)]
 pub(crate) struct ColdCallSplitState {
     cold_blocks: Option<Vec<bool>>,
@@ -182,10 +199,8 @@ pub(crate) struct ColdCallSplitState {
     word_class: Option<register_model::RegisterClassId>,
     call_sites: Vec<IndexedCallSite>,
     pressure: Vec<bool>,
-    range_by_reg: Vec<u32>,
+    regs: Vec<ColdCallRegSlot>,
     class_units: Vec<Option<UnitBitSet>>,
-    rejected_candidates: Vec<bool>,
-    component_non_cold: Vec<u8>, // 0 = unknown, 1 = no non-cold call crossed, 2 = crosses non-cold call.
     pressure_scratch: Vec<isize>,
     block_call_indices: Vec<usize>,
 }
@@ -201,10 +216,8 @@ impl ColdCallSplitState {
         self.word_class = None;
         self.call_sites.clear();
         self.pressure.clear();
-        self.range_by_reg.clear();
+        self.regs.clear();
         self.class_units.clear();
-        self.rejected_candidates.clear();
-        self.component_non_cold.clear();
         self.pressure_scratch.clear();
         self.block_call_indices.clear();
     }
@@ -217,7 +230,7 @@ pub(crate) struct PlannedColdCallSplit<'env> {
     slot_id: LocalStorageSlotId,
     descriptor: selected_instructions::SelectedLocalStorageSlot,
     constraints: SpillAccessConstraints<'env>,
-    intervals_by_block: Vec<(usize, Vec<(usize, usize)>)>,
+    intervals: Vec<(usize, usize, usize)>, // `(block_idx, start_inst_idx, end_inst_idx)`.
 }
 
 fn clobbers_intersect_class(clobbers: &[RegisterUnitId], class_units: &UnitBitSet) -> bool {
@@ -304,12 +317,14 @@ fn crossed_calls<'a>(
     }
 }
 
-fn build_block_call_intervals(
+fn append_block_call_intervals(
+    block_idx: usize,
     block: &selected_instructions::SelectedBlock,
     call_indices: &[usize],
     reg: VirtualRegisterId,
-) -> Option<Vec<(usize, usize)>> {
-    let mut intervals: Vec<(usize, usize)> = Vec::new();
+    out: &mut Vec<(usize, usize, usize)>,
+) -> bool {
+    let start_len = out.len();
     for &call_idx in call_indices {
         let call_inst = &block.instructions[call_idx];
         // Never split around a call that defines `reg` or pins `reg` to a fixed view.
@@ -321,13 +336,16 @@ fn build_block_call_intervals(
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ))
         }) {
-            return None;
+            out.truncate(start_len);
+            return false;
         }
-        if let Some(last) = intervals.last_mut() {
+        if out.len() > start_len
+            && let Some(last) = out.last_mut()
+        {
             // Merge adjacent calls in the same cold block if no instruction
-            // strictly between `last.1` and `call_idx` (nor `call_idx` itself)
+            // strictly between `last.2` and `call_idx` (nor `call_idx` itself)
             // touches `reg`.
-            let touched_between = block.instructions[(last.1 + 1)..=call_idx]
+            let touched_between = block.instructions[(last.2 + 1)..=call_idx]
                 .iter()
                 .any(|inst| {
                     inst.operands
@@ -335,13 +353,13 @@ fn build_block_call_intervals(
                         .any(|operand| operand.virtual_register == reg)
                 });
             if !touched_between {
-                last.1 = call_idx;
+                last.2 = call_idx;
                 continue;
             }
         }
-        intervals.push((call_idx, call_idx));
+        out.push((block_idx, call_idx, call_idx));
     }
-    (!intervals.is_empty()).then_some(intervals)
+    out.len() > start_len
 }
 
 fn spill_width_for_register(vreg: &VirtualRegister) -> Option<SpillWidth> {
@@ -973,17 +991,15 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
             .map(|range| range.id.0 as usize)
             .max()
             .unwrap_or(0);
-        state.range_by_reg.clear();
-        state.range_by_reg.resize(max_reg_id + 1, u32::MAX);
+        state.regs.clear();
+        state
+            .regs
+            .resize(max_reg_id + 1, ColdCallRegSlot::default());
         for (range_index, range) in ranges.virtual_registers.iter().enumerate() {
-            if (range.virtual_register.0 as usize) < state.range_by_reg.len() {
-                state.range_by_reg[range.virtual_register.0 as usize] = range_index as u32;
+            if let Some(slot) = state.regs.get_mut(range.virtual_register.0 as usize) {
+                slot.range_index = range_index as u32;
             }
         }
-        state.rejected_candidates.clear();
-        state.rejected_candidates.resize(max_reg_id + 1, false);
-        state.component_non_cold.clear();
-        state.component_non_cold.resize(max_reg_id + 1, 0);
     }
 
     if !state.round_valid || !state.has_work {
@@ -994,31 +1010,30 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
     for candidate in candidates() {
         let candidate_slot = candidate.0 as usize;
         if state
-            .rejected_candidates
+            .regs
             .get(candidate_slot)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|slot| slot.rejected)
         {
             continue;
         }
-        let mark_rejected = |rejected: &mut [bool]| {
-            if let Some(slot) = rejected.get_mut(candidate_slot) {
-                *slot = true;
+        let mark_rejected = |regs: &mut [ColdCallRegSlot]| {
+            if let Some(slot) = regs.get_mut(candidate_slot) {
+                slot.rejected = true;
             }
         };
         let Some(vreg) = func.virtual_register(candidate) else {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         };
         if vreg.entry_fixed_view.is_some()
             || vreg.origin == VirtualRegisterOrigin::ActivationOwner
             || super::runtime_spill::is_foreign_call_return_transport(func, vreg)
         {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         }
         let Some(class) = model.class(vreg.class) else {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         };
         let units = state.class_units[usize::from(vreg.class.0)].get_or_insert_with(|| {
@@ -1039,15 +1054,15 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
             units
         });
         let Some(width) = spill_width_for_register(vreg) else {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         };
         let Ok(constraints) = verify_spill_constraints(environment, vreg, width, false) else {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         };
         if constraints.bits_conversion.is_some() {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         }
 
@@ -1056,49 +1071,58 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
         // caller-saved registers for this component). Memoize by component
         // leader so multi-member components are scanned at most once per round.
         let leader_slot = same_home.leader(candidate).0 as usize;
-        let crosses_non_cold = match state.component_non_cold.get(leader_slot).copied() {
+        let crosses_non_cold = match state
+            .regs
+            .get(leader_slot)
+            .map(|slot| slot.component_non_cold)
+        {
             Some(1) => false,
             Some(2) => true,
             _ => {
                 let component_members = same_home.members_slice(candidate);
                 let result = component_members.iter().any(|&member| {
-                    let Some(&r_idx) = state.range_by_reg.get(member.0 as usize) else {
+                    let Some(slot) = state.regs.get(member.0 as usize) else {
                         return false;
                     };
-                    if r_idx == u32::MAX {
+                    if slot.range_index == u32::MAX {
                         return false;
                     }
-                    let range = &ranges.virtual_registers[r_idx as usize];
+                    let range = &ranges.virtual_registers[slot.range_index as usize];
                     crossed_calls(func, &state.call_sites, ranges, range, member).any(
                         |(site, clobbers)| {
                             !site.is_cold && clobbers_intersect_class(clobbers, units)
                         },
                     )
                 });
-                if let Some(slot) = state.component_non_cold.get_mut(leader_slot) {
-                    *slot = if result { 2 } else { 1 };
+                if let Some(slot) = state.regs.get_mut(leader_slot) {
+                    slot.component_non_cold = if result { 2 } else { 1 };
                 }
                 result
             }
         };
         if crosses_non_cold {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         }
 
-        let Some(&cand_r_idx) = state.range_by_reg.get(candidate.0 as usize) else {
-            mark_rejected(&mut state.rejected_candidates);
+        let Some(cand_r_idx) = state
+            .regs
+            .get(candidate.0 as usize)
+            .map(|slot| slot.range_index)
+        else {
+            mark_rejected(&mut state.regs);
             continue;
         };
         if cand_r_idx == u32::MAX {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         }
         let cand_range = &ranges.virtual_registers[cand_r_idx as usize];
 
-        // Stream cold-block calls crossed by `candidate` directly into per-block
-        // save/reload intervals (`call_sites` is strictly ascending by `(block_idx, inst_idx)`).
-        let mut intervals_by_block: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+        // Stream cold-block calls crossed by `candidate` directly into flat
+        // `(block_idx, start, end)` save/reload intervals (`call_sites` is
+        // strictly ascending by `(block_idx, inst_idx)`).
+        let mut intervals: Vec<(usize, usize, usize)> = Vec::new();
         let mut current_block_idx: Option<usize> = None;
         state.block_call_indices.clear();
         let mut valid = true;
@@ -1109,13 +1133,13 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                 if let Some(prev_block) = current_block_idx
                     && prev_block != site.block_idx
                 {
-                    if let Some(intervals) = build_block_call_intervals(
+                    if !append_block_call_intervals(
+                        prev_block,
                         &func.blocks[prev_block],
                         &state.block_call_indices,
                         candidate,
+                        &mut intervals,
                     ) {
-                        intervals_by_block.push((prev_block, intervals));
-                    } else {
                         valid = false;
                         break;
                     }
@@ -1125,16 +1149,17 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                 state.block_call_indices.push(site.inst_idx);
             }
         }
-        if valid && let Some(last_block) = current_block_idx {
-            if let Some(intervals) = build_block_call_intervals(
+        if valid
+            && let Some(last_block) = current_block_idx
+            && !append_block_call_intervals(
+                last_block,
                 &func.blocks[last_block],
                 &state.block_call_indices,
                 candidate,
-            ) {
-                intervals_by_block.push((last_block, intervals));
-            } else {
-                valid = false;
-            }
+                &mut intervals,
+            )
+        {
+            valid = false;
         }
         // A full-body split also covers any calls in that body. Never hide
         // an operand or overwrite a definition with the saved entry value.
@@ -1171,19 +1196,12 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                 {
                     continue;
                 }
-                let interval = vec![(0, block.instructions.len() - 1)];
-                if let Some((_, intervals)) = intervals_by_block
-                    .iter_mut()
-                    .find(|(index, _)| *index == block_index)
-                {
-                    *intervals = interval;
-                } else {
-                    intervals_by_block.push((block_index, interval));
-                }
+                intervals.retain(|&(index, _, _)| index != block_index);
+                intervals.push((block_index, 0, block.instructions.len() - 1));
             }
         }
-        if !valid || intervals_by_block.is_empty() {
-            mark_rejected(&mut state.rejected_candidates);
+        if !valid || intervals.is_empty() {
+            mark_rejected(&mut state.regs);
             continue;
         }
 
@@ -1236,17 +1254,15 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
             let mut before_call_positions = Vec::new();
             before_call_positions.resize_with(func.blocks.len(), BlockUsePositions::default);
             let mut after_call_positions = Vec::new();
-            for &(block_idx, ref intervals) in &intervals_by_block {
-                for &(start, end) in intervals {
-                    before_call_positions[block_idx].unpinned.push(start);
-                    after_call_positions.push(StorageDefinition {
-                        block_index: block_idx,
-                        position: StoragePosition::AfterInstruction(
-                            func.blocks[block_idx].instructions[end].id,
-                        ),
-                        register: candidate,
-                    });
-                }
+            for &(block_idx, start, end) in &intervals {
+                before_call_positions[block_idx].unpinned.push(start);
+                after_call_positions.push(StorageDefinition {
+                    block_index: block_idx,
+                    position: StoragePosition::AfterInstruction(
+                        func.blocks[block_idx].instructions[end].id,
+                    ),
+                    register: candidate,
+                });
             }
             if unit_effects::preserve_live_units(
                 function_index,
@@ -1258,7 +1274,7 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
             )
             .is_err()
             {
-                mark_rejected(&mut state.rejected_candidates);
+                mark_rejected(&mut state.regs);
                 continue;
             }
         }
@@ -1271,12 +1287,12 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
             .iter()
             .any(|slot| slot.id == slot_id)
         {
-            mark_rejected(&mut state.rejected_candidates);
+            mark_rejected(&mut state.regs);
             continue;
         }
         // Mark candidate as handled for this snapshot so a batched round will
         // never plan two cold-call splits for the same virtual register.
-        mark_rejected(&mut state.rejected_candidates);
+        mark_rejected(&mut state.regs);
         let descriptor = constraints.transfer_kind.descriptor();
         return Some(PlannedColdCallSplit {
             candidate,
@@ -1288,7 +1304,7 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                 reason: selected_instructions::StackSlotReason::for_test_slot(slot_id),
             },
             constraints,
-            intervals_by_block,
+            intervals,
         });
     }
 
@@ -1314,12 +1330,10 @@ pub(crate) fn apply_cold_call_splits_batch(
     let mut start_events: Vec<(usize, usize, usize)> = Vec::new(); // (block_idx, inst_idx, batch_idx)
     let mut end_events: Vec<(usize, usize, usize)> = Vec::new(); // (block_idx, inst_idx, batch_idx)
     for (batch_idx, planned) in batch.iter().enumerate() {
-        for &(block_idx, ref intervals) in &planned.intervals_by_block {
+        for &(block_idx, start, end) in &planned.intervals {
             touched_blocks.push(block_idx);
-            for &(start, end) in intervals {
-                start_events.push((block_idx, start, batch_idx));
-                end_events.push((block_idx, end, batch_idx));
-            }
+            start_events.push((block_idx, start, batch_idx));
+            end_events.push((block_idx, end, batch_idx));
         }
     }
     touched_blocks.sort_unstable();

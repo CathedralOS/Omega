@@ -93,12 +93,26 @@ impl Problem {
     }
 }
 
-struct U32Csr {
-    offsets: Vec<u32>,
-    data: Vec<u32>,
+pub(super) struct FlatCsr<T> {
+    pub(super) offsets: Vec<u32>,
+    pub(super) entries: Vec<T>,
 }
 
-impl U32Csr {
+impl<T> FlatCsr<T> {
+    #[inline]
+    pub(super) fn row(&self, index: usize) -> &[T] {
+        let start = self.offsets[index] as usize;
+        let end = self.offsets[index + 1] as usize;
+        &self.entries[start..end]
+    }
+
+    #[inline]
+    pub(super) fn row_count(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+}
+
+impl FlatCsr<u32> {
     fn from_directed(row_count: usize, pairs: &[(u32, u32)]) -> Self {
         let mut counts = vec![0u32; row_count];
         for &(row, _) in pairs {
@@ -112,13 +126,37 @@ impl U32Csr {
         }
         offsets.push(total);
         let mut cursor = offsets[..row_count].to_vec();
-        let mut data = vec![0u32; total as usize];
+        let mut entries = vec![0u32; total as usize];
         for &(row, value) in pairs {
             let row_index = row as usize;
-            data[cursor[row_index] as usize] = value;
+            entries[cursor[row_index] as usize] = value;
             cursor[row_index] += 1;
         }
-        Self { offsets, data }
+        Self { offsets, entries }
+    }
+
+    pub(super) fn from_undirected_edges(count: usize, edges: &[(usize, usize)]) -> Self {
+        let mut offsets = vec![0u32; count + 1];
+        for &(left, right) in edges {
+            offsets[left + 1] += 1;
+            offsets[right + 1] += 1;
+        }
+        let mut running = 0u32;
+        for slot in 0..count {
+            let deg = offsets[slot + 1];
+            offsets[slot + 1] = running;
+            running += deg;
+        }
+        let mut entries = vec![0u32; running as usize];
+        for &(left, right) in edges {
+            let lpos = offsets[left + 1] as usize;
+            entries[lpos] = right as u32;
+            offsets[left + 1] += 1;
+            let rpos = offsets[right + 1] as usize;
+            entries[rpos] = left as u32;
+            offsets[right + 1] += 1;
+        }
+        Self { offsets, entries }
     }
 
     fn from_undirected_dedup(vertex_count: usize, edges: &[(usize, usize)]) -> Self {
@@ -137,12 +175,12 @@ impl U32Csr {
         }
         offsets.push(total);
         let mut cursor = offsets[..vertex_count].to_vec();
-        let mut data = vec![0u32; total as usize];
+        let mut entries = vec![0u32; total as usize];
         for &(left, right) in edges {
             if left != right {
-                data[cursor[left] as usize] = right as u32;
+                entries[cursor[left] as usize] = right as u32;
                 cursor[left] += 1;
-                data[cursor[right] as usize] = left as u32;
+                entries[cursor[right] as usize] = left as u32;
                 cursor[right] += 1;
             }
         }
@@ -151,30 +189,24 @@ impl U32Csr {
         for vertex in 0..vertex_count {
             let start = offsets[vertex] as usize;
             let end = offsets[vertex + 1] as usize;
-            data[start..end].sort_unstable();
+            entries[start..end].sort_unstable();
             new_offsets.push(write as u32);
             let mut prev = u32::MAX;
             for entry_index in start..end {
-                let nb = data[entry_index];
+                let nb = entries[entry_index];
                 if nb != prev {
-                    data[write] = nb;
+                    entries[write] = nb;
                     write += 1;
                     prev = nb;
                 }
             }
         }
         new_offsets.push(write as u32);
-        data.truncate(write);
+        entries.truncate(write);
         Self {
             offsets: new_offsets,
-            data,
+            entries,
         }
-    }
-
-    fn row(&self, index: usize) -> &[u32] {
-        let start = self.offsets[index] as usize;
-        let end = self.offsets[index + 1] as usize;
-        &self.data[start..end]
     }
 }
 
@@ -184,7 +216,7 @@ impl U32Csr {
 // nonchordality. The largest live prefix frontier always bounds width above.
 fn width(problem: &Problem) -> (bool, usize, usize) {
     let count = problem.domains.len();
-    let adjacent = U32Csr::from_undirected_dedup(count, &problem.interference);
+    let adjacent = FlatCsr::from_undirected_dedup(count, &problem.interference);
     let mut queue = BinaryHeap::from_iter((0..count).map(|domain| (0u32, domain as u32)));
     let mut rank = vec![u32::MAX; count];
     let mut selected_neighbors = vec![0u32; count];
@@ -234,15 +266,21 @@ fn width(problem: &Problem) -> (bool, usize, usize) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SearchOrderEntry {
+    domain: u32,
+    cand_start: u32,
+    cand_end: u32,
+}
+
 // Each edge is charged exactly when the second endpoint acquires a view.
 struct Search<'a> {
     problem: &'a Problem,
-    disjoint: U32Csr,
-    overwrites: U32Csr,
-    overwritten_by: U32Csr,
-    copies: U32Csr,
-    order_domains: Vec<u32>,
-    cand_offsets: Vec<u32>,
+    disjoint: FlatCsr<u32>,
+    overwrites: FlatCsr<u32>,
+    overwritten_by: FlatCsr<u32>,
+    copies: FlatCsr<u32>,
+    order: Vec<SearchOrderEntry>,
     cand_views: Vec<u32>,
     homes: Vec<u32>,
     saved: Vec<u16>,
@@ -258,13 +296,14 @@ impl Search<'_> {
         if self.best.is_some_and(|best| best <= cost) {
             return true;
         }
-        if depth == self.order_domains.len() {
+        if depth == self.order.len() {
             self.best = Some(cost);
             return true;
         }
-        let domain = self.order_domains[depth] as usize;
-        let cand_start = self.cand_offsets[depth] as usize;
-        let cand_end = self.cand_offsets[depth + 1] as usize;
+        let entry = self.order[depth];
+        let domain = entry.domain as usize;
+        let cand_start = entry.cand_start as usize;
+        let cand_end = entry.cand_end as usize;
         for cand_pos in cand_start..cand_end {
             if self.best.is_some_and(|best| best <= cost) {
                 break;
@@ -333,15 +372,14 @@ fn solve(problem: &Problem) -> (&'static str, Option<Cost>, usize) {
     let mut order_domains: Vec<u32> = (0..count as u32).collect();
     order_domains.sort_by_key(|&domain| problem.domains[domain as usize].len());
     let total_cands: usize = problem.domains.iter().map(Vec::len).sum();
-    let mut cand_offsets = Vec::with_capacity(count + 1);
+    let mut order = Vec::with_capacity(count);
     let mut cand_views = Vec::with_capacity(total_cands);
     let mut rank = vec![0u32; count];
     let mut saved: Vec<u16> = Vec::new();
-    for (position, &domain_u32) in order_domains.iter().enumerate() {
+    for (position, domain_u32) in order_domains.into_iter().enumerate() {
         let domain = domain_u32 as usize;
         rank[domain] = position as u32;
         let start = cand_views.len();
-        cand_offsets.push(start as u32);
         cand_views.extend(
             problem.domains[domain]
                 .iter()
@@ -349,6 +387,11 @@ fn solve(problem: &Problem) -> (&'static str, Option<Cost>, usize) {
         );
         let end = cand_views.len();
         cand_views[start..end].sort_by_key(|&index| problem.views[index as usize].saved.len());
+        order.push(SearchOrderEntry {
+            domain: domain_u32,
+            cand_start: start as u32,
+            cand_end: end as u32,
+        });
         // Every completion must pay for the units common to all candidates.
         let first_view = cand_views[start] as usize;
         for &unit in &problem.views[first_view].saved {
@@ -361,7 +404,6 @@ fn solve(problem: &Problem) -> (&'static str, Option<Cost>, usize) {
             }
         }
     }
-    cand_offsets.push(cand_views.len() as u32);
     let ordered = |left: usize, right: usize| {
         if rank[left] <= rank[right] {
             (left as u32, right as u32)
@@ -398,12 +440,11 @@ fn solve(problem: &Problem) -> (&'static str, Option<Cost>, usize) {
     }
     let mut search = Search {
         problem,
-        disjoint: U32Csr::from_directed(count, &disjoint_pairs),
-        overwrites: U32Csr::from_directed(count, &overwrites_pairs),
-        overwritten_by: U32Csr::from_directed(count, &overwritten_by_pairs),
-        copies: U32Csr::from_directed(count, &copies_pairs),
-        order_domains,
-        cand_offsets,
+        disjoint: FlatCsr::from_directed(count, &disjoint_pairs),
+        overwrites: FlatCsr::from_directed(count, &overwrites_pairs),
+        overwritten_by: FlatCsr::from_directed(count, &overwritten_by_pairs),
+        copies: FlatCsr::from_directed(count, &copies_pairs),
+        order,
         cand_views,
         homes: vec![u32::MAX; count],
         saved,

@@ -33,7 +33,6 @@ pub(super) struct VictimUses<'source> {
     pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>, // `(inst_idx, operand)` requiring a dedicated reload register for an early-clobber tie
     pub uses: usize,
     pub use_blocks: Vec<usize>,
-    pub flexible_uses: Vec<bool>, // indexed by block; true when any use in the block has no fixed view
     pub use_positions: Vec<slot::BlockUsePositions>,
     pub structural_uses: Vec<StructuralArgumentUse>,
     pub resident_bindings: Vec<(EdgeId, usize)>, // unchanged descriptor back-edges with no physical address operands to reload
@@ -336,7 +335,6 @@ pub(super) fn collect_victim_uses<'source>(
     let mut has_pre_origin_use_in_def_block = false;
     let mut uses = 0usize;
     let mut use_blocks = Vec::new();
-    let mut flexible_uses = vec![false; function.blocks.len()];
     let mut register_instruction_spans = vec![RegisterInstructionSpan::NONE; function.blocks.len()];
     let mut use_positions: Vec<slot::BlockUsePositions> = function
         .blocks
@@ -436,7 +434,7 @@ pub(super) fn collect_victim_uses<'source>(
                         return Err(RuntimeSpillError::UnsupportedUse);
                     }
                     if operand.fixed_view.is_none() {
-                        flexible_uses[current_block_index] = true;
+                        use_positions[current_block_index].flexible = true;
                     }
                     use_positions[current_block_index].end_of_block = true;
                     uses = uses
@@ -484,7 +482,7 @@ pub(super) fn collect_victim_uses<'source>(
                 {
                     return Err(RuntimeSpillError::UnsupportedUse);
                 }
-                flexible_uses[current_block_index] = true;
+                use_positions[current_block_index].flexible = true;
                 use_positions[current_block_index].end_of_block = true;
                 uses = uses
                     .checked_add(1)
@@ -501,7 +499,7 @@ pub(super) fn collect_victim_uses<'source>(
                         ..
                     } if argument == register)
                 {
-                    flexible_uses[current_block_index] = true;
+                    use_positions[current_block_index].flexible = true;
                     use_positions[current_block_index].end_of_block = true;
                     uses = uses
                         .checked_add(1)
@@ -577,7 +575,7 @@ pub(super) fn collect_victim_uses<'source>(
                     {
                         return Err(RuntimeSpillError::UnsupportedUse);
                     }
-                    flexible_uses[current_block_index] = true;
+                    use_positions[current_block_index].flexible = true;
                     use_positions[current_block_index].end_of_block = true;
                     uses = uses
                         .checked_add(1)
@@ -610,7 +608,7 @@ pub(super) fn collect_victim_uses<'source>(
                             {
                                 return Err(RuntimeSpillError::UnsupportedUse);
                             }
-                            flexible_uses[current_block_index] = true;
+                            use_positions[current_block_index].flexible = true;
                             use_positions[current_block_index].end_of_block = true;
                             uses = uses
                                 .checked_add(1)
@@ -765,11 +763,8 @@ pub(super) fn collect_victim_uses<'source>(
                                         dedicated.push(instruction_index);
                                     }
                                 }
-                                use_positions[current_block_index].record_use(
-                                    instruction_index,
-                                    operand.fixed_view.is_some(),
-                                    &mut flexible_uses[current_block_index],
-                                );
+                                use_positions[current_block_index]
+                                    .record_use(instruction_index, operand.fixed_view.is_some());
                                 uses = uses
                                     .checked_add(1)
                                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
@@ -804,11 +799,8 @@ pub(super) fn collect_victim_uses<'source>(
                                     },
                                     register,
                                 });
-                                use_positions[current_block_index].record_use(
-                                    instruction_index,
-                                    operand.fixed_view.is_some(),
-                                    &mut flexible_uses[current_block_index],
-                                );
+                                use_positions[current_block_index]
+                                    .record_use(instruction_index, operand.fixed_view.is_some());
                                 uses = uses
                                     .checked_add(1)
                                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
@@ -944,7 +936,6 @@ pub(super) fn collect_victim_uses<'source>(
         dedicated_tie_uses,
         uses,
         use_blocks,
-        flexible_uses,
         use_positions,
         structural_uses,
         resident_bindings,
