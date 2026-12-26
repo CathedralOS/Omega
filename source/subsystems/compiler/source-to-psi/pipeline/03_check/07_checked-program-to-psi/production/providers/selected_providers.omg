@@ -13,8 +13,6 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/providers/provider_surface.omg as surface;
 
 public data Workspace {
-    // Selection index to published boundary ID, zero for uncalled selections.
-    boundaries: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
     declaration: |surface|::Declaration;
     encoded: [u8; |codec|::CANONICAL_MAX_NAMES];
 }
@@ -486,6 +484,7 @@ machine members(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     rows: @[|ir|::BoundaryProviderSelection],
+    boundaries: @[u32],
     applications: @[u32],
     owner: u32,
     receiver: u32,
@@ -509,6 +508,7 @@ machine members(
                 resolved,
                 typed,
                 rows,
+                boundaries,
                 applications,
                 owner,
                 receiver,
@@ -523,8 +523,8 @@ machine members(
             ),
         _ -> {
             let sel_idx: u64 = find_selection_for_member(rows, member, receiver, 0u64);
-            let boundary_id: u64 = match sel_idx < rows.length && sel_idx < work.boundaries.length {
-                true -> work.boundaries[sel_idx] as u64,
+            let boundary_id: u64 = match sel_idx < rows.length && sel_idx < boundaries.length {
+                true -> boundaries[sel_idx] as u64,
                 false -> 0u64
             };
             transition boundary_id == 0u64 {
@@ -534,6 +534,7 @@ machine members(
                         resolved,
                         typed,
                         rows,
+                        boundaries,
                         applications,
                         owner,
                         receiver,
@@ -565,6 +566,7 @@ machine members(
                                 resolved,
                                 typed,
                                 rows,
+                                boundaries,
                                 applications,
                                 owner,
                                 receiver,
@@ -593,6 +595,7 @@ machine publish_one(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     rows: @[|ir|::BoundaryProviderSelection],
+    boundaries: @[u32],
     applications: @[u32],
     owner: u32,
     receiver: u32,
@@ -605,7 +608,7 @@ machine publish_one(
     let slot: u64 = (provider as u64) -| 1;
     |surface|::reset(@mutable work.declaration);
     transition {
-        !has_called_selection(rows, typed, @work.boundaries[..], owner, receiver, 0u64) -> true,
+        !has_called_selection(rows, typed, boundaries, owner, receiver, 0u64) -> true,
         provider == 0 || slot >= resolved.symbol_kind.length || |syntax|::symbol_kind_at(resolved, slot) != |symbols|::KIND_CONFORMANCE -> false,
         _ -> {
             mutable name_buf: [u8; 512];
@@ -632,6 +635,7 @@ machine publish_one(
                             resolved,
                             typed,
                             rows,
+                            boundaries,
                             applications,
                             owner,
                             receiver,
@@ -651,6 +655,7 @@ machine publish_one(
                                 resolved,
                                 typed,
                                 rows,
+                                boundaries,
                                 applications,
                                 owner,
                                 receiver,
@@ -675,6 +680,7 @@ machine publish_one(
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
         rows: @[|ir|::BoundaryProviderSelection],
+        boundaries: @[u32],
         applications: @[u32],
         owner: u32,
         receiver: u32,
@@ -694,6 +700,7 @@ machine publish_one(
                 resolved,
                 typed,
                 rows,
+                boundaries,
                 applications,
                 owner,
                 receiver,
@@ -732,6 +739,7 @@ machine publish_one(
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
         rows: @[|ir|::BoundaryProviderSelection],
+        boundaries: @[u32],
         applications: @[u32],
         owner: u32,
         receiver: u32,
@@ -751,6 +759,7 @@ machine publish_one(
                 resolved,
                 typed,
                 rows,
+                boundaries,
                 applications,
                 owner,
                 receiver,
@@ -809,8 +818,10 @@ machine seen_before(
 
 public machine publish(
     program: @|ir|::LoweredProgram,
+    rows: @[|ir|::BoundaryProviderSelection],
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
+    boundaries: @[u32],
     applications: @[u32],
     target: u32,
     key: [u8; 32],
@@ -818,15 +829,12 @@ public machine publish(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     transition {
-        target > 255 || program.boundary_provider_selection_count > program.boundary_provider_selections.length -> false,
+        target > 255 || rows.length != boundaries.length -> false,
         _ -> {
             let platform: @[u8] = |product|::profile_target_name(target as u8);
             transition {
                 platform.length == 0 -> false,
-                _ -> {
-                    let bps_s: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
-                    visit(@bps_s[..program.boundary_provider_selection_count], program, resolved, typed, applications, platform, key, work, input, 0)
-                }
+                _ -> visit(rows, program, resolved, typed, boundaries, applications, platform, key, work, input, 0)
             }
         }
     }
@@ -836,6 +844,7 @@ public machine publish(
         program: @|ir|::LoweredProgram,
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
+        boundaries: @[u32],
         applications: @[u32],
         target: @[u8],
         key: [u8; 32],
@@ -866,6 +875,7 @@ public machine publish(
                                     resolved,
                                     typed,
                                     rows,
+                                    boundaries,
                                     applications,
                                     owner,
                                     row.receiver,
@@ -877,7 +887,7 @@ public machine publish(
                                 );
                                 transition ok {
                                     false -> false,
-                                    true -> visit(rows, program, resolved, typed, applications, target, key, work, input, index + 1)
+                                    true -> visit(rows, program, resolved, typed, boundaries, applications, target, key, work, input, index + 1)
                                 }
                             }
                         }

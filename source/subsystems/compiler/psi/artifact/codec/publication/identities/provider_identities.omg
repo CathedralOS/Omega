@@ -500,15 +500,16 @@ machine candidate_before(
 machine intern_candidates(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    rows: @mutable [|candidates|::Row],
     index: u64
 ) -> bool8
     requires index <= input.candidate_count
     terminates by input.candidate_count - index {
     transition {
         index == input.candidate_count -> true,
-        index >= input.candidates.length || index >= scratch.candidate_keys.length || input.name_len > input.name_pool.length -> false,
+        index >= rows.length || input.name_len > input.name_pool.length -> false,
         _ -> {
-            let row: |candidates|::Candidate = input.candidates[index];
+            let row: |candidates|::Candidate = rows[index].selection;
             let boundary: u64 = row.boundary;
             let candidate: u64 = row.candidate;
             transition {
@@ -526,10 +527,10 @@ machine intern_candidates(
                         source_candidate: intern_span(pool, scratch, row.source_candidate)
                     };
                     transition {
-                        index != 0 && !candidate_before(scratch, input.candidates[index - 1], row, scratch.candidate_keys[index - 1], keys) -> false,
+                        index != 0 && !candidate_before(scratch, rows[index - 1].selection, row, rows[index - 1].keys, keys) -> false,
                         _ -> {
-                            scratch.candidate_keys[index] = keys;
-                            intern_candidates(input, scratch, index + 1)
+                            rows[index].keys = keys;
+                            intern_candidates(input, scratch, rows, index + 1)
                         }
                     }
                 }

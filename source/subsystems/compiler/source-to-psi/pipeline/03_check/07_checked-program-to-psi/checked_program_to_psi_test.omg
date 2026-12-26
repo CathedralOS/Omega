@@ -8,6 +8,10 @@ use {lowered_program_names}/publication_facts.omg as declarations;
 use applied_storage.omg as applications;
 use production/storage_types.omg;
 use production/boundary_calls.omg;
+use production/providers/provider_candidates.omg as providers;
+use production/providers/selected_providers.omg as selected;
+use production/machines/machine_order.omg as order;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use production/machines/call_arguments.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as boundary_exec;
@@ -217,6 +221,347 @@ public machine test_stage07_separates_capacity_from_invalid_programs()
     require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, true) == |publisher|::CANONICAL_PUB_CAPACITY);
     require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, false) == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
     require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP, true) == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+}
+
+machine define_provider_symbol(
+    symbols: @mutable |declarations|::Publication,
+    symbol: u32,
+    kind: u8,
+    label: @[u8],
+    parent: u32
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let slot: u64 = (symbol as u64) -| 1;
+    let name: u32 = |declarations|::intern_name(@mutable symbols.names, label);
+    require_ok(name != 0);
+    let labels: @mutable [u32] = |declarations|::symbol_name_mut_slice(symbols);
+    match slot < labels.length {
+        true -> {
+            labels[slot] = name;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let kinds: @mutable [u8] = |declarations|::symbol_kind_mut_slice(symbols);
+    match slot < kinds.length {
+        true -> {
+            kinds[slot] = kind;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let parents: @mutable [u32] = |declarations|::symbol_parent_mut_slice(symbols);
+    match slot < parents.length {
+        true -> {
+            parents[slot] = parent;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine prepare_called_providers(
+    program: @mutable |lowered|::LoweredProgram,
+    input: @mutable |codec|::CanonicalPublishInput,
+    applications: @mutable [u32],
+    index: u64
+)
+    requires index <= 513
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    terminates by 513 - index {
+    transition index == 513 {
+        true -> {},
+        false -> {
+            let group: u64 = index / 57;
+            let offset: u64 = index % 57;
+            let service: u32 = (2 + 2 * group) as u32;
+            let member: u32 = (20 + 2 * index) as u32;
+            let slot: u64 = 19 + 2 * index;
+            let method: [u8; 3] = [109u8, (97 + offset / 26) as u8, (97 + offset % 26) as u8];
+            match offset == 0 {
+                true -> {
+                    let service_name: [u8; 2] = [83u8, (97 + group) as u8];
+                    let provider_name: [u8; 2] = [80u8, (97 + group) as u8];
+                    define_provider_symbol(@mutable program.types.publication, service, |declarations|::KIND_TRAIT, @service_name[..], 0);
+                    define_provider_symbol(@mutable program.types.publication, service + 1, |declarations|::KIND_CONFORMANCE, @provider_name[..], 0);
+                    |declarations|::set_symbol_flag(@mutable program.types.publication, 1 + 2 * group, |declarations|::PUB_FLAG_IS_BOUNDARY_TRAIT, true);
+                    require_ok(|declarations|::set_first_member(@mutable program.types.publication, 1 + 2 * group, member));
+                    match group < input.services.length {
+                        true -> {
+                            input.services[group].id = group + 1;
+                        },
+                        false -> {
+                            crash Trap;
+                        }
+                    };
+                },
+                false -> require_ok(|declarations|::set_next_member(@mutable program.types.publication, slot - 2, member))
+            };
+            define_provider_symbol(@mutable program.types.publication, member, |declarations|::KIND_STATE, @method[..], service);
+            define_provider_symbol(@mutable program.types.publication, member + 1, |declarations|::KIND_MACHINE, @method[..], service + 1);
+            require_ok(|facts|::set_boundary_owner(@mutable program.types, slot, service));
+            require_ok(|facts|::set_sym_type(@mutable program.types, slot, 20));
+            require_ok(|facts|::set_sym_type(@mutable program.types, slot + 1, 20));
+            require_ok(|facts|::set_boundary_application_at(@mutable program.types, index, |facts|::BoundaryApplication { symbol: member, signature: 20,.. }));
+            require_ok(|lowered|::set_machines_at(program, index, |lowered|::LoweredMachine { sym_id: member + 1,.. }));
+            program.machine_count = (index + 1) as u32;
+            |lowered|::record_machine_requirement(program, index as u32, member);
+            |lowered|::record_boundary_provider_selection(program, member, (index + 1) as u32);
+            match index < applications.length && index < input.boundary_machines.length {
+                true -> {
+                    applications[index] = (index + 1) as u32;
+                    input.boundary_machines[index] = |codec|::PublishedBoundaryMachineSpec {
+                        id: index + 1,
+                        has_owning_service: true,
+                        owning_service: group + 1,
+                        ..
+                    };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            prepare_called_providers(program, input, applications, index + 1)
+        }
+    }
+}
+
+public machine test_publish_513_called_providers()
+    satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as owned } -> {
+            mutable program: |lowered|::LoweredProgram = move owned;
+            program.types.publication.symbol_count = 1045;
+            require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, 1045));
+            program.types.pool.count = 20;
+            require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 20));
+            let kinds: @mutable [u8] = |facts|::pool_kind_mut_slice(@mutable program.types.pool);
+            match kinds.length >= 20 {
+                true -> {
+                    kinds[19] = |facts|::TY_KIND_MACHINE;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            let results: @mutable [u32] = |facts|::pool_data_c_mut_slice(@mutable program.types.pool);
+            match results.length >= 20 {
+                true -> {
+                    results[19] = |facts|::TYPE_UNIT;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            mutable input: |codec|::CanonicalPublishInput;
+            mutable scratch: |selected|::Workspace;
+            mutable applications: [u32; 513];
+            prepare_called_providers(@mutable program, @mutable input, @mutable applications[..], 0);
+            program.types.boundary_count = 513;
+            input.machine_count = 513;
+            input.boundary_machine_count = 513;
+            input.service_count = 9;
+            let key: [u8; 32] = |publisher|::default_portable_publication_custody().package_key;
+            let published: bool8 = |providers|::publish(
+                @program,
+                @program.types.publication,
+                @program.types,
+                |order|::Numbering { .. },
+                @applications[..],
+                2,
+                key,
+                @mutable scratch,
+                @mutable input
+            );
+            let valid: bool8 = published && input.candidate_count == 513 && !input.exhausted;
+            require_ok(valid);
+            require_ok(input.boundary_machines[512].selected_provider.boundary == 513 && input.boundary_machines[512].selected_provider.candidate == 513);
+            |lowered|::lowered_program_release(move program);
+        }
+    }
+}
+
+// bubble_sort calls Console::write_line(text: @[u8]). The type ID alone
+// cannot supply the declaration spelling that the provider schema commits.
+public machine test_console_provider_needs_the_declared_slice_spelling()
+    satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as owned } -> {
+            mutable program: |lowered|::LoweredProgram = move owned;
+            mutable typed: |facts|::LoweredTypes = s07_make_types();
+            mutable resolved: |declarations|::Publication = s07_make_publication();
+            resolved.symbol_count = 5;
+            s07_set_pub_kind(@mutable resolved, 1, |declarations|::KIND_TRAIT);
+            s07_set_pub_kind(@mutable resolved, 2, |declarations|::KIND_STATE);
+            s07_set_pub_kind(@mutable resolved, 3, |declarations|::KIND_CONFORMANCE);
+            s07_set_pub_kind(@mutable resolved, 4, |declarations|::KIND_MACHINE);
+            s07_set_pub_parent(@mutable resolved, 2, 2);
+            s07_set_pub_parent(@mutable resolved, 4, 4);
+            |declarations|::set_symbol_flag(@mutable resolved, 1, |declarations|::PUB_FLAG_IS_BOUNDARY_TRAIT, true);
+            require_ok(|declarations|::set_first_member(@mutable resolved, 1, 3));
+            let console: u32 = |declarations|::intern_name(@mutable resolved.names, "Console");
+            let write_line: u32 = |declarations|::intern_name(@mutable resolved.names, "write_line");
+            let provider: u32 = |declarations|::intern_name(@mutable resolved.names, "DarwinArm64Console");
+            let names: @mutable [u32] = |declarations|::symbol_name_mut_slice(@mutable resolved);
+            match names.length >= 5 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    names[1] = console;
+                    names[2] = write_line;
+                    names[3] = provider;
+                    names[4] = write_line;
+                }
+            };
+            typed.pool.count = 20;
+            typed.pool.args_count = 1;
+            s07_set_pool_kind(@mutable typed.pool, 17, |facts|::TY_KIND_SLICE);
+            s07_set_pool_a(@mutable typed.pool, 17, |facts|::TYPE_U8);
+            s07_set_pool_kind(@mutable typed.pool, 18, |facts|::TY_KIND_REFERENCE);
+            s07_set_pool_a(@mutable typed.pool, 18, 18);
+            s07_set_pool_b(@mutable typed.pool, 18, |facts|::REF_ACCESS_SHARED);
+            s07_set_pool_kind(@mutable typed.pool, 19, |facts|::TY_KIND_MACHINE);
+            s07_set_pool_b(@mutable typed.pool, 19, 1);
+            s07_set_pool_c(@mutable typed.pool, 19, |facts|::TYPE_UNIT);
+            s07_set_pool_arg(@mutable typed.pool, 0, 19);
+            require_ok(|facts|::set_boundary_owner(@mutable typed, 2, 2));
+            require_ok(|facts|::set_sym_type(@mutable typed, 2, 20));
+            require_ok(|facts|::set_sym_type(@mutable typed, 4, 20));
+            require_ok(|facts|::set_boundary_application_at(@mutable typed, 0, |facts|::BoundaryApplication { symbol: 3, signature: 20,.. }));
+            typed.boundary_count = 1;
+            require_ok(|lowered|::set_machines_at(@mutable program, 0, |lowered|::LoweredMachine { sym_id: 5,.. }));
+            program.machine_count = 1;
+            |lowered|::record_machine_requirement(@mutable program, 0, 3);
+            |lowered|::record_boundary_provider_selection(@mutable program, 3, 1);
+            mutable input: |codec|::CanonicalPublishInput;
+            mutable scratch: |selected|::Workspace;
+            require_ok(!publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
+            require_ok(!input.exhausted && input.candidate_count == 1 && input.interfaces.provider_count == 0);
+            let parameter: |declarations|::Range = |facts|::append_boundary_bytes(@mutable typed.boundary_types, "@[u8]");
+            require_ok(|facts|::push_boundary_parameter(@mutable typed.boundary_types, parameter));
+            require_ok(|facts|::set_boundary_method(
+                @mutable typed.boundary_types,
+                2,
+                |facts|::DeclaredBoundary::Method {
+                    first: 0,
+                    count: 1,
+                    result: |declarations|::Range { .. },
+                    terminates_guarantee: true
+                }
+            ));
+            require_ok(publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
+            require_ok(input.candidate_count == 1 && input.interfaces.provider_count == 1 && input.boundary_machines[0].source.present);
+            // Select another 512 methods before the called method. Only
+            // write_line should consume space in the emitted candidate table.
+            program.boundary_provider_selection_count = 0;
+            resolved.symbol_count = 1029;
+            require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable resolved, 1029));
+            select_uncalled(@mutable program, @mutable resolved, @mutable typed, 0);
+            |lowered|::record_boundary_provider_selection(@mutable program, 3, 1);
+            require_ok(program.boundary_provider_selection_count == 513);
+            require_ok(publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
+            require_ok(input.candidate_count == 1 && input.boundary_machines[0].selected_provider.candidate == 1 && input.boundary_machines[0].selected_provider.boundary == 1);
+            |lowered|::record_boundary_provider_selection(@mutable program, 3, 1);
+            require_ok(!publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
+            require_ok(input.candidate_count == 0 && !input.exhausted);
+            |declarations|::publication_release(move resolved);
+            |facts|::lowered_types_release(move typed);
+            |lowered|::lowered_program_release(move program);
+        }
+    }
+
+    machine select_uncalled(
+        program: @mutable |lowered|::LoweredProgram,
+        resolved: @mutable |declarations|::Publication,
+        typed: @mutable |facts|::LoweredTypes,
+        index: u64
+    )
+        requires index <= 512
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by 512 - index {
+        transition index == 512 {
+            true -> {},
+            false -> {
+                let member: u32 = (6 + index * 2) as u32;
+                let slot: u64 = 5 + index * 2;
+                let label: [u8; 3] = [109u8, (97 + index / 26) as u8, (97 + index % 26) as u8];
+                let name: u32 = |declarations|::intern_name(@mutable resolved.names, @label[..]);
+                let names: @mutable [u32] = |declarations|::symbol_name_mut_slice(resolved);
+                match slot < names.length && slot + 1 < names.length {
+                    true -> {
+                        names[slot] = name;
+                        names[slot + 1] = name;
+                    },
+                    false -> {
+                        crash Trap;
+                    }
+                };
+                s07_set_pub_kind(resolved, slot, |declarations|::KIND_STATE);
+                s07_set_pub_kind(resolved, slot + 1, |declarations|::KIND_MACHINE);
+                s07_set_pub_parent(resolved, slot, 2);
+                s07_set_pub_parent(resolved, slot + 1, 4);
+                require_ok(
+                    |declarations|::set_next_member(
+                        resolved,
+                        match index == 0 {
+                            true -> 2u64,
+                            false -> slot - 2
+                        },
+                        member
+                    )
+                );
+                require_ok(|facts|::set_boundary_owner(typed, slot, 2));
+                require_ok(|facts|::set_sym_type(typed, slot, 20));
+                require_ok(|facts|::set_sym_type(typed, slot + 1, 20));
+                require_ok(|lowered|::set_machines_at(program, index + 1, |lowered|::LoweredMachine { sym_id: member + 1,.. }));
+                program.machine_count = (index + 2) as u32;
+                |lowered|::record_machine_requirement(program, (index + 1) as u32, member);
+                |lowered|::record_boundary_provider_selection(program, member, (index + 2) as u32);
+                select_uncalled(program, resolved, typed, index + 1)
+            }
+        }
+    }
+
+    machine publish_console(
+        program: @|lowered|::LoweredProgram,
+        resolved: @|declarations|::Publication,
+        typed: @|facts|::LoweredTypes,
+        scratch: @mutable |selected|::Workspace,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8 {
+        |codec|::reset_publish_input(input);
+        input.machine_count = program.machine_count as u64;
+        input.boundary_machine_count = 1;
+        input.boundary_param_order_count = 1;
+        input.service_count = 1;
+        input.services[0].id = 1;
+        input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec {
+            id: 1,
+            has_owning_service: true,
+            owning_service: 1,
+            param_order_count: 1,
+            ..
+        };
+        let calls: [u32; 1] = [1u32];
+        |providers|::publish(program, resolved, typed, |order|::Numbering { .. }, @calls[..], 2, |publication_checks|::default_package_key(), scratch, input)
+    }
 }
 
 public machine test_provider_scope_matches_the_published_target()

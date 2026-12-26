@@ -1,3 +1,7 @@
+use {psi_publication_records}/machine_provenance.omg as provenance;
+use publication/identities/provider_identities.omg;
+use publication/sections/tables/service_sections.omg;
+use publication/sections/entries/publication_provenance.omg;
 use {wire}/codec_bytes.omg as encoded_bytes;
 use publication/machines/graph/recursive_calls.omg;
 use inspection/scalar_inspection.omg as inspect;
@@ -80,27 +84,70 @@ public machine test_static_candidates_retain_source_and_callable_identities(
         declaration: |program|::text(@mutable bufs.input, "pkg::Actual"),
         source_candidate: |program|::text(@mutable bufs.input, "pkg::Actual::run")
     };
-    bufs.input.candidates[0] = first;
+    mutable rows: [|candidates|::Row; 2];
+    rows[0].selection = first;
     bufs.input.candidate_count = 1;
-    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let published: |canon|::CanonicalPublishResult = publish_rows(bufs, @mutable rows[..1]);
     check(published.ok && published.written <= bufs.artifact.length);
     verify(@bufs.artifact[..published.written]);
-    bufs.input.candidates[1] = first;
+    check_candidate_tail(bufs, rows[0]);
+    rows[1].selection = first;
     bufs.input.candidate_count = 2;
-    check(!publish(bufs));
-    bufs.input.candidates[1].provider = |program|::text(@mutable bufs.input, "AAA");
-    check(!publish(bufs));
+    check(!publish_rows(bufs, @mutable rows[..2]).ok);
+    rows[1].selection.provider = |program|::text(@mutable bufs.input, "AAA");
+    check(!publish_rows(bufs, @mutable rows[..2]).ok);
     bufs.input.candidate_count = 1;
-    bufs.input.candidates[0].boundary = 2;
-    check(!publish(bufs));
-    bufs.input.candidates[0] = first;
-    bufs.input.candidates[0].candidate = 0;
-    check(!publish(bufs));
-    bufs.input.candidates[0] = first;
-    bufs.input.candidates[0].source_candidate.len = 0;
-    check(!publish(bufs));
+    rows[0].selection.boundary = 2;
+    check(!publish_rows(bufs, @mutable rows[..1]).ok);
+    rows[0].selection = first;
+    rows[0].selection.candidate = 0;
+    check(!publish_rows(bufs, @mutable rows[..1]).ok);
+    rows[0].selection = first;
+    rows[0].selection.source_candidate.len = 0;
+    check(!publish_rows(bufs, @mutable rows[..1]).ok);
     |fixture|::unit_program(bufs);
-    check(bufs.input.candidate_count == 0 && publish(bufs));
+    check(bufs.input.candidate_count == 0 && publish_rows(bufs, @mutable rows[..0]).ok);
+}
+
+// Stage 07 exercises all 513 calls together. Resume the codec at the old
+// limit with the preceding row's actual keys from the complete artifact.
+machine check_candidate_tail(
+    bufs: @mutable |fixture|::PublishTestBufs,
+    preceding: |candidates|::Row
+)
+    crashes? Trap {
+    mutable rows: [|candidates|::Row; 513];
+    mutable edges: [|provenance|::ProviderCandidateEdge; 513];
+    mutable output: [u8; 512];
+    rows[511] = preceding;
+    rows[512].selection = preceding.selection;
+    rows[512].selection.provider = |program|::text(@mutable bufs.input, "Second");
+    bufs.input.candidate_count = rows.length;
+    check(bufs.input.candidate_count == 513);
+    check(|provider_identities|::intern_candidates(@bufs.input, @mutable bufs.scratch, @mutable rows[..], 512));
+    check(rows[512].keys.provider != 0 && rows[512].keys.provider != preceding.keys.provider);
+    mutable writer: |encoding|::WireWriter = |encoding|::writer_new();
+    check(|service_sections|::write_candidates(@bufs.input, @rows[..], @mutable output[..], @mutable writer, 512));
+    check(writer.offset > 0 && writer.offset <= output.length);
+    |publication_provenance|::collect_edges(@rows[..], @mutable edges[..], 511);
+    check(edges[512].boundary == preceding.selection.boundary && edges[512].candidate == preceding.selection.candidate);
+    check(bufs.input.machine_count <= |canon|::CANONICAL_MAX_MACHINES);
+    check(!|publication_provenance|::publish_provenance(
+        @rows[..],
+        @mutable edges[..512],
+        @bufs.input,
+        @bufs.scratch.calls,
+        @mutable bufs.scratch.metadata,
+        @mutable bufs.scratch.prov_bfs
+    ));
+}
+
+machine publish_rows(
+    bufs: @mutable |fixture|::PublishTestBufs,
+    rows: @mutable [|candidates|::Row]
+) -> |canon|::CanonicalPublishResult {
+    mutable edges: [|provenance|::ProviderCandidateEdge; 2];
+    |canon|::publish_canonical_with_candidates(@bufs.input, @mutable bufs.scratch, rows, @mutable edges[..], @mutable bufs.artifact[..])
 }
 
 machine publish(

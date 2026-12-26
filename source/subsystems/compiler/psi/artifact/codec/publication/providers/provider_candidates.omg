@@ -1,3 +1,4 @@
+use {psi_publication_records}/machine_provenance.omg as provenance;
 // Static provider conformance from Stage 06. Keep only the source identities
 // that cannot be recovered from the boundary declaration and callable body.
 // See calls/static_contracts/static_contracts.rs and provider_candidate_wire.rs.
@@ -7,8 +8,14 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_publication_records}/published_entry.omg as publication;
 
-// Matches the provider candidate table in the portable module reader.
-public const CAPACITY: u64 = 512;
+// Keep each caller-supplied row beside its interned identities. The codec
+// borrows these rows for one encoding, including provenance generation.
+public data Row [copy] {
+    selection: Candidate;
+    keys: Keys;
+}
+
+public data Edge = |provenance|::ProviderCandidateEdge;
 
 public data Candidate [copy] {
     boundary: u64;

@@ -1,3 +1,4 @@
+use publication/providers/provider_candidates.omg as candidates;
 use {wire}/codec_bytes.omg;
 use publication/sections/entries/program_interfaces.omg as interfaces;
 use publication/machines/graph/recursive_calls.omg;
@@ -17,6 +18,7 @@ use {psi_wire_module_wire}/module_wire.omg as mod_wire;
 machine encode_semantic_module(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    rows: @[|candidates|::Row],
     semantic_out: @mutable [u8]
 ) -> |codec_bytes|::WriteResult {
     let empty_schemas: [|ext_tables|::PackageSchemaRow; 0] = [];
@@ -27,6 +29,7 @@ machine encode_semantic_module(
     encode_semantic_module_with_extensions(
         input,
         scratch,
+        rows,
         semantic_out,
         |ext_tables|::zero_unsupported_counts(),
         @empty_schemas[..],
@@ -40,6 +43,7 @@ machine encode_semantic_module(
 public machine encode_semantic_module_with_extensions(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    rows: @[|candidates|::Row],
     semantic_out: @mutable [u8],
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
     package_schemas: @[|ext_tables|::PackageSchemaRow],
@@ -60,6 +64,7 @@ public machine encode_semantic_module_with_extensions(
             encode_semantic_module_core(
                 input,
                 scratch,
+                rows,
                 semantic_out,
                 unsupported,
                 false,
@@ -107,9 +112,11 @@ public machine encode_semantic_module_with_encoded_extensions(
     let empty_opaque_bytes: [u8; 0] = [];
     let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
     let empty_u32: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let empty_rows: [|candidates|::Row; 0] = [];
     encode_semantic_module_core(
         input,
         scratch,
+        @empty_rows[..],
         semantic_out,
         unsupported,
         false,
@@ -157,9 +164,11 @@ public machine encode_semantic_module_with_prelude_and_extensions(
     let empty_opaque_bytes: [u8; 0] = [];
     let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
     let empty_u32: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let empty_rows: [|candidates|::Row; 0] = [];
     encode_semantic_module_core(
         input,
         scratch,
+        @empty_rows[..],
         semantic_out,
         unsupported,
         true,
@@ -210,9 +219,11 @@ public machine encode_semantic_module_with_mid_prefix_and_extensions(
     let empty_opaque_bytes: [u8; 0] = [];
     let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
     let empty_u32: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let empty_rows: [|candidates|::Row; 0] = [];
     encode_semantic_module_core(
         input,
         scratch,
+        @empty_rows[..],
         semantic_out,
         unsupported,
         true,
@@ -265,9 +276,11 @@ public machine encode_semantic_module_with_all_extensions(
     let empty_opaque: [|ext_tables|::OpaqueRepresentationRow; 0] = [];
     let empty_opaque_bytes: [u8; 0] = [];
     let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
+    let empty_rows: [|candidates|::Row; 0] = [];
     encode_semantic_module_core(
         input,
         scratch,
+        @empty_rows[..],
         semantic_out,
         unsupported,
         true,
@@ -294,6 +307,7 @@ public machine encode_semantic_module_with_all_extensions(
 machine encode_semantic_module_core(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    rows: @[|candidates|::Row],
     semantic_out: @mutable [u8],
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
     use_encoded_prelude: bool8,
@@ -335,6 +349,7 @@ machine encode_semantic_module_core(
                     write_after_prefix(
                         input,
                         scratch,
+                        rows,
                         semantic_out,
                         w_prefix.next_pos,
                         unsupported,
@@ -365,6 +380,7 @@ machine encode_semantic_module_core(
 machine write_after_prefix(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    rows: @[|candidates|::Row],
     semantic_out: @mutable [u8],
     offset: u64,
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
@@ -448,6 +464,7 @@ machine write_after_prefix(
                     write_scope_rest(
                         input,
                         scratch,
+                        rows,
                         semantic_out,
                         w8.next_pos,
                         unsupported,
@@ -511,6 +528,7 @@ machine write_mid_sections(
 machine write_scope_rest(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    rows: @[|candidates|::Row],
     semantic_out: @mutable [u8],
     offset: u64,
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
@@ -614,7 +632,7 @@ machine write_scope_rest(
         _ -> w10
     };
     let w12: |codec_bytes|::WriteResult = match w11.ok {
-        true -> |service_sections|::write_provider_catalog(input, scratch, semantic_out, w11.next_pos),
+        true -> |service_sections|::write_provider_catalog(input, rows, semantic_out, w11.next_pos),
         false -> w11
     };
     let w13: |codec_bytes|::WriteResult = match w12.ok {
