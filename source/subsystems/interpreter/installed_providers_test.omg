@@ -194,9 +194,7 @@ machine test_install_binary_numeric_boundary(
     crashes? Trap {
     // Float::equal(f64, f64) -> bool8, followed by the signature on the wire.
     mutable bytes: [u8; 35] = [
-        1, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        2, 0, 0, 0, 3, 2, 3, 2, 1, 1, 0
+        1, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 2, 3, 2, 1, 1, 0
     ];
     mutable row: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow {
         boundary_id: 19,
@@ -232,18 +230,15 @@ machine test_install_binary_numeric_boundary(
     row.execution.tag = |execution|::PROVIDER;
     |fixtures|::require_ok(!accepts(@bytes[..], row, bufs));
 
-    machine accepts(bytes: @[u8], row: |calling|::BoundaryMachineRow, bufs: @|fixtures|::EngineTestBufs) -> bool8 {
+    machine accepts(
+        bytes: @[u8],
+        row: |calling|::BoundaryMachineRow,
+        bufs: @|fixtures|::EngineTestBufs
+    ) -> bool8 {
         let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { machine_count: 1, boundary_machine_count: 1, .. };
         let boundaries: [|calling|::BoundaryMachineRow; 1] = [row];
         mutable bodies: [u64; 1] = [43];
-        |providers|::install(
-            bytes,
-            "linux_x86_64",
-            @counts,
-            @bufs.tables,
-            @boundaries[..],
-            |st|::catalog_machines(@bufs.catalog_bufs),
-            @mutable bodies[..]
-        ) && bodies[0] == 0
+        |providers|::install(bytes, "linux_x86_64", @counts, @bufs.tables, @boundaries[..], |st|::catalog_machines(@bufs.catalog_bufs), @mutable bodies[..])
+            && bodies[0] == 0
     }
 }
