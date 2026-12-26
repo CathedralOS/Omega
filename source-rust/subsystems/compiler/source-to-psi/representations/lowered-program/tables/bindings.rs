@@ -18,7 +18,7 @@ pub enum Children {
     #[default]
     Empty,
     One(ExactPlaceId),
-    Many(Box<Vec<ExactPlaceId>>),
+    Many(std::sync::Arc<Vec<ExactPlaceId>>),
 }
 
 impl Children {
@@ -62,9 +62,10 @@ impl Children {
                     vec.push(existing);
                     vec.push(child);
                 }
-                *self = Self::Many(Box::new(vec));
+                *self = Self::Many(std::sync::Arc::new(vec));
             }
             Self::Many(children) => {
+                let children = std::sync::Arc::make_mut(children);
                 let end = children.len();
                 children.push(child);
                 if index < end {
@@ -75,7 +76,9 @@ impl Children {
     }
 
     pub fn compact(&mut self) {
-        if let Self::Many(children) = self {
+        if let Self::Many(children) = self
+            && let Some(children) = std::sync::Arc::get_mut(children)
+        {
             let len = children.len();
             let cap = children.capacity();
             if cap >= 8 && cap > len + len / 8 {
@@ -98,7 +101,7 @@ impl std::ops::DerefMut for Children {
         match self {
             Self::Empty => &mut [],
             Self::One(child) => std::slice::from_mut(child),
-            Self::Many(children) => children.as_mut_slice(),
+            Self::Many(children) => std::sync::Arc::make_mut(children).as_mut_slice(),
         }
     }
 }

@@ -133,9 +133,9 @@ pub fn build_time_value_to_prepared_const(
         BuildTimeValue::Bool(flag) => {
             Some(prepared.push_const_value(PreparedConstValue::Bool(*flag)))
         }
-        BuildTimeValue::Text(bytes) => {
-            Some(prepared.push_payload(PreparedPayload::Bytes(bytes.clone().into())))
-        }
+        BuildTimeValue::Text(bytes) => Some(
+            prepared.push_payload(PreparedPayload::Bytes(std::sync::Arc::from(bytes.as_ref()))),
+        ),
         BuildTimeValue::Case { variant, payload } => {
             let fields = prepare_fields(prepared, payload)?;
             Some(prepared.push_payload(PreparedPayload::Case {
@@ -164,7 +164,7 @@ pub fn build_time_value_to_prepared_const(
                     };
                     prepared.const_value(id)
                 })
-                .collect::<Option<Box<[_]>>>()?;
+                .collect::<Option<std::sync::Arc<[_]>>>()?;
             Some(prepared.push_payload(PreparedPayload::Array(elements)))
         }
         _ => None,
@@ -174,7 +174,7 @@ pub fn build_time_value_to_prepared_const(
 fn prepare_fields(
     prepared: &mut PreparedSideTable,
     fields: &[(Box<str>, BuildTimeValue)],
-) -> Option<Box<[(Box<str>, PreparedConstValue)]>> {
+) -> Option<std::sync::Arc<[(Box<str>, PreparedConstValue)]>> {
     fields
         .iter()
         .map(|(name, value)| {

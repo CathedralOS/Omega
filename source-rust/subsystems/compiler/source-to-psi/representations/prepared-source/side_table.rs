@@ -293,23 +293,23 @@ pub enum PreparedConstValue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreparedPayload {
     Receipt,
-    Bytes(Box<[u8]>),
+    Bytes(std::sync::Arc<[u8]>),
     Word(i64),
     Signed(i128),
     Unsigned(u128),
     DeferredLayout {
         expression_slot: u32,
     },
-    Array(Box<[PreparedConstValue]>),
+    Array(std::sync::Arc<[PreparedConstValue]>),
     Record {
         owner: Option<symbols::SymbolHandle>,
         application: Option<typed_trees::side_table::TypeId>,
         name: Box<str>,
-        fields: Box<[(Box<str>, PreparedConstValue)]>,
+        fields: std::sync::Arc<[(Box<str>, PreparedConstValue)]>,
     },
     Case {
         variant: Box<str>,
-        fields: Box<[(Box<str>, PreparedConstValue)]>,
+        fields: std::sync::Arc<[(Box<str>, PreparedConstValue)]>,
     },
 }
 
@@ -1002,7 +1002,7 @@ impl PreparedSideTable {
         match &payload {
             PreparedPayload::Bytes(bytes) => {
                 output.push_str("bytes:");
-                for byte in bytes {
+                for byte in bytes.iter() {
                     write!(output, "{byte:02x}").unwrap();
                 }
             }
@@ -1014,7 +1014,7 @@ impl PreparedSideTable {
             }
             PreparedPayload::Array(elements) => {
                 output.push_str("array:[");
-                for element in elements {
+                for element in elements.iter() {
                     append(element, &mut output);
                     output.push(',');
                 }
@@ -1031,7 +1031,7 @@ impl PreparedSideTable {
                     "record:"
                 });
                 write!(output, "{}:{name}{{", name.len()).unwrap();
-                for (field, value) in fields {
+                for (field, value) in fields.iter() {
                     write!(output, "{}:{field}=", field.len()).unwrap();
                     append(value, &mut output);
                     output.push(',');
@@ -2148,7 +2148,7 @@ mod spec_lookup_index_tests {
             let integer = table.push_const_value(Uint(number));
             assert_eq!(table.const_value(integer), Some(Uint(number)));
         }
-        let receipt = PreparedPayload::Bytes(Box::new([1, 2]));
+        let receipt = PreparedPayload::Bytes(std::sync::Arc::from([1, 2]));
         let rich = table.push_payload(receipt.clone());
         // A direct append forces the next insertion to rebuild the index.
         table.const_values.push(Uint(0));

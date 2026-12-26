@@ -441,7 +441,7 @@ pub struct CrashSummaryTable {
         semantic_vocabulary::MachineId,
         Vec<terminal_psi::CrashRouteBucket>,
     )>,
-    slots: Option<Box<[Option<usize>]>>, // `None` while `entries.len() <= 16`; power-of-two open-addressed index into `entries` once promoted.
+    slots: Option<std::sync::Arc<[Option<usize>]>>, // `None` while `entries.len() <= 16`; power-of-two open-addressed index into `entries` once promoted.
 }
 
 impl std::hash::Hash for CrashSummaryTable {
@@ -508,11 +508,11 @@ impl CrashSummaryTable {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
-        let mask = slots.len() - 1;
+        let slot_capacity = self.slots.as_ref().expect("promoted slots exist").len();
+        let mask = slot_capacity - 1;
         let mut slot_position = (hash_crash_summary_machine(machine) as usize) & mask;
         loop {
-            match slots[slot_position] {
+            match self.slots.as_ref().expect("promoted slots exist")[slot_position] {
                 Some(entry_index) if self.entries[entry_index].0 == machine => {
                     self.entries[entry_index].1 = routes;
                     return;
@@ -521,7 +521,11 @@ impl CrashSummaryTable {
                 None => {
                     let entry_index = self.entries.len();
                     self.entries.push((machine, routes));
-                    slots[slot_position] = Some(entry_index);
+                    if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
+                        slots[slot_position] = Some(entry_index);
+                    } else {
+                        self.rebuild_slots(slot_capacity);
+                    }
                     return;
                 }
             }
@@ -529,7 +533,7 @@ impl CrashSummaryTable {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![None; capacity];
         let mask = capacity - 1;
         for (entry_index, &(entry_machine, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_crash_summary_machine(entry_machine) as usize) & mask;
@@ -538,7 +542,7 @@ impl CrashSummaryTable {
             }
             slots[slot_position] = Some(entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -599,7 +603,7 @@ pub struct MachineTables {
     /// Index equalities required by same-family record transport
     /// (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
     pub record_index_equalities: Vec<semantic_vocabulary::Proposition>,
-    pub index_arguments: Option<Box<IndexArguments>>,
+    pub index_arguments: Option<std::sync::Arc<IndexArguments>>,
     /// Crash routes proved from the bodies of machines in this verification
     /// unit that are narrower than their authored ceilings:
     /// this machine's own, which its crash sites must stay within, and those

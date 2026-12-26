@@ -644,7 +644,7 @@ pub enum LoweredBuildSelection {
         source_span: source_text::SourceSpan,
         operands: std::sync::Arc<[LoweredBuildOperand]>,
         readiness_service: Option<semantic_vocabulary::ServiceId>,
-        native_author: Option<Box<LoweredNativeAuthor>>,
+        native_author: Option<std::sync::Arc<LoweredNativeAuthor>>,
         selecting_machine: source_text::SourceSpan,
         locator: Option<LoweredNativeLocator>,
     },
@@ -679,9 +679,9 @@ pub struct LoweredNativeAuthor {
 /// at the component where it was written. It has no syntax-table handles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoweredBuildOperand {
-    pub path: Box<[(Box<str>, source_text::SourceSpan)]>,
-    pub application: Option<Box<LoweredBuildApplication>>,
-    pub structural_type: Option<Box<LoweredBuildType>>,
+    pub path: std::sync::Arc<[(Box<str>, source_text::SourceSpan)]>,
+    pub application: Option<std::sync::Arc<LoweredBuildApplication>>,
+    pub structural_type: Option<std::sync::Arc<LoweredBuildType>>,
     pub const_unsigned: Option<(u64, source_text::SourceSpan)>,
     pub const_unsigned_type: Option<Box<str>>,
 }
@@ -693,22 +693,22 @@ pub enum LoweredBuildType {
     Named(Box<str>, source_text::SourceSpan),
     Generic {
         name: (Box<str>, source_text::SourceSpan),
-        lifetimes: Box<[(Box<str>, source_text::SourceSpan)]>,
-        arguments: Box<[LoweredBuildType]>,
+        lifetimes: std::sync::Arc<[(Box<str>, source_text::SourceSpan)]>,
+        arguments: std::sync::Arc<[LoweredBuildType]>,
     },
     Reference {
-        referee: Box<LoweredBuildType>,
+        referee: std::sync::Arc<LoweredBuildType>,
         access: language_core::ReferenceAccess,
         lifetime: Option<(Box<str>, source_text::SourceSpan)>,
     },
     Array {
-        element: Box<LoweredBuildType>,
+        element: std::sync::Arc<LoweredBuildType>,
         length: usize,
     },
-    Slice(Box<LoweredBuildType>),
+    Slice(std::sync::Arc<LoweredBuildType>),
     Constrained {
-        base: Box<LoweredBuildType>,
-        constraints: Box<[LoweredBuildConstraint]>,
+        base: std::sync::Arc<LoweredBuildType>,
+        constraints: std::sync::Arc<[LoweredBuildConstraint]>,
     },
     ConstUnsigned(u64),
     ConstBool(bool),
@@ -717,13 +717,13 @@ pub enum LoweredBuildType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoweredBuildConstraint {
     pub name: (Box<str>, source_text::SourceSpan),
-    pub arguments: Box<[LoweredBuildType]>,
+    pub arguments: std::sync::Arc<[LoweredBuildType]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoweredBuildApplication {
-    pub lifetimes: Box<[(Box<str>, source_text::SourceSpan)]>,
-    pub arguments: Box<[LoweredBuildOperand]>,
+    pub lifetimes: std::sync::Arc<[(Box<str>, source_text::SourceSpan)]>,
+    pub arguments: std::sync::Arc<[LoweredBuildOperand]>,
     pub member: Option<LoweredBuildOperand>,
 }
 

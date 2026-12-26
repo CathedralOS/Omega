@@ -793,7 +793,7 @@ fn designated_selection(
         bytes.extend_from_slice(&(occurrence.span.start as u64).to_le_bytes());
         bytes.extend_from_slice(&(occurrence.span.end as u64).to_le_bytes());
         bytes.extend_from_slice(callable_identity.as_bytes());
-        Some(Box::new(
+        Some(std::sync::Arc::new(
             terminal_check_tables::program::LoweredNativeAuthor {
                 author_package: source.package_identity,
                 root_scope: files.same_package(author, entry),
@@ -915,16 +915,17 @@ fn lower_typed_id_to_build_type(
                     let arg_ty = TypeId::new(raw)?;
                     lower_typed_id_to_build_type(lowerer, arg_ty, span)
                 })
-                .collect::<Option<Box<[_]>>>()?;
+                .collect::<Option<std::sync::Arc<[_]>>>()?;
             Some(LoweredBuildType::Generic {
                 name: (Box::from(data.name.as_str(lowerer.context.syntax)), span),
-                lifetimes: Box::new([]),
+                lifetimes: std::sync::Arc::from([]),
                 arguments: args,
             })
         }
         TypeKind::Reference => {
             let referee_ty = TypeId::new(row.data_first)?;
-            let referee = Box::new(lower_typed_id_to_build_type(lowerer, referee_ty, span)?);
+            let referee =
+                std::sync::Arc::new(lower_typed_id_to_build_type(lowerer, referee_ty, span)?);
             let access = if row.data_second == REFERENCE_ACCESS_MUTABLE {
                 language_core::ReferenceAccess::Mutable
             } else {
@@ -938,7 +939,7 @@ fn lower_typed_id_to_build_type(
         }
         TypeKind::Slice => {
             let element_ty = TypeId::new(row.data_first)?;
-            Some(LoweredBuildType::Slice(Box::new(
+            Some(LoweredBuildType::Slice(std::sync::Arc::new(
                 lower_typed_id_to_build_type(lowerer, element_ty, span)?,
             )))
         }
@@ -1060,7 +1061,7 @@ fn lower_build_type(
                 .type_reference_handles(*arguments)
                 .iter()
                 .map(|&child| lower_build_type(lowerer, child))
-                .collect::<Option<Box<[_]>>>()?;
+                .collect::<Option<std::sync::Arc<[_]>>>()?;
             Some(LoweredBuildType::Generic {
                 name: name_pair(base_name),
                 lifetimes: lifetime_arguments.iter().map(name_pair).collect(),
@@ -1072,7 +1073,7 @@ fn lower_build_type(
             access,
             lifetime,
         } => Some(LoweredBuildType::Reference {
-            referee: Box::new(lower_build_type(lowerer, *referee)?),
+            referee: std::sync::Arc::new(lower_build_type(lowerer, *referee)?),
             access: *access,
             lifetime: lifetime.as_ref().map(name_pair),
         }),
@@ -1080,7 +1081,7 @@ fn lower_build_type(
             element_type,
             length,
         } => {
-            let element = Box::new(lower_build_type(lowerer, *element_type)?);
+            let element = std::sync::Arc::new(lower_build_type(lowerer, *element_type)?);
             let resolved_length = match length {
                 FixedArrayLength::Literal(count) => *count,
                 FixedArrayLength::ConstParameter(identifier) => usize::try_from(
@@ -1100,14 +1101,14 @@ fn lower_build_type(
                 length: resolved_length,
             })
         }
-        TypeReferenceNode::Slice { element_type } => Some(LoweredBuildType::Slice(Box::new(
-            lower_build_type(lowerer, *element_type)?,
-        ))),
+        TypeReferenceNode::Slice { element_type } => Some(LoweredBuildType::Slice(
+            std::sync::Arc::new(lower_build_type(lowerer, *element_type)?),
+        )),
         TypeReferenceNode::Constrained {
             base_type,
             constraints,
         } => {
-            let base = Box::new(lower_build_type(lowerer, *base_type)?);
+            let base = std::sync::Arc::new(lower_build_type(lowerer, *base_type)?);
             let lowered_constraints = syntax
                 .type_references
                 .constraints(*constraints)
@@ -1118,13 +1119,13 @@ fn lower_build_type(
                         .type_reference_handles(constraint.arguments)
                         .iter()
                         .map(|&child| lower_build_type(lowerer, child))
-                        .collect::<Option<Box<[_]>>>()?;
+                        .collect::<Option<std::sync::Arc<[_]>>>()?;
                     Some(terminal_check_tables::program::LoweredBuildConstraint {
                         name: name_pair(&constraint.name),
                         arguments,
                     })
                 })
-                .collect::<Option<Box<[_]>>>()?;
+                .collect::<Option<std::sync::Arc<[_]>>>()?;
             Some(LoweredBuildType::Constrained {
                 base,
                 constraints: lowered_constraints,
@@ -1154,7 +1155,7 @@ fn declaration_operand(
             .landing()
             .map(|landing| Box::from(landing.landed_type.name()));
         return Some(LoweredBuildOperand {
-            path: Box::new([]),
+            path: std::sync::Arc::from([]),
             application: None,
             structural_type: None,
             const_unsigned: Some((value, source_text::SourceSpan::default())),
@@ -1175,16 +1176,16 @@ fn declaration_operand(
         {
             return Some(match const_arg {
                 LoweredBuildType::ConstUnsigned(value) => LoweredBuildOperand {
-                    path: Box::new([]),
+                    path: std::sync::Arc::from([]),
                     application: None,
                     structural_type: None,
                     const_unsigned: Some((value, argument.path[0].source_span())),
                     const_unsigned_type: None,
                 },
                 other => LoweredBuildOperand {
-                    path: Box::new([]),
+                    path: std::sync::Arc::from([]),
                     application: None,
-                    structural_type: Some(Box::new(other)),
+                    structural_type: Some(std::sync::Arc::new(other)),
                     const_unsigned: None,
                     const_unsigned_type: None,
                 },
@@ -1203,16 +1204,16 @@ fn declaration_operand(
                 {
                     return Some(match const_arg {
                         LoweredBuildType::ConstUnsigned(value) => LoweredBuildOperand {
-                            path: Box::new([]),
+                            path: std::sync::Arc::from([]),
                             application: None,
                             structural_type: None,
                             const_unsigned: Some((value, identifier.source_span())),
                             const_unsigned_type: None,
                         },
                         other => LoweredBuildOperand {
-                            path: Box::new([]),
+                            path: std::sync::Arc::from([]),
                             application: None,
-                            structural_type: Some(Box::new(other)),
+                            structural_type: Some(std::sync::Arc::new(other)),
                             const_unsigned: None,
                             const_unsigned_type: None,
                         },
@@ -1223,9 +1224,9 @@ fn declaration_operand(
             _ => {
                 let lowered_type = lower_build_type(lowerer, argument.type_reference)?;
                 return Some(LoweredBuildOperand {
-                    path: Box::new([]),
+                    path: std::sync::Arc::from([]),
                     application: None,
-                    structural_type: Some(Box::new(lowered_type)),
+                    structural_type: Some(std::sync::Arc::new(lowered_type)),
                     const_unsigned: None,
                     const_unsigned_type: None,
                 });
@@ -1234,14 +1235,14 @@ fn declaration_operand(
     } else {
         None
     };
-    let path: Box<[(Box<str>, source_text::SourceSpan)]> =
+    let path: std::sync::Arc<[(Box<str>, source_text::SourceSpan)]> =
         path_slice?.iter().map(name_pair).collect();
     let application = if let Some(application) = &argument.application {
         let arguments = application
             .arguments
             .iter()
             .map(|child| declaration_operand(lowerer, child))
-            .collect::<Option<Box<[_]>>>()?;
+            .collect::<Option<std::sync::Arc<[_]>>>()?;
         let member = if application.member.is_valid() {
             Some(declaration_operand(
                 lowerer,
@@ -1250,7 +1251,7 @@ fn declaration_operand(
         } else {
             None
         };
-        Some(Box::new(LoweredBuildApplication {
+        Some(std::sync::Arc::new(LoweredBuildApplication {
             lifetimes: application
                 .lifetime_arguments
                 .iter()
@@ -1274,7 +1275,7 @@ fn declaration_operand(
             combined_span.span.end = last_span.span.end;
         }
         match &application {
-            None => Some(Box::new(LoweredBuildType::Named(
+            None => Some(std::sync::Arc::new(LoweredBuildType::Named(
                 combined_name,
                 combined_span,
             ))),
@@ -1290,9 +1291,9 @@ fn declaration_operand(
                         None
                     }
                 })
-                .collect::<Option<Box<[_]>>>()
+                .collect::<Option<std::sync::Arc<[_]>>>()
                 .map(|arguments| {
-                    Box::new(LoweredBuildType::Generic {
+                    std::sync::Arc::new(LoweredBuildType::Generic {
                         name: (combined_name, combined_span),
                         lifetimes: app.lifetimes.clone(),
                         arguments,
