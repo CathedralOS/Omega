@@ -97,9 +97,12 @@ machine returned_extent(
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 11, 0, 0);
     |ir|::set_record_at(@mutable program, 9, |ir|::SourceRecord::Fields { first: 0, count: 2 });
     |ir|::set_record_at(@mutable program, 10, |ir|::SourceRecord::Fields { first: 2, count: 1 });
-    _ = |ir|::set_fields_at(@mutable program, 0, |ir|::SourceField { symbol: 12, type_id: carrier,.. });
-    _ = |ir|::set_fields_at(@mutable program, 1, |ir|::SourceField { symbol: 13, type_id: carrier,.. });
-    _ = |ir|::set_fields_at(@mutable program, 2, |ir|::SourceField { symbol: 14, type_id: header,.. });
+    require_true(|types|::set_sym_type_at(@mutable program.types, 11, carrier));
+    require_true(|types|::set_sym_type_at(@mutable program.types, 12, carrier));
+    require_true(|types|::set_sym_type_at(@mutable program.types, 13, header));
+    require_true(|ir|::set_fields_at(@mutable program, 0, |ir|::SourceField { symbol: 12, type_id: carrier,.. }));
+    require_true(|ir|::set_fields_at(@mutable program, 1, |ir|::SourceField { symbol: 13, type_id: carrier,.. }));
+    require_true(|ir|::set_fields_at(@mutable program, 2, |ir|::SourceField { symbol: 14, type_id: header,.. }));
     program.field_count = 3;
     let input: u32 = |ir|::append_local(@mutable program, 1, record, true, false);
     let bytes: u32 = |ir|::append_local(@mutable program, 2, slice, true, false);
