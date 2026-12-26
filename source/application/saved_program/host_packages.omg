@@ -3,9 +3,9 @@
 // Both env vars unset disables reviewed host packages; setting only one, an unreadable value,
 // a relative/non-file path, an invalid 64-hex BLAKE3 pin, oversized content, a digest mismatch,
 // invalid UTF-8, invalid `omega_lock 4` wire framing, cross-target source-graph mismatch, or
-// a missing target installation fails closed. After verifying and recovering the target section,
-// installation fails closed until live provider binding installation is wired for saved Psi.
+// a missing target installation fails closed.
 
+use saved_program/host_packages/installation.omg;
 use {backend_target}/target_profile.omg as profile;
 use {package_manager_lockfile_primitives}/lockfile.omg;
 use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lockwire;
@@ -23,8 +23,8 @@ use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use filesystem_error.omg as errors;
 
-public data HostPackageCheck [copy] {
-    case Disabled;
+public data HostPackageCheck {
+    case Ready(configured: bool8, bindings: |installation|::Bindings);
     case Refused;
 }
 
@@ -130,9 +130,26 @@ machine report_target_selection(
         selection.status == |lockfile|::HOST_LOCK_PROJ_ERR_SOURCE_GRAPH -> refuse("host package lock targets disagree on the reviewed source graph"),
         selection.status == |lockfile|::HOST_LOCK_PROJ_ERR_UNKNOWN_TARGET -> refuse("host package lock target profile is not supported"),
         selection.status == |lockfile|::HOST_LOCK_PROJ_ERR_MISSING_TARGET -> refuse_missing_target(target_profile),
-        selection.status == |lockfile|::HOST_LOCK_PROJ_OK ->
-            refuse("reviewed host package lock verified and target recovered, but live provider binding installation is not yet wired in the hosted compiler"),
         _ -> refuse("host package lock target recovery failed")
+    }
+}
+
+machine project_target(
+    content: @[u8],
+    target_profile: u8,
+    selection: |lockfile|::HostLockTargetSelection,
+    targets: @[|lockwire|::LockTargetWireRecord],
+    occurrences: @[|lockwire|::LockOccurrenceWireRecord]
+) -> HostPackageCheck
+    reaches |process|::StandardError + |vm|::OsPageMemory {
+    transition {
+        selection.status != |lockfile|::HOST_LOCK_PROJ_OK -> report_target_selection(selection, target_profile),
+        selection.target_index >= targets.length -> refuse("host package lock target index is invalid"),
+        // Occurrence offsets are absolute within the recovered table.
+        _ -> match |installation|::project(content, @targets[selection.target_index], occurrences) {
+            |installation|::Projection::Refused -> refuse("host package lock provider verification failed"),
+            |installation|::Projection::Ready { bindings } -> HostPackageCheck::Ready { configured: true, bindings: move bindings }
+        }
     }
 }
 
@@ -156,13 +173,14 @@ machine recover_target_with_buffers(
         targets_slice,
         occs_slice
     );
-    let current_cap: u64 = occs_buf.length;
+    let current_cap: u64 = occs_slice.length;
     let can_grow: bool8 = selection.status == |lockfile|::HOST_LOCK_PROJ_ERR_WIRE && selection.detail_code == |lockwire|::LOCK_WIRE_ERR_COUNT_LIMIT
         && current_cap > 0u64 && current_cap < HOST_LOCK_MAX_OCC_CAPACITY;
     match can_grow {
         false -> {
+            let outcome: HostPackageCheck = project_target(content, target_profile, selection, targets_slice, occs_slice);
             |db|::release::<|lockwire|::LockOccurrenceWireRecord>(move occs_buf);
-            report_target_selection(selection, target_profile)
+            move outcome
         },
         true -> {
             let next_cap: u64 = match current_cap <= HOST_LOCK_MAX_OCC_CAPACITY / 2u64 {
@@ -211,7 +229,7 @@ machine recover_and_select_target(
                                 move owned_occs
                             );
                             |db|::release::<|lockwire|::LockTargetWireRecord>(move targets_buf);
-                            outcome
+                            move outcome
                         }
                     }
                 }
@@ -374,7 +392,7 @@ machine read_and_verify_lock(
                         false -> refuse("host package lock read length exceeded buffer")
                     };
                     |db|::release::<u8>(move storage);
-                    outcome
+                    move outcome
                 }
             }
         }
@@ -433,7 +451,7 @@ machine open_nul_free_lock(
         |fs|::OpenResult::Ok { file } -> {
             let result: HostPackageCheck = blocks? verify_opened_lock(file, path, digest_hex, windows, target_profile);
             _ = blocks? |fs|::Filesystem::close(file);
-            result
+            move result
         }
     }
 }
@@ -459,7 +477,7 @@ machine verify_configured_lock(
 
 // Reads `OMEGA_HOST_PACKAGE_LOCK` and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` for saved Psi flows,
 // verifies the lockfile digest/UTF-8, and recovers the requested `omega_lock 4` target section.
-// Returns `Disabled` when both env vars are unset; fails closed otherwise.
+// An empty installation is permitted only when both environment variables are unset.
 public machine check_configured_host_packages(
     windows: bool8,
     target_profile: u8
@@ -475,7 +493,7 @@ public machine check_configured_host_packages(
     let digest_read: EnvVarRead = read_env_slot(@digest_name[..], @mutable digest_buf[..]);
     let pair_state: u8 = |reviewed_host|::classify_host_lock_env_states(path_read.state, digest_read.state);
     match {
-        pair_state == |reviewed_host|::HOST_LOCK_PAIR_DISABLED -> HostPackageCheck::Disabled,
+        pair_state == |reviewed_host|::HOST_LOCK_PAIR_DISABLED -> HostPackageCheck::Ready { configured: false, bindings: |installation|::empty() },
         pair_state == |reviewed_host|::HOST_LOCK_PAIR_INCOMPLETE -> {
             let msg: [u8; 104] = |reviewed_host|::host_lock_pair_incomplete_message();
             refuse(@msg[..])
@@ -487,5 +505,30 @@ public machine check_configured_host_packages(
                 false -> refuse("could not read OMEGA_HOST_PACKAGE_LOCK environment configuration")
             },
         _ -> refuse("could not read OMEGA_HOST_PACKAGE_LOCK environment configuration")
+    }
+}
+
+
+// The native compiler must consume the reviewed records before it can
+// accept a configured installation. Never discard a grant and proceed.
+public machine check_native_host_packages(
+    windows: bool8,
+    target_profile: u8
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    transition blocks? check_configured_host_packages(windows, target_profile) {
+        HostPackageCheck::Refused -> false,
+        HostPackageCheck::Ready { configured, bindings } -> {
+            |installation|::release(move bindings);
+            transition configured {
+                false -> true,
+                true -> {
+                    |err|::ErrorConsole::write_line("cannot install reviewed host packages for native compilation");
+                    false
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,43 @@
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as err;
+
+// Each write borrows the active transfer buffer only until the host drains it.
+// Keep output order across descriptors and never accumulate a transcript.
+public machine finish(
+    event: |engine|::RunEvent,
+    artifact: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RunEvent
+    reaches |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory
+    terminates? {
+    let length: u64 = match event {
+        |engine|::RunEvent::WriteStdout { length as n } -> n,
+        |engine|::RunEvent::WriteStderr { length as n } -> n,
+        _ -> 0u64
+    };
+    transition {
+        !(event in |engine|::RunEvent::WriteStdout || event in |engine|::RunEvent::WriteStderr) -> event,
+        length != vm.out_len -> |engine|::RunEvent::SynchronizationRefused,
+        _ -> {
+            let output: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, length);
+            transition output.length == length {
+                false -> |engine|::RunEvent::SynchronizationRefused,
+                true -> {
+                    match event in |engine|::RunEvent::WriteStdout {
+                        true -> |console|::Console::write(output),
+                        false -> |err|::ErrorConsole::write(output)
+                    };
+                    let next: |engine|::RunEvent = |engine|::resume_after_output(artifact, tables, catalog_bufs, vm);
+                    finish(next, artifact, tables, catalog_bufs, vm)
+                }
+            }
+        }
+    }
+}
