@@ -207,7 +207,7 @@ machine build_macho_thunk_specs(
     pool_offset: u64,
     pool_len: u64,
     dylibs: @[|macho_imports|::TextSpan],
-    out: @mutable [|macho_imports|::MachoImportThunkSpec],
+    out: @mutable [|macho_imports|::MachoImportThunkSpecU32],
     index: u64
 ) -> bool8
     requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS && dylibs.length <= 15u64
@@ -229,13 +229,13 @@ machine build_macho_thunk_specs(
                     transition ordinal == 0u8 {
                         true -> false,
                         false -> {
-                            out[index] = |macho_imports|::MachoImportThunkSpec {
+                            out[index] = |macho_imports|::MachoImportThunkSpecU32 {
                                 symbol: sym_span,
                                 bind_symbol: sym_span,
                                 text_offset: 0u64,
                                 data_offset: index * 8u64,
                                 library: lib_span,
-                                dylib_ordinal: ordinal
+                                dylib_ordinal: ordinal as u32
                             };
                             build_macho_thunk_specs(pool, table, pool_offset, pool_len, dylibs, out, index + 1u64)
                         }
@@ -920,11 +920,14 @@ machine emit_container(
             |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, text_length, selected_profile),
         native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length <= 67108864u64 -> {
             let macho_arch: u8 = |macho_isa|::macho_isa_from_format(native_target.object_format, native_target.architecture);
+            let macho_platform: u8 = |target_profile_mod|::profile_macho_platform(selected_profile);
             let libsystem_path: [u8; MACHO_LIBSYSTEM_LEN] = imports.darwin.library;
             let signature_identifier: [u8; 17] = "omega.stage04.img";
             let import_count: u64 = imports.count;
             let call_count: u64 = workspace.slot_call_count;
             transition {
+                !|macho_isa|::macho_platform_is_supported(macho_arch, macho_platform) ->
+                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
                 import_count > |publication|::MAX_EXTERNAL_IMPORTS || call_count > slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
@@ -962,7 +965,7 @@ machine emit_container(
                             transition roster.status != |macho_imports|::IMPORT_OK || roster.dylib_count == 0u64 || roster.dylib_count > 15u64 {
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, roster.status as u64, selected_profile),
                                 false -> {
-                                    mutable thunks: [|macho_imports|::MachoImportThunkSpec; |publication|::MAX_EXTERNAL_IMPORTS];
+                                    mutable thunks: [|macho_imports|::MachoImportThunkSpecU32; |publication|::MAX_EXTERNAL_IMPORTS];
                                     let thunks_ok: bool8 = build_macho_thunk_specs(
                                         @macho_pool[..pool_total],
                                         imports,
@@ -976,7 +979,7 @@ machine emit_container(
                                     zero_bytes_prefix(@mutable container_scratch[..], data_len, 0u64);
                                     let bind: |macho_imports|::BindEncodeResult = match thunks_ok {
                                         true ->
-                                            |macho_imports|::encode_macho_bind_info(
+                                            |macho_imports|::encode_macho_bind_info_u32(
                                                 @macho_pool[..pool_total],
                                                 @thunks[..import_count],
                                                 MACHO_DATA_SEGMENT_INDEX,
@@ -1085,6 +1088,7 @@ machine emit_container(
                                                         sym_count_out,
                                                         @signature_identifier[..],
                                                         macho_arch,
+                                                        macho_platform,
                                                         selected_profile,
                                                         native_target.object_format,
                                                         native_target.architecture,
@@ -1145,7 +1149,7 @@ machine emit_container(
                         true -> sym_nlist_cap + sym_counts.strtab_len,
                         false -> sym_nlist_cap
                     };
-                    let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
+                    let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image_for_platform(
                         imports.darwin,
                         @mutable workspace.sha_state,
                         @mutable signature_scratch[..],
@@ -1165,6 +1169,7 @@ machine emit_container(
                         sym_counts.nsyms,
                         @signature_identifier[..],
                         macho_arch,
+                        macho_platform,
                         image_output
                     );
                     transition emitted.status {
@@ -1214,6 +1219,7 @@ machine emit_macho_checked(
     sym_count_out: u64,
     signature_identifier: @[u8],
     macho_arch: u8,
+    macho_platform: u8,
     selected_profile: u8,
     object_format: u8,
     architecture: u8,
@@ -1228,7 +1234,7 @@ machine emit_macho_checked(
     transition !bounds_ok {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile),
         false -> {
-            let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
+            let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image_for_platform(
                 imports.darwin,
                 @mutable workspace.sha_state,
                 signature_scratch,
@@ -1248,6 +1254,7 @@ machine emit_macho_checked(
                 sym_count_out,
                 signature_identifier,
                 macho_arch,
+                macho_platform,
                 image_output
             );
             transition emitted.status {

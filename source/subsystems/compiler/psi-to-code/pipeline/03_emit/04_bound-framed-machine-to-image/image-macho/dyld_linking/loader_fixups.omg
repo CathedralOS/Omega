@@ -21,10 +21,6 @@ public data MachoImportPointer [copy] {
     symbol: |mimp|::TextSpan;
 }
 
-public data FixupValidateScratch {
-    dylibs: [|mimp|::TextSpan; 15];
-}
-
 data DecodedBindOrdinal [copy] {
     ok: bool8;
     ordinal: u64;
@@ -198,21 +194,7 @@ machine invalid_parsed_commands(
 
 // Validates the emitted Mach-O image's load commands, `LC_DYLD_INFO_ONLY`
 // rebase and bind opcode streams (including `BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB`
-// for ordinals >= 16), and exact `final_data` pointer slots.
-public machine validate_macho_loader_fixups_for_segment(
-    bytes: @[u8],
-    final_data: @[u8],
-    pool: @[u8],
-    rebases: @[MachoRebasePointer],
-    imports: @[MachoImportPointer],
-    expected_data_segment: u8,
-    scratch: @mutable FixupValidateScratch
-) -> u8
-    reaches none {
-    validate_macho_loader_fixups_for_segment_with_dylibs(bytes, final_data, pool, rebases, imports, expected_data_segment, @mutable scratch.dylibs[..])
-}
-
-// Unbounded-dylib variant mirroring `loader_fixups.rs` (`d50c854e`) using a
+// for ordinals >= 16), and exact `final_data` pointer slots using a
 // caller-owned `dylibs` slice instead of a fixed 15-slot array.
 public machine validate_macho_loader_fixups_for_segment_with_dylibs(
     bytes: @[u8],

@@ -19,15 +19,6 @@ public data TextSpan [copy] {
     len: u64;
 }
 
-public data MachoImportThunkSpec [copy] {
-    symbol: TextSpan;
-    bind_symbol: TextSpan;
-    text_offset: u64;
-    data_offset: u64;
-    library: TextSpan;
-    dylib_ordinal: u8;
-}
-
 public data BindEncodeResult [copy] {
     status: u8;
     bytes_written: u64;
@@ -519,82 +510,6 @@ public machine encode_macho_bind_info_u32(
                 match step.status != IMPORT_OK {
                     true -> step,
                     false -> emit_all_u32(pool, thunks, seg, thunk_index + 1u64, out, step.bytes_written)
-                }
-            }
-        }
-    }
-}
-
-// Encodes canonical dyld bind opcodes into `out` for `thunks` targeting
-// `data_segment` (supports ordinals `1..=15` immediate and `16..=255` ULEB128).
-public machine encode_macho_bind_info(
-    pool: @[u8],
-    thunks: @[MachoImportThunkSpec],
-    data_segment: u8,
-    out: @mutable [u8]
-) -> BindEncodeResult
-    ensures result.bytes_written <= out.length
-    reaches none {
-    match data_segment > 0xfu8 {
-        true -> BindEncodeResult { status: IMPORT_ERR_BAD_SEGMENT, bytes_written: 0u64 },
-        false ->
-            match thunks.length == 0u64 {
-                true -> BindEncodeResult { status: IMPORT_OK, bytes_written: 0u64 },
-                false -> {
-                    let outcome: BindEncodeResult = emit_all(pool, thunks, data_segment, 0u64, out, 0u64);
-                    match outcome.status != IMPORT_OK {
-                        true -> outcome,
-                        false ->
-                            match outcome.bytes_written < out.length {
-                                true -> {
-                                    out[outcome.bytes_written] = 0u8;
-                                    BindEncodeResult {
-                                        status: IMPORT_OK,
-                                        bytes_written: outcome.bytes_written + 1u64
-                                    }
-                                },
-                                false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 }
-                            }
-                    }
-                }
-            }
-    }
-
-    machine emit_all(
-        pool: @[u8],
-        thunks: @[MachoImportThunkSpec],
-        seg: u8,
-        thunk_index: u64,
-        out: @mutable [u8],
-        position: u64
-    ) -> BindEncodeResult
-        requires seg <= 0xfu8 && thunk_index <= thunks.length && position <= out.length
-        ensures result.bytes_written <= out.length
-        reaches none
-        terminates by thunks.length - thunk_index {
-        transition thunk_index < thunks.length {
-            false -> BindEncodeResult { status: IMPORT_OK, bytes_written: position },
-            true -> {
-                let target: MachoImportThunkSpec = thunks[thunk_index];
-                let has_prev: bool8 = thunk_index > 0u64;
-                let prev_off: u64 = match has_prev {
-                    true -> thunks[thunk_index - 1u64].data_offset,
-                    false -> 0u64
-                };
-                let step: BindEncodeResult = encode_one_bind_entry(
-                    pool,
-                    target.dylib_ordinal as u32,
-                    target.bind_symbol,
-                    target.data_offset,
-                    has_prev,
-                    prev_off,
-                    seg,
-                    out,
-                    position
-                );
-                match step.status != IMPORT_OK {
-                    true -> step,
-                    false -> emit_all(pool, thunks, seg, thunk_index + 1u64, out, step.bytes_written)
                 }
             }
         }
