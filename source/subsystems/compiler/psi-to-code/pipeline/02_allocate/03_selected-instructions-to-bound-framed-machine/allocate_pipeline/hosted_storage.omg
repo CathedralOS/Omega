@@ -446,6 +446,7 @@ public machine alloc_buffers_new(
 }
 
 public machine allocate_with_buffers(
+    carriers: @[|selected_ir|::ParameterCarrier],
     selected: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -481,6 +482,7 @@ public machine allocate_with_buffers(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     |allocation|::allocate_with_scratch(
+        carriers,
         selected,
         si_functions,
         si_blocks,

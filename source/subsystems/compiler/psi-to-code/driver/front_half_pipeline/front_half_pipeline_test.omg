@@ -30,6 +30,7 @@ public data FrontHalfTestBufs {
     ab_facts: [|proof|::AcceptedObligationFactRecord; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ab_types: [u8; 65536];
     selected_program: |selected_ir|::SelectedInstructionProgram;
+    carriers: [|selected_ir|::ParameterCarrier; 65536];
     si_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
     si_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
     si_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
@@ -522,6 +523,7 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
         |abstract_ir|::TARGET_ARCH_X86_64
     );
     let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -574,6 +576,7 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
         |abstract_ir|::TARGET_ARCH_AARCH64
     );
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -662,6 +665,7 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
         |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: add.identity }
     ));
     let result: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -711,6 +715,7 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
         |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift.identity }
     ));
     let swapped: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -763,6 +768,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
         |abstract_ir|::TARGET_ARCH_AARCH64
     );
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -811,6 +817,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
         |abstract_ir|::TARGET_ARCH_X86_64
     );
     let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -851,6 +858,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
     // A scale of sixteen cannot be encoded by LEA.
     bufs.ad_ops[0].immediate_magnitude = 4;
     let separate: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -920,6 +928,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
         |abstract_ir|::TARGET_ARCH_X86_64
     );
     let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -969,6 +978,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
         |abstract_ir|::TARGET_ARCH_AARCH64
     );
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1024,6 +1034,7 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
     );
     bufs.input_program.entry_machine_id = 99u64;
     let missing_entry: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1078,6 +1089,7 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
             next.settled_app_1 = 701u64;
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
             let bad_policy: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+                @mutable bufs.carriers[..],
                 @bufs.input_program,
                 @bufs.ad_types[..],
                 @bufs.ad_bindings[..],
@@ -1128,6 +1140,7 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
     );
     bufs.ad_fns[0u64].assembly_target_req = |abstract_ir|::TARGET_REQ_X86_64;
     let target_mismatch: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1181,6 +1194,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     );
     bufs.ad_ops[5u64].operation_kind = 250u8;
     let bad_op: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1229,6 +1243,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     );
     bufs.ad_ops[5u64].left_value_id = 60u64;
     let bad_vreg: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1276,6 +1291,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     );
     bufs.ad_ops[1u64].register_class = 77u8;
     let bad_reg_class: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1323,6 +1339,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     );
     bufs.ad_ops[3u64].storage_byte_offset = 300u32;
     let bad_offset: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1379,6 +1396,7 @@ public machine test_selection_and_rewrites_preserve_the_full_call_span(
     bufs.ad_args[65] = 4;
     bufs.ad_ops[2].arguments.count = 64;
     let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1413,6 +1431,7 @@ public machine test_selection_and_rewrites_preserve_the_full_call_span(
     require_ok(bufs.selected_program.arguments.count == 66 && bufs.si_arg_vregs[65] == 4);
     bufs.input_program.arguments.count = 65;
     let truncated: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1463,6 +1482,7 @@ public machine test_front_half_empty_selections_disables_optional_optimizations(
         |abstract_ir|::TARGET_ARCH_X86_64
     );
     let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @mutable bufs.carriers[..],
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],

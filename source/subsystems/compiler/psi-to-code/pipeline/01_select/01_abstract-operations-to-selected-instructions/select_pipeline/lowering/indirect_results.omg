@@ -8,6 +8,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
 
 public machine project(
+    rows: @[|record|::Field],
     plan: @|record|::Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
     si_functions: @mutable [|selected|::SelectedFunctionEntry],
@@ -29,6 +30,7 @@ public machine project(
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let empty: [u32; 0] = [];
     destination > 0 && destination <= pointer && plan.count <= pointer - destination && transfer(
+        rows,
         plan,
         out,
         si_functions,
@@ -48,6 +50,7 @@ public machine project(
 }
 
 public machine returned(
+    rows: @[|record|::Field],
     plan: @|record|::Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
     si_functions: @mutable [|selected|::SelectedFunctionEntry],
@@ -69,6 +72,7 @@ public machine returned(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     sources.length == plan.count && transfer(
+        rows,
         plan,
         out,
         si_functions,
@@ -88,6 +92,7 @@ public machine returned(
 }
 
 machine transfer(
+    rows: @[|record|::Field],
     plan: @|record|::Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
     si_functions: @mutable [|selected|::SelectedFunctionEntry],
@@ -113,14 +118,14 @@ machine transfer(
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     terminates by remaining {
     transition {
-        !plan.indirect || plan.count == 0 || pointer == 0 || pointer >= |selected|::MAX_SELECTED_VREGS -> false,
+        plan.count > rows.length || !plan.indirect || plan.count == 0 || pointer == 0 || pointer >= |selected|::MAX_SELECTED_VREGS -> false,
         remaining == 0 -> true,
-        index >= plan.types.length || index >= plan.offsets.length -> false,
+        index >= rows.length -> false,
         _ -> {
-            let ty: u8 = plan.types[index];
+            let ty: u8 = rows[index].scalar_type;
             let bits: u16 = |ir|::integer_bits(ty);
             let bytes: u64 = ((bits as u64) + 7) >> 3;
-            let offset: u64 = plan.offsets[index] as u64;
+            let offset: u64 = rows[index].offset as u64;
             let loading: bool8 = destination != 0;
             mutable next: u64 = scratch;
             let value: u64 = match {
@@ -163,7 +168,7 @@ machine transfer(
                                 false -> 0u16
                             }
                         ),
-                        memory_offset: plan.offsets[index] as u32,
+                        memory_offset: rows[index].offset as u32,
                         memory_width_bytes: bytes as u8,
                         ..
                     };
@@ -174,6 +179,7 @@ machine transfer(
                             false,
                         _ ->
                             transfer(
+                                rows,
                                 plan,
                                 out,
                                 si_functions,

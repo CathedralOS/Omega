@@ -238,10 +238,10 @@ public machine find_external_import_by_boundary(
         boundary_id: u64,
         index: u64
     ) -> u64
-        requires index <= MAX_EXTERNAL_IMPORTS
-        terminates by MAX_EXTERNAL_IMPORTS - index {
+        requires index <= table.entries.length
+        terminates by table.entries.length - index {
         transition {
-            index >= table.count || index >= MAX_EXTERNAL_IMPORTS -> MAX_EXTERNAL_IMPORTS,
+            table.count > table.entries.length || index >= table.count -> table.entries.length,
             table.entries[index].boundary_id == boundary_id -> index,
             _ -> scan(table, boundary_id, index + 1u64)
         }
@@ -253,8 +253,9 @@ public machine same_imports(
     left: @ExternalImportTable,
     right: @ExternalImportTable
 ) -> bool8 {
-    left.count == right.count && left.count <= left.entries.length && left.name_len == right.name_len && left.name_len <= left.name_pool.length
-        && left.has_process_exit == right.has_process_exit && (!left.has_process_exit || left.process_exit_import_index == right.process_exit_import_index)
+    left.count == right.count && left.count <= left.entries.length && right.count <= right.entries.length
+        && left.name_len == right.name_len && left.name_len <= left.name_pool.length && right.name_len <= right.name_pool.length
+        && left.has_process_exit == right.has_process_exit && (!left.has_process_exit || (left.process_exit_import_index < left.count && left.process_exit_import_index == right.process_exit_import_index))
         && left.darwin.current_version == right.darwin.current_version && equal_bytes(@left.darwin.library [..], @right.darwin.library [..], 0)
         && equal_bytes(@left.darwin.loader[..], @right.darwin.loader[..], 0) && equal_bytes(
         @left.name_pool[..left.name_len],
@@ -286,14 +287,14 @@ public machine same_imports(
         terminates by first.entries.length - index {
         transition {
             index == first.count -> true,
-            index >= first.entries.length -> false,
+            index >= first.entries.length || index >= second.entries.length -> false,
             _ -> {
                 let before: ExternalImportEntry = first.entries[index];
                 let after: ExternalImportEntry = second.entries[index];
                 transition before.boundary_id == after.boundary_id && before.library_start == after.library_start && before.library_len == after.library_len
                         && before.symbol_start == after.symbol_start && before.symbol_len == after.symbol_len && before.is_process_exit == after.is_process_exit
                         && before.is_linux_syscall == after.is_linux_syscall && before.syscall_number == after.syscall_number && before.param_count == after.param_count
-                        && (before.param_count as u64) <= before.param_kinds.length && equal_bytes(
+                        && (before.param_count as u64) <= before.param_kinds.length && (after.param_count as u64) <= after.param_kinds.length && equal_bytes(
                         @before.param_kinds[..before.param_count as u64],
                         @after.param_kinds[..after.param_count as u64],
                         0

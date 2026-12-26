@@ -334,7 +334,8 @@ public const MAX_ABSTRACT_VREGS: u64 = 2049u64;
 // Instructions share a flat program table. Value identifiers restart in each function.
 public const MAX_ABSTRACT_OPERATIONS: u64 = |publication|::MAX_PROGRAM_OPERATIONS;
 public const MAX_ABSTRACT_BLOCKS: u64 = |publication|::MAX_PROGRAM_BLOCKS;
-public const MAX_ABSTRACT_CALL_ARGS: u64 = |call_defs|::MAX_SCALAR_PARAMETERS;
+// CallArgumentSpan.count is a u32. Storage is checked against the live operand slice.
+public const MAX_ABSTRACT_CALL_ARGS: u64 = 4294967295u64;
 // Checked integer operations are a sparse subset of all program operations.
 public const MAX_INTEGER_EVIDENCE: u64 = 8192u64;
 public const MAX_ABSTRACT_FACTS: u64 = 8192u64;
@@ -378,7 +379,7 @@ public machine scalar_type_span_valid(
     ensures !result || ((span.start as u64) <= types.length && (span.count as u64) <= types.length - (span.start as u64)) {
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
-    count <= MAX_ABSTRACT_CALL_ARGS && start <= types.length && count <= types.length - start && pool.count <= types.length && start <= pool.count
+    start <= types.length && count <= types.length - start && pool.count <= types.length && start <= pool.count
         && count <= pool.count - start
 }
 
@@ -389,7 +390,7 @@ public machine append_scalar_types(
 ) -> ScalarTypeSpanResult {
     let start: u64 = dest.count;
     let count: u64 = source.length;
-    transition count <= MAX_ABSTRACT_CALL_ARGS && start <= dest_types.length && count <= dest_types.length - start && start <= 4294967295u64 {
+    transition count <= 4294967295u64 && start <= dest_types.length && count <= dest_types.length - start && start <= 4294967295u64 {
         false -> ScalarTypeSpanResult { ok: false, span: |call_defs|::ScalarTypeSpan { .. } },
         true -> {
             copy_bytes(source, @mutable dest_types[start..start + count], 0u64);
