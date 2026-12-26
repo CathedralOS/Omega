@@ -1,5 +1,6 @@
 use prepare.omg as handoff;
 use {checked_program_to_psi}/production/publication/values/native_bindings.omg as native_imports;
+use {compiler_build_model}/native_bindings.omg as build_bindings;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
@@ -13,9 +14,11 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as lowered;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait StaticCandidateTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -27,25 +30,32 @@ machine add_provider(
     scope: u32,
     name: @[u8]
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_CONFORMANCE, scope, name);
     let symbol: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_MACHINE, owner, "read");
-    |fixtures|::require_ok(symbol > 0 && (symbol as u64) <= typed.sym_types.length);
-    typed.sym_types[(symbol - 1) as u64] = |types|::boundary_signature(typed, member);
+    |fixtures|::require_ok(symbol > 0);
+    |fixtures|::require_ok((symbol as u64) <= typed.sym_types.length);
+    |types|::sym_types_set(typed, (symbol - 1) as u64, |types|::boundary_signature(typed, member));
     let before: u32 = program.machine_count;
     let block: u32 = |ir|::append_block(program);
     let value: u32 = |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 5);
     |ir|::set_block_terminator(program, block, |ir|::TERM_RETURN, value, 0, 0, 0);
-    |fixtures|::require_ok(block != 0 && (before as u64) < program.machines.length);
-    program.machines[before as u64] = |ir|::LoweredMachine {
-        sym_id: symbol,
-        spec_id: before + 1,
-        entry_block: block,
-        block_start: block - 1,
-        block_count: 1,
-        return_type: |types|::TYPE_U64,
-        ..
-    };
+    |fixtures|::require_ok(block != 0);
+    |fixtures|::require_ok(before < 65536u32);
+    |fixtures|::require_ok(|ir|::set_machines_at(
+        program,
+        before as u64,
+        |ir|::LoweredMachine {
+            sym_id: symbol,
+            spec_id: before + 1,
+            entry_block: block,
+            block_start: block - 1,
+            block_count: 1,
+            return_type: |types|::TYPE_U64,
+            ..
+        }
+    ));
     program.machine_count = before + 1;
     |ir|::record_machine_requirement(program, before, member);
 }
@@ -68,6 +78,7 @@ machine matches(
 
 public machine test_publish_only_the_selected_provider_for_a_repeated_boundary()
     satisfies StaticCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Root);
@@ -75,6 +86,7 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary()
 
 public machine test_publish_provider_from_an_imported_product_file()
     satisfies StaticCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Local);
@@ -82,6 +94,7 @@ public machine test_publish_provider_from_an_imported_product_file()
 
 public machine test_dependency_provider_preserves_the_declaring_package()
     satisfies StaticCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Dependency);
@@ -97,18 +110,38 @@ machine check_selection(
     bufs: @mutable |fixtures|::CanonicalPsiartTestBufs,
     location: Location
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
-    mutable program: |ir|::LoweredProgram;
-    |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
+    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |handoff|::make_verdict();
+    check_selection_in_tables(bufs, location, @mutable resolved, @mutable typed, @mutable program, @mutable verdict);
+    |handoff|::release_verdict(move verdict);
+    |handoff|::release_program(move program);
+    |handoff|::release_typed(move typed);
+    |handoff|::release_resolved(move resolved);
+}
+
+machine check_selection_in_tables(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs,
+    location: Location,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    |fixtures|::build_constant_add_program(resolved, typed, program);
     let imported: bool8 = !(location in Location::Root);
     let scope: u32 = match imported {
         false -> |symbols|::ROOT_SYMBOL,
-        true -> |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, "selected")
+        true -> |fixtures|::declare_symbol(resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, "selected")
     };
     let slot: u64 = (scope as u64) -| 1;
-    |fixtures|::require_ok(scope != 0 && slot < resolved.module_filename.length);
+    |fixtures|::require_ok(scope != 0);
+    |fixtures|::require_ok(slot < resolved.module_filename.length);
     match imported {
         true -> {
             let filename: u32 = |symbols|::intern_name(@mutable resolved.names, "backends/choices.omg");
@@ -117,7 +150,7 @@ machine check_selection(
                     mutable dependency: |provenance|::PackageKeyIdentity;
                     dependency.digest[0] = 2;
                     |fixtures|::require_ok(|symbols|::retain_file(
-                        @mutable resolved,
+                        resolved,
                         |symbols|::ModuleFile {
                             scope: scope,
                             filename: filename,
@@ -126,66 +159,68 @@ machine check_selection(
                     ));
                 },
                 false -> {
-                    resolved.module_filename[slot] = filename;
+                    |symbols|::module_filename_set(resolved, slot, filename);
                 }
             };
         },
         false -> {}
     };
-    let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_TRAIT, scope, "Console");
-    |fixtures|::require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
-    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_TRAIT, scope, "Console");
+    |fixtures|::require_ok(owner > 0);
+    |fixtures|::require_ok((owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    |symbols|::symbol_is_boundary_trait_set(resolved, (owner - 1) as u64, true);
     let first: u32 = typed.pool.args_count;
-    let app: u32 = |fixtures|::boundary_application(@mutable resolved, @mutable typed, owner, "read", first, |types|::TYPE_U64);
+    let app: u32 = |fixtures|::boundary_application(resolved, typed, owner, "read", first, |types|::TYPE_U64);
     |fixtures|::require_ok(app == 1);
-    let member: u32 = typed.boundary_applications[0].symbol;
-    _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
-    let result: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
-    program.blocks[0].term_val_a = result;
-    add_provider(@mutable resolved, @mutable typed, @mutable program, member, scope, "Other");
-    add_provider(@mutable resolved, @mutable typed, @mutable program, member, scope, "Actual");
-    |ir|::record_boundary_provider_selection(@mutable program, member, 3);
-    mutable verdict: |checked|::CheckedProgramVerdict;
-    |checked|::init_checked_verdict(@mutable verdict);
+    let member: u32 = |types|::boundary_applications_get(typed, 0).symbol;
+    _ = |ir|::append_inst(program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
+    let result: u32 = |ir|::append_inst(program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
+    mutable blk0: |ir|::LoweredBlock = |ir|::blocks_at(program, 0);
+    blk0.term_val_a = result;
+    |fixtures|::require_ok(|ir|::set_blocks_at(program, 0, blk0));
+    add_provider(resolved, typed, program, member, scope, "Other");
+    add_provider(resolved, typed, program, member, scope, "Actual");
+    |ir|::record_boundary_provider_selection(program, member, 3);
+    |checked|::init_checked_verdict(verdict);
     verdict.admitted = true;
     verdict.checked_machine_count = 3;
     mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
     // Linux x86-64 has TargetProfile identity tag 2 but ProductTarget code 1.
     custody.requested_target_id = 2;
     custody.selection_target_id = 2;
-    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |handoff|::freeze(resolved, typed, @mutable program.types);
     let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_checked_callable(
-        @program,
-        @verdict,
+        program,
+        verdict,
         @custody,
         |stage|::CallablePurpose::Application,
         1,
-        program.machines[0].sym_id,
+        |ir|::machines_at(program, 0).sym_id,
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
     check_selected_publication(bufs, @published, location);
     match imported {
         true -> {
-            resolved.module_in_build_scope[slot] = true;
-            |handoff|::freeze(@resolved, @typed, @mutable program.types);
+            |symbols|::module_in_build_scope_set(resolved, slot, true);
+            |handoff|::freeze(resolved, typed, @mutable program.types);
             let foreign: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
-                @program,
-                @verdict,
+                program,
+                verdict,
                 @custody,
                 @mutable bufs.workspace,
                 @mutable bufs.out_bytes[..]
             );
             |fixtures|::require_ok(!foreign.result.ok);
-            resolved.module_in_build_scope[slot] = false;
+            |symbols|::module_in_build_scope_set(resolved, slot, false);
         },
         false -> {}
     };
-    |ir|::record_boundary_provider_selection(@mutable program, member, 2);
-    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |ir|::record_boundary_provider_selection(program, member, 2);
+    |handoff|::freeze(resolved, typed, @mutable program.types);
     let conflict: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
-        @program,
-        @verdict,
+        program,
+        verdict,
         @custody,
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
@@ -203,23 +238,31 @@ machine check_selected_publication(
 )
     crashes? Trap {
     |fixtures|::require_semantic_round_trip(bufs, published.result);
-    |fixtures|::require_ok(bufs.workspace.input.candidate_count == 1 && bufs.workspace.input.boundary_machine_count == 1);
-    |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_candidates[0].boundary == 1 && bufs.workspace.reopen.tables.provider_candidates[0].candidate == 3);
-    |fixtures|::require_ok(|closed|::closed_requires_host_trust(@published.closed_module) && !published.closed_module.prep_ok);
+    |fixtures|::require_ok(bufs.workspace.input.candidate_count == 1);
+    |fixtures|::require_ok(bufs.workspace.input.boundary_machine_count == 1);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_candidates[0].boundary == 1);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_candidates[0].candidate == 3);
+    |fixtures|::require_ok(|closed|::closed_requires_host_trust(@published.closed_module));
+    |fixtures|::require_ok(!published.closed_module.prep_ok);
     // Both calls share a single checked requirement. The provider body
     // remains a distinct machine with its own proof declaration.
     |fixtures|::require_ok(bufs.workspace.scratch.checked_boundary_count == 1);
-    |fixtures|::require_ok(bufs.workspace.reopen.tables.boundary_machines[0].has_declaration);
-    |fixtures|::require_ok(bufs.workspace.reopen.tables.boundary_machines[0].has_owning_service && bufs.workspace.reopen.tables.boundary_machines[0].owning_service == 1);
+    |fixtures|::require_ok(bufs.semantic_decode.boundary_machines[0].has_declaration);
+    |fixtures|::require_ok(bufs.semantic_decode.boundary_machines[0].has_owning_service);
+    |fixtures|::require_ok(bufs.semantic_decode.boundary_machines[0].owning_service == 1);
     |fixtures|::require_ok(bufs.workspace.reopen.tables.services[0].identity == bufs.workspace.reopen.tables.provider_candidates[0].receiving_application);
-    |fixtures|::require_ok(bufs.workspace.reopen.tables.boundary_envelopes[0].present && bufs.workspace.reopen.tables.boundary_envelopes[0].owner_id == 1);
+    |fixtures|::require_ok(bufs.semantic_decode.boundary_envelopes[0].present);
+    |fixtures|::require_ok(bufs.semantic_decode.boundary_envelopes[0].owner_id == 1);
     let written: u64 = published.result.written;
-    |fixtures|::require_ok(written > 0 && written <= bufs.out_bytes.length);
+    |fixtures|::require_ok(written > 0);
+    |fixtures|::require_ok(written <= bufs.out_bytes.length);
     let bytes: @[u8] = @bufs.out_bytes[..written];
     let envelope: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(bytes, |closed|::default_load_limits());
     let start: u64 = envelope.slices.semantic_start;
     let length: u64 = envelope.slices.semantic_len;
-    |fixtures|::require_ok(envelope.status == |artifact|::ENV_OK && start <= bytes.length && length <= bytes.length - start);
+    |fixtures|::require_ok(envelope.status == |artifact|::ENV_OK);
+    |fixtures|::require_ok(start <= bytes.length);
+    |fixtures|::require_ok(length <= bytes.length - start);
     let semantic: @[u8] = @bytes[start..start + length];
     let names: @[|prefix|::IdentitySlot] = @bufs.workspace.scratch.identity_slots[..];
     |fixtures|::require_ok(matches(semantic, names, bufs.workspace.reopen.tables.provider_candidates[0].source_requirement_identity, "Console::read"));
@@ -234,16 +277,20 @@ machine check_selected_publication(
     let position: u64 = bufs.workspace.reopen.tables.provider_selections[0].target_start;
     let size: u64 = bufs.workspace.reopen.tables.provider_selections[0].target_length;
     let end: u64 = position +| size;
-    |fixtures|::require_ok(position < end && end <= semantic.length && |fixtures|::slices_equal(@semantic[position..end], "linux_x86_64"));
+    |fixtures|::require_ok(position < end);
+    |fixtures|::require_ok(end <= semantic.length);
+    |fixtures|::require_ok(|fixtures|::slices_equal(@semantic[position..end], "linux_x86_64"));
     match !(location in Location::Root) {
         true -> {
             let boundary: |codec|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[0];
             let owner_end: u64 = boundary.owner_start +| boundary.owner_len;
-            |fixtures|::require_ok(boundary.owner_start < owner_end && owner_end <= bufs.workspace.input.name_pool.length);
+            |fixtures|::require_ok(boundary.owner_start < owner_end);
+            |fixtures|::require_ok(owner_end <= bufs.workspace.input.name_pool.length);
             match location in Location::Dependency {
                 true -> {
                     let offset: u64 = bufs.workspace.reopen.tables.provider_selections[0].provider_package_offset;
-                    |fixtures|::require_ok(offset < semantic.length && semantic[offset] == 2);
+                    |fixtures|::require_ok(offset < semantic.length);
+                    |fixtures|::require_ok(semantic[offset] == 2);
                     |fixtures|::require_ok(boundary.source.package_key[0] == 2);
                 },
                 false -> {
@@ -256,7 +303,6 @@ machine check_selected_publication(
         },
         false -> {}
     };
-
     |fixtures|::require_ok(!|fixtures|::local_admission(bytes, @published.closed_module.identity, published.result.entry_machine_id, 3));
     |fixtures|::require_ok(|report|::reopen_publication_in(
         bytes,
@@ -282,43 +328,51 @@ machine check_selected_publication(
     ) in |report|::ReopenedPublication::Refused);
 
     |fixtures|::require_ok(|stage|::all_boundaries_discharged(@bufs.workspace));
-    bufs.workspace.input.candidates[0].boundary = 2;
+    bufs.workspace.input.boundary_machines[0].selected_provider.boundary = 2;
     |fixtures|::require_ok(!|stage|::all_boundaries_discharged(@bufs.workspace));
-    bufs.workspace.input.candidates[0].boundary = 1;
+    bufs.workspace.input.boundary_machines[0].selected_provider.boundary = 1;
 }
 
 public machine test_application_publication_discharges_provider_and_native_bindings_fail_closed()
     satisfies StaticCandidateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
-    mutable program: |ir|::LoweredProgram;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
+    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
     // Entry machine must return unit with zero parameters for publish_for_entry("main").
-    let entry_sym: u32 = program.machines[0].sym_id;
-    |fixtures|::require_ok(entry_sym > 0u32 && (entry_sym as u64) <= resolved.symbol_name.length && (entry_sym as u64) <= typed.sym_types.length);
+    let entry_sym: u32 = |ir|::machines_at(@program, 0).sym_id;
+    |fixtures|::require_ok(entry_sym > 0u32);
+    |fixtures|::require_ok((entry_sym as u64) <= resolved.symbol_name.length);
+    |fixtures|::require_ok((entry_sym as u64) <= typed.sym_types.length);
     let entry_slot: u64 = (entry_sym - 1u32) as u64;
     let main_name_id: u32 = |symbols|::intern_name(@mutable resolved.names, "main");
-    resolved.symbol_name[entry_slot] = main_name_id;
+    |symbols|::symbol_name_set(@mutable resolved, entry_slot, main_name_id);
     mutable entry_decl: |lowered|::Declaration = |lowered|::declaration_at(@program.types, entry_slot);
     entry_decl.entry_name = main_name_id;
     |fixtures|::require_ok(|lowered|::set_declaration(@mutable program.types, entry_slot, entry_decl));
     let unit_fn: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, typed.pool.args_count, 0u32, |types|::TYPE_UNIT);
-    typed.sym_types[entry_slot] = unit_fn;
-    program.machines[0].return_type = |types|::TYPE_UNIT;
-    program.blocks[0].term_val_a = 0u32;
+    |types|::sym_types_set(@mutable typed, entry_slot, unit_fn);
+    mutable m0: |ir|::LoweredMachine = |ir|::machines_at(@program, 0);
+    m0.return_type = |types|::TYPE_UNIT;
+    |fixtures|::require_ok(|ir|::set_machines_at(@mutable program, 0, m0));
+    mutable blk0: |ir|::LoweredBlock = |ir|::blocks_at(@program, 0);
+    blk0.term_val_a = 0u32;
+    |fixtures|::require_ok(|ir|::set_blocks_at(@mutable program, 0, blk0));
 
     let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "HostIo");
-    |fixtures|::require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
-    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    |fixtures|::require_ok(owner > 0);
+    |fixtures|::require_ok((owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    |symbols|::symbol_is_boundary_trait_set(@mutable resolved, (owner - 1) as u64, true);
     let first: u32 = typed.pool.args_count;
     let app: u32 = |fixtures|::boundary_application(@mutable resolved, @mutable typed, owner, "write", first, |types|::TYPE_U64);
     |fixtures|::require_ok(app == 1);
-    let member: u32 = typed.boundary_applications[0].symbol;
+    let member: u32 = |types|::boundary_applications_get(@typed, 0).symbol;
     _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
 
-    mutable verdict: |checked|::CheckedProgramVerdict;
+    mutable verdict: |checked|::CheckedProgramVerdict = |handoff|::make_verdict();
     |checked|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
     verdict.checked_machine_count = 1;
@@ -336,7 +390,8 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    |fixtures|::require_ok(!refused.result.ok && refused.result.error_code == |stage|::CANONICAL_PUB_CUSTODY_REFUSED);
+    |fixtures|::require_ok(!refused.result.ok);
+    |fixtures|::require_ok(refused.result.error_code == |stage|::CANONICAL_PUB_CUSTODY_REFUSED);
 
     // Positive: discharging the boundary requirement via NativeBinding admits publication and retains the binding.
     |fixtures|::require_ok(|ir|::record_native_binding(
@@ -360,36 +415,50 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    |fixtures|::require_ok(published.result.ok && bufs.workspace.published_native_binding_count == 1u64);
-    program.native_binding_bytes[0] = 0;
-    program.native_binding_bytes[12] = 0;
+    |fixtures|::require_ok(published.result.ok);
+    |fixtures|::require_ok(bufs.workspace.published_native_binding_count == 1u64);
+    |fixtures|::require_ok(|ir|::set_native_binding_bytes_at(@mutable program, 0, 0));
+    |fixtures|::require_ok(|ir|::set_native_binding_bytes_at(@mutable program, 12, 0));
     |fixtures|::require_ok(bufs.workspace.published_native_bytes_used == 21);
-    |fixtures|::require_ok(bufs.workspace.published_native_bytes[0] == 107 && bufs.workspace.published_native_bytes[12] == 87);
+    |fixtures|::require_ok(bufs.workspace.published_native_bytes[0] == 107);
+    |fixtures|::require_ok(bufs.workspace.published_native_bytes[12] == 87);
     |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].parameter_count == 0);
     |fixtures|::require_ok(|stage|::all_boundaries_discharged(@bufs.workspace));
     bufs.workspace.published_native_bindings[0].boundary_id = 2;
     |fixtures|::require_ok(!|stage|::all_boundaries_discharged(@bufs.workspace));
     bufs.workspace.published_native_bindings[0].boundary_id = 1;
-    |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].boundary_id == 1u64 && bufs.workspace.published_native_bindings[0].binding_kind == |ir|::NATIVE_BINDING_DLL_IMPORT);
+    |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].boundary_id == 1u64);
+    match bufs.workspace.published_native_bindings[0].provider {
+        |build_bindings|::Provider::Native { locator } -> |fixtures|::require_ok(locator in |build_bindings|::Locator::PeByOrdinal),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |handoff|::release_verdict(move verdict);
+    |handoff|::release_program(move program);
+    |handoff|::release_typed(move typed);
+    |handoff|::release_resolved(move resolved);
 }
 
 public trait NativeBindingTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_native_names_and_instantiated_parameter_carriers()
     satisfies NativeBindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
-    mutable program: |ir|::LoweredProgram;
+    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
+    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
     |types|::init_typed_side_table(@mutable typed);
     |ir|::init_lowered_program(@mutable program);
     |fixtures|::require_ok(|ir|::record_native_binding(@mutable program, 1, |ir|::NATIVE_BINDING_DLL_IMPORT, 1, 1, 0, 0, "kernel32.dll", "WriteFile", ""));
     // The declared signature differs from the instantiated application.
-    typed.boundary_owner[0] = 2;
+    |types|::boundary_owner_set(@mutable typed, 0, 2);
     let declaration_start: u32 = typed.pool.args_count;
-    typed.sym_types[0] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, declaration_start, 0, |types|::TYPE_U64);
+    |types|::sym_types_set(@mutable typed, 0, |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, declaration_start, 0, |types|::TYPE_U64));
     let reference: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, |types|::TYPE_U64, |types|::REF_ACCESS_SHARED, 0);
     let slice: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0, 0);
     let view: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, slice, |types|::REF_ACCESS_SHARED, 0);
@@ -402,7 +471,7 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     let application: u32 = |types|::retain_boundary_application(@mutable typed, 1, 0, 0, signature, 0, 0);
     |fixtures|::require_ok(application == 1);
     let applications: [u32; 1] = [application];
-    mutable imports: [|stage|::PublishedNativeBinding; 1];
+    mutable imports: [|build_bindings|::Published; 1];
     mutable bytes: [u8; 21];
     mutable count: u64 = 0;
     mutable used: u64 = 0;
@@ -416,8 +485,13 @@ public machine test_native_names_and_instantiated_parameter_carriers()
         @mutable bytes[..],
         @mutable used
     ));
-    |fixtures|::require_ok(count == 1 && used == 21 && imports[0].parameter_count == 4);
-    |fixtures|::require_ok(imports[0].parameter_kinds[0] == 1 && imports[0].parameter_kinds[1] == 2 && imports[0].parameter_kinds[2] == 3 && imports[0].parameter_kinds[3] == 3);
+    |fixtures|::require_ok(count == 1);
+    |fixtures|::require_ok(used == 21);
+    |fixtures|::require_ok(imports[0].parameter_count == 4);
+    |fixtures|::require_ok(imports[0].parameter_kinds[0] == 1);
+    |fixtures|::require_ok(imports[0].parameter_kinds[1] == 2);
+    |fixtures|::require_ok(imports[0].parameter_kinds[2] == 3);
+    |fixtures|::require_ok(imports[0].parameter_kinds[3] == 3);
 
     // Spare allocation cannot make an out-of-range symbol available.
     program.native_binding_bytes_used = 20;
@@ -430,5 +504,8 @@ public machine test_native_names_and_instantiated_parameter_carriers()
         @mutable bytes[..],
         @mutable used
     ));
-    |fixtures|::require_ok(count == 0 && used == 0);
+    |fixtures|::require_ok(count == 0);
+    |fixtures|::require_ok(used == 0);
+    |handoff|::release_program(move program);
+    |handoff|::release_typed(move typed);
 }

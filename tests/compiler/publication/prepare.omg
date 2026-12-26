@@ -4,12 +4,307 @@ use {prepared_typed_trees_to_lowered_program}/lower/freeze_types.omg as lowering
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_types.omg as lowered;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {checked_program_to_psi}/cleanup.omg;
+use {checked_program_to_psi}/production/build_requests.omg as requests;
+use {checked_program_to_psi}/production/machines/boolean_edges.omg as edges;
+use {checked_program_to_psi}/production/publication/translation_arenas.omg as arenas_mod;
+use {checked_program_to_psi}/production/storage_types.omg as storage;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data SemanticDecodeScratch {
+    scalar_invariants: [|proof_crash|::InvariantSpan; 64];
+    structural_types: [|structural|::StructuralRow; 128];
+    boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
+    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 64];
+    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 64];
+    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 64];
+    callable_contracts: [|callable_contract|::CallableContractRow; 64];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; 64];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; 64];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 64];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; 64];
+    machines: [|catalog|::MachineEntryRow; 64];
+    descriptor_edges: [u64; 128];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
+}
+
+public machine decode_semantic_module_simple(
+    bytes: @[u8],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    scratch: @mutable SemanticDecodeScratch
+) -> |catalog|::SemanticModuleResult {
+    |catalog|::decode_semantic_module(
+        bytes,
+        identity_slots,
+        tables,
+        @mutable scratch.scalar_invariants[..],
+        @mutable scratch.structural_types[..],
+        @mutable scratch.boundary_machines[..],
+        @mutable scratch.calling_abi_signatures[..],
+        @mutable scratch.calling_policy_requests[..],
+        @mutable scratch.unoptimized_behavior[..],
+        @mutable scratch.callable_contracts[..],
+        @mutable scratch.callable_descriptors[..],
+        @mutable scratch.machine_envelopes[..],
+        @mutable scratch.boundary_envelopes[..],
+        @mutable scratch.declaration_contracts[..],
+        @mutable scratch.machines[..],
+        @mutable scratch.descriptor_edges[..],
+        @mutable scratch.native_layouts[..]
+    )
+}
+
+public machine make_resolved(
+) -> |symbols|::ResolvedSyntaxSideTable
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as owned } -> move owned
+    }
+}
+
+public machine release_resolved(
+    resolved: |symbols|::ResolvedSyntaxSideTable
+)
+    reaches |vm|::OsPageMemory {
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine make_typed(
+) -> |types|::TypedSyntaxSideTable
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as owned } -> {
+            mutable typed: |types|::TypedSyntaxSideTable = move owned;
+            _ = |dyn|::ensure_len_zeroed_in_place::<|types|::FieldApplication>(@mutable typed.field_applications, 64u64);
+            _ = |dyn|::ensure_len_zeroed_in_place::<|types|::BoundaryApplication>(@mutable typed.boundary_applications, 64u64);
+            _ = |dyn|::ensure_len_zeroed_in_place::<|types|::BuildSelection>(@mutable typed.selections, 64u64);
+            move typed
+        }
+    }
+}
+
+public machine release_typed(
+    typed: |types|::TypedSyntaxSideTable
+)
+    reaches |vm|::OsPageMemory {
+    |types|::typed_syntax_side_table_release(move typed);
+}
+
+public machine set_type_arg(
+    pool: @mutable |types|::TypePool,
+    slot: u64,
+    value: u32
+) {
+    let args: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.args);
+    match slot < args.length {
+        true -> {
+            args[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine make_program(
+) -> |ir|::LoweredProgram
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as owned } -> move owned
+    }
+}
+
+public machine release_program(
+    program: |ir|::LoweredProgram
+)
+    reaches |vm|::OsPageMemory {
+    |ir|::lowered_program_release(move program);
+}
+
+public machine make_verdict(
+) -> |checks|::CheckedProgramVerdict
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |checks|::verdict_create() {
+        |checks|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checks|::VerdictCreateOutcome::Ok { verdict as owned } -> move owned
+    }
+}
+
+public machine release_verdict(
+    verdict: |checks|::CheckedProgramVerdict
+)
+    reaches |vm|::OsPageMemory {
+    |checks|::verdict_release(move verdict);
+}
+
+public machine make_lowered_types(
+) -> |lowered|::LoweredTypes
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |lowered|::lowered_types_create() {
+        |lowered|::LoweredTypesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredTypesCreateOutcome::Ok { types as owned } -> move owned
+    }
+}
+
+public machine release_lowered_types(
+    frozen: |lowered|::LoweredTypes
+)
+    reaches |vm|::OsPageMemory {
+    |lowered|::lowered_types_release(move frozen);
+}
+
+public machine make_arenas(
+    inst_cap: u64,
+    local_cap: u64,
+    type_cap: u64,
+    machine_cap: u64,
+    block_cap: u64
+) -> |arenas_mod|::Stage07TranslationArenas
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |arenas_mod|::create(inst_cap, local_cap, type_cap, machine_cap, block_cap, 64u64) {
+        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as owned } -> move owned
+    }
+}
+
+public machine release_arenas(
+    arenas: |arenas_mod|::Stage07TranslationArenas
+)
+    reaches |vm|::OsPageMemory {
+    |arenas_mod|::release(move arenas);
+}
+
+public machine make_companion_names(
+) -> |requests|::CompanionNamePools
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |requests|::companion_name_pools_create() {
+        |requests|::CompanionNamePoolsOutcome::Failed -> {
+            crash Trap;
+        },
+        |requests|::CompanionNamePoolsOutcome::Ok { pools as owned } -> move owned
+    }
+}
+
+public machine release_companion_names(
+    pools: |requests|::CompanionNamePools
+)
+    reaches |vm|::OsPageMemory {
+    |requests|::companion_name_pools_release(move pools);
+}
+
+public machine make_type_map(
+    capacity: u64
+) -> |storage|::TypeMap
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |storage|::create_type_map(capacity) {
+        |storage|::TypeMapCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::TypeMapCreateOutcome::Ok { map as owned } -> move owned
+    }
+}
+
+public machine release_type_map(
+    map: |storage|::TypeMap
+)
+    reaches |vm|::OsPageMemory {
+    |storage|::release_type_map(move map);
+}
+
+public machine make_parameter_flow(
+    block_capacity: u64
+) -> |cleanup|::ParameterFlow
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |cleanup|::create(block_capacity) {
+        |cleanup|::ParameterFlowCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cleanup|::ParameterFlowCreateOutcome::Ok { flow as owned } -> move owned
+    }
+}
+
+public machine release_parameter_flow(
+    flow: |cleanup|::ParameterFlow
+)
+    reaches |vm|::OsPageMemory {
+    |cleanup|::release(move flow);
+}
+
+public machine enter_flow(
+    flow: @mutable |cleanup|::ParameterFlow,
+    index: u64,
+    first_param: u64,
+    first_arg: u64
+) -> |cleanup|::BlockRoots
+    crashes? Trap {
+    transition index < flow.blocks.length {
+        true -> |cleanup|::enter(flow, index, first_param, first_arg),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine make_layout(
+    block_capacity: u64
+) -> |edges|::Layout
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |edges|::create(block_capacity) {
+        |edges|::LayoutCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |edges|::LayoutCreateOutcome::Ok { layout as owned } -> move owned
+    }
+}
+
+public machine release_layout(
+    layout: |edges|::Layout
+)
+    reaches |vm|::OsPageMemory {
+    |edges|::release(move layout);
+}
 
 public machine freeze(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     output: @mutable |lowered|::LoweredTypes
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition |lowering|::freeze(resolved, typed, output, resolved.symbol_count as u64) {
         true -> {},
@@ -21,7 +316,8 @@ public machine freeze(
 
 public machine initialize(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
-) {
+)
+    reaches |vm|::OsPageMemory {
     |symbols|::init_side_table(resolved);
     |symbols|::intern_build_names(@mutable resolved.names, @mutable resolved.build_names)
 }
@@ -30,17 +326,20 @@ public machine carriers(
     typed: @|types|::TypedSyntaxSideTable,
     output: @mutable |lowered|::LoweredTypes
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = make_resolved();
     |symbols|::init_side_table(@mutable resolved);
     resolved.symbol_count = 2;
-    freeze(@resolved, typed, output)
+    freeze(@resolved, typed, output);
+    release_resolved(move resolved);
 }
 
 public machine entry_names(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     output: @mutable |lowered|::LoweredTypes
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition |lowering|::freeze_names(@resolved.names, @mutable output.publication.names) {
         true -> {},

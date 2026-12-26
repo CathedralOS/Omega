@@ -85,6 +85,9 @@ machine emit_projection(
                 true -> path.count,
                 false -> path.count -| 1
             };
+            let stored_view: bool8 = bytes || |views|::shared_byte_list(@typed.pool, inst.type_id as u32);
+            let next_slot: u64 = slot +| 1;
+            let next_is_length: bool8 = next_slot < program.insts.length && next_slot < program.inst_count as u64 && |lowered_ir|::insts_at(program, next_slot).op == |lowered_ir|::OP_COLLECTION_LENGTH;
             transition {
                 !write && !membership && place == 0 && |lowered_ir|::insts_at(program, root).op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && root <= 2147483647u64 && |storage|::scalar_field(typed, inst.type_id as u32) ->
                     |view_reads|::emit_element_view(typed, verdict, program, root, state, workspace, arenas, slot, @path),
@@ -95,11 +98,11 @@ machine emit_projection(
                 place == 0 || (membership && member == 0) -> invalid,
                 !write && !|arenas_mod|::needs_value_at(arenas, slot) && !|place_uses|::observes_place(program, slot) && aggregate -> state,
                 !write && root_place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
-                !write && !membership && |place_uses|::observes_place(program, slot) ->
+                !write && !membership && !(stored_view && next_is_length) && |place_uses|::observes_place(program, slot) ->
                     |place_updates|::observe_projection(slot, place, root_place.access, @path, state, workspace, arenas),
                 !write && aggregate ->
                     |place_uses|::capture_field(inst.type_id as u32, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace, arenas),
-                !write && (bytes || |views|::shared_byte_list(@typed.pool, inst.type_id as u32)) ->
+                !write && stored_view ->
                     |place_uses|::capture_field(inst.type_id as u32, |declaration|::ACCESS_SHARED_BORROW, slot, place, @path, state, workspace, arenas),
                 !write && |typed_table|::type_kind(@typed.pool, inst.type_id as u32) == |typed_table|::TY_KIND_REFERENCE && |projection|::nominal(@typed.pool, |typed_table|::type_data_a(@typed.pool, inst.type_id as u32)) ->
                     |view_reads|::emit_reference_field(typed, inst.type_id as u32, slot, place, @path, state, workspace, arenas),
@@ -198,7 +201,7 @@ machine fixed_u64_endpoint(
 ) -> FixedEndpoint {
     let invalid: FixedEndpoint = FixedEndpoint { .. };
     transition {
-        value_id == 0 || value_id > program.insts.length || value_id > verdict.value_rows.length -> invalid,
+        value_id == 0 || value_id > program.insts.length -> invalid,
         _ -> {
             let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, value_id - 1);
             transition {

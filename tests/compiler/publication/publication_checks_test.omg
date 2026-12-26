@@ -3,6 +3,8 @@ use {lowered_program_names}/lowered_types.omg as facts;
 use {checked_program_to_psi}/production/values/structural_joins.omg as joins;
 use {checked_program_to_psi}/production/values/field_projection.omg as projection;
 use {checked_program_to_psi}/cleanup.omg;
+use {checked_program_to_psi}/production/publication/translation_arenas.omg as arenas_mod;
+use {checked_program_to_psi}/production/publication/values/value_bindings.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -13,14 +15,29 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program_to_psi}/production/publication/structure/machines.omg;
 use {checked_program_to_psi}/production/publication/places/place_uses.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine join_mark_at(
+    flow: @|cleanup|::ParameterFlow,
+    slot: u64
+) -> u64 {
+    let places: @[|cleanup|::PlaceUse] = |dyn|::as_slice::<|cleanup|::PlaceUse>(@flow.places);
+    match slot < places.length {
+        true -> places[slot].join,
+        false -> 0u64
+    }
+}
 
 trait PublicationChecks {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 machine test_custody_requires_matching_deployment()
     satisfies PublicationChecks::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
     |fixtures|::require_ok(|publisher|::validate_publication_custody(@custody));
@@ -31,44 +48,51 @@ machine test_custody_requires_matching_deployment()
 
 machine test_local_bindings_belong_to_the_current_machine()
     satisfies PublicationChecks::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
-    mutable program: |lowered|::LoweredProgram;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = |handoff|::make_arenas(8u64, 4u64, 8u64, 2u64, 2u64);
+    mutable program: |lowered|::LoweredProgram = |handoff|::make_program();
     |lowered|::init_lowered_program(@mutable program);
     let local: u32 = |lowered|::append_local(@mutable program, 1, |types|::TYPE_U64, false, true);
     let load: |lowered|::LoweredInst = |lowered|::LoweredInst {
         op: |lowered|::OP_LOAD_LOCAL,
-        type_id: |types|::TYPE_U64 as u16,
+        type_id: |types|::TYPE_U64,
         arg_a: local,
         ..
     };
-    |machines|::begin_local_bindings(@mutable workspace, 0, 1);
-    workspace.local_places[0].id = 7;
-    workspace.local_val[0] = 9;
-    workspace.local_types[0] = |scalar|::unsigned_type(64);
-    |fixtures|::require_ok(|place_uses|::writable_record_root(@program, load, 7, @workspace));
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0, 1);
+    let place: |projection|::Place = |projection|::Place { id: 7, .. };
+    |arenas_mod|::set_local_places(@mutable arenas, 0, place);
+    |arenas_mod|::set_local_val(@mutable arenas, 0, 9);
+    |arenas_mod|::set_local_types(@mutable arenas, 0, |value_bindings|::pack_scalar_type(|scalar|::unsigned_type(64)));
+    |fixtures|::require_ok(|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
 
     // Neither a later machine nor an empty one can use the old place.
-    |machines|::begin_local_bindings(@mutable workspace, 1, 1);
-    |fixtures|::require_ok(!|place_uses|::writable_record_root(@program, load, 7, @workspace));
-    |machines|::begin_local_bindings(@mutable workspace, 0, 0);
-    |fixtures|::require_ok(!|place_uses|::writable_record_root(@program, load, 7, @workspace));
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 1, 1);
+    |fixtures|::require_ok(!|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0, 0);
+    |fixtures|::require_ok(!|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
 
     // Reusing the same interval must discard all three bindings.
-    |machines|::begin_local_bindings(@mutable workspace, 0, 1);
-    |fixtures|::require_ok(workspace.local_places[0].id == 0 && workspace.local_val[0] == 0);
-    |fixtures|::require_ok(workspace.local_types[0].tag == 0 && workspace.local_types[0].width == 0)
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0, 1);
+    |fixtures|::require_ok(|arenas_mod|::local_places_at(@arenas, 0).id == 0);
+    |fixtures|::require_ok(|arenas_mod|::local_val_at(@arenas, 0) == 0);
+    |fixtures|::require_ok(|arenas_mod|::local_types_at(@arenas, 0) == 0u16);
+    |handoff|::release_program(move program);
+    |handoff|::release_arenas(move arenas);
 }
 
 machine test_each_boundary_requires_its_own_supplier()
     satisfies PublicationChecks::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
     workspace.input.machine_count = 1;
     workspace.input.boundary_machine_count = 2;
     workspace.input.candidate_count = 1;
-    workspace.input.candidates[0].boundary = 1;
-    workspace.input.candidates[0].candidate = 1;
+    workspace.input.boundary_machines[0].selected_provider.boundary = 1;
+    workspace.input.boundary_machines[0].selected_provider.candidate = 1;
     workspace.published_native_binding_count = 1;
     workspace.published_native_bindings[0].boundary_id = 2;
     |fixtures|::require_ok(|publisher|::all_boundaries_discharged(@workspace));
@@ -78,30 +102,37 @@ machine test_each_boundary_requires_its_own_supplier()
 
 machine test_join_tracks_the_last_owned_place()
     satisfies PublicationChecks::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(4u64);
     mutable roots: |cleanup|::BlockRoots;
     let place: |projection|::Place = |projection|::Place { id: 1, storage: 1, .. };
     let limit: u64 = |codec|::CANONICAL_MAX_STRUCTURAL_PLACES;
     workspace.input.structural_type_count = 1;
     workspace.input.structural_types[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    workspace.input.structural_place_count = limit;
     workspace.input.blocks.count = 2;
     workspace.input.blocks.rows[0].exit = |scalar|::ScalarExit::Jump { successor: |scalar|::ScalarSuccessor { target: 2,.. } };
     workspace.input.block_ext_count = 1;
     workspace.input.block_exts[0].struct_arg_count = 1;
     workspace.input.struct_arg_count = 1;
     workspace.input.struct_args[0] = |codec|::PublishedStructArg { place_id: limit + 1, access: |tags|::ACCESS_OWNED, .. };
-    |fixtures|::require_ok(!|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable workspace.join_moved));
-    |fixtures|::require_ok(roots.inherited.count == 0 && !workspace.join_moved[limit - 1]);
+    |fixtures|::require_ok(!|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable flow));
+    |fixtures|::require_ok(roots.inherited.count == 0);
+    |fixtures|::require_ok(join_mark_at(@flow, limit - 1) == 0u64);
     workspace.input.struct_args[0].place_id = limit;
-    |fixtures|::require_ok(|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable workspace.join_moved));
-    |fixtures|::require_ok(roots.inherited.count == 1 && workspace.join_moved[limit - 1]);
+    |fixtures|::require_ok(|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable flow));
+    |fixtures|::require_ok(roots.inherited.count == 1);
+    |fixtures|::require_ok(join_mark_at(@flow, limit - 1) == 1u64);
+    |handoff|::release_parameter_flow(move flow);
 }
 
 machine test_policy_integer_storage_and_cast()
     satisfies PublicationChecks::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
     |types|::init_typed_side_table(@mutable typed);
     let interned_u64: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 64u32, 0u32);
     let interned_i32: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 32u32, 0u32);
@@ -111,13 +142,13 @@ machine test_policy_integer_storage_and_cast()
     let nested: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, wrapped_u64, 9u32, 0u32);
     let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 1, 0, 0);
     let other_policy: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 8, 0);
-    typed.sym_types[1] = wrapped_builtin;
-    mutable frozen: |facts|::LoweredTypes;
+    |types|::sym_types_set(@mutable typed, 1, wrapped_builtin);
+    mutable frozen: |facts|::LoweredTypes = |handoff|::make_lowered_types();
     |handoff|::carriers(@typed, @mutable frozen);
     |fixtures|::require_ok(|storage|::matches_field_value(@frozen, record, 2, |types|::TYPE_U64));
     |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, |types|::TYPE_I64));
     |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, other_policy));
-    typed.sym_types[1] = nested;
+    |types|::sym_types_set(@mutable typed, 1, nested);
     |handoff|::carriers(@typed, @mutable frozen);
     |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, wrapped_u64));
     |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_u64), |scalar|::unsigned_type(64u16)));
@@ -132,4 +163,6 @@ machine test_policy_integer_storage_and_cast()
     |fixtures|::require_ok(|storage|::scalar_type_for_type_id(@frozen, nested).tag == |scalar|::unknown_type().tag);
     |fixtures|::require_ok(!|storage|::fixed_integer(@frozen, nested));
     |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, nested) == |types|::TYPE_NONE);
+    |handoff|::release_lowered_types(move frozen);
+    |handoff|::release_typed(move typed);
 }

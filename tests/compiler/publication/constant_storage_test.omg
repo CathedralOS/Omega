@@ -6,10 +6,13 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use publish_canonical_psiart_test.omg as fixtures;
 
 public trait ConstantStorageTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -20,11 +23,14 @@ machine parameter(
     name: @[u8],
     index: u32
 ) -> u32
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let id: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_GENERIC_PARAM, owner, name);
-    |fixtures|::require_ok(id > 0 && (id as u64) <= typed.sym_types.length && (id as u64) <= resolved.symbol_decl_index.length);
+    |fixtures|::require_ok(id > 0);
+    |fixtures|::require_ok((id as u64) <= typed.sym_types.length);
+    |fixtures|::require_ok((id as u64) <= resolved.symbol_decl_index.length);
     |symbols|::set_symbol_decl_index(resolved, id, index);
-    typed.sym_types[(id - 1) as u64] = |types|::TYPE_U64;
+    |types|::sym_types_set(typed, (id - 1) as u64, |types|::TYPE_U64);
     id
 }
 
@@ -35,6 +41,7 @@ machine application(
     b: u32,
     c: u32
 ) -> u32
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let first: u32 = pool.args_count;
     |fixtures|::require_ok(|types|::append_type_arg(pool, a));
@@ -51,14 +58,21 @@ machine locator(
     index: u32,
     start: u32
 ) -> u32
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name);
     let slot: u64 = (owner as u64) -| 1;
-    |fixtures|::require_ok(owner > 0 && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
-    resolved.type_parameters[slot].start.arena_index = start;
-    resolved.type_parameters[slot].count = 3;
-    resolved.build_prelude_data[slot] = true;
-    typed.data_parameters[slot].arguments = 3;
+    |fixtures|::require_ok(owner > 0);
+    |fixtures|::require_ok(slot < typed.data_parameters.length);
+    |fixtures|::require_ok(slot < resolved.type_parameters.length);
+    mutable tp: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(resolved, slot);
+    tp.start.arena_index = start;
+    tp.count = 3;
+    |symbols|::type_parameters_set(resolved, slot, tp);
+    |symbols|::build_prelude_data_set(resolved, slot, true);
+    mutable dp: |types|::DataParameters = |types|::data_parameters_get(typed, slot);
+    dp.arguments = 3;
+    |types|::data_parameters_set(typed, slot, dp);
     |ir|::set_record_at(program, slot, |ir|::SourceRecord::Cases { first: index, count: 1 });
     owner
 }
@@ -74,49 +88,62 @@ machine payload(
     name: @[u8],
     label: @[u8]
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let variant: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_VARIANT, owner, name);
     let field: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_FIELD, variant, label);
-    |fixtures|::require_ok(variant > 0 && (variant as u64) <= typed.variant_owner.length && field > 0 && (field as u64) <= typed.sym_types.length);
-    |fixtures|::require_ok(index < program.cases.length && index < program.fields.length && index < typed.field_applications.length);
-    typed.variant_owner[(variant - 1) as u64] = owner;
-    typed.variant_arity[(variant - 1) as u64] = 1;
-    typed.sym_types[(field - 1) as u64] = declared;
-    typed.field_applications[index] = |types|::FieldApplication { receiver: receiver, symbol: field, type_id: applied };
-    program.cases[index] = |ir|::SourceCase { symbol: variant, first: index as u32, count: 1, .. };
-    program.fields[index] = |ir|::SourceField { symbol: field, type_id: declared, .. };
+    |fixtures|::require_ok(variant > 0);
+    |fixtures|::require_ok((variant as u64) <= typed.variant_owner.length);
+    |fixtures|::require_ok(field > 0);
+    |fixtures|::require_ok((field as u64) <= typed.sym_types.length);
+    |fixtures|::require_ok(index < typed.field_applications.length);
+    |fixtures|::require_ok(index <= 4294967295u64);
+    |types|::variant_owner_set(typed, (variant - 1) as u64, owner);
+    |types|::variant_arity_set(typed, (variant - 1) as u64, 1);
+    |types|::sym_types_set(typed, (field - 1) as u64, declared);
+    |types|::field_applications_set(typed, index, |types|::FieldApplication { receiver: receiver, symbol: field, type_id: applied });
+    |fixtures|::require_ok(|ir|::set_cases_at(program, index, |ir|::SourceCase { symbol: variant, first: index as u32, count: 1,.. }));
+    |fixtures|::require_ok(|ir|::set_fields_at(program, index, |ir|::SourceField { symbol: field, type_id: declared,.. }));
 }
 
 public machine test_zero_requires_the_exact_constant_application()
     satisfies ConstantStorageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
-    mutable program: |ir|::LoweredProgram;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
+    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
     let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Gate");
     let slot: u64 = (owner as u64) -| 1;
-    |fixtures|::require_ok(owner > 0 && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
-    resolved.type_parameters[slot].start.arena_index = 1;
-    resolved.type_parameters[slot].count = 1;
-    typed.data_parameters[slot].arguments = 1;
+    |fixtures|::require_ok(owner > 0);
+    |fixtures|::require_ok(slot < typed.data_parameters.length);
+    |fixtures|::require_ok(slot < resolved.type_parameters.length);
+    mutable tp: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, slot);
+    tp.start.arena_index = 1;
+    tp.count = 1;
+    |symbols|::type_parameters_set(@mutable resolved, slot, tp);
+    mutable dp: |types|::DataParameters = |types|::data_parameters_get(@typed, slot);
+    dp.arguments = 1;
+    |types|::data_parameters_set(@mutable typed, slot, dp);
     _ = parameter(@mutable resolved, @mutable typed, owner, "Number", 0);
     let field: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "code");
-    |fixtures|::require_ok(field > 0 && (field as u64) <= typed.sym_types.length);
-    typed.sym_types[(field - 1) as u64] = |types|::TYPE_U8;
+    |fixtures|::require_ok(field > 0);
+    |fixtures|::require_ok((field as u64) <= typed.sym_types.length);
+    |types|::sym_types_set(@mutable typed, (field - 1) as u64, |types|::TYPE_U8);
     |ir|::set_record_at(@mutable program, slot, |ir|::SourceRecord::Fields { first: 0, count: 1 });
-    program.fields[0] = |ir|::SourceField { symbol: field, type_id: |types|::TYPE_U8, .. };
+    |fixtures|::require_ok(|ir|::set_fields_at(@mutable program, 0, |ir|::SourceField { symbol: field, type_id: |types|::TYPE_U8,.. }));
     program.field_count = 1;
     let zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
     let first: u32 = typed.pool.args_count;
     |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, zero));
     let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, first, 1);
-    typed.field_applications[0] = |types|::FieldApplication { receiver: receiver, symbol: field, type_id: |types|::TYPE_U8 };
+    |types|::field_applications_set(@mutable typed, 0, |types|::FieldApplication { receiver: receiver, symbol: field, type_id: |types|::TYPE_U8 });
     typed.field_application_count = 1;
     _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, receiver, 0, 0, 0);
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = |handoff|::make_verdict();
     |checks|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
     |ir|::set_zeroable_application(@mutable program, slot, receiver);
@@ -126,15 +153,20 @@ public machine test_zero_requires_the_exact_constant_application()
     |ir|::set_zeroable_record(@mutable program, slot, true);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::release_verdict(move verdict);
+    |handoff|::release_program(move program);
+    |handoff|::release_typed(move typed);
+    |handoff|::release_resolved(move resolved);
 }
 
 public machine test_locator_widths_authenticate_nested_application_and_array()
     satisfies ConstantStorageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
-    mutable program: |ir|::LoweredProgram;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
+    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
     let outer: u32 = locator(@mutable resolved, @mutable typed, @mutable program, "ForeignBinding", 0, 4);
     let a: u32 = parameter(@mutable resolved, @mutable typed, outer, "ObjectLength", 3);
@@ -161,17 +193,20 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     program.field_count = 2;
     typed.field_application_count = 2;
     _ = |ir|::append_local(@mutable program, 100, binding, true, false);
-    program.machines[0].local_count = 1;
-    program.machines[0].param_count = 1;
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable main_machine: |ir|::LoweredMachine = |ir|::machines_at(@program, 0);
+    main_machine.local_count = 1;
+    main_machine.param_count = 1;
+    |fixtures|::require_ok(|ir|::set_machines_at(@mutable program, 0, main_machine));
+    mutable verdict: |checks|::CheckedProgramVerdict = |handoff|::make_verdict();
     |checks|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
-    verdict.exact_arithmetic_proved[2] = true;
+    |checks|::set_exact_arithmetic_proved(@mutable verdict, 2, true);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     |fixtures|::require_ok(bufs.workspace.input.structural_type_count == 4);
     let row: |publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[3];
-    |fixtures|::require_ok(row.name_start <= bufs.workspace.input.name_pool.length && row.name_len <= bufs.workspace.input.name_pool.length - row.name_start);
+    |fixtures|::require_ok(row.name_start <= bufs.workspace.input.name_pool.length);
+    |fixtures|::require_ok(row.name_len <= bufs.workspace.input.name_pool.length - row.name_start);
     |fixtures|::require_ok(|fixtures|::slices_equal(
         @bufs.workspace.input.name_pool[row.name_start..row.name_start + row.name_len],
         "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(9),integer(8),integer(0))"
@@ -182,25 +217,33 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     let scope: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let x: u64 = (outer as u64) -| 1;
     let y: u64 = (inner as u64) -| 1;
-    |fixtures|::require_ok(scope > |symbols|::ROOT_SYMBOL && x < resolved.core_vocabulary.length && y < resolved.core_vocabulary.length);
-    resolved.build_prelude_data[x] = false;
-    resolved.build_prelude_data[y] = false;
+    |fixtures|::require_ok(scope > |symbols|::ROOT_SYMBOL);
+    |fixtures|::require_ok(x < resolved.core_vocabulary.length);
+    |fixtures|::require_ok(y < resolved.core_vocabulary.length);
+    |symbols|::build_prelude_data_set(@mutable resolved, x, false);
+    |symbols|::build_prelude_data_set(@mutable resolved, y, false);
     |symbols|::set_symbol_parent(@mutable resolved, outer, scope);
     |symbols|::set_symbol_parent(@mutable resolved, inner, scope);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    resolved.core_vocabulary[x] = |vocabulary|::CoreVocabularyResult {
+    let foreign_vocab: |vocabulary|::CoreVocabularyResult = |vocabulary|::CoreVocabularyResult {
         found: true,
         vocab: |vocabulary|::core_vocabulary_new(|vocabulary|::CV_EXTERNAL_BINDING, |vocabulary|::EXT_BIND_FOREIGN)
     };
-    resolved.core_vocabulary[y] = resolved.core_vocabulary[x];
+    |symbols|::core_vocabulary_set(@mutable resolved, x, foreign_vocab);
+    |symbols|::core_vocabulary_set(@mutable resolved, y, foreign_vocab);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    resolved.core_vocabulary[y].vocab = |vocabulary|::core_vocabulary_new(|vocabulary|::CV_EXTERNAL_BINDING, |vocabulary|::EXT_BIND_DLL_IMPORT);
+    let dll_vocab: |vocabulary|::CoreVocabularyResult = |vocabulary|::CoreVocabularyResult {
+        found: true,
+        vocab: |vocabulary|::core_vocabulary_new(|vocabulary|::CV_EXTERNAL_BINDING, |vocabulary|::EXT_BIND_DLL_IMPORT)
+    };
+    |symbols|::core_vocabulary_set(@mutable resolved, y, dll_vocab);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     let imported: |publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[3];
-    |fixtures|::require_ok(imported.name_start <= bufs.workspace.input.name_pool.length && imported.name_len <= bufs.workspace.input.name_pool.length - imported.name_start);
+    |fixtures|::require_ok(imported.name_start <= bufs.workspace.input.name_pool.length);
+    |fixtures|::require_ok(imported.name_len <= bufs.workspace.input.name_pool.length - imported.name_start);
     |fixtures|::require_ok(|fixtures|::slices_equal(
         @bufs.workspace.input.name_pool[imported.name_start..imported.name_start + imported.name_len],
         "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(9),integer(8),integer(0))"
@@ -209,37 +252,52 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     // Construct the nested value, beyond declaring its parameter storage.
     // The binding supplies the width for the array in its DllImport case.
     let data_value: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, bytes, 0, 0, 0);
-    |fixtures|::require_ok(data_value == 4 && |ir|::append_arg(@mutable program, data_value));
-    let dll_case: u64 = program.cases[1].symbol as u64;
+    |fixtures|::require_ok(data_value == 4);
+    |fixtures|::require_ok(|ir|::append_arg(@mutable program, data_value));
+    let dll_case: u64 = |ir|::cases_at(@program, 1).symbol as u64;
     let import_value: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_CASE_INIT, dll, 0, 1, dll_case);
-    |fixtures|::require_ok(import_value == 5 && |ir|::append_arg(@mutable program, import_value));
-    let binding_case: u64 = program.cases[0].symbol as u64;
+    |fixtures|::require_ok(import_value == 5);
+    |fixtures|::require_ok(|ir|::append_arg(@mutable program, import_value));
+    let binding_case: u64 = |ir|::cases_at(@program, 0).symbol as u64;
     _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_CASE_INIT, binding, 1, 1, binding_case);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    |fixtures|::require_ok(bufs.workspace.input.record_field_init_count == 2 && bufs.workspace.input.struct_arg_count == 2);
-    program.insts[3].type_id = |fixtures|::test_type_u16(|types|::intern_array(
-        @mutable typed.pool,
-        |types|::TYPE_U8,
-        |types|::FixedArrayLength::Literal { value: 8 }
-    ));
+    |fixtures|::require_ok(bufs.workspace.input.record_field_init_count == 2);
+    |fixtures|::require_ok(bufs.workspace.input.struct_arg_count == 2);
+    mutable inst3: |ir|::LoweredInst = |ir|::insts_at(@program, 3);
+    inst3.type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
+    |fixtures|::require_ok(|ir|::set_insts_at(@mutable program, 3, inst3));
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    program.insts[3].type_id = |fixtures|::test_type_u16(bytes);
+    inst3.type_id = bytes;
+    |fixtures|::require_ok(|ir|::set_insts_at(@mutable program, 3, inst3));
 
-    typed.field_applications[1].type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
+    mutable fa1: |types|::FieldApplication = |types|::field_applications_get(@typed, 1);
+    fa1.type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
+    |types|::field_applications_set(@mutable typed, 1, fa1);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    typed.field_applications[1].type_id = bytes;
+    fa1.type_id = bytes;
+    |types|::field_applications_set(@mutable typed, 1, fa1);
     let swapped: u32 = application(@mutable typed.pool, inner, nine, zero, eight);
-    typed.field_applications[0].type_id = swapped;
-    typed.field_applications[1].receiver = swapped;
+    mutable fa0: |types|::FieldApplication = |types|::field_applications_get(@typed, 0);
+    fa0.type_id = swapped;
+    |types|::field_applications_set(@mutable typed, 0, fa0);
+    fa1.receiver = swapped;
+    |types|::field_applications_set(@mutable typed, 1, fa1);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    typed.field_applications[0].type_id = dll;
-    typed.field_applications[1].receiver = dll;
-    |fixtures|::require_ok(width > 0 && (width as u64) <= resolved.symbol_parent.length);
+    fa0.type_id = dll;
+    |types|::field_applications_set(@mutable typed, 0, fa0);
+    fa1.receiver = dll;
+    |types|::field_applications_set(@mutable typed, 1, fa1);
+    |fixtures|::require_ok(width > 0);
+    |fixtures|::require_ok((width as u64) <= resolved.symbol_parent.length);
     |symbols|::set_symbol_parent(@mutable resolved, width, outer);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::release_verdict(move verdict);
+    |handoff|::release_program(move program);
+    |handoff|::release_typed(move typed);
+    |handoff|::release_resolved(move resolved);
 }

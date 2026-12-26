@@ -13,10 +13,12 @@ use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {checked_program_to_psi}/production/native_selections.omg as native;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as field;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use publish_canonical_psiart_test.omg as fixtures;
 
 public trait BoundaryIdentityTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -52,6 +54,7 @@ machine locator(
 // parameter. Reassigning the storage slot alone cannot change either.
 public machine test_distinguish_same_member_with_different_locator_applications()
     satisfies BoundaryIdentityTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let get: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
@@ -63,9 +66,12 @@ public machine test_distinguish_same_member_with_different_locator_applications(
     let b_end: u64 = bufs.workspace.input.name_len;
     let c: u64 = locator(@mutable bufs.workspace.input, get, 3);
     let c_end: u64 = bufs.workspace.input.name_len;
-    |fixtures|::require_ok(a < a_end && a_end <= bufs.workspace.input.name_pool.length);
-    |fixtures|::require_ok(b < b_end && b_end <= bufs.workspace.input.name_pool.length);
-    |fixtures|::require_ok(c < c_end && c_end <= bufs.workspace.input.name_pool.length);
+    |fixtures|::require_ok(a < a_end);
+    |fixtures|::require_ok(a_end <= bufs.workspace.input.name_pool.length);
+    |fixtures|::require_ok(b < b_end);
+    |fixtures|::require_ok(b_end <= bufs.workspace.input.name_pool.length);
+    |fixtures|::require_ok(c < c_end);
+    |fixtures|::require_ok(c_end <= bufs.workspace.input.name_pool.length);
     |fixtures|::require_ok(|fixtures|::slices_equal(@bufs.workspace.input.name_pool[a..a_end], @bufs.workspace.input.name_pool[c..c_end]));
     |fixtures|::require_ok(!|fixtures|::slices_equal(@bufs.workspace.input.name_pool[a..a_end], @bufs.workspace.input.name_pool[b..b_end]));
     verify_identity(@bufs.workspace.input.name_pool[a..a_end])
@@ -99,6 +105,7 @@ public machine test_distinguish_same_member_with_different_locator_applications(
 
 public machine test_reject_missing_or_borrowed_argument_identity()
     satisfies BoundaryIdentityTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     |codec|::reset_publish_input(@mutable bufs.workspace.input);
@@ -124,28 +131,33 @@ public machine test_reject_missing_or_borrowed_argument_identity()
 
 public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
     satisfies BoundaryIdentityTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
-    mutable program: |ir|::LoweredProgram;
-    mutable verdict: |checked|::CheckedProgramVerdict;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
+    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |handoff|::make_verdict();
     mutable buffers: |fixtures|::CanonicalPsiartTestBufs;
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
     let scope: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let domain: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_DOMAIN, scope, "[u8]::Text");
-    |fixtures|::require_ok(domain > 0 && (domain as u64) <= typed.domain_predicates.length);
+    |fixtures|::require_ok(domain > 0);
+    |fixtures|::require_ok((domain as u64) <= typed.domain_predicates.length);
     let slice: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
     let bytes: u32 = |fixtures|::shared(@mutable typed, slice);
-    typed.sym_types[(domain - 1) as u64] = slice;
-    typed.domain_predicates[(domain - 1) as u64].byte_mask = 1;
+    |types|::sym_types_set(@mutable typed, (domain - 1) as u64, slice);
+    mutable pred: |types|::DomainPredicate = |types|::domain_predicates_get(@typed, (domain - 1) as u64);
+    pred.byte_mask = 1;
+    |types|::domain_predicates_set(@mutable typed, (domain - 1) as u64, pred);
     program.literal_count = 1;
-    program.literal_bytes[0] = 65;
+    |fixtures|::require_ok(|ir|::set_literal_bytes_at(@mutable program, 0, 65));
     let literal: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_CONST_BYTES, bytes, 0, 1, 0);
     let cast: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_CAST, bytes, literal, 0, domain as u64);
-    |fixtures|::require_ok(literal == 4 && cast == 5);
+    |fixtures|::require_ok(literal == 4);
+    |fixtures|::require_ok(cast == 5);
     |checked|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
-    verdict.exact_arithmetic_proved[2] = true;
+    |checked|::set_exact_arithmetic_proved(@mutable verdict, 2, true);
     |checked|::set_literal_domain(@mutable verdict, 4, domain);
     let filename: u32 = |symbols|::intern_name(@mutable resolved.names, "text.omg");
     mutable key: |provenance|::PackageKeyIdentity;
@@ -160,26 +172,33 @@ public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
     key.digest[0] = 2;
-    resolved.imported_files[0].owner = |symbols|::FileOwner::Package { key: key };
+    mutable imported: |symbols|::ModuleFile = |symbols|::imported_files_get(@resolved, 0);
+    imported.owner = |symbols|::FileOwner::Package { key: key };
+    |symbols|::imported_files_set(@mutable resolved, 0, imported);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
     |fixtures|::require_ok(|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
-    program.literal_bytes[0] = 255;
+    |fixtures|::require_ok(|ir|::set_literal_bytes_at(@mutable program, 0, 255));
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
     |checked|::set_literal_domain(@mutable verdict, 4, 0u32);
     |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
+    |handoff|::release_verdict(move verdict);
+    |handoff|::release_program(move program);
+    |handoff|::release_typed(move typed);
+    |handoff|::release_resolved(move resolved);
 }
 
 // The one locator parameter contains a wide record sharing a deep array.
 // Both the width and the path exceed the old fixed traversal limits.
 public machine test_native_commit_admits_only_host_readable_children()
     satisfies BoundaryIdentityTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable input: |codec|::CanonicalPublishInput;
-    mutable map: |storage|::TypeMap;
+    mutable map: |storage|::TypeMap = |handoff|::make_type_map(16u64);
     |codec|::reset_publish_input(@mutable input);
-    map.ids[0] = 69;
+    |storage|::set_id(@mutable map, 0, 69);
     input.boundary_machine_count = 1;
     input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec { id: 1, struct_param_count: 1, .. };
     input.boundary_struct_param_count = 1;
@@ -229,6 +248,7 @@ public machine test_native_commit_admits_only_host_readable_children()
     input.structural_fields[65].relevance = |field|::TAG_RELEVANCE_RELEVANT;
     input.structural_field_count = 66;
     |fixtures|::require_ok(commit(@input, @map) == 0);
+    |handoff|::release_type_map(move map);
 
     machine commit(
         input: @|codec|::CanonicalPublishInput,
