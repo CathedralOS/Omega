@@ -1376,8 +1376,8 @@
 11 source-rust/subsystems/interpreter/host/native-worker/src/private_filesystem/private_filesystem.rs
 4 source-rust/subsystems/interpreter/host/native-worker/src/runtime/native_provider_runtime/native_provider_runtime.rs
 6 source-rust/subsystems/interpreter/host/src/execution/entry.rs
-9 source-rust/subsystems/interpreter/host/src/execution/execution.rs
-3 source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/filesystem.rs
+8 source-rust/subsystems/interpreter/host/src/execution/execution.rs
+1 source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/filesystem.rs
 1 source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/guest_descriptors.rs
 4 source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/linux.rs
 2 source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/posix/posix.rs

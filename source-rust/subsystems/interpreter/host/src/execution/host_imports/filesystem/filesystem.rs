@@ -68,7 +68,7 @@ pub(super) struct FilesystemContext {
 
 struct PrivateFilesystem {
     state: RefCell<native_provider_runtime::PrivateLinuxFilesystem>,
-    output_paths: Vec<Vec<u8>>,
+    output_paths: std::sync::Arc<[std::sync::Arc<[u8]>]>,
     capture_bytes: usize,
 }
 
@@ -342,12 +342,12 @@ impl FilesystemContext {
             let state = private.state.borrow();
             let mut remaining = private.capture_bytes;
             observed.reserve(private.output_paths.len());
-            for path in &private.output_paths {
+            for path in private.output_paths.iter() {
                 let file = state
                     .file_bytes(path, remaining)
                     .map_err(TerminalRuntimeError::FileObservation)?;
                 remaining -= file.as_ref().map_or(0, Vec::len);
-                observed.push((path.clone(), file));
+                observed.push((path.to_vec(), file));
             }
             observed.sort_by(|left, right| left.0.cmp(&right.0));
             let mut write = 0usize;

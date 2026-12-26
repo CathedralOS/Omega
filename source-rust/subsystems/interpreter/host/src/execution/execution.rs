@@ -62,7 +62,7 @@ pub enum TerminalFilesystemDelegation {
     /// back to the host.
     Private {
         initial_files: InitialFiles,
-        output_paths: Vec<Vec<u8>>,
+        output_paths: std::sync::Arc<[std::sync::Arc<[u8]>]>,
         capture_bytes: usize,
     },
 }
