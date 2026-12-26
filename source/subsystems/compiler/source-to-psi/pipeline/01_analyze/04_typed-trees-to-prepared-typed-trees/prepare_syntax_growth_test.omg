@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use static_arguments.omg as static_args;
 use prepare_syntax.omg as prep;
 use prepare_syntax_const_and_calls.omg as ps_cc;
@@ -77,10 +78,16 @@ public machine test_worklist_grows_past_4096_items()
 public machine test_specialization_includes_seventeenth_type()
     satisfies Stage04GrowthTests::run
     crashes? Trap {
-    mutable column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(17u64);
-    let types: @mutable [u32] = |static_args|::column_values::<u32>(@mutable column);
-    check_last_type(types);
-    |static_args|::release_column::<u32>(move column);
+    match |static_args|::allocate_arguments(17u64) {
+        |static_args|::WideAllocation::Failed -> {
+            crash Trap;
+        },
+        |static_args|::WideAllocation::Ready { columns } -> {
+            mutable wide: |static_args|::WideArguments = move columns;
+            check_last_type(|dyn|::as_mut_slice::<u32>(@mutable wide.symbols));
+            |static_args|::release_arguments(move wide);
+        }
+    }
 }
 
 machine check_last_type(

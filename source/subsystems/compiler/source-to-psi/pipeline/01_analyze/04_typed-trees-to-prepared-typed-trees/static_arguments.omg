@@ -12,53 +12,71 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 // The caller knows the full arity before extraction. Allocate each column
 // once and keep the common small application entirely on the stack.
-public data ArgumentColumn<T [copy]> [linear] {
-    local: [T; 16];
-    allocation: |dyn|::CreateOutcome<T>;
-    small: bool8;
+public const INLINE_ARGUMENTS: u64 = 16u64;
+
+public data WideArguments [linear] {
+    symbols: |dyn|::DynamicBuffer<u32>;
+    structures: |dyn|::DynamicBuffer<u32>;
+    constants: |dyn|::DynamicBuffer<bool8>;
+    values: |dyn|::DynamicBuffer<u64>;
 }
 
-public machine column<T [copy]>(
+public data WideAllocation {
+    case Failed;
+    case Ready(columns: WideArguments);
+}
+
+public machine allocate_arguments(
     count: u64
-) -> ArgumentColumn<T> {
-    transition count <= 16u64 {
-        true -> ArgumentColumn::<T> {
-                local: zero_value::<[T; 16]>(),
-                allocation: |dyn|::CreateOutcome::Failed,
-                small: true
-            },
-        false -> {
-            let allocation: |dyn|::CreateOutcome<T> = |dyn|::allocate_zeroed::<T>(count);
-            ArgumentColumn::<T> {
-                local: zero_value::<[T; 16]>(),
-                allocation: move allocation,
-                small: false
+) -> WideAllocation {
+    match |dyn|::allocate_zeroed::<u32>(count) {
+        |dyn|::CreateOutcome::Failed -> {
+            WideAllocation::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as symbols } ->
+            match |dyn|::allocate_zeroed::<u32>(count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move symbols);
+                    WideAllocation::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as structures } ->
+                    match |dyn|::allocate_zeroed::<bool8>(count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move symbols);
+                            |dyn|::release::<u32>(move structures);
+                            WideAllocation::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as constants } ->
+                            match |dyn|::allocate_zeroed::<u64>(count) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u32>(move symbols);
+                                    |dyn|::release::<u32>(move structures);
+                                    |dyn|::release::<bool8>(move constants);
+                                    WideAllocation::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as values } ->
+                                    WideAllocation::Ready {
+                                        columns: WideArguments {
+                                            symbols: move symbols,
+                                            structures: move structures,
+                                            constants: move constants,
+                                            values: move values
+                                        }
+                                    }
+                            }
+                    }
             }
-        }
     }
 }
 
-public machine column_values<'view, T [copy]>(
-    column: @'view mutable ArgumentColumn<T>
-) -> @'view mutable [T] {
-    transition column.small {
-        true -> @mutable column.local[..],
-        false ->
-            match column.allocation in |dyn|::CreateOutcome::Ok {
-                true -> |dyn|::as_mut_slice::<T>(@mutable column.allocation.buffer),
-                false -> @mutable column.local[..0u64]
-            }
-    }
-}
-
-public machine release_column<T [copy]>(
-    column: ArgumentColumn<T>
+public machine release_arguments(
+    columns: WideArguments
 ) {
-    let { local as _, allocation, small as _ } = move column;
-    match move allocation {
-        |dyn|::CreateOutcome::Ok { buffer } -> |dyn|::release::<T>(move buffer),
-        |dyn|::CreateOutcome::Failed -> {}
-    }
+    let { symbols, structures, constants, values } = move columns;
+    |dyn|::release::<u32>(move symbols);
+    |dyn|::release::<u32>(move structures);
+    |dyn|::release::<bool8>(move constants);
+    |dyn|::release::<u64>(move values);
 }
 
 const MAX_U64: u64 = 18446744073709551615u64;
