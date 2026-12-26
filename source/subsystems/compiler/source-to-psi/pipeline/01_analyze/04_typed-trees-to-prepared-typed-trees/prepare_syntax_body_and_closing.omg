@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Machine body preparation, deferred open calls, and application/machine/callback closing.
 
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -221,49 +222,63 @@ public machine defer_open_call(
 ) -> bool8
     requires site < |pside|::MAX_PREPARED_EXPRS
         && symbols.length == pending.length
-        && symbols.length <= |ps_root|::MAX_SPEC_TYPE_ARGS
+        && symbols.length <= 4294967295u64
         && symbols.length == structures.length
         && symbols.length == has_consts.length
         && symbols.length == values.length {
     transition {
         |static_args|::enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> false,
         _ -> {
-            mutable operands: [|pside|::OpenArgument; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            let open: bool8 = collect(resolved, typed, caller, symbols, structures, has_consts, values, pending, @mutable operands[..], 0, false);
-            let base: u64 = prepared.open_argument_count as u64;
-            let count: u64 = symbols.length;
-            let destination: |pside|::OpenTarget = match receiver == |rside|::SYMBOL_NONE {
-                true -> |pside|::OpenTarget::Machine {
-                        provider: provider,
-                        symbol: target,
-                        first: base as u32,
-                        count: count as u32
-                    },
-                false -> |pside|::OpenTarget::Requirement {
-                        symbol: target,
-                        receiver: receiver,
-                        first: base as u32,
-                        count: count as u32,
-                        arity: arity
-                    }
-            };
-            transition {
-                !open && receiver == |rside|::SYMBOL_NONE -> false,
-                base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) || !|pside|::append_open_call(prepared, caller, site as u32, destination) -> {
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
-                    true
+            match symbols.length <= |static_args|::INLINE_ARGUMENTS {
+                true -> {
+                    mutable operands_local: [|pside|::OpenArgument; 16] = zero_value::<[|pside|::OpenArgument; 16]>();
+                    defer_with_operands(
+                        resolved,
+                        typed,
+                        caller,
+                        target,
+                        site,
+                        receiver,
+                        provider,
+                        arity,
+                        symbols,
+                        structures,
+                        has_consts,
+                        values,
+                        pending,
+                        prepared,
+                        @mutable operands_local[..]
+                    )
                 },
-                _ -> {
-                    let args_dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
-                    match base <= args_dst.length && count <= args_dst.length - base && base <= 4294967295u64 - count {
-                        true -> {
-                            store(@operands[..count], @mutable args_dst[base..base + count], 0);
-                            prepared.open_argument_count = (base + count) as u32;
+                false ->
+                    match |dyn|::allocate_zeroed::<|pside|::OpenArgument>(symbols.length) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
+                            true
                         },
-                        false -> {}
-                    };
-                    true
-                }
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable extra_column: |dyn|::DynamicBuffer<|pside|::OpenArgument> = move buffer;
+                            let completed: bool8 = defer_with_operands(
+                                resolved,
+                                typed,
+                                caller,
+                                target,
+                                site,
+                                receiver,
+                                provider,
+                                arity,
+                                symbols,
+                                structures,
+                                has_consts,
+                                values,
+                                pending,
+                                prepared,
+                                |dyn|::as_mut_slice::<|pside|::OpenArgument>(@mutable extra_column)
+                            );
+                            |dyn|::release::<|pside|::OpenArgument>(move extra_column);
+                            completed
+                        }
+                    }
             }
         }
     }
@@ -338,6 +353,77 @@ public machine defer_open_call(
                 store(operands, output, index + 1)
             }
         }
+    }
+
+    machine defer_with_operands(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        caller: u32,
+        target: u32,
+        site: u64,
+        receiver: u32,
+        provider: u32,
+        arity: u32,
+        symbols: @[u32],
+        structures: @[u32],
+        has_consts: @[bool8],
+        values: @[u64],
+        pending: @[|ps_cc|::PendingApplication],
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        operands: @mutable [|pside|::OpenArgument]
+    ) -> bool8
+        requires site < |pside|::MAX_PREPARED_EXPRS
+            && symbols.length == pending.length
+            && symbols.length <= 4294967295u64
+            && symbols.length == structures.length
+            && symbols.length == has_consts.length
+            && symbols.length == values.length {
+        let outcome: bool8 = match symbols.length <= operands.length {
+            false -> {
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
+                true
+            },
+            true -> {
+                let open: bool8 = collect(resolved, typed, caller, symbols, structures, has_consts, values, pending, @mutable operands[..], 0, false);
+                let base: u64 = prepared.open_argument_count as u64;
+                let count: u64 = symbols.length;
+                let destination: |pside|::OpenTarget = match receiver == |rside|::SYMBOL_NONE {
+                    true -> |pside|::OpenTarget::Machine {
+                            provider: provider,
+                            symbol: target,
+                            first: base as u32,
+                            count: count as u32
+                        },
+                    false -> |pside|::OpenTarget::Requirement {
+                            symbol: target,
+                            receiver: receiver,
+                            first: base as u32,
+                            count: count as u32,
+                            arity: arity
+                        }
+                };
+                let answer: bool8 = match {
+                    !open && receiver == |rside|::SYMBOL_NONE -> false,
+                    base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) || !|pside|::append_open_call(prepared, caller, site as u32, destination) -> {
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
+                        true
+                    },
+                    _ -> {
+                        let args_dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
+                        match base <= args_dst.length && count <= args_dst.length - base && base <= 4294967295u64 - count {
+                            true -> {
+                                store(@operands[..count], @mutable args_dst[base..base + count], 0);
+                                prepared.open_argument_count = (base + count) as u32;
+                            },
+                            false -> {}
+                        };
+                        true
+                    }
+                };
+                answer
+            }
+        };
+        outcome
     }
 }
 
@@ -681,100 +767,115 @@ machine close_machine(
         count == 0 && (|rside|::symbol_parent_get(resolved, target -1) == caller || (|pside|::get_sym_enclosing_generic_param_count(prepared, symbol) > 0u32 && |static_args|::enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && |static_args|::enclosing_generic_owner(resolved, symbol) == |static_args|::enclosing_generic_owner(resolved, caller))) -> {
             let parent_count: u64 = |pside|::spec_arg_count_get(@prepared.specs, cursor) as u64;
             let parent_start: u64 = |pside|::spec_arg_start_get(@prepared.specs, cursor) as u64;
-            transition parent_count > 0 && parent_count <= |ps_root|::MAX_SPEC_TYPE_ARGS && parent_start <= prepared.specs.type_args.length && parent_count <= prepared.specs.type_args.length - parent_start
+            transition parent_count > 0 && parent_start <= prepared.specs.type_args.length && parent_count <= prepared.specs.type_args.length - parent_start
                     && parent_start + parent_count <= (prepared.specs.type_args_count as u64) {
                 false -> |pside|::CallTarget::Missing,
                 true -> {
-                    mutable closed: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    mutable structures: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    mutable has_consts: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    mutable const_vals: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    let decl_index: u32 = |rside|::symbol_decl_index_get(resolved, target -1);
-                    let target_is_nested: bool8 = |rside|::symbol_kind_get(resolved, target -1) == |rside|::KIND_STATE;
-                    copy_parent_args(
-                        @prepared.specs,
-                        parent_start,
-                        0,
-                        @mutable closed[..parent_count],
-                        @mutable structures[..parent_count],
-                        @mutable has_consts[..parent_count],
-                        @mutable const_vals[..parent_count]
-                    );
-                    let key: u64 = |ps_tpl|::application_hash_with_consts(
-                        symbol,
-                        @closed[..parent_count],
-                        @structures[..parent_count],
-                        @has_consts[..parent_count],
-                        @const_vals[..parent_count]
-                    );
-                    let spec: u32 = |pside|::register_specialization(
-                        prepared,
-                        |pside|::MachineTemplate { symbol: symbol, provider: provider },
-                        decl_index,
-                        target_is_nested && provider == 0,
-                        key,
-                        @closed[..parent_count],
-                        @structures[..parent_count],
-                        @has_consts[..parent_count],
-                        @const_vals[..parent_count]
-                    );
-                    transition spec != |pside|::SPEC_NONE {
-                        true -> |pside|::CallTarget::Machine { spec: spec },
-                        false -> |pside|::CallTarget::Missing
+                    match parent_count <= |static_args|::INLINE_ARGUMENTS {
+                        true -> {
+                            mutable closed_local: [u32; 16] = zero_value::<[u32; 16]>();
+                            mutable structures_local: [u32; 16] = zero_value::<[u32; 16]>();
+                            mutable has_consts_local: [bool8; 16] = zero_value::<[bool8; 16]>();
+                            mutable const_vals_local: [u64; 16] = zero_value::<[u64; 16]>();
+                            close_parent_arguments(
+                                resolved,
+                                symbol,
+                                provider,
+                                prepared,
+                                target,
+                                parent_start,
+                                parent_count,
+                                @mutable closed_local[..],
+                                @mutable structures_local[..],
+                                @mutable has_consts_local[..],
+                                @mutable const_vals_local[..]
+                            )
+                        },
+                        false ->
+                            match |static_args|::allocate_arguments(parent_count) {
+                                |static_args|::WideAllocation::Failed -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+                                    |pside|::CallTarget::Missing
+                                },
+                                |static_args|::WideAllocation::Ready { columns } -> {
+                                    mutable wide: |static_args|::WideArguments = move columns;
+                                    let completed: |pside|::CallTarget = close_parent_arguments(
+                                        resolved,
+                                        symbol,
+                                        provider,
+                                        prepared,
+                                        target,
+                                        parent_start,
+                                        parent_count,
+                                        |dyn|::as_mut_slice::<u32>(@mutable wide.symbols),
+                                        |dyn|::as_mut_slice::<u32>(@mutable wide.structures),
+                                        |dyn|::as_mut_slice::<bool8>(@mutable wide.constants),
+                                        |dyn|::as_mut_slice::<u64>(@mutable wide.values)
+                                    );
+                                    |static_args|::release_arguments(move wide);
+                                    completed
+                                }
+                            }
                     }
                 }
             }
         },
-        count == 0 || count > |ps_root|::MAX_SPEC_TYPE_ARGS -> {
+        count == 0 -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             |pside|::CallTarget::Missing
         },
         _ -> {
-            mutable closed: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable structures: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable has_consts: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable const_vals: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            let decl_index: u32 = |rside|::symbol_decl_index_get(resolved, target -1);
-            let target_is_nested: bool8 = |rside|::symbol_kind_get(resolved, target -1) == |rside|::KIND_STATE;
-            let ok: bool8 = replace(
-                resolved,
-                typed,
-                prepared,
-                caller,
-                first,
-                cursor,
-                0,
-                @mutable closed[..count],
-                @mutable structures[..count],
-                @mutable has_consts[..count],
-                @mutable const_vals[..count]
-            );
-            transition ok {
-                false -> |pside|::CallTarget::Missing,
+            match count <= |static_args|::INLINE_ARGUMENTS {
                 true -> {
-                    let key: u64 = |ps_tpl|::application_hash_with_consts(
+                    mutable closed_local: [u32; 16] = zero_value::<[u32; 16]>();
+                    mutable structures_local: [u32; 16] = zero_value::<[u32; 16]>();
+                    mutable has_consts_local: [bool8; 16] = zero_value::<[bool8; 16]>();
+                    mutable const_vals_local: [u64; 16] = zero_value::<[u64; 16]>();
+                    close_own_arguments(
+                        resolved,
+                        typed,
+                        cursor,
+                        caller,
                         symbol,
-                        @closed[..count],
-                        @structures[..count],
-                        @has_consts[..count],
-                        @const_vals[..count]
-                    );
-                    let spec: u32 = |pside|::register_specialization(
+                        provider,
+                        first,
+                        count,
                         prepared,
-                        |pside|::MachineTemplate { symbol: symbol, provider: provider },
-                        decl_index,
-                        target_is_nested && provider == 0,
-                        key,
-                        @closed[..count],
-                        @structures[..count],
-                        @has_consts[..count],
-                        @const_vals[..count]
-                    );
-                    transition spec != |pside|::SPEC_NONE {
-                        true -> |pside|::CallTarget::Machine { spec: spec },
-                        false -> |pside|::CallTarget::Missing
+                        target,
+                        @mutable closed_local[..],
+                        @mutable structures_local[..],
+                        @mutable has_consts_local[..],
+                        @mutable const_vals_local[..]
+                    )
+                },
+                false ->
+                    match |static_args|::allocate_arguments(count) {
+                        |static_args|::WideAllocation::Failed -> {
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+                            |pside|::CallTarget::Missing
+                        },
+                        |static_args|::WideAllocation::Ready { columns } -> {
+                            mutable wide: |static_args|::WideArguments = move columns;
+                            let completed: |pside|::CallTarget = close_own_arguments(
+                                resolved,
+                                typed,
+                                cursor,
+                                caller,
+                                symbol,
+                                provider,
+                                first,
+                                count,
+                                prepared,
+                                target,
+                                |dyn|::as_mut_slice::<u32>(@mutable wide.symbols),
+                                |dyn|::as_mut_slice::<u32>(@mutable wide.structures),
+                                |dyn|::as_mut_slice::<bool8>(@mutable wide.constants),
+                                |dyn|::as_mut_slice::<u64>(@mutable wide.values)
+                            );
+                            |static_args|::release_arguments(move wide);
+                            completed
+                        }
                     }
-                }
             }
         }
     }
@@ -866,7 +967,7 @@ machine close_machine(
             && const_vals.length == closed.length
             && cursor < |pside|::MAX_SPECS
             && index <= closed.length
-            && closed.length <= |ps_root|::MAX_SPEC_TYPE_ARGS
+            && closed.length <= 4294967295u64
         terminates by closed.length - index {
         let at: u64 = (first as u64) + index;
         transition {
@@ -908,6 +1009,140 @@ machine close_machine(
             }
         }
     }
+
+    machine close_parent_arguments(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        provider: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        target: u64,
+        parent_start: u64,
+        parent_count: u64,
+        closed: @mutable [u32],
+        structures: @mutable [u32],
+        has_consts: @mutable [bool8],
+        const_vals: @mutable [u64]
+    ) -> |pside|::CallTarget
+        requires target > 0
+            && target <= |rside|::MAX_SYMBOLS
+            && parent_start <= prepared.specs.type_args.length
+            && parent_count <= prepared.specs.type_args.length - parent_start {
+        let outcome: |pside|::CallTarget = match parent_count <= closed.length && parent_count <= structures.length && parent_count <= has_consts.length
+                && parent_count <= const_vals.length {
+            false -> {
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+                |pside|::CallTarget::Missing
+            },
+            true -> {
+                let decl_index: u32 = |rside|::symbol_decl_index_get(resolved, target -1);
+                let target_is_nested: bool8 = |rside|::symbol_kind_get(resolved, target -1) == |rside|::KIND_STATE;
+                copy_parent_args(
+                    @prepared.specs,
+                    parent_start,
+                    0,
+                    @mutable closed[..parent_count],
+                    @mutable structures[..parent_count],
+                    @mutable has_consts[..parent_count],
+                    @mutable const_vals[..parent_count]
+                );
+                let key: u64 = |ps_tpl|::application_hash_with_consts(
+                    symbol,
+                    @closed[..parent_count],
+                    @structures[..parent_count],
+                    @has_consts[..parent_count],
+                    @const_vals[..parent_count]
+                );
+                let spec: u32 = |pside|::register_specialization(
+                    prepared,
+                    |pside|::MachineTemplate { symbol: symbol, provider: provider },
+                    decl_index,
+                    target_is_nested && provider == 0,
+                    key,
+                    @closed[..parent_count],
+                    @structures[..parent_count],
+                    @has_consts[..parent_count],
+                    @const_vals[..parent_count]
+                );
+                let answer: |pside|::CallTarget = match spec != |pside|::SPEC_NONE {
+                    true -> |pside|::CallTarget::Machine { spec: spec },
+                    false -> |pside|::CallTarget::Missing
+                };
+                answer
+            }
+        };
+        outcome
+    }
+
+    machine close_own_arguments(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        cursor: u64,
+        caller: u32,
+        symbol: u32,
+        provider: u32,
+        first: u32,
+        count: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        target: u64,
+        closed: @mutable [u32],
+        structures: @mutable [u32],
+        has_consts: @mutable [bool8],
+        const_vals: @mutable [u64]
+    ) -> |pside|::CallTarget
+        requires target > 0 && target <= |rside|::MAX_SYMBOLS && cursor < |pside|::MAX_SPECS && count <= 4294967295u64 {
+        let outcome: |pside|::CallTarget = match count <= closed.length && count <= structures.length && count <= has_consts.length && count <= const_vals.length {
+            false -> {
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+                |pside|::CallTarget::Missing
+            },
+            true -> {
+                let decl_index: u32 = |rside|::symbol_decl_index_get(resolved, target -1);
+                let target_is_nested: bool8 = |rside|::symbol_kind_get(resolved, target -1) == |rside|::KIND_STATE;
+                let ok: bool8 = replace(
+                    resolved,
+                    typed,
+                    prepared,
+                    caller,
+                    first,
+                    cursor,
+                    0,
+                    @mutable closed[..count],
+                    @mutable structures[..count],
+                    @mutable has_consts[..count],
+                    @mutable const_vals[..count]
+                );
+                let answer: |pside|::CallTarget = match ok {
+                    false -> |pside|::CallTarget::Missing,
+                    true -> {
+                        let key: u64 = |ps_tpl|::application_hash_with_consts(
+                            symbol,
+                            @closed[..count],
+                            @structures[..count],
+                            @has_consts[..count],
+                            @const_vals[..count]
+                        );
+                        let spec: u32 = |pside|::register_specialization(
+                            prepared,
+                            |pside|::MachineTemplate { symbol: symbol, provider: provider },
+                            decl_index,
+                            target_is_nested && provider == 0,
+                            key,
+                            @closed[..count],
+                            @structures[..count],
+                            @has_consts[..count],
+                            @const_vals[..count]
+                        );
+                        match spec != |pside|::SPEC_NONE {
+                            true -> |pside|::CallTarget::Machine { spec: spec },
+                            false -> |pside|::CallTarget::Missing
+                        }
+                    }
+                };
+                answer
+            }
+        };
+        outcome
+    }
 }
 
 // Resolve each captured name against this specialization. A callback
@@ -924,36 +1159,55 @@ machine close_callback(
     requires cursor < |pside|::MAX_SPECS {
     let owner: u64 = template as u64;
     transition {
-        owner == 0 || owner > resolved.symbol_decl_index.length || count == 0 || count > |ps_root|::MAX_SPEC_TYPE_ARGS || base +| count >(prepared.open_argument_count as u64) ->
-            0,
+        owner == 0 || owner > resolved.symbol_decl_index.length || count == 0 || base +| count >(prepared.open_argument_count as u64) -> 0,
         _ -> {
-            mutable symbols: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable structures: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable constants: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable values: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            transition capture(
-                    resolved,
-                    prepared,
-                    cursor,
-                    caller,
-                    base,
-                    0,
-                    @mutable symbols[..count],
-                    @mutable structures[..count],
-                    @mutable constants[..count],
-                    @mutable values[..count]
-                ) {
-                false -> 0,
-                true ->
-                    |ps_cc|::callback_instance(
+            match count <= |static_args|::INLINE_ARGUMENTS {
+                true -> {
+                    mutable symbols_local: [u32; 16] = zero_value::<[u32; 16]>();
+                    mutable structures_local: [u32; 16] = zero_value::<[u32; 16]>();
+                    mutable constants_local: [bool8; 16] = zero_value::<[bool8; 16]>();
+                    mutable values_local: [u64; 16] = zero_value::<[u64; 16]>();
+                    capture_callback_arguments(
+                        resolved,
                         prepared,
+                        cursor,
+                        caller,
                         template,
-                        |rside|::symbol_decl_index_get(resolved, owner - 1),
-                        @symbols[..count],
-                        @structures[..count],
-                        @constants[..count],
-                        @values[..count]
+                        base,
+                        count,
+                        owner,
+                        @mutable symbols_local[..],
+                        @mutable structures_local[..],
+                        @mutable constants_local[..],
+                        @mutable values_local[..]
                     )
+                },
+                false ->
+                    match |static_args|::allocate_arguments(count) {
+                        |static_args|::WideAllocation::Failed -> {
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                            0u32
+                        },
+                        |static_args|::WideAllocation::Ready { columns } -> {
+                            mutable wide: |static_args|::WideArguments = move columns;
+                            let completed: u32 = capture_callback_arguments(
+                                resolved,
+                                prepared,
+                                cursor,
+                                caller,
+                                template,
+                                base,
+                                count,
+                                owner,
+                                |dyn|::as_mut_slice::<u32>(@mutable wide.symbols),
+                                |dyn|::as_mut_slice::<u32>(@mutable wide.structures),
+                                |dyn|::as_mut_slice::<bool8>(@mutable wide.constants),
+                                |dyn|::as_mut_slice::<u64>(@mutable wide.values)
+                            );
+                            |static_args|::release_arguments(move wide);
+                            completed
+                        }
+                    }
             }
         }
     }
@@ -998,6 +1252,57 @@ machine close_callback(
                 }
             }
         }
+    }
+
+    machine capture_callback_arguments(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        cursor: u64,
+        caller: u32,
+        template: u32,
+        base: u64,
+        count: u64,
+        owner: u64,
+        symbols: @mutable [u32],
+        structures: @mutable [u32],
+        constants: @mutable [bool8],
+        values: @mutable [u64]
+    ) -> u32
+        requires owner > 0 && owner <= resolved.symbol_decl_index.length && cursor < |pside|::MAX_SPECS && count <= 4294967295u64 {
+        let outcome: u32 = match count <= symbols.length && count <= structures.length && count <= constants.length && count <= values.length {
+            false -> {
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                0u32
+            },
+            true -> {
+                let answer: u32 = match capture(
+                        resolved,
+                        prepared,
+                        cursor,
+                        caller,
+                        base,
+                        0,
+                        @mutable symbols[..count],
+                        @mutable structures[..count],
+                        @mutable constants[..count],
+                        @mutable values[..count]
+                    ) {
+                    false -> 0,
+                    true ->
+                        |ps_cc|::callback_instance(
+                            prepared,
+                            template,
+                            |rside|::symbol_decl_index_get(resolved, owner - 1),
+                            @symbols[..count],
+                            @structures[..count],
+                            @constants[..count],
+                            @values[..count]
+                        )
+                };
+                answer
+            }
+        };
+        outcome
     }
 }
 

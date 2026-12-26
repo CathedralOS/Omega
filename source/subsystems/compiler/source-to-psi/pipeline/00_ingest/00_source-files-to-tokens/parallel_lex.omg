@@ -8,7 +8,7 @@ and `QOS_CLASS_USER_INTERACTIVE` priority hints (`set_current_thread_high_priori
 Architecture:
 - `ParallelLexPool [linear]` owns 16 heap-allocated `StripWorkerSlot` buffers
   (36 MiB total, allocated once via `create_pool`, reused across any number of
-  corpus dispatches with zero heap allocations and `minflt = 0/0` in steady state).
+  ordinary corpus dispatches without allocating per wave).
 - Supports 1..=16 workers (including 4T P-cores and 10T all-cores on Apple M4):
   worker 0 runs inline on the calling thread (`worker_count == 1` spawns zero OS
   threads) and workers `1..workers` inherit the caller's high-priority QoS hint.
@@ -33,6 +33,7 @@ use {hardware}/simd/u8x16.omg;
 use {system}/strip_pool/strip_pool_state.omg as strip_state;
 use {system}/thread/thread.omg;
 use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {system}/worker_pool/worker_pool.omg;
 use {psi_tokens}/ingest.omg as ing;
@@ -41,7 +42,8 @@ use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
 public const MAX_PARALLEL_WORKERS: u64 = 16u64;
 public const SLOT_IN_CAP: u64 = 1048576u64;
 public const SLOT_SOA_TOK_CAP: u64 = 131072u64;
-public const SLOT_SOA_SAFE_IN_CAP: u64 = 393216u64;
+// A punctuation stream can produce one token per byte.
+public const SLOT_SOA_SAFE_IN_CAP: u64 = SLOT_SOA_TOK_CAP;
 public const FILE_TABLE_BASE: u64 = 131072u64;
 public const FILE_RESULT_BASE: u64 = 163840u64;
 public const MAX_FILES_PER_SLOT: u64 = 4096u64;
@@ -81,6 +83,18 @@ public data ParallelLexSummary [copy] {
     err_file: u64;
     err_pos: u64;
     overflow: bool8;
+}
+
+machine failed_wave(
+    index: u64,
+    previous: ParallelLexSummary
+) -> WaveState
+    reaches none {
+    mutable summary: ParallelLexSummary = previous;
+    summary.ok = false;
+    summary.err_file = index;
+    summary.files_processed = index;
+    WaveState { cur_file: index, summary: summary }
 }
 
 data WaveState [copy] {
@@ -907,10 +921,10 @@ public machine lex_corpus_drain_parallel(
             overflow: false
         }
     };
-    let done: WaveState = blocks? run64(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, init);
+    let done: WaveState = blocks? run_waves(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, init);
     done.summary
 
-    machine run64(
+    machine run_waves(
         pool: @mutable ParallelLexPool,
         corpus: @[u8],
         file_starts: @[u64],
@@ -924,73 +938,17 @@ public machine lex_corpus_drain_parallel(
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st);
-        let s2: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s1);
-        let s3: WaveState = blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s2);
-        blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s3)
-    }
-
-    machine run16(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        out_counts: @mutable [u64],
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st);
-        let s2: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s1);
-        let s3: WaveState = blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s2);
-        blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s3)
-    }
-
-    machine run4(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        out_counts: @mutable [u64],
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st);
-        let s2: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s1);
-        let s3: WaveState = blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s2);
-        blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, s3)
-    }
-
-    machine run1(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        out_counts: @mutable [u64],
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
-        transition st.cur_file < file_count {
-            true -> blocks? dispatch_one_drain(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st.cur_file, st.summary),
-            _ -> st
+        crashes? Abort
+        terminates by file_count -| st.cur_file {
+        transition st.cur_file < file_count && st.summary.ok {
+            false -> st,
+            true -> {
+                let next: WaveState = blocks? dispatch_one_drain(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, st.cur_file, st.summary);
+                transition next.cur_file > st.cur_file {
+                    true -> blocks? run_waves(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, next),
+                    false -> failed_wave(st.cur_file, st.summary)
+                }
+            }
         }
     }
 
@@ -1010,47 +968,65 @@ public machine lex_corpus_drain_parallel(
         reaches |core_wait|::WaitWake
         crashes? Trap
         crashes? Abort {
-        let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_IN_CAP);
-        mutable w_starts: [u64; 16];
-        let next_f: u64 = stage_all_workers(
-            pool,
-            0u64,
-            workers,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            cur_file,
-            budget,
-            SLOT_IN_CAP,
-            JOB_DRAIN_COUNT,
-            false,
-            @mutable w_starts
-        );
+        let start: u64 = file_starts[cur_file];
+        let length: u64 = file_lens[cur_file];
+        let end: u64 = start +| length;
+        transition {
+            start <= end && end <= corpus.length && length == end - start && length > SLOT_IN_CAP -> {
+                let cursor: |ing|::TokenCursor = |cur00|::cursor_drain_count(@corpus[start..end], 0u64, length);
+                let count: u64 = cursor.tokens_yielded as u64;
+                out_counts[cur_file] = count;
+                mutable summary: ParallelLexSummary = accumulator;
+                summary.total_tokens = summary.total_tokens +% count;
+                summary.waves = summary.waves +% 1u64;
+                summary.ok = !cursor.err;
+                summary.err_file = match cursor.err {
+                    true -> cur_file,
+                    false -> 0u64
+                };
+                summary.err_pos = cursor.err_pos;
+                WaveState { cur_file: cur_file + 1u64, summary: summary }
+            },
+            _ -> {
+                let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_IN_CAP);
+                mutable w_starts: [u64; 16];
+                let next_f: u64 = stage_all_workers(
+                    pool,
+                    0u64,
+                    workers,
+                    corpus,
+                    file_starts,
+                    file_lens,
+                    file_count,
+                    cur_file,
+                    budget,
+                    SLOT_IN_CAP,
+                    JOB_DRAIN_COUNT,
+                    false,
+                    @mutable w_starts
+                );
 
-        blocks? dispatch_staged_wave(pool, workers);
+                blocks? dispatch_staged_wave(pool, workers);
 
-        mutable total_toks: u64 = accumulator.total_tokens;
-        mutable ok: bool8 = accumulator.ok;
-        mutable err_file: u64 = accumulator.err_file;
-        mutable err_pos: u64 = accumulator.err_pos;
-        gather_drain_all(pool, workers, @w_starts, file_count, out_counts, @mutable total_toks, @mutable ok, @mutable err_file, @mutable err_pos);
-        let next_acc: ParallelLexSummary = ParallelLexSummary {
-            ok: ok,
-            total_tokens: total_toks,
-            files_processed: accumulator.files_processed,
-            waves: accumulator.waves +% 1u64,
-            workers_used: accumulator.workers_used,
-            fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
-            err_file: err_file,
-            err_pos: err_pos,
-            overflow: accumulator.overflow
-        };
-        let adv: u64 = match next_f > cur_file {
-            true -> next_f,
-            _ -> cur_file + 1u64
-        };
-        WaveState { cur_file: adv, summary: next_acc }
+                mutable total_toks: u64 = accumulator.total_tokens;
+                mutable ok: bool8 = accumulator.ok;
+                mutable err_file: u64 = accumulator.err_file;
+                mutable err_pos: u64 = accumulator.err_pos;
+                gather_drain_all(pool, workers, @w_starts, file_count, out_counts, @mutable total_toks, @mutable ok, @mutable err_file, @mutable err_pos);
+                let next_acc: ParallelLexSummary = ParallelLexSummary {
+                    ok: ok,
+                    total_tokens: total_toks,
+                    files_processed: accumulator.files_processed,
+                    waves: accumulator.waves +% 1u64,
+                    workers_used: accumulator.workers_used,
+                    fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
+                    err_file: err_file,
+                    err_pos: err_pos,
+                    overflow: accumulator.overflow
+                };
+                WaveState { cur_file: next_f, summary: next_acc }
+            }
+        }
     }
 }
 
@@ -1102,7 +1078,7 @@ public machine lex_corpus_soa_parallel(
             overflow: false
         }
     };
-    let done_ws: WaveState = blocks? run64(
+    let done_ws: WaveState = blocks? run_waves(
         pool,
         corpus,
         file_starts,
@@ -1135,7 +1111,7 @@ public machine lex_corpus_soa_parallel(
         overflow: done.overflow
     }
 
-    machine run64(
+    machine run_waves(
         pool: @mutable ParallelLexPool,
         corpus: @[u8],
         file_starts: @[u64],
@@ -1155,271 +1131,12 @@ public machine lex_corpus_soa_parallel(
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run16(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            st
-        );
-        let s2: WaveState = blocks? run16(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s1
-        );
-        let s3: WaveState = blocks? run16(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s2
-        );
-        blocks? run16(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s3
-        )
-    }
-
-    machine run16(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        compute_hash: bool8,
-        out_counts: @mutable [u64],
-        out_hashes: @mutable [u64],
-        out_kinds: @mutable [u8],
-        out_starts: @mutable [u32],
-        out_lens: @mutable [u32],
-        tok_cap: u64,
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run4(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            st
-        );
-        let s2: WaveState = blocks? run4(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s1
-        );
-        let s3: WaveState = blocks? run4(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s2
-        );
-        blocks? run4(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s3
-        )
-    }
-
-    machine run4(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        compute_hash: bool8,
-        out_counts: @mutable [u64],
-        out_hashes: @mutable [u64],
-        out_kinds: @mutable [u8],
-        out_starts: @mutable [u32],
-        out_lens: @mutable [u32],
-        tok_cap: u64,
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run1(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            st
-        );
-        let s2: WaveState = blocks? run1(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s1
-        );
-        let s3: WaveState = blocks? run1(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s2
-        );
-        blocks? run1(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_starts,
-            out_lens,
-            tok_cap,
-            s3
-        )
-    }
-
-    machine run1(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        compute_hash: bool8,
-        out_counts: @mutable [u64],
-        out_hashes: @mutable [u64],
-        out_kinds: @mutable [u8],
-        out_starts: @mutable [u32],
-        out_lens: @mutable [u32],
-        tok_cap: u64,
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+        terminates by file_count -| st.cur_file {
         transition st.cur_file < file_count && st.summary.ok {
-            true ->
-                blocks? run_one_wave(
+            false -> st,
+            true -> {
+                let next: WaveState = blocks? run_one_wave(
                     pool,
                     corpus,
                     file_starts,
@@ -1435,8 +1152,28 @@ public machine lex_corpus_soa_parallel(
                     tok_cap,
                     st.cur_file,
                     st.summary
-                ),
-            _ -> st
+                );
+                transition next.cur_file > st.cur_file {
+                    true ->
+                        blocks? run_waves(
+                            pool,
+                            corpus,
+                            file_starts,
+                            file_lens,
+                            file_count,
+                            workers,
+                            compute_hash,
+                            out_counts,
+                            out_hashes,
+                            out_kinds,
+                            out_starts,
+                            out_lens,
+                            tok_cap,
+                            next
+                        ),
+                    false -> failed_wave(st.cur_file, st.summary)
+                }
+            }
         }
     }
 
@@ -1759,11 +1496,7 @@ public machine lex_corpus_soa_parallel(
             err_pos: err_pos,
             overflow: overflow
         };
-        let adv: u64 = match next_f > cur_file {
-            true -> next_f,
-            _ -> cur_file + 1u64
-        };
-        WaveState { cur_file: adv, summary: next_acc }
+        WaveState { cur_file: next_f, summary: next_acc }
     }
 
     machine noop()
@@ -2592,7 +2325,7 @@ public machine lex_corpus_soa_packed_parallel(
 ) -> ParallelLexSummary
     requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length
     blocks?
-    reaches |core_wait|::WaitWake
+    reaches |core_wait|::WaitWake + |vmem|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     let workers: u64 = clamp_workers(requested_workers);
@@ -2610,7 +2343,7 @@ public machine lex_corpus_soa_packed_parallel(
             overflow: false
         }
     };
-    let done: WaveState = blocks? run64(
+    let done: WaveState = blocks? run_waves(
         pool,
         corpus,
         file_starts,
@@ -2626,7 +2359,7 @@ public machine lex_corpus_soa_packed_parallel(
     );
     done.summary
 
-    machine run64(
+    machine run_waves(
         pool: @mutable ParallelLexPool,
         corpus: @[u8],
         file_starts: @[u64],
@@ -2642,204 +2375,14 @@ public machine lex_corpus_soa_packed_parallel(
     ) -> WaveState
         requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
-        reaches |core_wait|::WaitWake
+        reaches |core_wait|::WaitWake + |vmem|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run16(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            st
-        );
-        let s2: WaveState = blocks? run16(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            s1
-        );
-        let s3: WaveState = blocks? run16(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            s2
-        );
-        blocks? run16(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s3)
-    }
-
-    machine run16(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        compute_hash: bool8,
-        out_counts: @mutable [u64],
-        out_hashes: @mutable [u64],
-        out_kinds: @mutable [u8],
-        out_packed_spans: @mutable [u8],
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run4(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            st
-        );
-        let s2: WaveState = blocks? run4(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            s1
-        );
-        let s3: WaveState = blocks? run4(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            s2
-        );
-        blocks? run4(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s3)
-    }
-
-    machine run4(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        compute_hash: bool8,
-        out_counts: @mutable [u64],
-        out_hashes: @mutable [u64],
-        out_kinds: @mutable [u8],
-        out_packed_spans: @mutable [u8],
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
-        let s1: WaveState = blocks? run1(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            st
-        );
-        let s2: WaveState = blocks? run1(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            s1
-        );
-        let s3: WaveState = blocks? run1(
-            pool,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            workers,
-            compute_hash,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            s2
-        );
-        blocks? run1(pool, corpus, file_starts, file_lens, file_count, workers, compute_hash, out_counts, out_hashes, out_kinds, out_packed_spans, s3)
-    }
-
-    machine run1(
-        pool: @mutable ParallelLexPool,
-        corpus: @[u8],
-        file_starts: @[u64],
-        file_lens: @[u64],
-        file_count: u64,
-        workers: u64,
-        compute_hash: bool8,
-        out_counts: @mutable [u64],
-        out_hashes: @mutable [u64],
-        out_kinds: @mutable [u8],
-        out_packed_spans: @mutable [u8],
-        st: WaveState
-    ) -> WaveState
-        requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
-        blocks?
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
-        transition st.cur_file < file_count {
-            true ->
-                blocks? dispatch_wave_packed(
+        crashes? Abort
+        terminates by file_count -| st.cur_file {
+        transition st.cur_file < file_count && st.summary.ok {
+            false -> st,
+            true -> {
+                let next: WaveState = blocks? dispatch_wave_packed(
                     pool,
                     corpus,
                     file_starts,
@@ -2853,8 +2396,26 @@ public machine lex_corpus_soa_packed_parallel(
                     out_packed_spans,
                     st.cur_file,
                     st.summary
-                ),
-            _ -> st
+                );
+                transition next.cur_file > st.cur_file {
+                    true ->
+                        blocks? run_waves(
+                            pool,
+                            corpus,
+                            file_starts,
+                            file_lens,
+                            file_count,
+                            workers,
+                            compute_hash,
+                            out_counts,
+                            out_hashes,
+                            out_kinds,
+                            out_packed_spans,
+                            next
+                        ),
+                    false -> failed_wave(st.cur_file, st.summary)
+                }
+            }
         }
     }
 
@@ -2875,65 +2436,109 @@ public machine lex_corpus_soa_packed_parallel(
     ) -> WaveState
         requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
-        reaches |core_wait|::WaitWake
+        reaches |core_wait|::WaitWake + |vmem|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_SOA_SAFE_IN_CAP);
-        mutable w_starts: [u64; 16];
-        let next_f: u64 = stage_all_workers(
-            pool,
-            0u64,
-            workers,
-            corpus,
-            file_starts,
-            file_lens,
-            file_count,
-            cur_file,
-            budget,
-            SLOT_SOA_SAFE_IN_CAP,
-            JOB_COMPACT_SOA,
-            compute_hash,
-            @mutable w_starts
-        );
+        let start: u64 = file_starts[cur_file];
+        let length: u64 = file_lens[cur_file];
+        let end: u64 = start +| length;
+        transition {
+            start <= end && end <= corpus.length && length == end - start && length > SLOT_SOA_SAFE_IN_CAP -> {
+                let offset: u64 = accumulator.total_tokens;
+                transition offset <= out_kinds.length && offset <= 2305843009213693951u64 && offset * 8u64 <= out_packed_spans.length {
+                    false -> failed_wave(cur_file, accumulator),
+                    true -> {
+                        let tokens: |cur00|::CompactLexResult = lex_wide_packed(
+                            @corpus[start..end],
+                            @mutable out_kinds[offset..],
+                            @mutable out_packed_spans[offset * 8u64..]
+                        );
+                        mutable summary: ParallelLexSummary = accumulator;
+                        summary.waves = summary.waves +% 1u64;
+                        out_counts[cur_file] = tokens.count;
+                        out_hashes[cur_file] = FNV1A_OFFSET_BASIS;
+                        match tokens.ok && tokens.count <= out_kinds.length - offset {
+                            true -> {
+                                match compute_hash {
+                                    true -> {
+                                        out_hashes[cur_file] = fnv1a_packed_range(
+                                            @out_kinds[..],
+                                            @out_packed_spans[..],
+                                            offset,
+                                            tokens.count,
+                                            FNV1A_OFFSET_BASIS
+                                        );
+                                    },
+                                    false -> {}
+                                };
+                                summary.total_tokens = offset + tokens.count;
+                            },
+                            false -> {
+                                summary.ok = false;
+                                summary.err_file = cur_file;
+                                summary.err_pos = tokens.err_pos;
+                                summary.overflow = tokens.overflow;
+                            }
+                        };
+                        WaveState { cur_file: cur_file + 1u64, summary: summary }
+                    }
+                }
+            },
+            _ -> {
+                let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, SLOT_SOA_SAFE_IN_CAP);
+                mutable w_starts: [u64; 16];
+                let next_f: u64 = stage_all_workers(
+                    pool,
+                    0u64,
+                    workers,
+                    corpus,
+                    file_starts,
+                    file_lens,
+                    file_count,
+                    cur_file,
+                    budget,
+                    SLOT_SOA_SAFE_IN_CAP,
+                    JOB_COMPACT_SOA,
+                    compute_hash,
+                    @mutable w_starts
+                );
 
-        blocks? dispatch_staged_wave(pool, workers);
+                blocks? dispatch_staged_wave(pool, workers);
 
-        mutable total_toks: u64 = accumulator.total_tokens;
-        mutable ok: bool8 = accumulator.ok;
-        mutable overflow: bool8 = accumulator.overflow;
-        mutable err_file: u64 = accumulator.err_file;
-        mutable err_pos: u64 = accumulator.err_pos;
-        gather_packed_all(
-            pool,
-            workers,
-            @w_starts,
-            file_count,
-            out_counts,
-            out_hashes,
-            out_kinds,
-            out_packed_spans,
-            @mutable total_toks,
-            @mutable ok,
-            @mutable overflow,
-            @mutable err_file,
-            @mutable err_pos
-        );
-        let next_acc: ParallelLexSummary = ParallelLexSummary {
-            ok: ok,
-            total_tokens: total_toks,
-            files_processed: accumulator.files_processed,
-            waves: accumulator.waves +% 1u64,
-            workers_used: accumulator.workers_used,
-            fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
-            err_file: err_file,
-            err_pos: err_pos,
-            overflow: overflow
-        };
-        let adv: u64 = match next_f > cur_file {
-            true -> next_f,
-            _ -> cur_file + 1u64
-        };
-        WaveState { cur_file: adv, summary: next_acc }
+                mutable total_toks: u64 = accumulator.total_tokens;
+                mutable ok: bool8 = accumulator.ok;
+                mutable overflow: bool8 = accumulator.overflow;
+                mutable err_file: u64 = accumulator.err_file;
+                mutable err_pos: u64 = accumulator.err_pos;
+                gather_packed_all(
+                    pool,
+                    workers,
+                    @w_starts,
+                    file_count,
+                    out_counts,
+                    out_hashes,
+                    out_kinds,
+                    out_packed_spans,
+                    @mutable total_toks,
+                    @mutable ok,
+                    @mutable overflow,
+                    @mutable err_file,
+                    @mutable err_pos
+                );
+                let next_acc: ParallelLexSummary = ParallelLexSummary {
+                    ok: ok,
+                    total_tokens: total_toks,
+                    files_processed: accumulator.files_processed,
+                    waves: accumulator.waves +% 1u64,
+                    workers_used: accumulator.workers_used,
+                    fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
+                    err_file: err_file,
+                    err_pos: err_pos,
+                    overflow: overflow
+                };
+                WaveState { cur_file: next_f, summary: next_acc }
+            }
+        }
     }
 }
 
@@ -3471,5 +3076,33 @@ public machine sum_staged_wave_tokens(
 
     machine noop()
         reaches none {
+    }
+}
+
+// A wide file cannot be split at a byte boundary inside a token. Keep the
+// spans in their final destination and publish kinds after a successful scan.
+public machine lex_wide_packed(
+    source: @[u8],
+    out_kinds: @mutable [u8],
+    spans: @mutable [u8]
+) -> |cur00|::CompactLexResult
+    reaches |vmem|::OsPageMemory {
+    let capacity: u64 = match source.length < out_kinds.length {
+        true -> source.length,
+        false -> out_kinds.length
+    };
+    match |dyn|::allocate_zeroed::<u8>(capacity) {
+        |dyn|::CreateOutcome::Failed -> |cur00|::CompactLexResult { ok: false, overflow: true, count: 0u64, err_pos: 0u64 },
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable scratch: |dyn|::DynamicBuffer<u8> = move buffer;
+            let kinds: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable scratch);
+            let tokens: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(source, 0u64, source.length, kinds, spans);
+            match tokens.ok && tokens.count <= kinds.length && tokens.count <= out_kinds.length {
+                true -> copy_bytes_simd(out_kinds, 0u64, @kinds[..], 0u64, tokens.count),
+                false -> {}
+            };
+            |dyn|::release::<u8>(move scratch);
+            tokens
+        }
     }
 }

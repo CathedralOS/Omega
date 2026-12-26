@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Boundary contract binding/closing, call expression preparation, and generic call-site lowering.
 
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -91,7 +92,7 @@ machine bind_contract(
         true -> |rside|::type_parameters_get(resolved, owner - 1).count as u64,
         false -> 0u64
     };
-    let can_infer: bool8 = explicit_count < expected_count && runtime_arguments.count > 0u32 && expected_count <= |ps_root|::MAX_SPEC_TYPE_ARGS;
+    let can_infer: bool8 = explicit_count < expected_count && runtime_arguments.count > 0u32;
     transition {
         owner == 0 || owner > resolved.type_parameters.length || (!can_infer && explicit_count != expected_count) ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
@@ -105,48 +106,67 @@ machine bind_contract(
             match {
                 !|pside|::is_ok(prepared) -> {},
                 can_infer -> {
-                    mutable inferred_types: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u32; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                    mutable inferred_structs: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u32; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                    mutable inferred_has_consts: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[bool8; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                    mutable inferred_consts: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u64; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                    let total_inferred: u64 = |static_args|::infer_trailing_static_arguments(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        caller,
-                        symbol,
-                        runtime_arguments,
-                        explicit_count,
-                        expected_count,
-                        @mutable inferred_types[..],
-                        @mutable inferred_structs[..],
-                        @mutable inferred_has_consts[..],
-                        @mutable inferred_consts[..]
-                    );
-                    transition total_inferred != expected_count || first > prepared.open_arguments.length || expected_count > prepared.open_arguments.length - first {
-                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
-                        false -> {
-                            let has_consts_v: @[bool8] = @inferred_has_consts[..];
-                            let consts_v: @[u64] = @inferred_consts[..];
-                            let types_v: @[u32] = @inferred_types[..];
-                            let open_all: bool8 = bind_inferred(
+                    match expected_count <= |static_args|::INLINE_ARGUMENTS {
+                        true -> {
+                            mutable inferred_types_local: [u32; 16] = zero_value::<[u32; 16]>();
+                            mutable inferred_structs_local: [u32; 16] = zero_value::<[u32; 16]>();
+                            mutable inferred_has_consts_local: [bool8; 16] = zero_value::<[bool8; 16]>();
+                            mutable inferred_consts_local: [u64; 16] = zero_value::<[u64; 16]>();
+                            infer_contract_arguments(
+                                tables,
                                 resolved,
                                 typed,
                                 caller,
                                 symbol,
+                                signature,
+                                runtime_arguments,
+                                site,
+                                start,
+                                end,
+                                prepared,
                                 formals,
                                 first,
                                 explicit_count,
                                 expected_count,
-                                has_consts_v,
-                                consts_v,
-                                types_v,
                                 open_explicit,
-                                prepared
-                            );
-                            finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_all, prepared);
-                        }
+                                @mutable inferred_types_local[..],
+                                @mutable inferred_structs_local[..],
+                                @mutable inferred_has_consts_local[..],
+                                @mutable inferred_consts_local[..]
+                            )
+                        },
+                        false ->
+                            match |static_args|::allocate_arguments(expected_count) {
+                                |static_args|::WideAllocation::Failed -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+                                },
+                                |static_args|::WideAllocation::Ready { columns } -> {
+                                    mutable wide: |static_args|::WideArguments = move columns;
+                                    infer_contract_arguments(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        caller,
+                                        symbol,
+                                        signature,
+                                        runtime_arguments,
+                                        site,
+                                        start,
+                                        end,
+                                        prepared,
+                                        formals,
+                                        first,
+                                        explicit_count,
+                                        expected_count,
+                                        open_explicit,
+                                        |dyn|::as_mut_slice::<u32>(@mutable wide.symbols),
+                                        |dyn|::as_mut_slice::<u32>(@mutable wide.structures),
+                                        |dyn|::as_mut_slice::<bool8>(@mutable wide.constants),
+                                        |dyn|::as_mut_slice::<u64>(@mutable wide.values)
+                                    );
+                                    |static_args|::release_arguments(move wide);
+                                }
+                            }
                     }
                 },
                 _ -> finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_explicit, prepared)
@@ -329,6 +349,78 @@ machine bind_contract(
                 }
             }
         }
+    }
+
+    machine infer_contract_arguments(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        caller: u32,
+        symbol: u32,
+        signature: u32,
+        runtime_arguments: |rel|::PageHandleSpan,
+        site: u64,
+        start: u64,
+        end: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        formals: |rel|::PageHandleSpan,
+        first: u64,
+        explicit_count: u64,
+        expected_count: u64,
+        open_explicit: bool8,
+        inferred_types: @mutable [u32],
+        inferred_structs: @mutable [u32],
+        inferred_has_consts: @mutable [bool8],
+        inferred_consts: @mutable [u64]
+    )
+        requires site < |pside|::MAX_PREPARED_EXPRS && first <= 4294967295u64 && expected_count <= 4294967295u64 - first && explicit_count < expected_count {
+        match expected_count <= inferred_types.length && expected_count <= inferred_structs.length && expected_count <= inferred_has_consts.length
+                && expected_count <= inferred_consts.length {
+            false -> {
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+            },
+            true -> {
+                let total_inferred: u64 = |static_args|::infer_trailing_static_arguments(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    caller,
+                    symbol,
+                    runtime_arguments,
+                    explicit_count,
+                    expected_count,
+                    @mutable inferred_types[..],
+                    @mutable inferred_structs[..],
+                    @mutable inferred_has_consts[..],
+                    @mutable inferred_consts[..]
+                );
+                match total_inferred != expected_count || first > prepared.open_arguments.length || expected_count > prepared.open_arguments.length - first {
+                    true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
+                    false -> {
+                        let has_consts_v: @[bool8] = @inferred_has_consts[..];
+                        let consts_v: @[u64] = @inferred_consts[..];
+                        let types_v: @[u32] = @inferred_types[..];
+                        let open_all: bool8 = bind_inferred(
+                            resolved,
+                            typed,
+                            caller,
+                            symbol,
+                            formals,
+                            first,
+                            explicit_count,
+                            expected_count,
+                            has_consts_v,
+                            consts_v,
+                            types_v,
+                            open_explicit,
+                            prepared
+                        );
+                        finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_all, prepared);
+                    }
+                }
+            }
+        };
     }
 }
 
@@ -1018,7 +1110,7 @@ machine prepare_generic_call_site(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires expr_slot < |pside|::MAX_PREPARED_EXPRS {
-    let can_infer_trailing: bool8 = inferred == 0 && supplied_static_count < expected_generic_count && call_value.arity > 0u32 && (expected_generic_count as u64) <= |ps_root|::MAX_SPEC_TYPE_ARGS;
+    let can_infer_trailing: bool8 = inferred == 0 && supplied_static_count < expected_generic_count && call_value.arity > 0u32;
     match (!can_infer_trailing && supplied_static_count != expected_generic_count) || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
             || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
@@ -1028,122 +1120,244 @@ machine prepare_generic_call_site(
                 !requirement && !template_copyable ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_TEMPLATE_INVALID, span_start, span_end, target_sym),
                 _ -> {
-                    mutable static_type_args: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    mutable structures: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u32; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                    mutable has_consts: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[bool8; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                    mutable const_vals: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u64; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                    mutable pending: [|ps_cc|::PendingApplication; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[|ps_cc|::PendingApplication; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                    let captured: u64 = match provider != 0 && |tside|::type_kind(@typed.pool, application) == |tside|::TY_KIND_GENERIC_INSTANCE {
-                        true ->
-                            |static_args|::extract_inferred_arguments(
+                    let provider_count: u64 = match provider != 0 && |tside|::type_kind(@typed.pool, application) == |tside|::TY_KIND_GENERIC_INSTANCE {
+                        true -> |tside|::type_data_c(@typed.pool, application) as u64,
+                        false -> 0u64
+                    };
+                    let column_count: u64 = provider_count +| (expected_generic_count as u64);
+                    match column_count <= |static_args|::INLINE_ARGUMENTS {
+                        true -> {
+                            mutable static_type_args_local: [u32; 16] = zero_value::<[u32; 16]>();
+                            mutable structures_local: [u32; 16] = zero_value::<[u32; 16]>();
+                            mutable has_consts_local: [bool8; 16] = zero_value::<[bool8; 16]>();
+                            mutable const_vals_local: [u64; 16] = zero_value::<[u64; 16]>();
+                            mutable pending_local: [|ps_cc|::PendingApplication; 16] = zero_value::<[|ps_cc|::PendingApplication; 16]>();
+                            prepare_with_arguments(
+                                caller,
+                                tables,
                                 resolved,
                                 typed,
-                                caller,
+                                expr_slot,
+                                call_value,
+                                member_arguments,
+                                target_sym,
+                                inferred,
+                                requirement,
+                                receiver_symbol,
                                 application,
-                                @mutable static_type_args[..],
-                                @mutable structures[..],
-                                prepared
-                            ),
-                        false -> 0
-                    };
-                    let own: u64 = match inferred == 0 {
-                        true -> {
-                            let explicit_own: u64 = match supplied_static_count > 0u32 {
-                                true ->
-                                    |ps_cc|::extract_call_static_type_args(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        caller,
-                                        target_sym,
-                                        member_arguments,
-                                        @mutable static_type_args[captured..],
-                                        @mutable structures[captured..],
-                                        @mutable has_consts[captured..],
-                                        @mutable const_vals[captured..],
-                                        @mutable pending[captured..],
-                                        prepared
-                                    ),
-                                false -> 0u64
-                            };
-                            match can_infer_trailing && |pside|::is_ok(prepared) && explicit_own == (supplied_static_count as u64) && captured <= |ps_root|::MAX_SPEC_TYPE_ARGS {
-                                true ->
-                                    |static_args|::infer_trailing_static_arguments(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        caller,
-                                        target_sym,
-                                        call_value.arguments,
-                                        explicit_own,
-                                        expected_generic_count as u64,
-                                        @mutable static_type_args[captured..],
-                                        @mutable structures[captured..],
-                                        @mutable has_consts[captured..],
-                                        @mutable const_vals[captured..]
-                                    ),
-                                false -> explicit_own
-                            }
+                                provider,
+                                expected_generic_count,
+                                supplied_static_count,
+                                span_start,
+                                span_end,
+                                prepared,
+                                can_infer_trailing,
+                                column_count,
+                                @mutable static_type_args_local[..],
+                                @mutable structures_local[..],
+                                @mutable has_consts_local[..],
+                                @mutable const_vals_local[..],
+                                @mutable pending_local[..]
+                            )
                         },
                         false ->
-                            |static_args|::extract_inferred_arguments(
-                                resolved,
-                                typed,
-                                caller,
-                                inferred,
-                                @mutable static_type_args[captured..],
-                                @mutable structures[captured..],
-                                prepared
-                            )
-                    };
-                    let extracted_count: u64 = captured +| own;
-                    match {
-                        !|pside|::is_ok(prepared) -> {},
-                        extracted_count > |ps_root|::MAX_SPEC_TYPE_ARGS || own != (expected_generic_count as u64) || target_sym == 0u32 ->
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
-                        |ps_body|::defer_open_call(resolved, typed, caller, target_sym, expr_slot, match requirement { true -> receiver_symbol, false -> 0 }, provider, call_value.arity, @static_type_args[..extracted_count], @structures[..extracted_count], @has_consts[..extracted_count], @const_vals[..extracted_count], @pending[..extracted_count], prepared) -> {},
-                        requirement -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, target_sym),
-                        _ -> {
-                            let key_hash: u64 = |ps_tpl|::application_hash_with_consts(
-                                target_sym,
-                                @static_type_args[..extracted_count],
-                                @structures[..extracted_count],
-                                @has_consts[..extracted_count],
-                                @const_vals[..extracted_count]
-                            );
-                            let target_slot: u64 = (target_sym - 1u32) as u64;
-                            let target_decl_idx: u32 = match target_slot < (resolved.symbol_count as u64) && target_slot < |rside|::MAX_SYMBOLS {
-                                true -> |rside|::symbol_decl_index_get(resolved, target_slot),
-                                false -> 0u32
-                            };
-                            let spec_id: u32 = |pside|::register_specialization(
-                                prepared,
-                                |pside|::MachineTemplate { symbol: target_sym, provider: provider },
-                                target_decl_idx,
-                                false,
-                                key_hash,
-                                @static_type_args[0u64..extracted_count],
-                                @structures[..extracted_count],
-                                @has_consts[..extracted_count],
-                                @const_vals[..extracted_count]
-                            );
-                            match spec_id != |pside|::SPEC_NONE {
-                                true -> {
-                                    mutable row_w_1105: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
-                                    row_w_1105.target = |pside|::CallTarget::Machine { spec: spec_id };
-                                    |pside|::calls_set(prepared, expr_slot, row_w_1105);
-                                    prepared.metrics.generic_specs_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.generic_specs_count);
-                                    prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                            match |static_args|::allocate_arguments(column_count) {
+                                |static_args|::WideAllocation::Failed -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target_sym);
                                 },
-                                false -> {}
-                            };
-                        }
-                    };
+                                |static_args|::WideAllocation::Ready { columns } -> {
+                                    mutable wide: |static_args|::WideArguments = move columns;
+                                    match |dyn|::allocate_zeroed::<|ps_cc|::PendingApplication>(column_count) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |static_args|::release_arguments(move wide);
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target_sym);
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                                            mutable extra_column: |dyn|::DynamicBuffer<|ps_cc|::PendingApplication> = move buffer;
+                                            prepare_with_arguments(
+                                                caller,
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                expr_slot,
+                                                call_value,
+                                                member_arguments,
+                                                target_sym,
+                                                inferred,
+                                                requirement,
+                                                receiver_symbol,
+                                                application,
+                                                provider,
+                                                expected_generic_count,
+                                                supplied_static_count,
+                                                span_start,
+                                                span_end,
+                                                prepared,
+                                                can_infer_trailing,
+                                                column_count,
+                                                |dyn|::as_mut_slice::<u32>(@mutable wide.symbols),
+                                                |dyn|::as_mut_slice::<u32>(@mutable wide.structures),
+                                                |dyn|::as_mut_slice::<bool8>(@mutable wide.constants),
+                                                |dyn|::as_mut_slice::<u64>(@mutable wide.values),
+                                                |dyn|::as_mut_slice::<|ps_cc|::PendingApplication>(@mutable extra_column)
+                                            );
+                                            |dyn|::release::<|ps_cc|::PendingApplication>(move extra_column);
+                                            |static_args|::release_arguments(move wide);
+                                        }
+                                    };
+                                }
+                            }
+                    }
                 }
             };
         }
     };
+
+    machine prepare_with_arguments(
+        caller: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        expr_slot: u64,
+        call_value: |ps_cc|::CallSite,
+        member_arguments: |rel|::PageHandleSpan,
+        target_sym: u32,
+        inferred: u32,
+        requirement: bool8,
+        receiver_symbol: u32,
+        application: u32,
+        provider: u32,
+        expected_generic_count: u32,
+        supplied_static_count: u32,
+        span_start: u64,
+        span_end: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        can_infer_trailing: bool8,
+        column_count: u64,
+        static_type_args: @mutable [u32],
+        structures: @mutable [u32],
+        has_consts: @mutable [bool8],
+        const_vals: @mutable [u64],
+        pending: @mutable [|ps_cc|::PendingApplication]
+    )
+        requires expr_slot < |pside|::MAX_PREPARED_EXPRS {
+        match column_count <= static_type_args.length && column_count <= structures.length && column_count <= has_consts.length && column_count <= const_vals.length
+                && column_count <= pending.length {
+            false -> {
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target_sym);
+            },
+            true -> {
+                let captured: u64 = match provider != 0 && |tside|::type_kind(@typed.pool, application) == |tside|::TY_KIND_GENERIC_INSTANCE {
+                    true ->
+                        |static_args|::extract_inferred_arguments(
+                            resolved,
+                            typed,
+                            caller,
+                            application,
+                            @mutable static_type_args[..],
+                            @mutable structures[..],
+                            prepared
+                        ),
+                    false -> 0
+                };
+                let own: u64 = match {
+                    captured > column_count -> 0u64,
+                    inferred == 0 -> {
+                        let explicit_own: u64 = match supplied_static_count > 0u32 {
+                            true ->
+                                |ps_cc|::extract_call_static_type_args(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    caller,
+                                    target_sym,
+                                    member_arguments,
+                                    @mutable static_type_args[captured..],
+                                    @mutable structures[captured..],
+                                    @mutable has_consts[captured..],
+                                    @mutable const_vals[captured..],
+                                    @mutable pending[captured..],
+                                    prepared
+                                ),
+                            false -> 0u64
+                        };
+                        match can_infer_trailing && |pside|::is_ok(prepared) && explicit_own == (supplied_static_count as u64) {
+                            true ->
+                                |static_args|::infer_trailing_static_arguments(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    caller,
+                                    target_sym,
+                                    call_value.arguments,
+                                    explicit_own,
+                                    expected_generic_count as u64,
+                                    @mutable static_type_args[captured..],
+                                    @mutable structures[captured..],
+                                    @mutable has_consts[captured..],
+                                    @mutable const_vals[captured..]
+                                ),
+                            false -> explicit_own
+                        }
+                    },
+                    _ ->
+                        |static_args|::extract_inferred_arguments(
+                            resolved,
+                            typed,
+                            caller,
+                            inferred,
+                            @mutable static_type_args[captured..],
+                            @mutable structures[captured..],
+                            prepared
+                        )
+                };
+                let extracted_count: u64 = captured +| own;
+                match {
+                    !|pside|::is_ok(prepared) -> {},
+                    extracted_count > column_count || own != (expected_generic_count as u64) || target_sym == 0u32 ->
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
+                    |ps_body|::defer_open_call(resolved, typed, caller, target_sym, expr_slot, match requirement { true -> receiver_symbol, false -> 0 }, provider, call_value.arity, @static_type_args[..extracted_count], @structures[..extracted_count], @has_consts[..extracted_count], @const_vals[..extracted_count], @pending[..extracted_count], prepared) -> {},
+                    requirement -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, target_sym),
+                    _ -> {
+                        let key_hash: u64 = |ps_tpl|::application_hash_with_consts(
+                            target_sym,
+                            @static_type_args[..extracted_count],
+                            @structures[..extracted_count],
+                            @has_consts[..extracted_count],
+                            @const_vals[..extracted_count]
+                        );
+                        let target_slot: u64 = (target_sym - 1u32) as u64;
+                        let target_decl_idx: u32 = match target_slot < (resolved.symbol_count as u64) && target_slot < |rside|::MAX_SYMBOLS {
+                            true -> |rside|::symbol_decl_index_get(resolved, target_slot),
+                            false -> 0u32
+                        };
+                        let spec_id: u32 = |pside|::register_specialization(
+                            prepared,
+                            |pside|::MachineTemplate { symbol: target_sym, provider: provider },
+                            target_decl_idx,
+                            false,
+                            key_hash,
+                            @static_type_args[0u64..extracted_count],
+                            @structures[..extracted_count],
+                            @has_consts[..extracted_count],
+                            @const_vals[..extracted_count]
+                        );
+                        match spec_id != |pside|::SPEC_NONE {
+                            true -> {
+                                mutable row_w_1105: |pside|::PreparedCall = |pside|::calls_get(prepared, expr_slot);
+                                row_w_1105.target = |pside|::CallTarget::Machine { spec: spec_id };
+                                |pside|::calls_set(prepared, expr_slot, row_w_1105);
+                                prepared.metrics.generic_specs_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.generic_specs_count);
+                                prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+            }
+        };
+    }
 }
 
 // An indexed predicate must be total for every index, even if no site

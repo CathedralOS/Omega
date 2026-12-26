@@ -166,25 +166,29 @@ machine copy_into(
     destination: @mutable [u8],
     position: u64
 ) -> u64
-    requires source.length <= destination.length && position <= destination.length - source.length
+    requires source.length <= destination.length
+        && position <= destination.length - source.length
+        && position <= destination.length
+        && embed(position) + embed(source.length) <= embed(destination.length)
     ensures source.length <= destination.length && position <= destination.length - source.length && result == position + source.length
     reaches none {
-    loop (source, destination, position, 0u64);
+    loop (source, destination, position, 0u64, source.length);
     position + source.length
 
     machine loop(
         source: @[u8],
         destination: @mutable [u8],
         dst_pos: u64,
-        index: u64
+        index: u64,
+        remaining: u64
     )
         requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by source.length - index {
-        transition index < source.length && dst_pos < destination.length {
+        terminates by remaining {
+        transition remaining > 0u64 && index < source.length && dst_pos < destination.length {
             true -> {
                 destination[dst_pos] = source[index];
-                loop (source, destination, dst_pos + 1u64, index + 1u64)
+                loop (source, destination, dst_pos + 1u64, index + 1u64, remaining - 1u64)
             },
             false -> {}
         }

@@ -8,7 +8,77 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 
-public const MAX_SPEC_TYPE_ARGS: u64 = 16u64;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+
+// The caller knows the full arity before extraction. Allocate each column
+// once and keep the common small application entirely on the stack.
+public const INLINE_ARGUMENTS: u64 = 16u64;
+
+public data WideArguments [linear] {
+    symbols: |dyn|::DynamicBuffer<u32>;
+    structures: |dyn|::DynamicBuffer<u32>;
+    constants: |dyn|::DynamicBuffer<bool8>;
+    values: |dyn|::DynamicBuffer<u64>;
+}
+
+public data WideAllocation {
+    case Failed;
+    case Ready(columns: WideArguments);
+}
+
+public machine allocate_arguments(
+    count: u64
+) -> WideAllocation {
+    match |dyn|::allocate_zeroed::<u32>(count) {
+        |dyn|::CreateOutcome::Failed -> {
+            WideAllocation::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as symbols } ->
+            match |dyn|::allocate_zeroed::<u32>(count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move symbols);
+                    WideAllocation::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as structures } ->
+                    match |dyn|::allocate_zeroed::<bool8>(count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move symbols);
+                            |dyn|::release::<u32>(move structures);
+                            WideAllocation::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as constants } ->
+                            match |dyn|::allocate_zeroed::<u64>(count) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u32>(move symbols);
+                                    |dyn|::release::<u32>(move structures);
+                                    |dyn|::release::<bool8>(move constants);
+                                    WideAllocation::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as values } ->
+                                    WideAllocation::Ready {
+                                        columns: WideArguments {
+                                            symbols: move symbols,
+                                            structures: move structures,
+                                            constants: move constants,
+                                            values: move values
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine release_arguments(
+    columns: WideArguments
+) {
+    let { symbols, structures, constants, values } = move columns;
+    |dyn|::release::<u32>(move symbols);
+    |dyn|::release::<u32>(move structures);
+    |dyn|::release::<bool8>(move constants);
+    |dyn|::release::<u64>(move values);
+}
+
 const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_U32_U64: u64 = 4294967295u64;
 
@@ -135,9 +205,9 @@ public machine extract_inferred_arguments(
     structures: @mutable [u32],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    ensures result <= MAX_SPEC_TYPE_ARGS {
+    ensures result <= result_symbols.length && result <= structures.length {
     let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
-    transition count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length && fill(
+    transition count <= result_symbols.length && count <= structures.length && fill(
             resolved,
             typed,
             caller,
@@ -164,7 +234,7 @@ public machine extract_inferred_arguments(
         result_symbols: @mutable [u32],
         structures: @mutable [u32]
     ) -> bool8
-        requires offset <= count && count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length
+        requires offset <= count && count <= result_symbols.length && count <= structures.length
         terminates by count - offset {
         let index: u64 = (base as u64) + offset;
         transition {

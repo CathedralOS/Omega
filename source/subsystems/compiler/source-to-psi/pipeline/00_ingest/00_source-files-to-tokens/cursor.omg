@@ -1141,7 +1141,7 @@ machine packed_run_avx2(
     out_len: u64,
     raw_pair: @[u8; 4096]
 ) -> CompactLexResult
-    requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 1073741824u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
+    requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 2305843009213693951u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
         && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
         && |x86|::cpu_supports(|x86|::Feature::Bmi1) {
     refill(source, position, end, kinds, packed_spans, capacity, out_len, raw_pair)
@@ -1156,7 +1156,7 @@ machine packed_run_avx2(
         out_len: u64,
         raw_pair: @[u8; 4096]
     ) -> CompactLexResult
-        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 1073741824u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 2305843009213693951u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by end - position {
@@ -1184,7 +1184,7 @@ machine packed_run_avx2(
         ends: u64,
         raw_pair: @[u8; 4096]
     ) -> CompactLexResult
-        requires end <= source.length, end >= 128u64, origin <= end - 127u64, origin + 64u64 <= end - 8u64, position <= end - 8u64, ends != 0u64, capacity <= kinds.length, capacity <= 1073741824u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires end <= source.length, end >= 128u64, origin <= end - 127u64, origin + 64u64 <= end - 8u64, position <= end - 8u64, ends != 0u64, capacity <= kinds.length, capacity <= 2305843009213693951u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by end - position {
@@ -1275,7 +1275,7 @@ machine packed_run_avx2(
         out_len: u64,
         raw_pair: @[u8; 4096]
     ) -> CompactLexResult
-        requires end <= source.length, end >= 128u64, origin <= end - 127u64, origin + 64u64 <= end - 8u64, position <= end - 8u64, next > position, next <= end - 8u64, capacity <= kinds.length, capacity <= 1073741824u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires end <= source.length, end >= 128u64, origin <= end - 127u64, origin + 64u64 <= end - 8u64, position <= end - 8u64, next > position, next <= end - 8u64, capacity <= kinds.length, capacity <= 2305843009213693951u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by end - position {
@@ -1376,7 +1376,7 @@ machine packed_run_avx2(
         out_len: u64,
         raw_pair: @[u8; 4096]
     ) -> CompactLexResult
-        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 1073741824u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 2305843009213693951u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by end - position {
@@ -1420,7 +1420,7 @@ machine packed_run_avx2(
         capacity: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 1073741824u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 2305843009213693951u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by end - position {
@@ -2201,9 +2201,10 @@ public machine lex_compact_soa_packed(
     requires start <= end, end <= source.length {
     mutable masks: |scan_tm|::ChunkMasks;
     let raw_span_cap: u64 = packed_spans.length / 8u64;
-    let span_cap: u64 = match raw_span_cap > 1073741824u64 {
-        true -> 1073741824u64,
-        _ -> raw_span_cap
+    // Packed spans occupy eight bytes. This is the largest representable byte offset.
+    let span_cap: u64 = match raw_span_cap <= 2305843009213693951u64 {
+        true -> raw_span_cap,
+        false -> 2305843009213693951u64
     };
     let capacity: u64 = match kinds.length < span_cap {
         true -> kinds.length,
@@ -2212,7 +2213,7 @@ public machine lex_compact_soa_packed(
     transition {
         !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) ->
             CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
-        capacity <= 1073741824u64 && capacity * 8u64 <= packed_spans.length && |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) ->
+        capacity <= 2305843009213693951u64 && capacity * 8u64 <= packed_spans.length && |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) ->
             packed_run_avx2(source, start, end, kinds, packed_spans, capacity, 0u64, @RAW_PAIR_KIND),
         _ -> loop_packed(@mutable masks, source, start, end, kinds, packed_spans, capacity, 0u64)
     }
@@ -2222,7 +2223,7 @@ public machine lex_compact_soa_packed(
         index: u64,
         span: u64
     )
-        requires index < 1073741824u64
+        requires index < 2305843009213693951u64
         reaches none {
         let offset: u64 = index * 8u64;
         transition packed_spans.length >= 8u64 && offset <= packed_spans.length - 8u64 {
@@ -2245,7 +2246,7 @@ public machine lex_compact_soa_packed(
         capacity: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 1073741824u64, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 2305843009213693951u64, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
         terminates by end - position {
         match end >= 72u64 && position <= end - 72u64 {
@@ -2385,7 +2386,7 @@ public machine lex_compact_soa_packed(
         capacity: u64,
         index: u64
     ) -> u64
-        requires win.length == 72u64 && capacity <= kinds.length && capacity <= 1073741824u64 && index <= capacity
+        requires win.length == 72u64 && capacity <= kinds.length && capacity <= 2305843009213693951u64 && index <= capacity
         ensures result <= capacity
         terminates by capacity - index {
         match starts_mask != 0u64 && index < capacity {
@@ -2411,7 +2412,7 @@ public machine lex_compact_soa_packed(
         capacity: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 1073741824u64, out_len <= capacity
+        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 2305843009213693951u64, out_len <= capacity
         terminates by end - position {
         let st: RawStep = scan_one_raw(source, position, end);
         transition {
@@ -2455,7 +2456,7 @@ public machine lex_compact_soa_packed(
         capacity: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 1073741824u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 2305843009213693951u64, capacity * 8u64 <= packed_spans.length, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by end - position {
@@ -2601,7 +2602,11 @@ public machine lex_compact_soa_packed(
         capacity: u64,
         index: u64
     ) -> u64
-        requires win.length == 72u64 && capacity <= kinds.length && capacity <= 1073741824u64 && capacity * 8u64 <= packed_spans.length && index <= capacity
+        requires win.length == 72u64
+            && capacity <= kinds.length
+            && capacity <= 2305843009213693951u64
+            && capacity * 8u64 <= packed_spans.length
+            && index <= capacity
         requires |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         ensures result <= capacity
         terminates by capacity - index {
@@ -2706,7 +2711,7 @@ public machine lex_compact_soa_packed(
         capacity: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 1073741824u64, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires position <= end, end <= source.length, capacity <= kinds.length, capacity <= 2305843009213693951u64, out_len <= capacity, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by end - position {

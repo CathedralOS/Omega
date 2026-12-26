@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use static_arguments.omg as static_args;
 use prepare_syntax.omg as prep;
 use prepare_syntax_const_and_calls.omg as ps_cc;
 use prepare_syntax_templates_and_layouts.omg as ps_tpl;
@@ -32,7 +34,7 @@ machine push_many_work_items(
     transition index < total {
         false -> {},
         true -> {
-            |ps_tpl|::push_item(|pside|::PreparedWorkItem { kind: |prep|::WORK_EXPR_FINISH, arena_index: index + 1u32, .. }, prepared);
+            |ps_tpl|::push_item(|pside|::PreparedWorkItem { kind: |prep|::WORK_EXPR_FINISH, arena_index: index + 1u32,.. }, prepared);
             push_many_work_items(total, index + 1u32, prepared)
         }
     }
@@ -71,4 +73,35 @@ public machine test_worklist_grows_past_4096_items()
             }
         }
     }
+}
+
+public machine test_specialization_includes_seventeenth_type()
+    satisfies Stage04GrowthTests::run
+    crashes? Trap {
+    match |static_args|::allocate_arguments(17u64) {
+        |static_args|::WideAllocation::Failed -> {
+            crash Trap;
+        },
+        |static_args|::WideAllocation::Ready { columns } -> {
+            mutable wide: |static_args|::WideArguments = move columns;
+            check_last_type(|dyn|::as_mut_slice::<u32>(@mutable wide.symbols));
+            |static_args|::release_arguments(move wide);
+        }
+    }
+}
+
+machine check_last_type(
+    types: @mutable [u32]
+)
+    crashes? Trap {
+    let structures: [u32; 0] = [];
+    let flags: [bool8; 0] = [];
+    let constants: [u64; 0] = [];
+    require_ok(types.length == 17u64);
+    types[0] = 3u32;
+    types[16] = 7u32;
+    let before: u64 = |ps_tpl|::application_hash_with_consts(1u32, @types[..], @structures[..], @flags[..], @constants[..]);
+    types[16] = 8u32;
+    let after: u64 = |ps_tpl|::application_hash_with_consts(1u32, @types[..], @structures[..], @flags[..], @constants[..]);
+    require_ok(before != after && types[0] == 3u32);
 }

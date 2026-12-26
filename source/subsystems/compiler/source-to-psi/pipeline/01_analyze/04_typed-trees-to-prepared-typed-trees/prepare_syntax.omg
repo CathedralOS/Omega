@@ -35,7 +35,6 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use layout_queries.omg;
-use static_arguments.omg as static_args;
 use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
 use {stage04_call_sites}/call_sites.omg;
 use {stage04_callable_binder}/callable_binder.omg;
@@ -58,8 +57,6 @@ public const MAX_U64: u64 = 18446744073709551615u64;
 public const MAX_U32_U64: u64 = 4294967295u64;
 
 public const MIN_I64_MAGNITUDE: u64 = 9223372036854775808u64;
-
-public const MAX_SPEC_TYPE_ARGS: u64 = |static_args|::MAX_SPEC_TYPE_ARGS;
 
 public const WORK_STMT: u8 = 1u8;
 

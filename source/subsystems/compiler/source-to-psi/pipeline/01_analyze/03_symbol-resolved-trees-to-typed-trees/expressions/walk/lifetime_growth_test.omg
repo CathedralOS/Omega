@@ -1,0 +1,42 @@
+use expressions/walk/finish_expression.omg as finish;
+public trait LifetimeGrowthTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_lifetime_list_and_walk_spill()
+    satisfies LifetimeGrowthTests::run
+    crashes? Trap {
+    mutable ordinals: |finish|::LifetimeScratch<u32> = |finish|::lifetime_list::<u32>();
+    mutable stack: |finish|::LifetimeStack<u32> = |finish|::lifetime_stack::<u32>();
+    fill(@mutable ordinals, @mutable stack, 0u64);
+    |finish|::push_unique_ordinal(@mutable ordinals, 64u32);
+    let values: @[u32] = |finish|::ordinal_values(@ordinals);
+    let pending: @[u32] = |finish|::stack_values::<u32>(@stack);
+    let ok: bool8 = !ordinals.failed && !stack.failed && values.length == 65u64 && pending.length == 65u64 && values[31] == 31u32 && values[32] == 32u32
+        && values[64] == 64u32 && pending[63] == 63u32 && pending[64] == 64u32;
+    |finish|::release_lifetime_stack::<u32>(move stack);
+    |finish|::release_lifetime_scratch::<u32>(move ordinals);
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine fill(
+        ordinals: @mutable |finish|::LifetimeScratch<u32>,
+        stack: @mutable |finish|::LifetimeStack<u32>,
+        index: u64
+    )
+        terminates by 65u64 -| index {
+        transition index < 65u64 {
+            false -> {},
+            true -> {
+                |finish|::push_unique_ordinal(ordinals, index as u32);
+                _ = |finish|::stack_store::<u32>(stack, index, index as u32);
+                fill(ordinals, stack, index + 1u64)
+            }
+        }
+    }
+}
