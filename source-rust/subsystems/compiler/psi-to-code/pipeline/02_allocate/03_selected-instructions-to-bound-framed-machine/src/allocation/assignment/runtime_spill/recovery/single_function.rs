@@ -485,14 +485,7 @@ fn record_claimed_shared_slots(
     for &slot in &admitted.assignment.stores {
         push(slot);
     }
-    for block_loads in &admitted.assignment.loads {
-        for &(_, slot) in &block_loads.instructions {
-            push(slot);
-        }
-        if let Some(slot) = block_loads.end_of_block {
-            push(slot);
-        }
-    }
+    admitted.assignment.for_each_load_slot(push);
 }
 
 /// Account for `victim` and pick the failure to relieve next. `None` ends the
