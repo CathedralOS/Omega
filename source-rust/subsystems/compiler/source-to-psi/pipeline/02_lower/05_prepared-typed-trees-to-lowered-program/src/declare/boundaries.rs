@@ -536,10 +536,12 @@ impl BoundaryNamespace {
                 identity_index += 1;
             }
             ledger.record_published_boundaries(
-                &self.rows,
-                &module.types.structural_types,
-                &qualifications.domain_sources,
-                &module.interfaces.services,
+                crate::elaboration::prelude_storage::PublishedBoundaryContext {
+                    rows: &self.rows,
+                    structural_types: &module.types.structural_types,
+                    domain_sources: &qualifications.domain_sources,
+                    services: &module.interfaces.services,
+                },
                 pre_identities,
                 added_identities,
                 &module.interfaces.boundary_machines,

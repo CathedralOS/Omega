@@ -102,6 +102,14 @@ fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[b
     })
 }
 
+/// Mutable module/tables/sources view shared across post-lowering storage walks.
+pub(crate) struct StorageModuleMut<'a> {
+    pub module: &'a mut TerminalModule,
+    pub nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
+    pub tables: &'a mut CheckTables,
+    pub sources: &'a mut IdTable<MachineId, MachineSources>,
+}
+
 /// Expand every edge whose affine disposal needs an active sum case.
 /// When `only_machines` is `Some`, only machines whose slot index is listed are
 /// inspected (used for the post-displacement pass when only a known subset of
@@ -111,18 +119,20 @@ fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[b
 /// plan for the later storage passes and lets this pass skip machines that
 /// already hold one. `with_claims` names the slots whose plan must also carry
 /// claim rows; an empty slice asks for none.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn expand_unmatched_sums(
-    module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    tables: &mut CheckTables,
-    sources: &mut IdTable<MachineId, MachineSources>,
+    state: &mut StorageModuleMut<'_>,
     mut carried: Option<ReusableModuleAnalyses>,
     mut dirty: Vec<usize>,
     only_machines: Option<&[usize]>,
     ledger: &mut PlanLedger,
     with_claims: &[bool],
 ) -> Checked<(Option<ReusableModuleAnalyses>, Vec<usize>)> {
+    let StorageModuleMut {
+        module,
+        nominal_calls,
+        tables,
+        sources,
+    } = state;
     if only_machines.is_some_and(<[usize]>::is_empty) {
         return Ok((carried, dirty));
     }

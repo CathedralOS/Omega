@@ -125,18 +125,18 @@ impl FinishedPreludeSession {
                 &referenced_boundary_ids,
                 &referenced_type_ids,
             );
-            if let Some(entry) = ledger.lookup_live(
-                fingerprint,
-                machine.id,
+            let live = LivePreludeMachine {
                 elaboration,
                 tables,
-                machine_sources,
-                &sub_slots,
-                &sub_machine_ids,
-                &referenced_boundary_ids,
-                &referenced_type_ids,
-                &mut verified_envs,
-            ) {
+                sources: machine_sources,
+                sub_slots: &sub_slots,
+                sub_machine_ids: &sub_machine_ids,
+                referenced_boundary_ids: &referenced_boundary_ids,
+                referenced_type_ids: &referenced_type_ids,
+            };
+            if let Some(entry) =
+                ledger.lookup_live(fingerprint, machine.id, live, &mut verified_envs)
+            {
                 sub_slots_by_slot[slot] = sub_slots;
                 candidate_hits[slot] = Some(entry);
             } else {
@@ -144,18 +144,9 @@ impl FinishedPreludeSession {
                     ledger
                         .intern_module_env(NormalizedPreludeModuleEnv::capture(&elaboration.module))
                 }));
-                if let Some(key) = FinishedPreludeKey::capture(
-                    fingerprint,
-                    machine.id,
-                    module_env,
-                    elaboration,
-                    tables,
-                    machine_sources,
-                    &sub_slots,
-                    &sub_machine_ids,
-                    &referenced_boundary_ids,
-                    &referenced_type_ids,
-                ) {
+                if let Some(key) =
+                    FinishedPreludeKey::capture(fingerprint, machine.id, module_env, live)
+                {
                     candidate_misses.push(PendingFinishedRecord {
                         slot,
                         machine_id: machine.id,

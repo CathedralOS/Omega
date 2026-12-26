@@ -203,7 +203,6 @@ pub(super) fn normalize_structural_type(
 }
 
 impl NormalizedStructuralType {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn matches_live(
         &self,
         identities: &TerminalIdentityTable,
