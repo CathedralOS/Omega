@@ -391,6 +391,18 @@ machine immediate_fits_add_sub(
     }
 }
 
+// Scalar float operations use general registers. At internal call boundaries
+// transport their bits without numeric conversion or sign extension.
+machine float_payload(
+    ty: u8
+) -> u8 {
+    match ty {
+        |abstract_ir|::SCALAR_TYPE_F32 -> |abstract_ir|::SCALAR_TYPE_U32,
+        |abstract_ir|::SCALAR_TYPE_F64 -> |abstract_ir|::SCALAR_TYPE_U64,
+        _ -> ty
+    }
+}
+
 machine integer_description(
     ty: u8
 ) -> |arithmetic|::ClosedIntegerDesc {
@@ -1421,7 +1433,7 @@ machine call_parameters(
                 let scalar: u8 = types[index];
                 let bits: u16 = match scalar == |abstract_ir|::SCALAR_TYPE_BOOL {
                     true -> 8,
-                    false -> |abstract_ir|::integer_bits(scalar)
+                    false -> |abstract_ir|::integer_bits(float_payload(scalar))
                 };
                 widths[index] = bits;
                 transition !|lowering|::fits_scalar_input(bits) {
@@ -9411,7 +9423,7 @@ machine select_parameter_carriers(
             let ty: u8 = types[index];
             let payload: u8 = match ty == |abstract_ir|::SCALAR_TYPE_BOOL {
                 true -> |abstract_ir|::SCALAR_TYPE_U8,
-                false -> ty
+                false -> float_payload(ty)
             };
             function.parameter_carriers[index] = integer_description(payload);
             transition function.parameter_carriers[index].bits == 0 {
