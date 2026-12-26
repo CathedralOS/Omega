@@ -1164,6 +1164,10 @@ machine decode_fast_op(
                         site_id: site.identity,
                         a: site.place,
                         b: arg.place_id,
+                        c: match tag == 69u8 {
+                            true -> site.structural_type,
+                            false -> 0
+                        },
                         ..
                     }
             }
