@@ -1,8 +1,0 @@
-use evidence_calls_test.omg as ectest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "evidence_calls" };
-    _ = builder.tests.group::<|ectest|::EvidenceCallsTests::run>();
-}
