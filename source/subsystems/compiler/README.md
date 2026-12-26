@@ -19,14 +19,18 @@ for the full stage contracts, invariants, and execution plan.
    re-checking post-opt output as an internal self-check). Split large single
    files (`index.omg`, `lower.omg`, `check.omg`, `emit.omg`) into these bounded
    stage packages enforced by `./target/release/xtask check-boundary`.
-3. **1:1 differential parity and measured backports:** Use `source-rust/` as
-   the differential oracle (`LoweredPsi`, `PublishedPsi`, native/Psi agreement)
-   and keep self-hosting green on every PR. Any design or data-layout
-   improvement proven by measurement here — including flat arenas, ZII handles,
-   cutting `Box`/`Rc`/`BTreeMap`/`Vec` churn, or ideas drawn from
-   [wiki/drafts/designs/mark3/](../../../wiki/drafts/designs/mark3/README.md) —
-   must fit inside this pipeline and be backported to `source-rust/` when it
-   pays back (with large Rust-side structural rewrites gated by owner approval).
+3. **Behavioral parity, never file-for-file Rust mirroring:** Use `source-rust/`
+   as the differential oracle (`LoweredPsi`, `PublishedPsi`, native/Psi
+   agreement) and keep self-hosting green on every PR. Match specification
+   behavior and stage contracts, not Rust-internal helpers, `OnceLock`/`Weak`
+   caches, or serialization workarounds. Keep the compiler in-memory (no
+   on-disk build, object, proof, or interface caches), wire every new
+   subsystem into the real build/run path instead of landing test-only islands,
+   and delete obsolete mirrors whenever a subsystem is retired from
+   `source-rust/`. Any design or data-layout improvement proven by measurement
+   here — including flat arenas, ZII handles, or cutting container churn — must
+   fit inside this pipeline and be backported to `source-rust/` when it pays
+   back (with large Rust-side structural rewrites gated by owner approval).
 4. **Compact data layout and early `--stats`:** Keep `Ast` nodes fixed-size
    (~16–24 bytes, no `Vec`/`String`/`Box` inside nodes; variable children in
    flat `extra: Vec<u32>`, identifiers in `StringPool`), store `(start_byte,
