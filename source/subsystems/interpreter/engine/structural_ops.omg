@@ -434,10 +434,14 @@ machine construct_member(
     path: |st|::PathKey,
     target: u64
 ) -> bool8 {
-    let arg: |paths|::StructArgRead = |paths|::read_argument(reader, semantic, stypes, vm, |paths|::ArgumentPolicy { constructor: true,.. });
-    let value: |st|::PlaceBinding = arg.binding;
-    transition {
-        arg.status != |codec|::CODEC_OK -> false,
+    mutable source: |paths|::ArgumentSource;
+    mutable value: |st|::PlaceBinding = |st|::empty_place();
+    let status: u8 = |paths|::read_argument_into(
+        reader, semantic, stypes, vm, |paths|::ArgumentPolicy { constructor: true, .. }, @mutable source, @mutable value
+    );
+    let transfer: bool8 = source.path_length == 0 && |paths|::consumes_whole(@value);
+    let stored: bool8 = match {
+        status != |codec|::CODEC_OK -> false,
         value.kind == |st|::PLACE_HOME && value.access == |tags|::ACCESS_SHARED_BORROW -> {
             let referent: u64 = |paths|::shared_referent(stypes, target);
             transition {
@@ -449,14 +453,23 @@ machine construct_member(
                 }
             }
         },
-        value.kind == |st|::PLACE_ELEM_VIEW ->
-            value.access == |tags|::ACCESS_SHARED_BORROW && !value.layout.writable && |paths|::binding_matches_type(semantic, vm, stypes, @value, target)
-                && |st|::byte_field_set_ref(vm, root, @path, @value),
+        value.kind == |st|::PLACE_ELEM_VIEW -> {
+            // A shared view may be copied. A mutable view must be moved
+            // whole, with exactly the access of the original descriptor.
+            let allowed: bool8 = match value.access {
+                |tags|::ACCESS_SHARED_BORROW -> !value.layout.writable,
+                |tags|::ACCESS_MUTABLE_BORROW -> transfer,
+                _ -> false
+            };
+            allowed && |paths|::binding_matches_type(semantic, vm, stypes, @value, target)
+                && |st|::byte_field_set_ref(vm, root, @path, @value)
+        },
         value.kind == |st|::PLACE_HOME -> |st|::copy_payload(vm, value.root_id, value.path, root, path),
         value.kind == |st|::PLACE_BYTES_SEMANTIC || value.kind == |st|::PLACE_BYTES_ARENA ->
             |st|::copy_payload(vm, value.root_id, value.path, root, path) && |st|::byte_field_set_ref(vm, root, @path, @value),
         _ -> false
-    }
+    };
+    stored && (!transfer || |st|::frame_release_place(vm, source.place))
 }
 
 machine exec_struct_array_elements_loop(
@@ -1016,7 +1029,8 @@ machine exec_struct_leaf_copy(
     canonical: bool8,
     has_pres: bool8,
     pres_id: u64,
-    pres_ty: u64
+    pres_ty: u64,
+    multiplicity: u8
 ) -> |eng|::OpOutcome {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     mutable pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
@@ -1032,16 +1046,33 @@ machine exec_struct_leaf_copy(
     transition pr.status == |codec|::CODEC_OK && pl.found && has_pres {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 147u8 }),
         true -> {
-            let selected: |eng|::ViewProjection = |eng|::project_view(vm, stypes, pl.binding, pr.path);
+            // A reference and its referent can have the same storage
+            // path. Only an explicit dereference changes the selected type.
+            let whole_reference: bool8 = pl.binding.kind == |st|::PLACE_HOME && pr.path.len == 0
+                && pr.type_id == pl.binding.type_id && |paths|::shared_referent(stypes, pr.type_id) != 0;
+            let selected: |eng|::ViewProjection = match whole_reference {
+                true -> |eng|::ViewProjection::Descriptor { binding: pl.binding },
+                false -> |eng|::project_view(vm, stypes, pl.binding, pr.path)
+            };
             match selected {
                 |eng|::ViewProjection::Invalid -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 147u8 }),
                 |eng|::ViewProjection::Descriptor { binding } -> {
                     // A view carries its element type across aliases.
                     mutable view: |st|::PlaceBinding = binding;
+                    let expected: u64 = match view.kind == |st|::PLACE_HOME && !whole_reference {
+                        true -> |paths|::shared_referent(stypes, pres_ty),
+                        false -> pres_ty
+                    };
                     transition {
+                        view.kind == |st|::PLACE_HOME && (expected == 0 || view.type_id != expected || view.access != |tags|::ACCESS_SHARED_BORROW || view.layout.writable) ->
+                            |eng|::yield_op(|eng|::RunEvent::Malformed { code: 148u8 }),
                         view.kind == |st|::PLACE_BYTES_ARENA && view.access == |tags|::ACCESS_SHARED_BORROW && (view.type_id != pres_ty || !|paths|::permits_argument(pl.binding.access, |tags|::ACCESS_SHARED_BORROW)) ->
                             |eng|::yield_op(|eng|::RunEvent::Malformed { code: 148u8 }),
                         _ -> {
+                            match view.kind == |st|::PLACE_HOME {
+                                true -> { view.owned_multiplicity = multiplicity; },
+                                false -> {}
+                            };
                             match view.kind != |st|::PLACE_ELEM_VIEW {
                                 true -> {
                                     view.type_id = pres_ty;
