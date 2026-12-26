@@ -431,7 +431,7 @@ public machine bind(
     let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
     transition {
         count == 0 -> true,
-        pages.workspace.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
+        pages.files.length == 0 || pages.workspace.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> false,
         pages.workspace.entry_binding.headers_only || pages.workspace.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
             false,
@@ -816,7 +816,7 @@ machine find_operand_page(
                                 true -> limit,
                                 false -> {
                                     let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: edges_slice[at].target.bytes };
-                                    find_unique_page(pages, pages_pool, limit, target_key, false, @selected_paths[path.start..path_end], 0, limit)
+                                    find_unique_page(pages.files, pages_pool, limit, target_key, false, @selected_paths[path.start..path_end], 0, limit)
                                 }
                             }
                         }
@@ -827,9 +827,9 @@ machine find_operand_page(
         selected_header.count == 1 && selected_header.package_count == 0 -> {
             let is_toolchain: bool8 = selected_edges.length > 0 && selected_edges[0].target in |authored|::Target::Installed;
             let rel_path: @[u8] = |imports|::selected_path_slices(selected_header, selected_edges, selected_paths, selected_local_paths);
-            transition rel_path.length == 0 {
+            transition pages.files.length == 0 || rel_path.length == 0 {
                 true -> limit,
-                false -> find_unique_page(pages, pages_pool, limit, pages.files[0].package_identity, is_toolchain, rel_path, 0, limit)
+                false -> find_unique_page(pages.files, pages_pool, limit, pages.files[0].package_identity, is_toolchain, rel_path, 0, limit)
             }
         },
         _ -> limit
@@ -837,7 +837,7 @@ machine find_operand_page(
 }
 
 machine find_unique_page(
-    pages: |sources|::ProductView,
+    files: @[|custody|::SourceFile],
     pages_pool: @[u8],
     limit: u64,
     package_key: |provenance|::PackageKeyIdentity,
@@ -850,9 +850,9 @@ machine find_unique_page(
     terminates by limit - index {
     transition {
         index == limit -> found,
-        index >= pages.files.length -> limit,
+        index >= files.length -> limit,
         _ -> {
-            let file: @|custody|::SourceFile = @pages.files[index];
+            let file: @|custody|::SourceFile = @files[index];
             let owner_matches: bool8 = match is_toolchain {
                 true -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN,
                 false ->
@@ -866,7 +866,7 @@ machine find_unique_page(
                 matches && (found != limit || file.source_id.index != index) -> limit,
                 _ ->
                     find_unique_page(
-                        pages,
+                        files,
                         pages_pool,
                         limit,
                         package_key,

@@ -244,27 +244,14 @@ machine retain_build<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let empty: [|custody|::SourceFile; 0] = [];
     let needed: u64 = |shared|::snapshot_bytes(source.length +| logical_path.length);
     transition !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, needed) {
         true -> |batch|::BatchResult::PageCapacity,
         false ->
-            match |shared|::seed_with_supply_unbound(
-                    source,
-                    parsed,
-                    logical_path,
-                    |shared|::Origin::Build,
-                    false,
-                    @empty[..],
-                    "",
-                    0,
-                    |shared|::ExtraSupply::None,
-                    workspace,
-                    |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
-                ) {
+            match |shared|::seed_build(source, parsed, workspace, |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)) {
                 |shared|::Seed::Invalid -> |batch|::BatchResult::InvalidSource,
                 |shared|::Seed::Capacity -> |batch|::BatchResult::PageCapacity,
-                |shared|::Seed::Ready { .. } -> {
+                |shared|::Seed::Ready -> {
                     let result: |batch|::BatchResult = blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, 0);
                     transition result {
                         |batch|::BatchResult::Complete { count } -> {
@@ -575,36 +562,16 @@ machine capture_wave(
             );
             transition {
                 !(captured in |batch|::BatchResult::Complete) -> captured,
-                first > end -> invalid_entry(workspace, slabs, |shared|::BatchCause::Incomplete),
-                _ -> {
-                    let pool: @[u8] = |hosted_pages|::slice_bytes(@slabs.product_pool);
-                    let parsed: |batch|::BatchResult = |shared|::parse_range(
+                _ ->
+                    |shared|::scan_wave(
+                        capture.graph,
                         workspace,
                         @mutable slabs.additional,
                         @mutable slabs.scratch,
-                        pool,
+                        |hosted_pages|::slice_bytes(@slabs.product_pool),
                         first,
-                        end,
-                        workspace.captured.used
-                    );
-                    transition parsed {
-                        |batch|::BatchResult::Complete { .. } -> {
-                            |shared|::scan_product_pages(
-                                capture.graph,
-                                workspace,
-                                @mutable slabs.scratch.sources,
-                                @slabs.additional,
-                                @mutable slabs.scratch.parsed,
-                                pool,
-                                first,
-                                end
-                            )
-                        },
-                        |batch|::BatchResult::InvalidSource -> parsed,
-                        |batch|::BatchResult::Refused { .. } -> parsed,
-                        |batch|::BatchResult::PageCapacity -> parsed
-                    }
-                }
+                        end
+                    )
             }
         }
     }

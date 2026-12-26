@@ -2964,7 +2964,7 @@ machine resolve_exact(
                 ModuleResult::InvalidPage { index: index },
             _ -> {
                 let width: u64 = match !local && !file.has_package_identity {
-                    true -> size * 9 + 67 + file.package_root.len + 5,
+                    true -> size *| 9 +| 72 +| file.package_root.len,
                     false -> size
                 };
                 transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.path, width) && |dyn|::ensure_len_zeroed_in_place::<u64>(

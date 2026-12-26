@@ -1,3 +1,4 @@
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored_imports;
 use {build_entry}/activation/decode_storage.omg as decode;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {compiler_build_settings}/optimization_requests.omg as rollback;
@@ -1805,9 +1806,12 @@ machine report_invalid_batch(
         |build_sources|::BatchCause::Incomplete -> "inconsistent source counts"
     };
     |err|::ErrorConsole::write("error: ");
-    match span.len > 0 && span.start <= pool.length && span.len <= pool.length - span.start {
-        true -> |err|::ErrorConsole::write(@pool[span.start..span.start + span.len]),
-        false -> |err|::ErrorConsole::write(logical_path)
+    match {
+        failure.cause in |build_sources|::BatchCause::Suffix && failure.index < |authored_imports|::FILE_COUNT ->
+            |err|::ErrorConsole::write(|authored_imports|::unit_path(failure.index)),
+        span.len > 0 && span.start <= pool.length && span.len <= pool.length - span.start ->
+            |err|::ErrorConsole::write(@pool[span.start..span.start + span.len]),
+        _ -> |err|::ErrorConsole::write(logical_path)
     };
     |err|::ErrorConsole::write(": stage 01 invalid source batch: ");
     |err|::ErrorConsole::write(reason);
@@ -2238,34 +2242,43 @@ machine warn_pages(
     let view: |build_sources|::ProductView = |build_sources|::product_view(inputs, @slabs.scratch.sources);
     transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < view.files.length {
         false -> {},
-        true -> warn_pages_loop(@mutable slabs.scratch.parsed, view, |page_slabs|::slice_bytes(@slabs.product_pool), |packed|::view(@slabs.additional), index)
+        true ->
+            warn_pages_loop(
+                @mutable slabs.scratch.parsed,
+                inputs,
+                view.files,
+                |page_slabs|::slice_bytes(@slabs.product_pool),
+                |packed|::view(@slabs.additional),
+                index
+            )
     }
 }
 
 machine warn_pages_loop<'a>(
     restored: @mutable |syntax|::ParsedText,
-    inputs: |build_sources|::ProductView,
+    inputs: @|build_sources|::Workspace,
+    files: @[|custody|::SourceFile],
     inputs_pool: @[u8],
     additional: |packed|::View<'a>,
     index: u64
 )
-    requires index <= inputs.files.length
+    requires index <= files.length
     reaches |process|::StandardError + |vm|::OsPageMemory
-    terminates by inputs.files.length - index {
-    transition index > 0 && index < inputs.workspace.retained && index < inputs.workspace.prepared.file_count && index < inputs.files.length && |packed|::read(
+    terminates by files.length - index {
+    transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < files.length && |packed|::read(
             additional,
             index - 1,
             restored
         ) {
         false -> {},
         true -> {
-            let path: |custody|::TextSpan = inputs.files[index].path;
-            let body: |custody|::TextSpan = inputs.files[index].source;
+            let path: |custody|::TextSpan = files[index].path;
+            let body: |custody|::TextSpan = files[index].source;
             match body.start <= inputs_pool.length && body.len <= inputs_pool.length - body.start && path.start <= inputs_pool.length && path.len <= inputs_pool.length - path.start {
                 true -> unused_imports(@inputs_pool[body.start..body.start + body.len], @inputs_pool[path.start..path.start + path.len], @restored.roots),
                 false -> {}
             };
-            warn_pages_loop(restored, inputs, inputs_pool, additional, index + 1)
+            warn_pages_loop(restored, inputs, files, inputs_pool, additional, index + 1)
         }
     }
 }

@@ -205,7 +205,8 @@ machine begin(
 }
 
 machine add_members(
-    inputs: |sources|::ProductView,
+    files: @[|custody|::SourceFile],
+    executable: @[bool8],
     selection: @mutable |selected|::Selection,
     bytes: @[u8],
     count: u64,
@@ -216,12 +217,12 @@ machine add_members(
     terminates by count - index {
     transition {
         index == count -> true,
-        index >= inputs.files.length || index > inputs.executable.length -> false,
+        index >= files.length || index > executable.length -> false,
         _ -> {
-            let file: |custody|::SourceFile = inputs.files[index];
+            let file: |custody|::SourceFile = files[index];
             let mode: bool8 = match index == 0 {
                 true -> entry_mode,
-                false -> inputs.executable[index - 1]
+                false -> executable[index - 1]
             };
             let entry: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
                 path_start: file.path.start,
@@ -234,7 +235,7 @@ machine add_members(
             transition {
                 file.origin != |custody|::SOURCE_ORIGIN_USER || file.has_package_identity || file.source_id.index != index -> false,
                 !|selected|::retain_file(bytes, entry, selection) -> false,
-                _ -> add_members(inputs, selection, bytes, count, index + 1, entry_mode)
+                _ -> add_members(files, executable, selection, bytes, count, index + 1, entry_mode)
             }
         }
     }
@@ -358,7 +359,8 @@ machine direct_with_revisions(
                     let captured: Capture = match {
                         !blocks? begin(library, @mutable library_buffers, library_bytes, workspace, @mutable revision_rows[..], @mutable revision_count) ->
                             Capture::Refused,
-                        !add_members(inputs, @mutable workspace.snapshot, @inputs_pool[..used], inputs.workspace.retained, 0, executable) -> Capture::Refused,
+                        !add_members(inputs.files, inputs.executable, @mutable workspace.snapshot, @inputs_pool[..used], inputs.workspace.retained, 0, executable) ->
+                            Capture::Refused,
                         _ -> seal(@inputs_pool[..used], workspace, @revision_rows[..], revision_count)
                     };
                     |bundled|::release_workspace_buffers(move library_buffers);

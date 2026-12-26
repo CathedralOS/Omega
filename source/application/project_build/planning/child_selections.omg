@@ -1347,13 +1347,13 @@ machine operand_page(
     let installed: bool8 = file.owner in Owner::Toolchain;
     transition !installed && !|provenance|::package_key_is_valid(owner) {
         true -> limit,
-        false -> find_loaded_page(pages, pages_pool, limit, owner, installed, span_bytes(retained, file.path), 0)
+        false -> find_loaded_page(pages.files, pages_pool, limit, owner, installed, span_bytes(retained, file.path), 0)
     }
 }
 
 // Find a loaded page in `pages.files[0..limit]` matching `(package_key, file_path)` or toolchain `file_path`.
 machine find_loaded_page(
-    pages: |sources|::ProductView,
+    files: @[|custody|::SourceFile],
     pages_pool: @[u8],
     limit: u64,
     package_key: |provenance|::PackageKeyIdentity,
@@ -1365,9 +1365,9 @@ machine find_loaded_page(
     terminates by limit - page_index {
     transition {
         page_index == limit -> limit,
-        page_index >= pages.files.length -> limit,
+        page_index >= files.length -> limit,
         _ -> {
-            let file: |custody|::SourceFile = pages.files[page_index];
+            let file: |custody|::SourceFile = files[page_index];
             let start: u64 = file.path.start;
             let byte_length: u64 = file.path.len;
             let owner_matches: bool8 = match is_toolchain {
@@ -1384,7 +1384,7 @@ machine find_loaded_page(
             );
             transition matches {
                 true -> page_index,
-                false -> find_loaded_page(pages, pages_pool, limit, package_key, is_toolchain, file_path, page_index + 1u64)
+                false -> find_loaded_page(files, pages_pool, limit, package_key, is_toolchain, file_path, page_index + 1u64)
             }
         }
     }

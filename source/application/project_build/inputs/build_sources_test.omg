@@ -189,6 +189,21 @@ machine tight_product_pool_grows_for_installed_imports()
             let files: @[|custody|::SourceFile] = |db|::as_slice::<|custody|::SourceFile>(@scratch.sources.files);
             check(files.length > 1 && files[0].path.start == source.length && files[1].path.start == source.length +| path.length);
             check(!|sources|::reserve_product_suffix(@mutable pool, 1, 18446744073709551615u64));
+            // Only the entry spelling changes. A different path must not
+            // inherit either the original import closure or its success.
+            let refused: |batch|::BatchResult = |sources|::finish_product(
+                |sources|::Origin::Product,
+                "else.omg",
+                0,
+                @empty[..],
+                @mutable workspace,
+                @mutable additional,
+                @mutable scratch,
+                @mutable pool
+            );
+            check(refused in |batch|::BatchResult::InvalidSource && workspace.prepared.file_count == 0);
+            check(workspace.failure.cause in |sources|::BatchCause::Ownership && workspace.failure.index == 0 && workspace.failure.files == 1
+                && workspace.failure.imports == 1);
             |db|::release::<u8>(move pool);
             |packed|::block_release(move additional);
             |slabs|::release_scratch(move scratch);
