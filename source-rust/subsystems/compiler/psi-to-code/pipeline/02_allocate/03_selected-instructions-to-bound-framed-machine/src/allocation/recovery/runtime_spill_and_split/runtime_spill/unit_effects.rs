@@ -23,11 +23,6 @@ struct UnitClobbers<'a> {
     store: &'a [RegisterUnitId],
 }
 
-struct DeferredStoreTarget<'a> {
-    deferral: StoreDeferral<'a>,
-    updates: &'a mut Vec<(usize, selected_instructions::SelectedInstructionId, usize)>,
-}
-
 /// Refuse a rewrite whose inserted code would overwrite a live unit:
 /// `reload_clobbers` are the units written by what goes before each use,
 /// `store_clobbers` by what goes after each definition.
@@ -39,6 +34,7 @@ pub(crate) fn preserve_live_units(
     reload_clobbers: &[RegisterUnitId],
     store_clobbers: &[RegisterUnitId],
 ) -> Result<(), RuntimeSpillError> {
+    let mut unused_updates = Vec::new();
     preserve_live_units_inner(
         function_index,
         function,
@@ -49,6 +45,7 @@ pub(crate) fn preserve_live_units(
             store: store_clobbers,
         },
         None,
+        &mut unused_updates,
     )
 }
 
@@ -68,8 +65,7 @@ pub(crate) fn preserve_or_defer_live_units(
     store_clobbers: &[RegisterUnitId],
     deferral: StoreDeferral<'_>,
 ) -> Result<(), RuntimeSpillError> {
-    let mut deferred_updates: Vec<(usize, selected_instructions::SelectedInstructionId, usize)> =
-        Vec::new();
+    let mut deferred_updates = Vec::new();
     preserve_live_units_inner(
         function_index,
         function,
@@ -79,10 +75,8 @@ pub(crate) fn preserve_or_defer_live_units(
             reload: reload_clobbers,
             store: store_clobbers,
         },
-        Some(DeferredStoreTarget {
-            deferral,
-            updates: &mut deferred_updates,
-        }),
+        Some(deferral),
+        &mut deferred_updates,
     )?;
     for (def_ordinal, inst_id, anchor_idx) in deferred_updates {
         definitions[def_ordinal].position = StoragePosition::AfterInstruction(inst_id);
@@ -98,7 +92,8 @@ fn preserve_live_units_inner(
     definitions: &[StorageDefinition],
     uses: &[BlockUsePositions],
     unit_clobbers: UnitClobbers<'_>,
-    mut deferred_store: Option<DeferredStoreTarget<'_>>,
+    deferral: Option<StoreDeferral<'_>>,
+    deferred_updates: &mut Vec<(usize, selected_instructions::SelectedInstructionId, usize)>,
 ) -> Result<(), RuntimeSpillError> {
     let UnitClobbers {
         reload: reload_clobbers,
@@ -216,7 +211,7 @@ fn preserve_live_units_inner(
         };
         if store_clobbers.iter().any(|unit| live.contains(unit)) {
             let mut deferred = false;
-            if let Some(target) = deferred_store.as_mut()
+            if let Some(deferral) = deferral
                 && let StoragePosition::AfterInstruction(def_inst) = definition.position
                 && let Some(def_idx) = function
                     .blocks
@@ -235,7 +230,7 @@ fn preserve_live_units_inner(
                     if inst.kind.is_call_or_barrier()
                         || inst.operands.iter().any(|operand| {
                             operand.virtual_register == definition.register
-                                || operand.virtual_register == target.deferral.victim
+                                || operand.virtual_register == deferral.victim
                         })
                     {
                         break;
@@ -259,7 +254,7 @@ fn preserve_live_units_inner(
                     if anchors_other_definition {
                         break;
                     }
-                    let removed_by_self_pass = target.deferral.self_pass_edges.iter().any(|edge| {
+                    let removed_by_self_pass = deferral.self_pass_edges.iter().any(|edge| {
                         edge.block_index == definition.block_index
                             && edge.removed_instructions.contains(&inst.id)
                     });
@@ -272,7 +267,7 @@ fn preserve_live_units_inner(
                             .iter()
                             .any(|unit| row.unit_live_out.contains(unit))
                     {
-                        target.updates.push((def_ordinal, inst.id, inst_index));
+                        deferred_updates.push((def_ordinal, inst.id, inst_index));
                         deferred = true;
                         break;
                     }

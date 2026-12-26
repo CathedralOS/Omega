@@ -69,7 +69,7 @@ pub struct EntryStackRealizationSummary {
     pub context_count: u32,
     pub domain_count: u32,
     pub saw_opaque_provenance: bool,
-    pub domain_max_bytes: Vec<u64>,
+    pub domain_max_bytes: std::sync::Arc<[u64]>,
     pub max_total_demand: u64,
 }
 
@@ -88,7 +88,7 @@ pub struct ProviderContextChoice {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderResolution {
-    pub resolved_domains: Vec<u32>,
+    pub resolved_domains: std::sync::Arc<[u32]>,
     pub all_same_domain: bool,
 }
 
@@ -240,7 +240,7 @@ pub fn compose_entry_stack_realization(
         context_count,
         domain_count,
         saw_opaque_provenance,
-        domain_max_bytes,
+        domain_max_bytes: domain_max_bytes.into(),
         max_total_demand,
     })
 }
@@ -288,7 +288,7 @@ pub fn resolve_provider_selected_domains(
         resolved_domains.push(resolved);
     }
     Ok(ProviderResolution {
-        resolved_domains,
+        resolved_domains: resolved_domains.into(),
         all_same_domain,
     })
 }
@@ -377,7 +377,7 @@ mod tests {
             compose_entry_stack_realization(1, 2, 0, Some(0), 128, &epochs, &occupancies).unwrap();
         // Domain 0: align_up(24, 16) + 16 = 48.
         // Domain 1: (32 + 128 body) * 2 = 320.
-        assert_eq!(summary.domain_max_bytes, vec![48, 320]);
+        assert_eq!(summary.domain_max_bytes.as_ref(), &[48, 320][..]);
         assert_eq!(summary.max_total_demand, 320);
         assert!(!summary.saw_opaque_provenance);
     }
@@ -464,7 +464,7 @@ mod tests {
         let resolved =
             resolve_provider_selected_domains(EntryStack::ProviderSelected, Some(0), 2, &same)
                 .unwrap();
-        assert_eq!(resolved.resolved_domains, vec![1, 1]);
+        assert_eq!(resolved.resolved_domains.as_ref(), &[1, 1][..]);
         assert!(resolved.all_same_domain);
 
         let mixed_no_rule = [
@@ -499,7 +499,7 @@ mod tests {
             &mixed_with_rule,
         )
         .unwrap();
-        assert_eq!(mixed_resolved.resolved_domains, vec![1, 0]);
+        assert_eq!(mixed_resolved.resolved_domains.as_ref(), &[1, 0][..]);
         assert!(!mixed_resolved.all_same_domain);
 
         let preflight_short = plan_foreign_callback_entry_stack(

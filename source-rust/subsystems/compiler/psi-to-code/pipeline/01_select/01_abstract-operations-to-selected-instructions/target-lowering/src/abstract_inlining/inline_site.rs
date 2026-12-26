@@ -410,20 +410,19 @@ pub(super) fn inline_call_site(
         }
     }
 
-    for row in &callee.inlined_origins.obligations {
-        if let Some(&fresh_op) = op_map.get(&row.operation) {
-            caller
-                .inlined_origins
-                .obligations
-                .push(InlinedObligationOrigin {
+    caller.inlined_origins.extend_obligations(
+        callee.inlined_origins.obligations.iter().filter_map(|row| {
+            op_map
+                .get(&row.operation)
+                .map(|&fresh_op| InlinedObligationOrigin {
                     operation: fresh_op,
                     obligation: row.obligation,
                     origin_machine: row.origin_machine,
                     origin_operation: row.origin_operation,
                     origin_obligation: row.origin_obligation,
-                });
-        }
-    }
+                })
+        }),
+    );
 
     let remapper = Remapper {
         structural_types,
@@ -523,8 +522,7 @@ pub(super) fn inline_call_site(
         alloc.next_obligation = remapper.next_obligation.get();
         caller
             .inlined_origins
-            .obligations
-            .extend(remapper.emitted_obligation_origins.into_inner());
+            .extend_obligations(remapper.emitted_obligation_origins.into_inner());
         caller.blocks[block_idx]
             .operations
             .splice(op_idx..=op_idx, spliced_ops);
@@ -788,8 +786,7 @@ pub(super) fn inline_call_site(
     alloc.next_obligation = remapper.next_obligation.get();
     caller
         .inlined_origins
-        .obligations
-        .extend(remapper.emitted_obligation_origins.into_inner());
+        .extend_obligations(remapper.emitted_obligation_origins.into_inner());
     if let Some((old_producer, new_root)) = producer_subst {
         if let CallOutcome::Structural { result, .. } = &outcome {
             caller_roots.insert(result.place, new_root.clone());
