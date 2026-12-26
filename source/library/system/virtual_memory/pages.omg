@@ -441,6 +441,40 @@ public machine allocate_zeroed<T>(
     }
 }
 
+// Constructs a zero-capacity `PageBuffer<T>` without any OS virtual-memory
+// mapping syscall. `release_plain` retires zero-length buffers via
+// `discard_mapping` without calling `VirtualMemoryHost::deallocate`.
+public machine allocate_empty_zeroed<T>(
+) -> ZeroedAllocation<T>
+    reaches |vm|::OsPageMemory
+    ensures result in ZeroedAllocation::Failed || result.storage.count == 0u64 {
+    let stride: u64 = size_of::<T>();
+    let align: u64 = align_of::<T>();
+    transition stride == 0u64 || align == 0u64 {
+        true -> ZeroedAllocation::<T>::Failed,
+        false -> {
+            let base: address = align as address;
+            transition base == 0 || (base as u64) % align != 0u64 {
+                true -> ZeroedAllocation::<T>::Failed,
+                false -> {
+                    transition |vm|::grant_zeroed_mapping(base, 0u64) {
+                        |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedAllocation::<T>::Failed,
+                        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+                            transition (mapping.base as u64) % align != 0u64 {
+                                true -> {
+                                    _ = |vm|::discard_mapping(|vm|::forget_zeroed(move mapping));
+                                    ZeroedAllocation::<T>::Failed
+                                },
+                                false -> adopt_from_mapping::<T>(move mapping, 0u64, stride, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine adopt_from_mapping<T>(
     mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>,
     needed: u64,
@@ -448,7 +482,8 @@ machine adopt_from_mapping<T>(
     total: u64
 ) -> ZeroedAllocation<T>
     reaches none
-    requires embed(stride) == embed(size_of::<T>()), embed(total) == embed(needed) * embed(stride), embed(total) <= embed(mapping.length), embed(mapping.base) % embed(align_of::<T>()) == 0 {
+    requires embed(stride) == embed(size_of::<T>()), embed(total) == embed(needed) * embed(stride), embed(total) <= embed(mapping.length), embed(mapping.base) % embed(align_of::<T>()) == 0
+    ensures result in ZeroedAllocation::Failed || result.storage.count == needed {
     let { base, length, region as r, ticket } = move mapping;
     let elem_stride: u64 = stride;
     let elem_count: u64 = needed;
@@ -638,10 +673,17 @@ public machine into_backing_plain<T>(
     }
 }
 
-// Retires a plain `PageBuffer<T>` and returns its pages to the OS host.
+// Retires a plain `PageBuffer<T>` and returns its pages to the OS host
+// (skipping `VirtualMemoryHost::deallocate` for zero-length empty buffers).
 public machine release_plain<T>(
     buffer: PageBuffer<T>
 )
     reaches |vm|::OsPageMemory {
-    |vm|::VirtualMemoryHost::deallocate(into_backing_plain::<T>(move buffer));
+    let backing: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> = into_backing_plain::<T>(move buffer);
+    transition backing.length == 0u64 {
+        true -> {
+            _ = |vm|::discard_mapping(move backing);
+        },
+        false -> |vm|::VirtualMemoryHost::deallocate(move backing)
+    }
 }

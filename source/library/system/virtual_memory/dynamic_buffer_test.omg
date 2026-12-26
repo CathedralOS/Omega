@@ -476,6 +476,53 @@ machine test_in_place_helpers()
     |db|::release::<u8>(move byte_buf);
 }
 
+machine test_empty_growth()
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable buffer: |db|::DynamicBuffer<u32> = match |db|::allocate_zeroed::<u32>(0u64) {
+        |db|::CreateOutcome::Ok { buffer as created } -> move created,
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    require(|db|::len::<u32>(@buffer) == 0u64);
+    require(|db|::capacity::<u32>(@buffer) == 0u64);
+    let empty: @[u32] = |db|::as_slice::<u32>(@buffer);
+    require(empty.length == 0u64);
+    let writable: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable buffer);
+    require(writable.length == 0u64);
+    |db|::clear::<u32>(@mutable buffer);
+    require(|db|::ensure_capacity_in_place::<u32>(@mutable buffer, 0u64));
+    require(|db|::resize_zeroed_in_place::<u32>(@mutable buffer, 0u64));
+    require(|db|::ensure_len_zeroed_in_place::<u32>(@mutable buffer, 0u64));
+    require(|db|::capacity::<u32>(@buffer) == 0u64);
+    require(|db|::ensure_len_zeroed_in_place::<u32>(@mutable buffer, 2u64));
+    require(|db|::capacity::<u32>(@buffer) >= 2u64);
+    let grown: @[u32] = |db|::as_slice::<u32>(@buffer);
+    require(grown.length == 2u64);
+    require(grown[0] == 0u32 && grown[1] == 0u32);
+    |db|::release::<u32>(move buffer);
+
+    let fresh: |db|::DynamicBuffer<u32> = match |db|::allocate_zeroed::<u32>(0u64) {
+        |db|::CreateOutcome::Ok { buffer as created } -> move created,
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    match |db|::push::<u32>(move fresh, 42u32) {
+        |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+            |db|::release::<u32>(move unchanged);
+            crash Trap;
+        },
+        |db|::GrowOutcome::Ok { buffer as pushed } -> {
+            let view: @[u32] = |db|::as_slice::<u32>(@pushed);
+            require(view.length == 1u64);
+            require(view[0] == 42u32);
+            |db|::release::<u32>(move pushed);
+        }
+    }
+}
+
 machine test_allocate_zeroed()
     crashes? Trap
     reaches |vm|::OsPageMemory {
@@ -486,7 +533,7 @@ machine test_allocate_zeroed()
         }
     };
     require(|db|::len::<u64>(@empty_buf) == 0u64);
-    require(|db|::capacity::<u64>(@empty_buf) >= 1u64);
+    require(|db|::capacity::<u64>(@empty_buf) == 0u64);
     |db|::release::<u64>(move empty_buf);
 
     let sized_buf: |db|::DynamicBuffer<u64> = match |db|::allocate_zeroed::<u64>(700u64) {
@@ -518,5 +565,6 @@ public machine run_dynamic_buffer_tests()
     test_u8_word_copy_growth();
     test_struct_growth();
     test_in_place_helpers();
+    test_empty_growth();
     test_allocate_zeroed();
 }
