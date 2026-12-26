@@ -1084,12 +1084,16 @@ impl TerminalExecution<'_> {
                         backing: value.structural_type,
                     })
                 });
-                let collection_home = if matches!(
-                    types
-                        .get(&value.structural_type)
-                        .map(|declaration| &declaration.shape),
-                    Some(StructuralTypeShape::FixedArray { .. })
-                ) {
+                // A representation element can contain a fixed array. Its
+                // checked byte subregion already names the storage. The
+                // field suffix is not another index into the outer view.
+                let collection_home = if final_byte_region.is_none()
+                    && matches!(
+                        types
+                            .get(&value.structural_type)
+                            .map(|declaration| &declaration.shape),
+                        Some(StructuralTypeShape::FixedArray { .. })
+                    ) {
                     let selected = collection_home
                         .map(|(view, selected_prefix)| {
                             let mut selected = selected_prefix.to_vec();
