@@ -746,9 +746,9 @@ fn architectural_unit_permutations_preserve_loop_flow_and_ranges() {
                     both
                 );
             } else {
-                assert_eq!(flow.blocks[0].unit_entry, [used]);
-                assert_eq!(flow.blocks[0].unit_exit, both);
-                assert_eq!(flow.blocks[1].unit_entry, both);
+                assert_eq!(flow.block_unit_entry(0), [used]);
+                assert_eq!(flow.block_unit_exit(0), both);
+                assert_eq!(flow.block_unit_entry(1), both);
             }
             let filtered =
                 compute::compute_function_units_filtered(0, &selected, &[used], &[true; 3])

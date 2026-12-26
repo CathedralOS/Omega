@@ -87,7 +87,8 @@ pub fn compute_function_units_filtered(
                     .block_implicit_units_and_fixed_views(index)
                     .is_some_and(|(units, _)| units.iter().any(|unit| filter.contains(*unit)))
             };
-            if state.unit_exit.is_empty() && !has_local_unit_use {
+            let unit_exit = flow.block_unit_exit(index);
+            if unit_exit.is_empty() && !has_local_unit_use {
                 return UnitBlockLiveness {
                     unit_live_in: Vec::new(),
                     instructions: Vec::new(),
@@ -119,7 +120,7 @@ pub fn compute_function_units_filtered(
                     });
                 }
             } else {
-                let mut live = UnitBitSet::from_units(&state.unit_exit);
+                let mut live = UnitBitSet::from_units(unit_exit);
                 for instruction in block_instructions(block).rev() {
                     let unit_live_out = live.to_sorted_vec();
                     for killed in instruction
@@ -145,7 +146,7 @@ pub fn compute_function_units_filtered(
             }
             instructions.reverse();
             UnitBlockLiveness {
-                unit_live_in: state.unit_entry.clone(),
+                unit_live_in: flow.block_unit_entry(index).to_vec(),
                 instructions,
             }
         })
@@ -513,9 +514,9 @@ fn materialize_block(
         .enumerate()
         .map(|(ordinal, successor)| {
             let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
-            let target_entry = &flow.blocks[target].virtual_entry;
+            let target_entry = flow.block_virtual_entry(target);
             let virtual_live = if substitutions.is_empty() {
-                target_entry.clone()
+                target_entry.to_vec()
             } else {
                 let mut virtual_live = target_entry
                     .iter()
@@ -535,18 +536,17 @@ fn materialize_block(
                 psi_edge: successor.psi_edge,
                 target: successor.block,
                 virtual_live,
-                unit_live: flow.blocks[target].unit_entry.clone(),
+                unit_live: flow.block_unit_entry(target).to_vec(),
             })
         })
         .collect::<Result<Vec<_>, LivenessError>>()?;
-    let state = &mut flow.blocks[block_index];
     Ok(BlockLiveness {
         block: block.id,
         source_block: block.source_block(),
-        virtual_live_in: state.virtual_entry.clone(),
-        virtual_live_out: std::mem::take(&mut state.virtual_exit),
-        unit_live_in: state.unit_entry.clone(),
-        unit_live_out: std::mem::take(&mut state.unit_exit),
+        virtual_live_in: flow.block_virtual_entry(block_index).to_vec(),
+        virtual_live_out: flow.block_virtual_exit(block_index).to_vec(),
+        unit_live_in: flow.block_unit_entry(block_index).to_vec(),
+        unit_live_out: flow.block_unit_exit(block_index).to_vec(),
         instructions,
         successors,
     })
