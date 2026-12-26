@@ -3,11 +3,12 @@
 // allocations or pointer chasing.
 //
 // Invariants:
-// - Every chunk in `chunks` is non-empty (`!chunk.is_empty()`).
+// - All live chunks are non-empty. When len == 0 the last emptied chunk
+//   can be reused on the next insert, without retaining any keys or values.
 // - Entries within each chunk are sorted in strictly ascending key order.
 // - Across adjacent chunks, `chunks[left].last().0 < chunks[right].first().0`.
 // - `len` equals the sum of `chunk.len()`.
-// - An empty map allocates nothing (`chunks` is empty `Vec::new()`).
+// - A newly constructed map allocates nothing.
 //
 // For monotonic ascending insertions (minted structural identities), inserts
 // hit the last chunk's tail in amortized O(1). For arbitrary lookups and
@@ -52,7 +53,10 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     }
 
     pub(crate) fn clear(&mut self) {
-        self.chunks.clear();
+        self.chunks.truncate(1);
+        if let Some(chunk) = self.chunks.first_mut() {
+            chunk.clear();
+        }
         self.len = 0;
     }
 
@@ -66,7 +70,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         mut cmp: impl FnMut(&Key) -> Ordering,
     ) -> Result<(usize, usize), (usize, usize)> {
         let chunk_count = self.chunks.len();
-        if chunk_count == 0 {
+        if self.is_empty() {
             return Err((0, 0));
         }
         let last_chunk_index = chunk_count - 1;
@@ -186,7 +190,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     fn remove_at(&mut self, chunk_index: usize, entry_index: usize) -> (Key, Value) {
         let entry = self.chunks[chunk_index].remove(entry_index);
         self.len -= 1;
-        if self.chunks[chunk_index].is_empty() {
+        if self.len != 0 && self.chunks[chunk_index].is_empty() {
             self.chunks.remove(chunk_index);
         }
         entry
@@ -206,7 +210,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     where
         Key: Ord,
     {
-        if self.chunks.is_empty() {
+        if self.is_empty() {
             return (0, 0);
         }
         match bound {
@@ -234,7 +238,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     where
         Key: Ord,
     {
-        if self.chunks.is_empty() {
+        if self.is_empty() {
             return (0, 0);
         }
         match bound {
@@ -270,7 +274,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     }
 
     pub(crate) fn pop_first(&mut self) -> Option<(Key, Value)> {
-        if self.chunks.is_empty() {
+        if self.is_empty() {
             return None;
         }
         Some(self.remove_at(0, 0))
@@ -295,7 +299,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     }
 
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Key, &mut Value) -> bool) {
-        if self.chunks.is_empty() {
+        if self.is_empty() {
             return;
         }
         let mut new_len = 0usize;
@@ -403,7 +407,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     {
         let start = self.lower_bound_position(range.start_bound());
         let end = self.upper_bound_position(range.end_bound());
-        let slice_range = if self.chunks.is_empty() || start >= end {
+        let slice_range = if self.is_empty() || start >= end {
             0..0
         } else {
             let last_chunk = if end.1 == 0 { end.0 - 1 } else { end.0 };
@@ -436,7 +440,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     {
         let start = self.lower_bound_position(range.start_bound());
         let end = self.upper_bound_position(range.end_bound());
-        let slice_range = if self.chunks.is_empty() || start >= end {
+        let slice_range = if self.is_empty() || start >= end {
             0..0
         } else {
             let last_chunk = if end.1 == 0 { end.0 - 1 } else { end.0 };
@@ -470,7 +474,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         Key: Ord,
         Range: RangeBounds<Key>,
     {
-        if self.chunks.is_empty() {
+        if self.is_empty() {
             return false;
         }
         let start = self.lower_bound_position(range.start_bound());
@@ -563,6 +567,9 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     {
         if entries.is_empty() {
             return;
+        }
+        if self.is_empty() {
+            self.chunks.clear();
         }
         let mut iter = entries.into_iter();
         while let Some(first) = iter.next() {
@@ -694,6 +701,24 @@ pub(crate) fn cmp_scalar_runtime_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_chunk_is_reused_without_exposing_retired_values() {
+        let mut map = FlatOrderedMap::new();
+        map.insert(1, 2);
+        let storage = map.chunks[0].as_ptr();
+        assert_eq!(map.remove(&1), Some(2));
+        assert_eq!(map.pop_first(), None);
+        assert_eq!(map.range(..).count(), 0);
+        assert_eq!(map.get(&1), None);
+        map.insert(2, 3);
+        assert_eq!(map.chunks[0].as_ptr(), storage);
+        map.clear();
+        assert!(map.is_empty());
+        map.extend_from_sorted_unique(vec![(3, 4)]);
+        assert_eq!(map.pop_first(), Some((3, 4)));
+        assert!(map.is_empty());
+    }
 
     #[test]
     fn range_pruning_drops_only_empty_chunks_between_partial_endpoints() {

@@ -112,7 +112,15 @@ pub(crate) fn prune_rows<K: StorageKey, V>(
         return;
     }
     if root.path.is_empty() {
-        map.remove_matching_in_range(identity_bounds(root.opaque_identity), |_, _| true);
+        // A short-lived record often owns the entire table. Drop its
+        // payload and lease together and reuse the empty chunk.
+        let rows: &FlatOrderedMap<K, V> = std::borrow::Borrow::borrow(map);
+        let owns = |(key, _): (&K, &V)| key.parent().opaque_identity == root.opaque_identity;
+        if rows.first_key_value().is_some_and(owns) && rows.last_key_value().is_some_and(owns) {
+            map.clear();
+        } else {
+            map.remove_matching_in_range(identity_bounds(root.opaque_identity), |_, _| true);
+        }
         return;
     }
     let mut matching_cells = cells(map, root);

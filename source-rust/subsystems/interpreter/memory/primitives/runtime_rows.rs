@@ -179,7 +179,9 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     }
 
     pub(crate) fn drain_changed_owners(&mut self, into: &mut Vec<u64>) {
-        if let Some(changes) = &mut self.changes {
+        if let Some(changes) = &mut self.changes
+            && !changes.pending.is_empty()
+        {
             into.extend(changes.pending.drain(..));
         }
     }

@@ -296,6 +296,8 @@ impl Allocation {
 #[derive(Default)]
 pub(crate) struct StorageLifetimes {
     frames: FlatOrderedMap<usize, StorageLoans>,
+    // Reuse the outgoing frame's empty loan buffers on the next transfer.
+    scratch: StorageLoans,
     allocations: FlatOrderedMap<u64, Allocation>,
     arrays: FlatOrderedMap<ArraySlot, usize>,
     ended: VecDeque<u64>,
@@ -331,8 +333,8 @@ impl StorageLifetimes {
         }
     }
 
-    fn release(&mut self, loans: StorageLoans) {
-        for region in loans.regions {
+    fn release(&mut self, mut loans: StorageLoans) {
+        for region in loans.regions.drain(..) {
             let id = region.opaque_identity();
             let allocation = self.allocations.get_mut(&id).expect("loan has a backing");
             if matches!(region, Region::Whole(_)) {
@@ -349,7 +351,7 @@ impl StorageLifetimes {
                 self.ended.push_back(id);
             }
         }
-        for slot in loans.arrays {
+        for slot in loans.arrays.drain(..) {
             let count = self.arrays.get_mut(&slot).expect("unmatched array loan");
             *count -= 1;
             if *count == 0 {
@@ -357,18 +359,33 @@ impl StorageLifetimes {
                 self.released_arrays.push_back(slot.0);
             }
         }
+        self.recycle(loans);
+    }
+
+    fn recycle(&mut self, mut loans: StorageLoans) {
+        if loans.regions.capacity() > self.scratch.regions.capacity() {
+            loans.regions.clear();
+            self.scratch.regions = loans.regions;
+        }
+        if loans.arrays.capacity() > self.scratch.arrays.capacity() {
+            loans.arrays.clear();
+            self.scratch.arrays = loans.arrays;
+        }
     }
 
     fn frame(&mut self, slot: usize, next: StorageLoans) {
-        if self.frames.get(&slot) == Some(&next) {
-            return;
-        }
-        self.acquire(&next);
-        if let Some(previous) = self.frames.remove(&slot) {
-            self.release(previous);
-        }
-        if !next.regions.is_empty() || !next.arrays.is_empty() {
-            self.frames.insert(slot, next);
+        if next.regions.is_empty() && next.arrays.is_empty() {
+            if let Some(previous) = self.frames.remove(&slot) {
+                self.release(previous);
+            }
+            self.recycle(next);
+        } else if self.frames.get(&slot) == Some(&next) {
+            self.recycle(next);
+        } else {
+            self.acquire(&next);
+            if let Some(previous) = self.frames.insert(slot, next) {
+                self.release(previous);
+            }
         }
     }
 
@@ -589,7 +606,7 @@ impl TerminalExecution<'_> {
             if slot == active {
                 continue;
             }
-            let mut retained = StorageLoans::default();
+            let mut retained = std::mem::take(&mut life.scratch);
             if let Some(frame) = self.call_stack.get(slot) {
                 retain_frame!(retained, frame);
                 match &frame.result {
@@ -614,7 +631,7 @@ impl TerminalExecution<'_> {
             life.frame(slot, retained);
         }
 
-        let mut retained = StorageLoans::default();
+        let mut retained = std::mem::take(&mut life.scratch);
         self.owned_activations.retain_storage(&mut retained);
         if let Some(control) = &self.owned_step {
             control.retain_storage(&mut retained);
