@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use subject_encoding_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "pm_subject_encoding" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subject-text-framing" }));
     _ = builder.tests.group::<|tests|::SubjectEncodingTests::run>();
 }
