@@ -188,3 +188,66 @@ public machine modular_translation()
     rows[3].node.kind = |tables|::PROP_EQUAL;
     expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
 }
+
+public machine conjunction_before_disjunction_split()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    // Active root disjunction `D0 = (u < v) || (w < t)` sits at index 14.
+    // Each conjunct assumes one arm of `D0`, eliminating it so `cases = 2`
+    // remains available for `D1 = (a < b) || (a == b)` -> `a <= c`.
+    mutable rows: [|graph|::Cell; 18] = [
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
+        pair(|tables|::PROP_DISJUNCTION, 7u32, 8u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
+        pair(|tables|::PROP_LESS_THAN, 3u32, 4u32, false),
+        pair(|tables|::PROP_LESS_THAN, 5u32, 6u32, false),
+        pair(|tables|::PROP_DISJUNCTION, 12u32, 13u32, true),
+        pair(|tables|::PROP_IMPLICATION, 12u32, 11u32, false),
+        pair(|tables|::PROP_IMPLICATION, 13u32, 11u32, false),
+        pair(|tables|::PROP_CONJUNCTION, 15u32, 16u32, false)
+    ];
+    expect(|structural|::initialize(@mutable rows[..], 18u64));
+    let req: |graph|::Frame = |graph|::Frame { goal: 17u32, extra: |graph|::INVALID, cases: 2u64, .. };
+    expect(|splitting|::prove_under(@mutable rows[..], req, 200u64));
+    // Negative twin: without `b <= c`, `a <= c` cannot be proved even with full budget.
+    rows[10].premise = false;
+    expect(|structural|::initialize(@mutable rows[..], 18u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], req, 200u64));
+}
+
+public machine unit_disjunction_eliminates_false_arm()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 6] = [
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_FALSEHOOD, 0u32, 0u32, false),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false),
+        pair(|tables|::PROP_DISJUNCTION, 2u32, 4u32, true)
+    ];
+    expect(|structural|::initialize(@mutable rows[..], 6u64));
+    let req: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    // Positive: `FALSE || (x <= y)` yields `x <= y` with zero case splits.
+    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    // Positive symmetric: `(x <= y) || FALSE` also yields `x <= y` with zero case splits.
+    rows[5] = pair(|tables|::PROP_DISJUNCTION, 4u32, 2u32, true);
+    expect(|structural|::initialize(@mutable rows[..], 6u64));
+    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    // Negative twin: replacing `FALSE` with `(x < y)` cannot deduce `x <= y` without splitting.
+    rows[5] = pair(|tables|::PROP_DISJUNCTION, 3u32, 4u32, true);
+    expect(|structural|::initialize(@mutable rows[..], 6u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    // Negative twin: `FALSE || (x <= y)` still refuses strict `x < y`.
+    rows[5] = pair(|tables|::PROP_DISJUNCTION, 2u32, 4u32, true);
+    expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
+}

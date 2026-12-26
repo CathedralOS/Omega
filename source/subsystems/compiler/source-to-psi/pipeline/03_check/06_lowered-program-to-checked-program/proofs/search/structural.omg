@@ -102,6 +102,10 @@ machine step(
             let second: bool8 = assume(rows, node.right.subject, level);
             first || second
         },
+        row.level != 0u64 && node.kind == |tables|::PROP_DISJUNCTION && rows[left].node.kind == |tables|::PROP_FALSEHOOD ->
+            assume(rows, node.right.subject, level),
+        row.level != 0u64 && node.kind == |tables|::PROP_DISJUNCTION && rows[right].node.kind == |tables|::PROP_FALSEHOOD ->
+            assume(rows, node.left.subject, level),
         row.level != 0u64 && node.kind == |tables|::PROP_IMPLICATION && rows[left].level != 0u64 -> assume(rows, node.right.subject, level),
         row.level != 0u64 -> false,
         _ -> {
