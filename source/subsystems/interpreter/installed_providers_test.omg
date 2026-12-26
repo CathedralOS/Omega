@@ -107,10 +107,24 @@ public machine test_install_joins_the_selected_target_schema_and_body(
     implementations[0].contract.result_structural_type_id = 27;
     |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
     implementations[0].contract.result_structural_type_id = 23;
-    boundaries[0].completion = |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN;
-    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
-    boundaries[0].completion = |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
+    // An ordinary provider uses the machine ABI for both record lanes.
+    // A missing structural parameter or a different result is not ABI compatible.
     counts.boundary_machine_count = 1;
+    boundaries[0].completion = |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN;
+    boundaries[0].parameter_count = 2;
+    boundaries[0].structural_parameter_count = 1;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    implementations[0].contract.structural_parameter_count = 1;
+    |fixtures|::require_ok(|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    |fixtures|::require_ok(installed[0] == 43);
+    implementations[0].contract.result_structural_type_id = 27;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    implementations[0].contract.result_structural_type_id = 23;
+    implementations[0].contract.result_tag = |contracts|::MACHINE_RESULT_SCALAR;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
+    implementations[0].contract.result_tag = |contracts|::MACHINE_RESULT_STRUCTURAL;
+    boundaries[0].completion = |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable installed[..]));
     counts.machine_count = 0;
     |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
 }
