@@ -1,0 +1,87 @@
+use float_constant_hoist.omg as hoist;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public trait HoistStorageTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
+
+public machine run_storage_test<const Test: StorageTest>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_liveness_last_word_and_invalid_dimensions()
+    satisfies HoistStorageTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |hoist|::create_liveness_scratch() {
+        |hoist|::LivenessScratchOutcome::Failed -> {
+            crash Trap;
+        },
+        |hoist|::LivenessScratchOutcome::Ready { storage } -> {
+            mutable scratch: |hoist|::LivenessScratch = move storage;
+            check(|hoist|::prepare_liveness_scratch(@mutable scratch, 1u64, 64u64));
+            check(|hoist|::prepare_liveness_scratch(@mutable scratch, 2u64, 1048577u64));
+            let words: u64 = |hoist|::compute_word_count(1048577u64);
+            let last: u64 = |hoist|::safe_bitset_cell_index(1u64, words, 16384u64);
+            check(words == 16385u64 && last == 32769u64);
+            check(scratch.live_in.length == 32770u64 && scratch.live_out.length == 32770u64 && scratch.live_words.length == words);
+            check(|hoist|::safe_bitset_cell_index(1u64, words, words) == |hoist|::NO_BLOCK);
+            check(!|hoist|::prepare_liveness_scratch(@mutable scratch, 2u64, 4294967296u64));
+            // Reuse the larger allocation for a small loop with one live terminator use.
+            let loop_blocks: [u64; 1] = [0u64];
+            let positions: [u32; 1] = [0u32];
+            let terminator_uses: [u32; 1] = [0u32];
+            let empty: [u64; 0] = [];
+            let no_registers: [u32; 0] = [];
+            mutable blocks: [|hoist|::CfgBlockSpan; 1];
+            mutable live_blocks: [|hoist|::LivenessBlockSpan; 1];
+            live_blocks[0].terminator_use_count = 1u32;
+            mutable instructions: [|hoist|::LivenessInstructionSpan; 0];
+            mutable operands: [|hoist|::OperandRef; 0];
+            mutable registers: [|hoist|::RegisterMetadata; 1];
+            registers[0].is_float_or_wide_vector = true;
+            mutable slots: [u32; 1];
+            |hoist|::init_fp_register_slots(@mutable slots[..]);
+            mutable touched: [u64; 1];
+            let result: |hoist|::MultiWordLivenessPeaks = |hoist|::compute_loop_fp_liveness_multi_word(
+                @loop_blocks[..],
+                @blocks[..],
+                @empty[..],
+                @positions[..],
+                false,
+                @empty[..],
+                @no_registers[..],
+                @live_blocks[..],
+                @instructions[..],
+                @operands[..],
+                @terminator_uses[..],
+                @no_registers[..],
+                @registers[..],
+                0u32,
+                @mutable slots[..],
+                @mutable touched[..],
+                @mutable scratch
+            );
+            |hoist|::release_liveness_scratch(move scratch);
+            check(result.supported && result.word_count == 1u64 && result.peak_live_fp == 1u64 && slots[0] == |hoist|::NO_SLOT);
+        }
+    }
+}

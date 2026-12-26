@@ -1,3 +1,4 @@
+use tests/scale.omg;
 use origins_interrupts_and_borrows.omg as oib;
 
 public trait OriginsInterruptsAndBorrowsTests {
@@ -39,6 +40,7 @@ public machine test_origins_and_interrupt_authorization()
     satisfies OriginsInterruptsAndBorrowsTests::run
     crashes? Trap
     reaches none {
+    require_true(|scale|::tail_declaration());
     // Qualified numeric ops: empty fast path passes, qualified exact match passes,
     // mismatch or duplicate boundary declaration fails closed (supports >16 entries via slices).
     mutable ops: [|oib|::FloatOpRow; 18];

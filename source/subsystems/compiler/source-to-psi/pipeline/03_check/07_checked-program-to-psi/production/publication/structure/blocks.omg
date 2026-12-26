@@ -88,7 +88,8 @@ machine step_blocks(
                     state.first_block,
                     @arenas.layout,
                     |dyn|::as_slice::<|projection|::Place>(@arenas.value_places),
-                    @mutable workspace.input
+                    @mutable workspace.input,
+                    @mutable arenas.ownership
                 ) {
                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                 false -> state
@@ -96,7 +97,8 @@ machine step_blocks(
         },
         true -> {
             let source_offset: u64 = |boolean_edges|::order_at(@arenas.layout, block_offset, block_count);
-            transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS || source_offset >= block_count || source_offset >= |scalar_body|::MAX_BLOCKS {
+            transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS || source_offset >= block_count || source_offset >= arenas.ownership.blocks.length
+                    || source_offset >= |scalar_body|::MAX_BLOCKS {
                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 false -> {
                     let block_slot: u64 = block_start + source_offset;
@@ -106,50 +108,25 @@ machine step_blocks(
                     };
                     let inst_base: u64 = lowered_block.inst_start as u64;
                     let inst_count: u64 = lowered_block.inst_count as u64;
-                    let has_inherited: bool8 = |cleanup|::has_inherited(@arenas.ownership, source_offset);
-                    let has_block_param: bool8 = inst_count != 0u64 && inst_base < insts.length && inst_base < arenas.value_places.length && insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM;
-                    let next_state: |block_state|::MachineBlockState = match has_inherited || has_block_param {
-                        true ->
-                            translate_block_with_roots(
-                                resolved,
-                                typed,
-                                verdict,
-                                program,
-                                block_start,
-                                block_count,
-                                source_offset,
-                                lowered_block,
-                                inst_base,
-                                inst_count,
-                                local_start,
-                                local_count,
-                                shape,
-                                state,
-                                workspace,
-                                arenas,
-                                companion_names
-                            ),
-                        false ->
-                            translate_block_fast(
-                                resolved,
-                                typed,
-                                verdict,
-                                program,
-                                block_start,
-                                block_count,
-                                source_offset,
-                                lowered_block,
-                                inst_base,
-                                inst_count,
-                                local_start,
-                                local_count,
-                                shape,
-                                state,
-                                workspace,
-                                arenas,
-                                companion_names
-                            )
-                    };
+                    let next_state: |block_state|::MachineBlockState = translate_block(
+                        resolved,
+                        typed,
+                        verdict,
+                        program,
+                        block_start,
+                        block_count,
+                        source_offset,
+                        lowered_block,
+                        inst_base,
+                        inst_count,
+                        local_start,
+                        local_count,
+                        shape,
+                        state,
+                        workspace,
+                        arenas,
+                        companion_names
+                    );
                     transition next_state.error_code != |publisher|::CANONICAL_PUB_OK {
                         true -> next_state,
                         false ->
@@ -178,7 +155,7 @@ machine step_blocks(
     }
 }
 
-machine translate_block_fast(
+machine translate_block(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
@@ -197,278 +174,10 @@ machine translate_block_fast(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> |block_state|::MachineBlockState
-    requires source_offset < |scalar_body|::MAX_BLOCKS {
+    requires source_offset < |scalar_body|::MAX_BLOCKS && source_offset < arenas.ownership.
+    blocks.length {
     let source_first_op: u64 = workspace.input.op_count;
-    let source_first_struct_op: u64 = workspace.input.struct_op_count;
-    let source_first_arg: u64 = workspace.input.struct_arg_count;
-    let consumed_mask: u64 = |cleanup|::enter_block(@mutable arenas.ownership, source_offset);
-    match arenas.block.block_byte_values_dirty {
-        true -> {
-            clear_block_byte_values(|dyn|::as_mut_slice::<u64>(@mutable arenas.block.block_byte_values), 0u64);
-            arenas.block.block_byte_values_dirty = false;
-        },
-        false -> {}
-    };
-    mutable start: |block_state|::MachineBlockState = state;
-    start.entry_block = state.entry_block && source_offset == 0;
-    start.segment_op = source_first_op;
-    start.segment_param = workspace.input.blocks.param_count;
-    start.exit_boundary_id = 0u64;
-    start.exit_arg_val = 0u64;
-    start.forwarded_return = match shape.referent != 0 && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN {
-        true -> lowered_block.term_val_a,
-        false -> 0
-    };
-    match inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base && inst_base <= arenas.value_places.length && inst_count <= arenas.value_places.length - inst_base {
-        true ->
-            |instructions|::emit_block_ops(
-                resolved,
-                typed,
-                verdict,
-                program,
-                inst_base,
-                0u64,
-                inst_count,
-                local_start,
-                local_count,
-                @mutable start,
-                workspace,
-                arenas,
-                companion_names
-            ),
-        false -> {
-            start.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
-        }
-    };
-    let ops_state: |block_state|::MachineBlockState = start;
-    let output_block_slot: u64 = workspace.input.blocks.count;
-    transition {
-        ops_state.error_code != |publisher|::CANONICAL_PUB_OK -> ops_state,
-        output_block_slot >= |scalar_body|::MAX_BLOCKS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        _ -> {
-            let first_op: u64 = ops_state.segment_op;
-            let first_block_param: u64 = ops_state.segment_param;
-            let emitted_param_count: u64 = match workspace.input.blocks.param_count >= first_block_param {
-                true -> workspace.input.blocks.param_count - first_block_param,
-                false -> 0u64
-            };
-            let emitted_op_count: u64 = match workspace.input.op_count >= first_op {
-                true -> workspace.input.op_count - first_op,
-                false -> 0u64
-            };
-            let local_block_id: u64 = (output_block_slot -| state.first_block) +| 1;
-            let term_kind: u8 = lowered_block.terminator_kind;
-            match {
-                ops_state.exit_boundary_id != 0u64 ->
-                    emit_external_exit(
-                        output_block_slot,
-                        local_block_id,
-                        first_block_param,
-                        emitted_param_count,
-                        first_op,
-                        emitted_op_count,
-                        ops_state,
-                        workspace
-                    ),
-                term_kind == |lowered_ir|::TERM_RETURN -> {
-                    let edge_id: u64 = ops_state.next_edge_id;
-                    let source: u32 = lowered_block.term_val_a;
-                    let unit: bool8 = |value_bindings|::is_unit_scalar(shape.carrier);
-                    let value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), source);
-                    let ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), source);
-                    let ops_before_return: u64 = workspace.input.op_count;
-                    let valid: bool8 = match {
-                        shape.storage != 0 ->
-                            |machine_results|::return_place(
-                                shape,
-                                program,
-                                source,
-                                |arenas_mod|::value_places_slice(arenas),
-                                output_block_slot,
-                                edge_id,
-                                ops_state.next_op_id,
-                                @mutable workspace.input
-                            ),
-                        unit ->
-                            source == |lowered_ir|::VALUE_NONE || |value_bindings|::is_unit_scalar(ty) || ((source as u64) <= program.insts.length
-                                && |typed_table|::is_erased_data_type(typed, |lowered_ir|::insts_at(program, (source as u64) -| 1).type_id as u32)),
-                        _ -> value != 0 && |scalar_body|::same_type(ty, shape.carrier)
-                    };
-                    transition valid && |cleanup|::return_discards_fast(
-                            @mutable workspace.input,
-                            source_first_op,
-                            source_first_struct_op,
-                            output_block_slot,
-                            shape.storage != 0,
-                            state.first_storage,
-                            source_first_arg,
-                            consumed_mask
-                        ) {
-                        false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                        true -> {
-                            workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
-                                id: local_block_id,
-                                first_param: first_block_param,
-                                param_count: emitted_param_count,
-                                first_op: first_op,
-                                op_count: workspace.input.op_count -| first_op,
-                                exit: match unit {
-                                    true -> |scalar_body|::ScalarExit::ReturnUnit { edge: edge_id },
-                                    false -> |scalar_body|::ScalarExit::Return { edge: edge_id, value: value }
-                                },
-                                ..
-                            };
-                            workspace.input.blocks.count = output_block_slot + 1u64;
-                            let added_return_ops: u64 = workspace.input.op_count -| ops_before_return;
-                            let after_return_ops: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
-                                ops_state,
-                                ops_state.next_op_id +| added_return_ops,
-                                ops_state.next_value_id
-                            );
-                            |block_state|::block_state_after_exit(after_return_ops, |block_state|::increment_u64_clamped(edge_id), ops_state.crash_mask)
-                        }
-                    }
-                },
-                term_kind == |lowered_ir|::TERM_JUMP -> {
-                    let target_block: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, lowered_block.term_target_true);
-                    transition target_block == 0u64 {
-                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_CFG),
-                        false -> {
-                            let supplied: bool8 = lowered_block.term_val_a != |lowered_ir|::VALUE_NONE;
-                            let structural: bool8 = supplied && |joins|::argument(
-                                typed,
-                                program,
-                                lowered_block,
-                                |dyn|::as_slice::<|projection|::Place>(@arenas.value_places),
-                                @arenas.storage_types,
-                                @mutable workspace.input
-                            );
-                            let has_jump_arg: bool8 = supplied && !structural;
-                            let jump_value: u64 = match has_jump_arg {
-                                true -> |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), lowered_block.term_val_a),
-                                false -> 0u64
-                            };
-                            let jump_type: |scalar_body|::ScalarType = match has_jump_arg {
-                                true -> |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), lowered_block.term_val_a),
-                                false -> |scalar_body|::unknown_type()
-                            };
-                            transition (has_jump_arg && (jump_value == 0u64 || !|storage|::value_scalar(jump_type) || !|scalar_operations|::accepts_scalar_jump(
-                                    typed,
-                                    program,
-                                    lowered_block.term_target_true,
-                                    jump_type
-                                ))) || !|cleanup|::carry_fast(
-                                    @workspace.input,
-                                    state.first_storage,
-                                    source_first_arg,
-                                    consumed_mask,
-                                    @mutable arenas.ownership,
-                                    target_block
-                                ) {
-                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                                false ->
-                                    finish_jump_exit(
-                                        has_jump_arg,
-                                        jump_value,
-                                        target_block,
-                                        output_block_slot,
-                                        local_block_id,
-                                        first_block_param,
-                                        emitted_param_count,
-                                        first_op,
-                                        emitted_op_count,
-                                        ops_state,
-                                        workspace,
-                                        arenas
-                                    )
-                            }
-                        }
-                    }
-                },
-                term_kind == |lowered_ir|::TERM_BRANCH -> {
-                    let condition_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), lowered_block.term_val_a);
-                    let condition_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(
-                        |arenas_mod|::val_types_slice(arenas),
-                        lowered_block.term_val_a
-                    );
-                    let true_target: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, lowered_block.term_target_true);
-                    let false_target: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, lowered_block.term_target_false);
-                    transition condition_value == 0u64 || !|scalar_body|::is_boolean(condition_type) {
-                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                        false -> {
-                            transition !|cleanup|::branch_discards_fast(
-                                    @mutable workspace.input,
-                                    program,
-                                    source_first_op,
-                                    source_first_struct_op,
-                                    output_block_slot,
-                                    block_start,
-                                    true_target,
-                                    false_target,
-                                    state.first_storage,
-                                    source_first_arg,
-                                    consumed_mask,
-                                    @mutable arenas.ownership
-                                ) {
-                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_CFG),
-                                false ->
-                                    finish_branch_exit(
-                                        condition_value,
-                                        true_target,
-                                        false_target,
-                                        output_block_slot,
-                                        local_block_id,
-                                        first_block_param,
-                                        emitted_param_count,
-                                        first_op,
-                                        emitted_op_count,
-                                        ops_state,
-                                        workspace,
-                                        arenas
-                                    )
-                            }
-                        }
-                    }
-                },
-                term_kind == |lowered_ir|::TERM_CRASH ->
-                    finish_crash_exit(
-                        lowered_block,
-                        output_block_slot,
-                        local_block_id,
-                        first_block_param,
-                        emitted_param_count,
-                        first_op,
-                        emitted_op_count,
-                        ops_state,
-                        workspace
-                    ),
-                _ -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_CFG)
-            }
-        }
-    }
-}
-
-machine translate_block_with_roots(
-    resolved: @|resolved_table|::Publication,
-    typed: @|typed_table|::LoweredTypes,
-    verdict: @|checked_verdict|::CheckedProgramVerdict,
-    program: @|lowered_ir|::LoweredProgram,
-    block_start: u64,
-    block_count: u64,
-    source_offset: u64,
-    lowered_block: |lowered_ir|::LoweredBlock,
-    inst_base: u64,
-    inst_count: u64,
-    local_start: u64,
-    local_count: u64,
-    shape: |machine_results|::Shape,
-    state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
-    companion_names: @mutable |build_requests|::CompanionNamePools
-) -> |block_state|::MachineBlockState
-    requires source_offset < |scalar_body|::MAX_BLOCKS {
-    let source_first_op: u64 = workspace.input.op_count;
+    let source_first_struct: u64 = workspace.input.struct_op_count;
     mutable roots: |cleanup|::BlockRoots = |cleanup|::enter(@mutable arenas.ownership, source_offset, state.first_storage, workspace.input.struct_arg_count);
     match arenas.block.block_byte_values_dirty {
         true -> {
@@ -510,24 +219,10 @@ machine translate_block_with_roots(
     };
     let ops_state: |block_state|::MachineBlockState = start;
     let output_block_slot: u64 = workspace.input.blocks.count;
-    match inst_count != 0 && inst_base < program.insts.length && inst_base < arenas.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM {
-        true -> {
-            let dirty_joins: u64 = match arenas.block.dirty_join_place_count <= arenas.block.join_moved.length {
-                true -> arenas.block.dirty_join_place_count,
-                false -> arenas.block.join_moved.length
-            };
-            clear_join_moved(@mutable |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.join_moved)[..dirty_joins], 0);
-            arenas.block.dirty_join_place_count = match workspace.input.structural_place_count <= arenas.block.join_moved.length {
-                true -> workspace.input.structural_place_count,
-                false -> arenas.block.join_moved.length
-            };
-        },
-        false -> {}
-    };
     transition {
         ops_state.error_code != |publisher|::CANONICAL_PUB_OK -> ops_state,
         output_block_slot >= |scalar_body|::MAX_BLOCKS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        inst_count != 0 && inst_base < program.insts.length && inst_base < arenas.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, |arenas_mod|::value_places_at(arenas, inst_base), @mutable roots, |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.join_moved)) ->
+        inst_count != 0 && inst_base < program.insts.length && inst_base < arenas.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, |arenas_mod|::value_places_at(arenas, inst_base), @mutable roots, @mutable arenas.ownership) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             let first_op: u64 = ops_state.segment_op;
@@ -578,7 +273,15 @@ machine translate_block_with_roots(
                                 && |typed_table|::is_erased_data_type(typed, |lowered_ir|::insts_at(program, (source as u64) -| 1).type_id as u32)),
                         _ -> value != 0 && |scalar_body|::same_type(ty, shape.carrier)
                     };
-                    transition valid && |cleanup|::return_discards(@mutable workspace.input, @roots, source_first_op, output_block_slot, shape.storage != 0) {
+                    transition valid && |cleanup|::return_discards(
+                            @mutable workspace.input,
+                            @roots,
+                            @mutable arenas.ownership,
+                            source_first_op,
+                            source_first_struct,
+                            output_block_slot,
+                            shape.storage != 0
+                        ) {
                         false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                         true -> {
                             workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
@@ -669,6 +372,7 @@ machine translate_block_with_roots(
                                     @mutable workspace.input,
                                     program,
                                     source_first_op,
+                                    source_first_struct,
                                     output_block_slot,
                                     block_start,
                                     true_target,
@@ -894,21 +598,6 @@ machine finish_crash_exit(
             workspace.input.blocks.count = output_block_slot + 1u64;
             |block_state|::block_state_after_exit(ops_state, next_edge_id, ops_state.crash_mask | crash_bit)
         }
-    }
-}
-
-machine clear_join_moved(
-    slots: @mutable [bool8],
-    index: u64
-)
-    requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
-        true -> {
-            slots[index] = false;
-            clear_join_moved(slots, index + 1)
-        },
-        false -> {}
     }
 }
 

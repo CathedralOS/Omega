@@ -1,8 +1,10 @@
+use tests/dynamic_storage_test.omg as scale;
 use origins_interrupts_and_borrows_test.omg as oibtest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "target_lowering_origins_interrupts_and_borrows" };
+    _ = builder.tests.group::<|scale|::OriginStorageTests::run, |scale|::run_storage_test>();
     _ = builder.tests.group::<|oibtest|::OriginsInterruptsAndBorrowsTests::run, |oibtest|::run_origins_interrupts_and_borrows_test>();
 }

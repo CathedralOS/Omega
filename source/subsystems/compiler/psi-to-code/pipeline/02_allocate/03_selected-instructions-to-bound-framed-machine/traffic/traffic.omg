@@ -12,10 +12,10 @@
 // spill addresses, carry-register windows, and optimal one-register DP bounds
 // across selected instruction blocks.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use accounting/spill_cost.omg as sc;
 use accounting/schedule.omg as sch;
-
-public const MAX_WINDOW_REQUESTS: u64 = 256u64;
 
 public data TrafficTotals [copy] {
     spills: |sch|::TrafficCount;
@@ -52,9 +52,9 @@ machine sat_add(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= 1048576u64 && right <= 1048576u64 - left {
+    match right <= 18446744073709551615u64 - left {
         true -> left + right,
-        false -> 1048576u64
+        false -> 18446744073709551615u64
     }
 }
 
@@ -116,6 +116,109 @@ machine finish_window_with_scratch(
                             };
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+public data TrafficScratch [linear] {
+    requests: |dyn|::DynamicBuffer<|sch|::SpillRequest>;
+    slots: |dyn|::DynamicBuffer<u32>;
+    current: |dyn|::DynamicBuffer<|sch|::StateEntry>;
+    next: |dyn|::DynamicBuffer<|sch|::StateEntry>;
+}
+
+public data TrafficScratchOutcome {
+    case Failed;
+    case Ready(storage: TrafficScratch);
+}
+
+public machine release_traffic_scratch(
+    storage: TrafficScratch
+)
+    reaches |vm|::OsPageMemory {
+    let TrafficScratch { requests, slots, current, next } = move storage;
+    |dyn|::release::<|sch|::StateEntry>(move next);
+    |dyn|::release::<|sch|::StateEntry>(move current);
+    |dyn|::release::<u32>(move slots);
+    |dyn|::release::<|sch|::SpillRequest>(move requests);
+}
+
+public machine create_traffic_scratch(
+) -> TrafficScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|sch|::SpillRequest>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            TrafficScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as requests } ->
+            match |dyn|::allocate_zeroed::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|sch|::SpillRequest>(move requests);
+                    TrafficScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as slots } ->
+                    match |dyn|::allocate_zeroed::<|sch|::StateEntry>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move slots);
+                            |dyn|::release::<|sch|::SpillRequest>(move requests);
+                            TrafficScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as current } ->
+                            match |dyn|::allocate_zeroed::<|sch|::StateEntry>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|sch|::StateEntry>(move current);
+                                    |dyn|::release::<u32>(move slots);
+                                    |dyn|::release::<|sch|::SpillRequest>(move requests);
+                                    TrafficScratchOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as next } ->
+                                    TrafficScratchOutcome::Ready {
+                                        storage: TrafficScratch {
+                                            requests: move requests,
+                                            slots: move slots,
+                                            current: move current,
+                                            next: move next
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Each row can contribute at most one request and one distinct slot.
+// The schedule has two states per slot plus the empty state.
+public machine measure_block_traffic(
+    rows: @[|sc|::TrafficInstructionRow],
+    scratch: @mutable TrafficScratch,
+    totals: @mutable TrafficTotals
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition rows.length <= 9223372036854775807u64 {
+        false -> false,
+        true -> {
+            let states: u64 = 2u64 * rows.length + 1u64;
+            transition |dyn|::resize_zeroed_in_place::<|sch|::SpillRequest>(@mutable scratch.requests, rows.length) && |dyn|::resize_zeroed_in_place::<u32>(
+                    @mutable scratch.slots,
+                    rows.length
+                ) && |dyn|::resize_zeroed_in_place::<|sch|::StateEntry>(@mutable scratch.current, states) && |dyn|::resize_zeroed_in_place::<|sch|::StateEntry>(
+                    @mutable scratch.next,
+                    states
+                ) {
+                false -> false,
+                true -> {
+                    measure_block_traffic_with_scratch(
+                        rows,
+                        rows.length,
+                        |dyn|::as_mut_slice::<|sch|::SpillRequest>(@mutable scratch.requests),
+                        |dyn|::as_mut_slice::<u32>(@mutable scratch.slots),
+                        |dyn|::as_mut_slice::<|sch|::StateEntry>(@mutable scratch.current),
+                        |dyn|::as_mut_slice::<|sch|::StateEntry>(@mutable scratch.next),
+                        totals
+                    );
+                    true
                 }
             }
         }
@@ -725,7 +828,10 @@ public machine traffic_schedule_add(
     left: |sch|::TrafficCount,
     right: |sch|::TrafficCount
 ) -> |sch|::TrafficCount
-    requires left.stores <= 1048576u64 && right.stores <= 1048576u64 && left.reloads <= 1048576u64 && right.reloads <= 1048576u64 {
+    requires left.stores <= 9223372036854775807u64
+        && right.stores <= 9223372036854775807u64
+        && left.reloads <= 9223372036854775807u64
+        && right.reloads <= 9223372036854775807u64 {
     |sch|::traffic_add(left, right)
 }
 
@@ -735,7 +841,10 @@ public machine traffic_schedule_better(
     cur_stores: u64,
     cur_reloads: u64
 ) -> bool8
-    requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64 {
+    requires cand_stores <= 9223372036854775807u64
+        && cand_reloads <= 9223372036854775807u64
+        && cur_stores <= 9223372036854775807u64
+        && cur_reloads <= 9223372036854775807u64 {
     |sch|::traffic_better(cand_stores, cand_reloads, cur_stores, cur_reloads)
 }
 

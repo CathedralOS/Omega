@@ -453,6 +453,59 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     check(!|local_sources|::assemble_product(key, @packages[..], 3, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(|local_sources|::assemble_product(key, @packages[..], 2, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(|sources|::private_count(@output.roots) == 2 && output.import_count == 0);
+    // Slice assembly must preserve Build's private implementations even
+    // when neither private page has an authored use in the entry.
+    mutable selected: |prelude|::PreparedSourcesHeader;
+    mutable fault: |local_sources|::AssemblyFault;
+    mutable active: [bool8; |authored|::CATALOG_FILE_COUNT];
+    mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+    mutable selected_edges: [|authored|::Occurrence; 0] = [];
+    check(|local_sources|::assemble_product_slices(
+        @mutable fault,
+        key,
+        @packages[..],
+        2,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable active[..],
+        @mutable selected_edges[..],
+        @mutable expanded[..],
+        @mutable output.imports[..],
+        @mutable selected
+    ));
+    check(selected.file_count == 3 && |sources|::private_count(@selected.roots) == 2);
+    files[2].source_id.index = 1;
+    check(!|local_sources|::assemble_product_slices(
+        @mutable fault,
+        key,
+        @packages[..],
+        2,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable active[..],
+        @mutable selected_edges[..],
+        @mutable expanded[..],
+        @mutable output.imports[..],
+        @mutable selected
+    ));
+    check(fault in |local_sources|::AssemblyFault::Source && fault.index == 2 && selected.file_count == 0);
+    files[2].source_id.index = 2;
     input.edges[0] = first;
     input.edges[1] = second;
     input.count = 4;

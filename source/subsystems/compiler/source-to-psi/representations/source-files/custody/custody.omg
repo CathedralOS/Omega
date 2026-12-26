@@ -57,7 +57,6 @@ public const CUSTODY_ERR_NOT_TOOLCHAIN: u8 = 11u8;
 public const CUSTODY_ERR_ENCODE: u8 = 12u8;
 
 public const MAX_LOGICAL_PATH_SEGMENTS: u64 = 128u64;
-public const MAX_BYTES_LEN: u64 = 134217728u64;
 
 // --- Records ----------------------------------------------------------------
 
@@ -323,13 +322,13 @@ machine directory_namespace_from_relative(
     out_starts: @mutable [u64],
     out_lens: @mutable [u64]
 ) -> ComponentListResult
-    requires out_starts.length == out_lens.length
-    requires base_offset <= MAX_BYTES_LEN && relative.length <= MAX_BYTES_LEN {
+    requires out_starts.length == out_lens.length {
     let trimmed_len: u64 = trim_trailing_seps(relative, relative.length);
     let trimmed: @[u8] = @relative[0u64..trimmed_len];
     let last_sep: u64 = find_last_sep(trimmed, 0u64, trimmed.length);
-    match last_sep == trimmed.length {
-        true -> ComponentListResult { status: CUSTODY_OK, count: 0u64 },
+    match {
+        last_sep > 18446744073709551615u64 - base_offset -> ComponentListResult { status: CUSTODY_ERR_INVALID_SPAN, count: 0u64 },
+        last_sep == trimmed.length -> ComponentListResult { status: CUSTODY_OK, count: 0u64 },
         _ -> scan_dir_comps(@trimmed[0u64..last_sep], base_offset, 0u64, out_starts, out_lens, 0u64)
     }
 
@@ -344,11 +343,11 @@ machine directory_namespace_from_relative(
         requires position <= parent.length
         requires out_starts.length == out_lens.length
         requires count <= out_starts.length
-        requires base <= MAX_BYTES_LEN && parent.length <= MAX_BYTES_LEN
         terminates by out_starts.length - count {
         let start: u64 = skip_leading_seps(parent, position);
-        transition start < parent.length {
-            true -> {
+        transition {
+            start > 18446744073709551615u64 - base -> ComponentListResult { status: CUSTODY_ERR_INVALID_SPAN, count: 0u64 },
+            start < parent.length -> {
                 let end: u64 = find_next_sep(parent, start);
                 let comp: @[u8] = @parent[start..end];
                 match is_dot_or_dotdot(comp) {
@@ -380,8 +379,7 @@ public machine directory_namespace(
     out_starts: @mutable [u64],
     out_lens: @mutable [u64]
 ) -> ComponentListResult
-    requires out_starts.length == out_lens.length
-    requires path.length <= MAX_BYTES_LEN {
+    requires out_starts.length == out_lens.length {
     let stripped: StripResult = strip_path_prefix(path, package_root);
     match stripped.ok && stripped.offset <= path.length {
         true -> directory_namespace_from_relative(@path[stripped.offset..path.length], stripped.offset, out_starts, out_lens),
@@ -397,8 +395,7 @@ public machine stratum_directory_namespace(
     out_starts: @mutable [u64],
     out_lens: @mutable [u64]
 ) -> ComponentListResult
-    requires out_starts.length == out_lens.length
-    requires path.length <= MAX_BYTES_LEN {
+    requires out_starts.length == out_lens.length {
     let stripped: StripResult = strip_path_prefix(path, package_root);
     match stripped.ok && stripped.offset <= path.length {
         true ->
@@ -429,7 +426,7 @@ public machine canonical_path_components(
     out_lens: @mutable [u64]
 ) -> ComponentListResult
     requires out_starts.length == out_lens.length
-    requires base_offset <= MAX_BYTES_LEN && relative.length <= MAX_BYTES_LEN {
+    requires relative.length <= 18446744073709551615u64 - base_offset {
     match relative.length == 0u64 {
         true -> ComponentListResult { status: CUSTODY_ERR_EMPTY_PATH, count: 0u64 },
         _ ->
@@ -450,7 +447,7 @@ public machine canonical_path_components(
         requires position <= rel.length
         requires out_starts.length == out_lens.length
         requires count <= out_starts.length
-        requires base <= MAX_BYTES_LEN && rel.length <= MAX_BYTES_LEN
+        requires rel.length <= 18446744073709551615u64 - base
         terminates by out_starts.length - count {
         let start: u64 = skip_leading_seps(rel, position);
         transition start < rel.length {
@@ -516,9 +513,9 @@ public machine logical_filename(
     scratch_lens: @mutable [u64]
 ) -> LogicalFilenameResult
     requires scratch_starts.length == scratch_lens.length {
-    match file.path.start <= MAX_BYTES_LEN && file.path.len <= MAX_BYTES_LEN && file.path.start + file.path.len <= bytes.length {
+    match file.path.start <= bytes.length && file.path.len <= bytes.length - file.path.start {
         true ->
-            match file.package_root.start <= MAX_BYTES_LEN && file.package_root.len <= MAX_BYTES_LEN && file.package_root.start + file.package_root.len <= bytes.length {
+            match file.package_root.start <= bytes.length && file.package_root.len <= bytes.length - file.package_root.start {
                 true -> {
                     let pe: u64 = file.path.start + file.path.len;
                     let re: u64 = file.package_root.start + file.package_root.len;
@@ -542,9 +539,9 @@ public machine logical_filename(
                         _ -> LogicalFilenameResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
                     }
                 },
-                _ -> LogicalFilenameResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
+                _ -> LogicalFilenameResult { status: CUSTODY_ERR_INVALID_SPAN, written: 0u64 }
             },
-        _ -> LogicalFilenameResult { status: CUSTODY_ERR_OUTSIDE_ROOT, written: 0u64 }
+        _ -> LogicalFilenameResult { status: CUSTODY_ERR_INVALID_SPAN, written: 0u64 }
     }
 
     machine join_canonical(
@@ -553,7 +550,7 @@ public machine logical_filename(
         starts: @mutable [u64],
         lens: @mutable [u64]
     ) -> LogicalFilenameResult
-        requires starts.length == lens.length && rel.length <= MAX_BYTES_LEN {
+        requires starts.length == lens.length {
         let comps: ComponentListResult = canonical_path_components(rel, 0u64, starts, lens);
         match comps.status == CUSTODY_OK && comps.count <= starts.length {
             true -> write_joined(rel, @starts[0u64..comps.count], @lens[0u64..comps.count], 0u64, out_buf, 0u64),
@@ -569,7 +566,7 @@ public machine logical_filename(
         dst_pos: u64,
         index: u64
     ) -> bool8
-        requires src_start <= MAX_BYTES_LEN && byte_length <= MAX_BYTES_LEN && src_start + byte_length <= source.length
+        requires src_start <= source.length && byte_length <= source.length - src_start
         requires dst_pos <= destination.length
         requires index <= byte_length
         terminates by byte_length - index {
@@ -600,7 +597,7 @@ public machine logical_filename(
             true -> {
                 let state: u64 = starts[index];
                 let left_bound: u64 = lens[index];
-                match state <= MAX_BYTES_LEN && left_bound <= MAX_BYTES_LEN && state + left_bound <= rel.length {
+                match state <= rel.length && left_bound <= rel.length - state {
                     true -> {
                         let sep_ok: bool8 = match index > 0u64 {
                             true ->
@@ -798,11 +795,11 @@ public machine canonical_source_entry_with_digest(
     scratch_lens: @mutable [u64]
 ) -> EncodeEntryResult
     requires scratch_starts.length == scratch_lens.length {
-    match file.path.start <= MAX_BYTES_LEN && file.path.len <= MAX_BYTES_LEN && file.path.start + file.path.len <= bytes.length {
+    match file.path.start <= bytes.length && file.path.len <= bytes.length - file.path.start {
         true ->
-            match file.package_root.start <= MAX_BYTES_LEN && file.package_root.len <= MAX_BYTES_LEN && file.package_root.start + file.package_root.len <= bytes.length {
+            match file.package_root.start <= bytes.length && file.package_root.len <= bytes.length - file.package_root.start {
                 true ->
-                    match file.source.start <= MAX_BYTES_LEN && file.source.len <= MAX_BYTES_LEN && file.source.start + file.source.len <= bytes.length {
+                    match file.source.start <= bytes.length && file.source.len <= bytes.length - file.source.start {
                         true -> {
                             let pe: u64 = file.path.start + file.path.len;
                             let re: u64 = file.package_root.start + file.package_root.len;
@@ -828,8 +825,7 @@ public machine canonical_source_entry_with_digest(
         scratch_starts: @mutable [u64],
         scratch_lens: @mutable [u64]
     ) -> EncodeEntryResult
-        requires scratch_starts.length == scratch_lens.length
-        requires path.length <= MAX_BYTES_LEN && root.length <= MAX_BYTES_LEN {
+        requires scratch_starts.length == scratch_lens.length {
         match file.origin == SOURCE_ORIGIN_USER {
             true ->
                 match file.has_package_identity {
@@ -918,7 +914,7 @@ public machine canonical_source_entry_with_digest(
                                 },
                             _ -> {
                                 let ns_span: TextSpan = path_file_name(root);
-                                match ns_span.len > 0u64 && ns_span.start <= MAX_BYTES_LEN && ns_span.len <= MAX_BYTES_LEN && ns_span.start + ns_span.len <= root.length {
+                                match ns_span.len > 0u64 && ns_span.start <= root.length && ns_span.len <= root.length - ns_span.start {
                                     true -> {
                                         let ns_end: u64 = ns_span.start + ns_span.len;
                                         let ns: @[u8] = @root[ns_span.start..ns_end];
@@ -978,7 +974,7 @@ public machine canonical_source_entry(
     scratch_lens: @mutable [u64]
 ) -> EncodeEntryResult
     requires scratch_starts.length == scratch_lens.length {
-    match file.source.start <= MAX_BYTES_LEN && file.source.len <= MAX_BYTES_LEN && file.source.start + file.source.len <= bytes.length {
+    match file.source.start <= bytes.length && file.source.len <= bytes.length - file.source.start {
         true -> {
             let se: u64 = file.source.start + file.source.len;
             let content_digest: [u8; 32] = |sp|::source_content_digest(enc, @bytes[file.source.start..se]);
@@ -1026,7 +1022,7 @@ public machine toolchain_source_identity_digest(
     requires scratch_starts.length == scratch_lens.length {
     match source_origin_is_toolchain(file.origin) {
         true ->
-            match file.source.start <= MAX_BYTES_LEN && file.source.len <= MAX_BYTES_LEN && file.source.start + file.source.len <= bytes.length {
+            match file.source.start <= bytes.length && file.source.len <= bytes.length - file.source.start {
                 true -> {
                     let se: u64 = file.source.start + file.source.len;
                     let content_digest: [u8; 32] = |sp|::source_content_digest(enc, @bytes[file.source.start..se]);

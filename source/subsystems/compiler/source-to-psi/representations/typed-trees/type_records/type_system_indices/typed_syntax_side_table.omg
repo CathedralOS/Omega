@@ -17,15 +17,9 @@ use {omega}/language/core/numeric/integer.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// All selected files share one type pool. Keep type IDs within u16 (1..=65535)
-// while scaling to full compiler self-hosting closures.
-public const MAX_TYPES: u64 = 65535u64;
-public const MAX_TYPE_ARGS: u64 = 524288u64;
-public const MAX_BUILD_SELECTIONS: u64 = 4096u64;
-public const MAX_EMPTY_DATA: u64 = 256u64;
-public const MAX_ERASED_DATA: u64 = 1024u64;
-public const MAX_DOMAIN_INDEX_OWNERS: u64 = |symbols|::MAX_DOMAINS;
-public const MAX_DOMAIN_INDEX_PARAMS: u64 = 16384u64;
+// Counts and one-based handles are u32. Storage is sized to the live rows.
+public const MAX_TYPES: u64 = 4294967295u64;
+public const MAX_TYPE_ARGS: u64 = 4294967295u64;
 // Stage 03 indexes these rows by the one-based symbol IDs issued by Stage 02.
 // Dirty-tracking bitmask for cold per-symbol columns whose default state is
 // all-zero bytes. Write sites call `mark_symbol_dirty`; `clear_symbol_rows`
@@ -331,14 +325,39 @@ public data FixedArrayLength [copy] {
     case Expression(module: u32, type_reference: |rel|::PageHandle);
 }
 
-const TYPE_HASH_BUCKETS: u64 = 131072u64;
-const TYPE_HASH_MASK: u64 = 131071u64;
+// Grow each index independently at half load. A changed mask requires a
+// fresh epoch and a rehash of all live keys before the next insertion.
+machine grow_buckets(
+    buckets: @mutable |dyn|::DynamicBuffer<u64>,
+    used: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition used <= MAX_TYPES {
+        false -> false,
+        true -> {
+            let needed: u64 = (used + 1u64) * 2u64;
+            buckets.length >= needed || |dyn|::ensure_len_zeroed_in_place::<u64>(buckets, bucket_count(needed, 64u64))
+        }
+    }
+
+    machine bucket_count(
+        needed: u64,
+        size: u64
+    ) -> u64
+        requires size > 0u64 && size <= 8589934592u64
+        terminates by 8589934592u64 - size {
+        transition size < needed && size <= 4294967296u64 {
+            true -> bucket_count(needed, size + size),
+            false -> size
+        }
+    }
+}
 
 public data TypePool [linear] {
     // Array rows store the element type in data_a and the one-based
     // length ID in data_b. Substitution can replace the element alone.
     lengths: |dyn|::DynamicBuffer<FixedArrayLength>;
-    length_buckets: |dyn|::DynamicBuffer<u32>;
+    length_buckets: |dyn|::DynamicBuffer<u64>;
     length_count: u32;
     length_indexed_count: u32;
     length_epoch: u16;
@@ -347,13 +366,13 @@ public data TypePool [linear] {
     data_b: |dyn|::DynamicBuffer<u32>;
     data_c: |dyn|::DynamicBuffer<u32>;
     hashes: |dyn|::DynamicBuffer<u32>;
-    // Open-addressed hash table storing `(epoch << 16) | type_id` (`0` or stale epoch = empty).
-    buckets: |dyn|::DynamicBuffer<u32>;
+    // High word holds the epoch, low word the complete one-based type ID.
+    buckets: |dyn|::DynamicBuffer<u64>;
     count: u32;
     indexed_count: u32;
     epoch: u16;
     builtin_snap_valid: bool8;
-    builtin_snap_bkt: [u32; 17];
+    builtin_snap_bkt: [u64; 17];
     args: |dyn|::DynamicBuffer<u32>;
     args_count: u32;
 }
@@ -865,33 +884,33 @@ machine clear_field_epochs(
 machine clear_field_application_buckets(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    let rows: @mutable [u32] = field_application_buckets_mut_slice(typed);
+    let rows: @mutable [u64] = field_application_buckets_mut_slice(typed);
     let end: u64 = rows.length;
-    |symbols|::clear_u32_rows(rows, end);
+    |symbols|::clear_u64_rows(rows, end);
 }
 
 machine clear_boundary_buckets(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    let rows: @mutable [u32] = boundary_buckets_mut_slice(typed);
+    let rows: @mutable [u64] = boundary_buckets_mut_slice(typed);
     let end: u64 = rows.length;
-    |symbols|::clear_u32_rows(rows, end);
+    |symbols|::clear_u64_rows(rows, end);
 }
 
 machine clear_length_buckets(
     pool: @mutable TypePool
 ) {
-    let rows: @mutable [u32] = pool_length_buckets_mut_slice(pool);
+    let rows: @mutable [u64] = pool_length_buckets_mut_slice(pool);
     let end: u64 = rows.length;
-    |symbols|::clear_u32_rows(rows, end);
+    |symbols|::clear_u64_rows(rows, end);
 }
 
 machine clear_type_buckets(
     pool: @mutable TypePool
 ) {
-    let rows: @mutable [u32] = pool_buckets_mut_slice(pool);
+    let rows: @mutable [u64] = pool_buckets_mut_slice(pool);
     let end: u64 = rows.length;
-    |symbols|::clear_u32_rows(rows, end);
+    |symbols|::clear_u64_rows(rows, end);
 }
 
 public machine clear_u8_rows(
@@ -1151,8 +1170,23 @@ public machine ensure_type_buckets(
     pool: @mutable TypePool
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    let ok_types: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.buckets, TYPE_HASH_BUCKETS);
-    let ok_lengths: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.length_buckets, TYPE_HASH_BUCKETS);
+    let previous_types: u64 = pool.buckets.length;
+    let previous_lengths: u64 = pool.length_buckets.length;
+    let ok_types: bool8 = grow_buckets(@mutable pool.buckets, pool.count as u64);
+    let ok_lengths: bool8 = grow_buckets(@mutable pool.length_buckets, pool.length_count as u64);
+    match pool.buckets.length != previous_types {
+        true -> {
+            pool.builtin_snap_valid = false;
+            pool.indexed_count = 0u32;
+        },
+        false -> {}
+    };
+    match pool.length_buckets.length != previous_lengths {
+        true -> {
+            pool.length_indexed_count = 0u32;
+        },
+        false -> {}
+    };
     ok_types && ok_lengths
 }
 
@@ -1160,8 +1194,8 @@ public machine ensure_typed_buckets(
     typed: @mutable TypedSyntaxSideTable
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    let ok_fields: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.field_application_buckets, TYPE_HASH_BUCKETS);
-    let ok_bounds: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.boundary_buckets, TYPE_HASH_BUCKETS);
+    let ok_fields: bool8 = grow_buckets(@mutable typed.field_application_buckets, typed.field_application_count);
+    let ok_bounds: bool8 = grow_buckets(@mutable typed.boundary_buckets, typed.boundary_count);
     ok_fields && ok_bounds
 }
 
@@ -1513,8 +1547,8 @@ public data TypedSyntaxSideTable [linear] {
     domain_index_param_symbols: |dyn|::DynamicBuffer<u32>;
     access_policies: |dyn|::DynamicBuffer<AccessPolicySelection>;
     ranking_expression_custody: |dyn|::DynamicBuffer<RankingExpressionCustody>;
-    field_application_buckets: |dyn|::DynamicBuffer<u32>;
-    boundary_buckets: |dyn|::DynamicBuffer<u32>;
+    field_application_buckets: |dyn|::DynamicBuffer<u64>;
+    boundary_buckets: |dyn|::DynamicBuffer<u64>;
     domain_indices: |dyn|::DynamicBuffer<DomainIndex>;
     field_applications: |dyn|::DynamicBuffer<FieldApplication>;
     boundary_applications: |dyn|::DynamicBuffer<BoundaryApplication>;
@@ -1523,7 +1557,7 @@ public data TypedSyntaxSideTable [linear] {
 // --- DynamicBuffer lifecycle & accessors (generated) ---
 data TsidePoolA [linear] {
     lengths: |dyn|::DynamicBuffer<FixedArrayLength>;
-    length_buckets: |dyn|::DynamicBuffer<u32>;
+    length_buckets: |dyn|::DynamicBuffer<u64>;
     kind: |dyn|::DynamicBuffer<u8>;
     data_a: |dyn|::DynamicBuffer<u32>;
     data_b: |dyn|::DynamicBuffer<u32>;
@@ -1531,7 +1565,7 @@ data TsidePoolA [linear] {
 data TsidePoolB [linear] {
     data_c: |dyn|::DynamicBuffer<u32>;
     hashes: |dyn|::DynamicBuffer<u32>;
-    buckets: |dyn|::DynamicBuffer<u32>;
+    buckets: |dyn|::DynamicBuffer<u64>;
     args: |dyn|::DynamicBuffer<u32>;
 }
 data TsidePoolACreateOutcome {
@@ -1547,7 +1581,7 @@ machine tsidepoola_create(
             TsidePoolACreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as lengths } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            transition |dyn|::allocate::<u64>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<FixedArrayLength>(move lengths);
                     TsidePoolACreateOutcome::Failed
@@ -1555,7 +1589,7 @@ machine tsidepoola_create(
                 |dyn|::CreateOutcome::Ok { buffer as length_buckets } -> {
                     transition |dyn|::allocate::<u8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move length_buckets);
+                            |dyn|::release::<u64>(move length_buckets);
                             |dyn|::release::<FixedArrayLength>(move lengths);
                             TsidePoolACreateOutcome::Failed
                         },
@@ -1563,7 +1597,7 @@ machine tsidepoola_create(
                             transition |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u8>(move kind);
-                                    |dyn|::release::<u32>(move length_buckets);
+                                    |dyn|::release::<u64>(move length_buckets);
                                     |dyn|::release::<FixedArrayLength>(move lengths);
                                     TsidePoolACreateOutcome::Failed
                                 },
@@ -1572,7 +1606,7 @@ machine tsidepoola_create(
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<u32>(move data_a);
                                             |dyn|::release::<u8>(move kind);
-                                            |dyn|::release::<u32>(move length_buckets);
+                                            |dyn|::release::<u64>(move length_buckets);
                                             |dyn|::release::<FixedArrayLength>(move lengths);
                                             TsidePoolACreateOutcome::Failed
                                         },
@@ -1607,7 +1641,7 @@ machine tsidepoola_release(
     |dyn|::release::<u32>(move data_b);
     |dyn|::release::<u32>(move data_a);
     |dyn|::release::<u8>(move kind);
-    |dyn|::release::<u32>(move length_buckets);
+    |dyn|::release::<u64>(move length_buckets);
     |dyn|::release::<FixedArrayLength>(move lengths);
 }
 
@@ -1630,7 +1664,7 @@ machine tsidepoolb_create(
                     TsidePoolBCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as hashes } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    transition |dyn|::allocate::<u64>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move hashes);
                             |dyn|::release::<u32>(move data_c);
@@ -1639,7 +1673,7 @@ machine tsidepoolb_create(
                         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
                             transition |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u32>(move buckets);
+                                    |dyn|::release::<u64>(move buckets);
                                     |dyn|::release::<u32>(move hashes);
                                     |dyn|::release::<u32>(move data_c);
                                     TsidePoolBCreateOutcome::Failed
@@ -1670,7 +1704,7 @@ machine tsidepoolb_release(
     reaches |vm|::OsPageMemory {
     let { data_c, hashes, buckets, args, .. } = move value;
     |dyn|::release::<u32>(move args);
-    |dyn|::release::<u32>(move buckets);
+    |dyn|::release::<u64>(move buckets);
     |dyn|::release::<u32>(move hashes);
     |dyn|::release::<u32>(move data_c);
 }
@@ -1731,13 +1765,13 @@ public machine type_pool_release(
         ..
     } = move pool;
     |dyn|::release::<u32>(move args);
-    |dyn|::release::<u32>(move buckets);
+    |dyn|::release::<u64>(move buckets);
     |dyn|::release::<u32>(move hashes);
     |dyn|::release::<u32>(move data_c);
     |dyn|::release::<u32>(move data_b);
     |dyn|::release::<u32>(move data_a);
     |dyn|::release::<u8>(move kind);
-    |dyn|::release::<u32>(move length_buckets);
+    |dyn|::release::<u64>(move length_buckets);
     |dyn|::release::<FixedArrayLength>(move lengths);
 }
 
@@ -1787,28 +1821,28 @@ public machine pool_lengths_get(
 
 public machine pool_length_buckets_slice(
     pool: @TypePool
-) -> @[u32]
+) -> @[u64]
     ensures result.length == pool.length_buckets.length
     reaches none {
-    |dyn|::as_slice::<u32>(@pool.length_buckets)
+    |dyn|::as_slice::<u64>(@pool.length_buckets)
 }
 
 public machine pool_length_buckets_mut_slice(
     pool: @mutable TypePool
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == pool.length_buckets.length
     reaches none {
-    |dyn|::as_mut_slice::<u32>(@mutable pool.length_buckets)
+    |dyn|::as_mut_slice::<u64>(@mutable pool.length_buckets)
 }
 
 public machine pool_length_buckets_set(
     pool: @mutable TypePool,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures pool.length_buckets.length == old(pool.length_buckets.length)
     reaches none {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.length_buckets);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable pool.length_buckets);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -1820,12 +1854,12 @@ public machine pool_length_buckets_set(
 public machine pool_length_buckets_get(
     pool: @TypePool,
     slot: u64
-) -> u32
+) -> u64
     reaches none {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@pool.length_buckets);
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@pool.length_buckets);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<u32>()
+        false -> zero_value::<u64>()
     }
 }
 
@@ -2051,28 +2085,28 @@ public machine pool_hashes_get(
 
 public machine pool_buckets_slice(
     pool: @TypePool
-) -> @[u32]
+) -> @[u64]
     ensures result.length == pool.buckets.length
     reaches none {
-    |dyn|::as_slice::<u32>(@pool.buckets)
+    |dyn|::as_slice::<u64>(@pool.buckets)
 }
 
 public machine pool_buckets_mut_slice(
     pool: @mutable TypePool
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == pool.buckets.length
     reaches none {
-    |dyn|::as_mut_slice::<u32>(@mutable pool.buckets)
+    |dyn|::as_mut_slice::<u64>(@mutable pool.buckets)
 }
 
 public machine pool_buckets_set(
     pool: @mutable TypePool,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures pool.buckets.length == old(pool.buckets.length)
     reaches none {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.buckets);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable pool.buckets);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -2084,12 +2118,12 @@ public machine pool_buckets_set(
 public machine pool_buckets_get(
     pool: @TypePool,
     slot: u64
-) -> u32
+) -> u64
     reaches none {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@pool.buckets);
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@pool.buckets);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<u32>()
+        false -> zero_value::<u64>()
     }
 }
 
@@ -3276,8 +3310,8 @@ data TsideColGroup6 [linear] {
     domain_index_param_symbols: |dyn|::DynamicBuffer<u32>;
     access_policies: |dyn|::DynamicBuffer<AccessPolicySelection>;
     ranking_expression_custody: |dyn|::DynamicBuffer<RankingExpressionCustody>;
-    field_application_buckets: |dyn|::DynamicBuffer<u32>;
-    boundary_buckets: |dyn|::DynamicBuffer<u32>;
+    field_application_buckets: |dyn|::DynamicBuffer<u64>;
+    boundary_buckets: |dyn|::DynamicBuffer<u64>;
     domain_indices: |dyn|::DynamicBuffer<DomainIndex>;
     field_applications: |dyn|::DynamicBuffer<FieldApplication>;
 }
@@ -3307,7 +3341,7 @@ machine tsidecolgroup6_create(
                             TsideColGroup6CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as ranking_expression_custody } -> {
-                            transition |dyn|::allocate::<u32>(0u64) {
+                            transition |dyn|::allocate::<u64>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<RankingExpressionCustody>(move ranking_expression_custody);
                                     |dyn|::release::<AccessPolicySelection>(move access_policies);
@@ -3315,9 +3349,9 @@ machine tsidecolgroup6_create(
                                     TsideColGroup6CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as field_application_buckets } -> {
-                                    transition |dyn|::allocate::<u32>(0u64) {
+                                    transition |dyn|::allocate::<u64>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<u32>(move field_application_buckets);
+                                            |dyn|::release::<u64>(move field_application_buckets);
                                             |dyn|::release::<RankingExpressionCustody>(move ranking_expression_custody);
                                             |dyn|::release::<AccessPolicySelection>(move access_policies);
                                             |dyn|::release::<u32>(move domain_index_param_symbols);
@@ -3326,8 +3360,8 @@ machine tsidecolgroup6_create(
                                         |dyn|::CreateOutcome::Ok { buffer as boundary_buckets } -> {
                                             transition |dyn|::allocate::<DomainIndex>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<u32>(move boundary_buckets);
-                                                    |dyn|::release::<u32>(move field_application_buckets);
+                                                    |dyn|::release::<u64>(move boundary_buckets);
+                                                    |dyn|::release::<u64>(move field_application_buckets);
                                                     |dyn|::release::<RankingExpressionCustody>(move ranking_expression_custody);
                                                     |dyn|::release::<AccessPolicySelection>(move access_policies);
                                                     |dyn|::release::<u32>(move domain_index_param_symbols);
@@ -3337,8 +3371,8 @@ machine tsidecolgroup6_create(
                                                     transition |dyn|::allocate::<FieldApplication>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<DomainIndex>(move domain_indices);
-                                                            |dyn|::release::<u32>(move boundary_buckets);
-                                                            |dyn|::release::<u32>(move field_application_buckets);
+                                                            |dyn|::release::<u64>(move boundary_buckets);
+                                                            |dyn|::release::<u64>(move field_application_buckets);
                                                             |dyn|::release::<RankingExpressionCustody>(move ranking_expression_custody);
                                                             |dyn|::release::<AccessPolicySelection>(move access_policies);
                                                             |dyn|::release::<u32>(move domain_index_param_symbols);
@@ -3389,8 +3423,8 @@ machine tsidecolgroup6_release(
     } = move value;
     |dyn|::release::<FieldApplication>(move field_applications);
     |dyn|::release::<DomainIndex>(move domain_indices);
-    |dyn|::release::<u32>(move boundary_buckets);
-    |dyn|::release::<u32>(move field_application_buckets);
+    |dyn|::release::<u64>(move boundary_buckets);
+    |dyn|::release::<u64>(move field_application_buckets);
     |dyn|::release::<RankingExpressionCustody>(move ranking_expression_custody);
     |dyn|::release::<AccessPolicySelection>(move access_policies);
     |dyn|::release::<u32>(move domain_index_param_symbols);
@@ -3858,8 +3892,8 @@ public machine typed_syntax_side_table_release(
     |dyn|::release::<BoundaryApplication>(move boundary_applications);
     |dyn|::release::<FieldApplication>(move field_applications);
     |dyn|::release::<DomainIndex>(move domain_indices);
-    |dyn|::release::<u32>(move boundary_buckets);
-    |dyn|::release::<u32>(move field_application_buckets);
+    |dyn|::release::<u64>(move boundary_buckets);
+    |dyn|::release::<u64>(move field_application_buckets);
     |dyn|::release::<RankingExpressionCustody>(move ranking_expression_custody);
     |dyn|::release::<AccessPolicySelection>(move access_policies);
     |dyn|::release::<u32>(move domain_index_param_symbols);
@@ -5636,13 +5670,21 @@ public machine selections_mut_slice(
     |dyn|::as_mut_slice::<BuildSelection>(@mutable typed.selections)
 }
 
+public machine reserve_selection(
+    typed: @mutable TypedSyntaxSideTable,
+    slot: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    slot < 4294967295u64 && |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable typed.selections, slot + 1u64)
+}
+
 public machine selections_set(
     typed: @mutable TypedSyntaxSideTable,
     slot: u64,
     value: BuildSelection
 )
     reaches |vm|::OsPageMemory {
-    transition slot < MAX_BUILD_SELECTIONS && |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable typed.selections, slot + 1u64) {
+    transition reserve_selection(typed, slot) {
         true -> {
             let rows: @mutable [BuildSelection] = |dyn|::as_mut_slice::<BuildSelection>(@mutable typed.selections);
             match slot < rows.length {
@@ -6064,28 +6106,28 @@ public machine ranking_expression_custody_get(
 
 public machine field_application_buckets_slice(
     typed: @TypedSyntaxSideTable
-) -> @[u32]
+) -> @[u64]
     ensures result.length == typed.field_application_buckets.length
     reaches none {
-    |dyn|::as_slice::<u32>(@typed.field_application_buckets)
+    |dyn|::as_slice::<u64>(@typed.field_application_buckets)
 }
 
 public machine field_application_buckets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == typed.field_application_buckets.length
     reaches none {
-    |dyn|::as_mut_slice::<u32>(@mutable typed.field_application_buckets)
+    |dyn|::as_mut_slice::<u64>(@mutable typed.field_application_buckets)
 }
 
 public machine field_application_buckets_set(
     typed: @mutable TypedSyntaxSideTable,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures typed.field_application_buckets.length == old(typed.field_application_buckets.length)
     reaches none {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.field_application_buckets);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable typed.field_application_buckets);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -6097,39 +6139,39 @@ public machine field_application_buckets_set(
 public machine field_application_buckets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
-) -> u32
+) -> u64
     reaches none {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.field_application_buckets);
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@typed.field_application_buckets);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<u32>()
+        false -> zero_value::<u64>()
     }
 }
 
 public machine boundary_buckets_slice(
     typed: @TypedSyntaxSideTable
-) -> @[u32]
+) -> @[u64]
     ensures result.length == typed.boundary_buckets.length
     reaches none {
-    |dyn|::as_slice::<u32>(@typed.boundary_buckets)
+    |dyn|::as_slice::<u64>(@typed.boundary_buckets)
 }
 
 public machine boundary_buckets_mut_slice(
     typed: @mutable TypedSyntaxSideTable
-) -> @mutable [u32]
+) -> @mutable [u64]
     ensures result.length == typed.boundary_buckets.length
     reaches none {
-    |dyn|::as_mut_slice::<u32>(@mutable typed.boundary_buckets)
+    |dyn|::as_mut_slice::<u64>(@mutable typed.boundary_buckets)
 }
 
 public machine boundary_buckets_set(
     typed: @mutable TypedSyntaxSideTable,
     slot: u64,
-    value: u32
+    value: u64
 )
     ensures typed.boundary_buckets.length == old(typed.boundary_buckets.length)
     reaches none {
-    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable typed.boundary_buckets);
+    let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable typed.boundary_buckets);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -6141,12 +6183,12 @@ public machine boundary_buckets_set(
 public machine boundary_buckets_get(
     typed: @TypedSyntaxSideTable,
     slot: u64
-) -> u32
+) -> u64
     reaches none {
-    let rows: @[u32] = |dyn|::as_slice::<u32>(@typed.boundary_buckets);
+    let rows: @[u64] = |dyn|::as_slice::<u64>(@typed.boundary_buckets);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<u32>()
+        false -> zero_value::<u64>()
     }
 }
 
@@ -6309,10 +6351,10 @@ public machine valid_data_application(
 
 machine field_application_bucket(
     receiver: u32,
-    symbol: u32
-) -> u64
-    ensures result < TYPE_HASH_BUCKETS {
-    mix_type_hash(((receiver as u64) << 32u64) | (symbol as u64)) & TYPE_HASH_MASK
+    symbol: u32,
+    size: u64
+) -> u64 {
+    mix_type_hash(((receiver as u64) << 32u64) | (symbol as u64)) & (size -| 1u64)
 }
 
 machine field_application_index_fresh(
@@ -6324,12 +6366,11 @@ machine field_application_index_fresh(
 machine field_application_bucket_entry(
     typed: @TypedSyntaxSideTable,
     bucket: u64
-) -> u16
-    requires bucket < TYPE_HASH_BUCKETS {
-    let word: u32 = field_application_buckets_get(typed, bucket);
-    transition (word >> 16u32) == (typed.field_application_epoch as u32) {
-        true -> (word & 65535u32) as u16,
-        false -> 0u16
+) -> u32 {
+    let word: u64 = field_application_buckets_get(typed, bucket);
+    transition (word >> 32u64) == (typed.field_application_epoch as u64) {
+        true -> (word & 4294967295u64) as u32,
+        false -> 0u32
     }
 }
 
@@ -6370,9 +6411,9 @@ public machine rebuild_field_application_index(
             true -> {
                 let row: FieldApplication = field_applications_get(typed, slot);
                 let epoch: u16 = typed.field_application_epoch;
-                let start_bucket: u64 = field_application_bucket(row.receiver, row.symbol);
-                let buckets: @mutable [u32] = field_application_buckets_mut_slice(typed);
-                match buckets.length == TYPE_HASH_BUCKETS {
+                let start_bucket: u64 = field_application_bucket(row.receiver, row.symbol, typed.field_application_buckets.length);
+                let buckets: @mutable [u64] = field_application_buckets_mut_slice(typed);
+                match start_bucket < buckets.length {
                     true -> insert_boundary_bucket(buckets, epoch, start_bucket, (slot + 1u64) as u32),
                     false -> {}
                 };
@@ -6393,9 +6434,9 @@ machine index_appended_field_application(
     transition {
         typed.field_application_epoch == 0u16 && slot == 0u64 -> {
             typed.field_application_epoch = 1u16;
-            let start_bucket: u64 = field_application_bucket(receiver, symbol);
-            let buckets: @mutable [u32] = field_application_buckets_mut_slice(typed);
-            match buckets.length == TYPE_HASH_BUCKETS {
+            let start_bucket: u64 = field_application_bucket(receiver, symbol, typed.field_application_buckets.length);
+            let buckets: @mutable [u64] = field_application_buckets_mut_slice(typed);
+            match start_bucket < buckets.length {
                 true -> insert_boundary_bucket(buckets, 1u16, start_bucket, entry_id),
                 false -> {}
             };
@@ -6403,9 +6444,9 @@ machine index_appended_field_application(
         },
         typed.field_application_epoch != 0u16 && typed.field_application_indexed_count == slot -> {
             let epoch: u16 = typed.field_application_epoch;
-            let start_bucket: u64 = field_application_bucket(receiver, symbol);
-            let buckets: @mutable [u32] = field_application_buckets_mut_slice(typed);
-            match buckets.length == TYPE_HASH_BUCKETS {
+            let start_bucket: u64 = field_application_bucket(receiver, symbol, typed.field_application_buckets.length);
+            let buckets: @mutable [u64] = field_application_buckets_mut_slice(typed);
+            match start_bucket < buckets.length {
                 true -> insert_boundary_bucket(buckets, epoch, start_bucket, entry_id),
                 false -> {}
             };
@@ -6427,14 +6468,18 @@ public machine append_field_application(
         false -> false,
         true -> {
             let ok_rows: bool8 = |dyn|::ensure_len_zeroed_in_place::<FieldApplication>(@mutable typed.field_applications, slot + 1u64);
-            let ok_buckets: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.field_application_buckets, TYPE_HASH_BUCKETS);
+            let prior_size: u64 = typed.field_application_buckets.length;
+            let ok_buckets: bool8 = grow_buckets(@mutable typed.field_application_buckets, slot);
             transition ok_rows && ok_buckets {
                 false -> false,
                 true -> {
                     let entry_id: u32 = (slot + 1u64) as u32;
                     field_applications_set(typed, slot, FieldApplication { receiver: receiver, symbol: symbol, type_id: type_id });
                     typed.field_application_count = slot + 1u64;
-                    index_appended_field_application(typed, slot, entry_id, receiver, symbol);
+                    match prior_size == typed.field_application_buckets.length {
+                        true -> index_appended_field_application(typed, slot, entry_id, receiver, symbol),
+                        false -> rebuild_field_application_index(typed)
+                    };
                     true
                 }
             }
@@ -6454,7 +6499,8 @@ public machine applied_field_type(
         type_kind(@typed.pool, receiver) == TY_KIND_DATA -> sym_types_get(typed, field - 1),
         !valid_data_application(typed, receiver) -> TYPE_NONE,
         type_data_c(@typed.pool, receiver) == 0 -> sym_types_get(typed, field - 1),
-        limit <= MAX_TYPES && field_application_index_fresh(typed) -> probe(typed, receiver, symbol, limit, field_application_bucket(receiver, symbol), 0u64),
+        limit <= MAX_TYPES && field_application_index_fresh(typed) ->
+            probe(typed, receiver, symbol, limit, field_application_bucket(receiver, symbol, typed.field_application_buckets.length), 0u64),
         _ -> find(typed, receiver, symbol, 0)
     }
 
@@ -6466,19 +6512,19 @@ public machine applied_field_type(
         bucket: u64,
         steps: u64
     ) -> u32
-        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps {
-        transition steps == TYPE_HASH_BUCKETS {
+        requires limit <= MAX_TYPES && steps <= typed.field_application_buckets.length
+        terminates by typed.field_application_buckets.length - steps {
+        transition steps == typed.field_application_buckets.length || bucket >= typed.field_application_buckets.length {
             true -> TYPE_NONE,
             false -> {
-                let entry: u16 = field_application_bucket_entry(typed, bucket);
-                transition entry == 0u16 {
+                let entry: u32 = field_application_bucket_entry(typed, bucket);
+                transition entry == 0u32 {
                     true -> TYPE_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
                         transition slot < limit && field_applications_get(typed, slot).receiver == receiver && field_applications_get(typed, slot).symbol == symbol {
                             true -> field_applications_get(typed, slot).type_id,
-                            false -> probe(typed, receiver, symbol, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                            false -> probe(typed, receiver, symbol, limit, (bucket + 1u64) & (typed.field_application_buckets.length -| 1u64), steps + 1u64)
                         }
                     }
                 }
@@ -6526,7 +6572,7 @@ public machine case_matches_subject(
             owner != 0 && type_kind(@typed.pool, declared) == TY_KIND_DATA && type_data_a(@typed.pool, declared) == owner && subject_owner(
                 @typed.pool,
                 subject_type,
-                MAX_TYPES
+                typed.pool.count as u64
             ) == owner
         }
     }
@@ -6550,6 +6596,12 @@ public machine is_ok(
     typed: @TypedSyntaxSideTable
 ) -> bool8 {
     typed.refusal.kind == TYPE_REFUSAL_NONE
+}
+
+public machine type_pool_capacity(
+    pool: @TypePool
+) -> u64 {
+    pool.kind.length
 }
 
 public machine record_refusal(
@@ -6645,7 +6697,7 @@ public machine reference_carrier(
     pool: @TypePool,
     subject: u32
 ) -> u32 {
-    peel(pool, subject, MAX_TYPES)
+    peel(pool, subject, pool.count as u64)
 
     machine peel(
         pool: @TypePool,
@@ -7021,11 +7073,11 @@ public machine boundary_signature(
 machine boundary_bucket(
     symbol: u32,
     receiver: u32,
-    member_arguments: u32
-) -> u64
-    ensures result < TYPE_HASH_BUCKETS {
+    member_arguments: u32,
+    size: u64
+) -> u64 {
     let left: u64 = mix_type_hash(((symbol as u64) << 32u64) | (receiver as u64));
-    mix_type_hash(left ^ mix_type_hash(member_arguments as u64)) & TYPE_HASH_MASK
+    mix_type_hash(left ^ mix_type_hash(member_arguments as u64)) & (size -| 1u64)
 }
 
 machine boundary_index_fresh(
@@ -7037,12 +7089,11 @@ machine boundary_index_fresh(
 machine boundary_bucket_entry(
     typed: @TypedSyntaxSideTable,
     bucket: u64
-) -> u16
-    requires bucket < TYPE_HASH_BUCKETS {
-    let word: u32 = boundary_buckets_get(typed, bucket);
-    transition (word >> 16u32) == (typed.boundary_epoch as u32) {
-        true -> (word & 65535u32) as u16,
-        false -> 0u16
+) -> u32 {
+    let word: u64 = boundary_buckets_get(typed, bucket);
+    transition (word >> 32u64) == (typed.boundary_epoch as u64) {
+        true -> (word & 4294967295u64) as u32,
+        false -> 0u32
     }
 }
 
@@ -7061,33 +7112,33 @@ machine bump_boundary_epoch(
 }
 
 machine insert_boundary_bucket(
-    buckets: @mutable [u32],
+    buckets: @mutable [u64],
     epoch: u16,
     start_bucket: u64,
     app_id: u32
 )
-    requires buckets.length == TYPE_HASH_BUCKETS && start_bucket < TYPE_HASH_BUCKETS {
+    requires start_bucket < buckets.length {
     place(buckets, epoch, app_id, start_bucket, 0u64)
 
     machine place(
-        buckets: @mutable [u32],
+        buckets: @mutable [u64],
         epoch: u16,
         app_id: u32,
         bucket: u64,
         steps: u64
     )
-        requires buckets.length == TYPE_HASH_BUCKETS && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps {
-        transition steps == TYPE_HASH_BUCKETS {
+        requires steps <= buckets.length
+        terminates by buckets.length - steps {
+        transition steps == buckets.length || bucket >= buckets.length {
             true -> {},
             false -> {
-                let word: u32 = buckets[bucket];
-                let occupied: bool8 = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                let word: u64 = buckets[bucket];
+                let occupied: bool8 = (word >> 32u64) == (epoch as u64) && ((word & 4294967295u64) as u32) != 0u32;
                 transition occupied {
                     false -> {
-                        buckets[bucket] = ((epoch as u32) << 16u32) | (app_id & 65535u32);
+                        buckets[bucket] = ((epoch as u64) << 32u64) | (app_id as u64);
                     },
-                    true -> place(buckets, epoch, app_id, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                    true -> place(buckets, epoch, app_id, (bucket + 1u64) & (buckets.length -| 1u64), steps + 1u64)
                 }
             }
         }
@@ -7117,9 +7168,9 @@ public machine rebuild_boundary_index(
             true -> {
                 let row: BoundaryApplication = boundary_applications_get(typed, slot);
                 let epoch: u16 = typed.boundary_epoch;
-                let start_bucket: u64 = boundary_bucket(row.symbol, row.receiver, row.member_arguments);
-                let buckets: @mutable [u32] = boundary_buckets_mut_slice(typed);
-                match buckets.length == TYPE_HASH_BUCKETS {
+                let start_bucket: u64 = boundary_bucket(row.symbol, row.receiver, row.member_arguments, typed.boundary_buckets.length);
+                let buckets: @mutable [u64] = boundary_buckets_mut_slice(typed);
+                match start_bucket < buckets.length {
                     true -> insert_boundary_bucket(buckets, epoch, start_bucket, (slot + 1u64) as u32),
                     false -> {}
                 };
@@ -7141,9 +7192,9 @@ machine index_retained_boundary(
     transition {
         typed.boundary_epoch == 0u16 && slot == 0u64 -> {
             typed.boundary_epoch = 1u16;
-            let start_bucket: u64 = boundary_bucket(symbol, receiver, member_arguments);
-            let buckets: @mutable [u32] = boundary_buckets_mut_slice(typed);
-            match buckets.length == TYPE_HASH_BUCKETS {
+            let start_bucket: u64 = boundary_bucket(symbol, receiver, member_arguments, typed.boundary_buckets.length);
+            let buckets: @mutable [u64] = boundary_buckets_mut_slice(typed);
+            match start_bucket < buckets.length {
                 true -> insert_boundary_bucket(buckets, 1u16, start_bucket, app_id),
                 false -> {}
             };
@@ -7151,9 +7202,9 @@ machine index_retained_boundary(
         },
         typed.boundary_epoch != 0u16 && typed.boundary_indexed_count == slot -> {
             let epoch: u16 = typed.boundary_epoch;
-            let start_bucket: u64 = boundary_bucket(symbol, receiver, member_arguments);
-            let buckets: @mutable [u32] = boundary_buckets_mut_slice(typed);
-            match buckets.length == TYPE_HASH_BUCKETS {
+            let start_bucket: u64 = boundary_bucket(symbol, receiver, member_arguments, typed.boundary_buckets.length);
+            let buckets: @mutable [u64] = boundary_buckets_mut_slice(typed);
+            match start_bucket < buckets.length {
                 true -> insert_boundary_bucket(buckets, epoch, start_bucket, app_id),
                 false -> {}
             };
@@ -7171,7 +7222,8 @@ public machine find_boundary_application(
 ) -> u32 {
     let limit: u64 = typed.boundary_count;
     transition limit <= MAX_TYPES && boundary_index_fresh(typed) {
-        true -> probe(typed, symbol, receiver, member_arguments, limit, boundary_bucket(symbol, receiver, member_arguments), 0u64),
+        true ->
+            probe(typed, symbol, receiver, member_arguments, limit, boundary_bucket(symbol, receiver, member_arguments, typed.boundary_buckets.length), 0u64),
         false -> scan(typed, symbol, receiver, member_arguments, 0)
     }
 
@@ -7184,20 +7236,21 @@ public machine find_boundary_application(
         bucket: u64,
         steps: u64
     ) -> u32
-        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps {
-        transition steps == TYPE_HASH_BUCKETS {
+        requires limit <= MAX_TYPES && steps <= typed.boundary_buckets.length
+        terminates by typed.boundary_buckets.length - steps {
+        transition steps == typed.boundary_buckets.length || bucket >= typed.boundary_buckets.length {
             true -> 0u32,
             false -> {
-                let entry: u16 = boundary_bucket_entry(typed, bucket);
-                transition entry == 0u16 {
+                let entry: u32 = boundary_bucket_entry(typed, bucket);
+                transition entry == 0u32 {
                     true -> 0u32,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
                         transition slot < limit && boundary_applications_get(typed, slot).symbol == symbol && boundary_applications_get(typed, slot).receiver == receiver
                                 && boundary_applications_get(typed, slot).member_arguments == member_arguments {
                             true -> entry as u32,
-                            false -> probe(typed, symbol, receiver, member_arguments, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                            false ->
+                                probe(typed, symbol, receiver, member_arguments, limit, (bucket + 1u64) & (typed.boundary_buckets.length -| 1u64), steps + 1u64)
                         }
                     }
                 }
@@ -7244,7 +7297,8 @@ public machine retain_boundary_application(
         },
         _ -> {
             let ok_rows: bool8 = |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable typed.boundary_applications, index + 1u64);
-            let ok_buckets: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.boundary_buckets, TYPE_HASH_BUCKETS);
+            let prior_size: u64 = typed.boundary_buckets.length;
+            let ok_buckets: bool8 = grow_buckets(@mutable typed.boundary_buckets, index);
             transition ok_rows && ok_buckets {
                 false -> {
                     record_refusal(typed, TYPE_REFUSAL_CAPACITY, start, end, symbol, 0);
@@ -7265,7 +7319,10 @@ public machine retain_boundary_application(
                         }
                     );
                     typed.boundary_count = index + 1;
-                    index_retained_boundary(typed, index, app_id, symbol, receiver, member_arguments);
+                    match prior_size == typed.boundary_buckets.length {
+                        true -> index_retained_boundary(typed, index, app_id, symbol, receiver, member_arguments),
+                        false -> rebuild_boundary_index(typed)
+                    };
                     app_id
                 }
             }
@@ -7400,13 +7457,9 @@ public machine is_empty_data(
     typed: @TypedSyntaxSideTable,
     type_id: u32
 ) -> bool8 {
-    let limit: u64 = match typed.empty_data_count <= MAX_EMPTY_DATA && typed.empty_data_count <= typed.empty_data.length {
+    let limit: u64 = match typed.empty_data_count <= typed.empty_data.length {
         true -> typed.empty_data_count,
-        false ->
-            match MAX_EMPTY_DATA <= typed.empty_data.length {
-                true -> MAX_EMPTY_DATA,
-                false -> typed.empty_data.length
-            }
+        false -> typed.empty_data.length
     };
     transition type_id == TYPE_NONE || limit == 0u64 {
         true -> false,
@@ -7419,7 +7472,7 @@ public machine is_empty_data(
         offset: u64,
         limit: u64
     ) -> bool8
-        requires offset <= limit && limit <= MAX_EMPTY_DATA && limit <= typed.empty_data.length
+        requires offset <= limit && limit <= typed.empty_data.length
         terminates by limit - offset {
         transition offset < limit {
             false -> false,
@@ -7447,7 +7500,7 @@ public machine record_empty_data(
     transition {
         type_id == TYPE_NONE -> false,
         is_empty_data(typed, type_id) -> true,
-        typed.empty_data_count < MAX_EMPTY_DATA -> {
+        typed.empty_data_count <= typed.empty_data.length && typed.empty_data_count < 4294967295u64 -> {
             let slot: u64 = typed.empty_data_count;
             transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.empty_data, slot + 1u64) {
                 false -> false,
@@ -7505,7 +7558,7 @@ public machine record_erased_data(
     transition {
         data_symbol == 0u32 -> false,
         is_erased_data_symbol(typed, data_symbol) -> true,
-        typed.erased_data_count < MAX_ERASED_DATA -> {
+        typed.erased_data_count <= typed.erased_data.length && typed.erased_data_count < 4294967295u64 -> {
             let slot: u64 = typed.erased_data_count;
             transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.erased_data, slot + 1u64) {
                 false -> false,
@@ -7603,8 +7656,8 @@ public machine record_domain_index_param_symbols(
     let owner_count: u64 = typed.domain_index_param_owner_count;
     transition {
         domain_symbol == 0u32 || param_count == 0u64 -> false,
-        start > 4294967295u64 || param_count > 4294967295u64 || start > MAX_DOMAIN_INDEX_PARAMS || param_count > MAX_DOMAIN_INDEX_PARAMS - start -> false,
-        owner_count >= MAX_DOMAIN_INDEX_OWNERS -> false,
+        start > 4294967295u64 || param_count > 4294967295u64 - start || start > typed.domain_index_param_symbols.length -> false,
+        owner_count > typed.domain_index_param_owners.length || owner_count >= 4294967295u64 -> false,
         _ -> {
             let ok_syms: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.domain_index_param_symbols, start + param_count);
             let ok_owners: bool8 = |dyn|::ensure_len_zeroed_in_place::<DomainIndexParamSpan>(@mutable typed.domain_index_param_owners, owner_count + 1u64);
@@ -8199,9 +8252,18 @@ machine closed_dependencies(
     limit: u64,
     boundary: bool8
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires limit > 0 && limit <= MAX_TYPES {
-    mutable pending: [u64; (MAX_TYPES + 63u64) / 64u64];
-    enqueue(@mutable pending[..], limit, limit) && visit(resolved, pool, @mutable pending[..], limit, limit, boundary)
+    transition |dyn|::allocate_zeroed::<u64>((limit + 63u64) / 64u64) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable words: |dyn|::DynamicBuffer<u64> = move buffer;
+            let pending: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable words);
+            let valid: bool8 = enqueue(pending, limit, limit) && visit(resolved, pool, pending, limit, limit, boundary);
+            |dyn|::release::<u64>(move words);
+            valid
+        }
+    }
 
     machine enqueue(
         pending: @mutable [u64],
@@ -8590,9 +8652,9 @@ data LengthProbeResult [copy] {
 }
 
 machine length_bucket(
-    length: FixedArrayLength
-) -> u64
-    ensures result < TYPE_HASH_BUCKETS {
+    length: FixedArrayLength,
+    size: u64
+) -> u64 {
     let handle: u64 = match length {
         FixedArrayLength::Missing -> 0u64,
         FixedArrayLength::Literal { value } -> mix_type_hash(1u64 ^ mix_type_hash(value)),
@@ -8600,18 +8662,17 @@ machine length_bucket(
         FixedArrayLength::Expression { module, type_reference } ->
             mix_type_hash(3u64 ^ mix_type_hash(module as u64) ^ mix_type_hash(((type_reference.arena_index as u64) << 32u64) | (type_reference.generation as u64)))
     };
-    handle & TYPE_HASH_MASK
+    handle & (size -| 1u64)
 }
 
 machine length_bucket_entry(
     pool: @TypePool,
     bucket: u64
-) -> u16
-    requires bucket < TYPE_HASH_BUCKETS {
-    let word: u32 = pool_length_buckets_get(pool, bucket);
-    transition (word >> 16u32) == (pool.length_epoch as u32) {
-        true -> (word & 65535u32) as u16,
-        false -> 0u16
+) -> u32 {
+    let word: u64 = pool_length_buckets_get(pool, bucket);
+    transition (word >> 32u64) == (pool.length_epoch as u64) {
+        true -> (word & 4294967295u64) as u32,
+        false -> 0u32
     }
 }
 
@@ -8635,7 +8696,7 @@ machine probe_length(
     limit: u64
 ) -> LengthProbeResult
     requires limit <= MAX_TYPES {
-    probe(pool, length, limit, length_bucket(length), 0u64)
+    probe(pool, length, limit, length_bucket(length, pool.length_buckets.length), 0u64)
 
     machine probe(
         pool: @TypePool,
@@ -8644,19 +8705,23 @@ machine probe_length(
         bucket: u64,
         steps: u64
     ) -> LengthProbeResult
-        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps {
-        transition steps == TYPE_HASH_BUCKETS {
-            true -> LengthProbeResult { found: false, slot: limit, bucket: TYPE_HASH_BUCKETS },
+        requires limit <= MAX_TYPES && steps <= pool.length_buckets.length
+        terminates by pool.length_buckets.length - steps {
+        transition steps == pool.length_buckets.length || bucket >= pool.length_buckets.length {
+            true -> LengthProbeResult {
+                    found: false,
+                    slot: limit,
+                    bucket: pool.length_buckets.length
+                },
             false -> {
-                let entry: u16 = length_bucket_entry(pool, bucket);
-                transition entry == 0u16 {
+                let entry: u32 = length_bucket_entry(pool, bucket);
+                transition entry == 0u32 {
                     true -> LengthProbeResult { found: false, slot: limit, bucket: bucket },
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
                         transition slot < limit && same_length(pool_lengths_get(pool, slot), length) {
                             true -> LengthProbeResult { found: true, slot: slot, bucket: bucket },
-                            false -> probe(pool, length, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                            false -> probe(pool, length, limit, (bucket + 1u64) & (pool.length_buckets.length -| 1u64), steps + 1u64)
                         }
                     }
                 }
@@ -8669,11 +8734,7 @@ public machine rebuild_length_index(
     pool: @mutable TypePool
 ) {
     bump_length_epoch(pool);
-    let raw_count: u64 = pool.length_count as u64;
-    let limit: u64 = match raw_count <= MAX_TYPES {
-        true -> raw_count,
-        false -> MAX_TYPES
-    };
+    let limit: u64 = pool.length_count as u64;
     insert_all(pool, 0u64, limit);
     pool.length_indexed_count = limit as u32;
 
@@ -8689,9 +8750,9 @@ public machine rebuild_length_index(
             true -> {
                 let length: FixedArrayLength = pool_lengths_get(pool, slot);
                 let probe: LengthProbeResult = probe_length(pool, length, slot);
-                match !probe.found && probe.bucket < TYPE_HASH_BUCKETS {
+                match !probe.found && probe.bucket < pool.length_buckets.length {
                     true -> {
-                        pool_length_buckets_set(pool, probe.bucket, ((pool.length_epoch as u32) << 16u32) | ((slot + 1u64) as u32));
+                        pool_length_buckets_set(pool, probe.bucket, ((pool.length_epoch as u64) << 32u64) | (slot + 1u64));
                     },
                     false -> {}
                 };
@@ -8709,7 +8770,7 @@ public machine intern_array(
     reaches |vm|::OsPageMemory {
     let used: u64 = pool.length_count as u64;
     transition {
-        element == TYPE_NONE || length in FixedArrayLength::Missing || used > MAX_TYPES -> TYPE_NONE,
+        element == TYPE_NONE || length in FixedArrayLength::Missing || used > pool.lengths.length -> TYPE_NONE,
         _ -> {
             transition ensure_type_buckets(pool) {
                 false -> TYPE_NONE,
@@ -8727,7 +8788,7 @@ public machine intern_array(
                             }
                         },
                         false -> {
-                            transition used < MAX_TYPES && probe.bucket < TYPE_HASH_BUCKETS && ensure_pool_lengths(pool, used + 1u64) {
+                            transition used < MAX_TYPES && probe.bucket < pool.length_buckets.length && ensure_pool_lengths(pool, used + 1u64) {
                                 false -> TYPE_NONE,
                                 true -> {
                                     let id: u32 = (used + 1u64) as u32;
@@ -8735,7 +8796,7 @@ public machine intern_array(
                                     match array != TYPE_NONE {
                                         true -> {
                                             pool_lengths_set(pool, used, length);
-                                            pool_length_buckets_set(pool, probe.bucket, ((pool.length_epoch as u32) << 16u32) | id);
+                                            pool_length_buckets_set(pool, probe.bucket, ((pool.length_epoch as u64) << 32u64) | (id as u64));
                                             pool.length_count = id;
                                             pool.length_indexed_count = id;
                                         },
@@ -8831,12 +8892,11 @@ machine hash_type_row(
 machine type_bucket_entry(
     pool: @TypePool,
     bucket: u64
-) -> u16
-    requires bucket < TYPE_HASH_BUCKETS {
-    let word: u32 = pool_buckets_get(pool, bucket);
-    transition (word >> 16u32) == (pool.epoch as u32) {
-        true -> (word & 65535u32) as u16,
-        false -> 0u16
+) -> u32 {
+    let word: u64 = pool_buckets_get(pool, bucket);
+    transition (word >> 32u64) == (pool.epoch as u64) {
+        true -> (word & 4294967295u64) as u32,
+        false -> 0u32
     }
 }
 
@@ -8870,7 +8930,7 @@ machine probe_type_row(
     limit: u64
 ) -> TypeProbeResult
     requires limit <= MAX_TYPES {
-    probe(pool, kind, data_a, data_b, data_c, hash, limit, (hash as u64) & TYPE_HASH_MASK, 0u64)
+    probe(pool, kind, data_a, data_b, data_c, hash, limit, (hash as u64) & (pool.buckets.length -| 1u64), 0u64)
 
     machine probe(
         pool: @TypePool,
@@ -8883,19 +8943,23 @@ machine probe_type_row(
         bucket: u64,
         steps: u64
     ) -> TypeProbeResult
-        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps {
-        transition steps == TYPE_HASH_BUCKETS {
-            true -> TypeProbeResult { found: false, type_id: TYPE_NONE, bucket: TYPE_HASH_BUCKETS },
+        requires limit <= MAX_TYPES && steps <= pool.buckets.length
+        terminates by pool.buckets.length - steps {
+        transition steps == pool.buckets.length || bucket >= pool.buckets.length {
+            true -> TypeProbeResult {
+                    found: false,
+                    type_id: TYPE_NONE,
+                    bucket: pool.buckets.length
+                },
             false -> {
-                let entry: u16 = type_bucket_entry(pool, bucket);
-                transition entry == 0u16 {
+                let entry: u32 = type_bucket_entry(pool, bucket);
+                transition entry == 0u32 {
                     true -> TypeProbeResult { found: false, type_id: TYPE_NONE, bucket: bucket },
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
                         transition slot < limit && pool_hashes_get(pool, slot) == hash && same_type(pool, slot, kind, data_a, data_b, data_c) {
                             true -> TypeProbeResult { found: true, type_id: entry as u32, bucket: bucket },
-                            false -> probe(pool, kind, data_a, data_b, data_c, hash, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                            false -> probe(pool, kind, data_a, data_b, data_c, hash, limit, (bucket + 1u64) & (pool.buckets.length -| 1u64), steps + 1u64)
                         }
                     }
                 }
@@ -8908,11 +8972,7 @@ public machine rebuild_type_index(
     pool: @mutable TypePool
 ) {
     bump_type_epoch(pool);
-    let raw_count: u64 = pool.count as u64;
-    let limit: u64 = match raw_count <= MAX_TYPES {
-        true -> raw_count,
-        false -> MAX_TYPES
-    };
+    let limit: u64 = pool.count as u64;
     insert_all(pool, 0u64, limit);
     pool.indexed_count = pool.count;
 
@@ -8933,9 +8993,9 @@ public machine rebuild_type_index(
                 let hash: u32 = hash_type_row(pool, kind, data_a, data_b, data_c);
                 pool_hashes_set(pool, slot, hash);
                 let probe: TypeProbeResult = probe_type_row(pool, kind, data_a, data_b, data_c, hash, slot);
-                match !probe.found && probe.bucket < TYPE_HASH_BUCKETS {
+                match !probe.found && probe.bucket < pool.buckets.length {
                     true -> {
-                        pool_buckets_set(pool, probe.bucket, ((pool.epoch as u32) << 16u32) | ((slot + 1u64) as u32));
+                        pool_buckets_set(pool, probe.bucket, ((pool.epoch as u64) << 32u64) | (slot + 1u64));
                     },
                     false -> {}
                 };
@@ -8981,10 +9041,10 @@ public machine intern_type(
 ) -> u32
     reaches |vm|::OsPageMemory {
     let limit: u64 = pool.count as u64;
-    transition limit <= MAX_TYPES && ensure_type_buckets(pool) {
+    transition limit <= pool.kind.length && limit <= pool.hashes.length && ensure_type_buckets(pool) {
         false -> TYPE_NONE,
         true -> {
-            match pool.indexed_count == pool.count {
+            match pool.epoch != 0u16 && pool.indexed_count == pool.count {
                 true -> {},
                 false -> rebuild_type_index(pool)
             };
@@ -8993,7 +9053,7 @@ public machine intern_type(
             transition probe.found {
                 true -> probe.type_id,
                 false -> {
-                    transition limit < MAX_TYPES && probe.bucket < TYPE_HASH_BUCKETS && ensure_pool_rows(pool, limit + 1u64) {
+                    transition limit < MAX_TYPES && probe.bucket < pool.buckets.length && ensure_pool_rows(pool, limit + 1u64) {
                         false -> TYPE_NONE,
                         true -> {
                             pool_kind_set(pool, limit, kind);
@@ -9002,7 +9062,7 @@ public machine intern_type(
                             pool_data_c_set(pool, limit, data_c);
                             pool_hashes_set(pool, limit, hash);
                             let new_id: u32 = (limit + 1u64) as u32;
-                            pool_buckets_set(pool, probe.bucket, ((pool.epoch as u32) << 16u32) | new_id);
+                            pool_buckets_set(pool, probe.bucket, ((pool.epoch as u64) << 32u64) | (new_id as u64));
                             pool.count = new_id;
                             pool.indexed_count = new_id;
                             new_id
@@ -9079,7 +9139,7 @@ public machine find_generic_instance(
             match pool.indexed_count == pool.count && pool.epoch != 0u16 {
                 true -> {
                     let hashes: @[u32] = pool_hashes_slice(pool);
-                    let buckets: @[u32] = pool_buckets_slice(pool);
+                    let buckets: @[u64] = pool_buckets_slice(pool);
                     let seed: u64 = mix_type_hash(TY_KIND_GENERIC_INSTANCE as u64);
                     let accumulator: u64 = mix_type_hash(mix_type_hash(seed ^ (owner as u64)) ^ count);
                     let full: u64 = hash_type_words(accumulator, args, 0u64);
@@ -9098,7 +9158,7 @@ public machine find_generic_instance(
                         args,
                         hash,
                         limit,
-                        (hash as u64) & TYPE_HASH_MASK,
+                        (hash as u64) & (buckets.length -| 1u64),
                         0u64
                     )
                 },
@@ -9145,7 +9205,7 @@ public machine find_generic_instance(
         data_c: @[u32],
         pool_args: @[u32],
         hashes: @[u32],
-        buckets: @[u32],
+        buckets: @[u64],
         epoch: u32,
         args_used: u64,
         owner: u32,
@@ -9155,20 +9215,20 @@ public machine find_generic_instance(
         bucket: u64,
         steps: u64
     ) -> u32
-        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps {
-        transition steps == TYPE_HASH_BUCKETS {
+        requires limit <= MAX_TYPES && steps <= buckets.length
+        terminates by buckets.length - steps {
+        transition steps == buckets.length || bucket >= buckets.length {
             true -> TYPE_NONE,
             false -> {
-                let word: u32 = match bucket < buckets.length {
+                let word: u64 = match bucket < buckets.length {
                     true -> buckets[bucket],
+                    false -> 0u64
+                };
+                let entry: u32 = match (word >> 32u64) == (epoch as u64) {
+                    true -> (word & 4294967295u64) as u32,
                     false -> 0u32
                 };
-                let entry: u16 = match (word >> 16u32) == epoch {
-                    true -> (word & 65535u32) as u16,
-                    false -> 0u16
-                };
-                transition entry == 0u16 {
+                transition entry == 0u32 {
                     true -> TYPE_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
@@ -9191,7 +9251,7 @@ public machine find_generic_instance(
                                     args,
                                     hash,
                                     limit,
-                                    (bucket + 1u64) & TYPE_HASH_MASK,
+                                    (bucket + 1u64) & (buckets.length -| 1u64),
                                     steps + 1u64
                                 )
                         }
@@ -9233,7 +9293,7 @@ public machine append_type_arg(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     let slot: u64 = pool.args_count as u64;
-    transition slot < MAX_TYPE_ARGS && ensure_type_args(pool, slot + 1u64) {
+    transition slot <= pool.args.length && slot < MAX_TYPE_ARGS && ensure_type_args(pool, slot + 1u64) {
         true -> {
             pool_args_set(pool, slot, arg_type);
             pool.args_count = (slot + 1u64) as u32;
@@ -10035,7 +10095,7 @@ public machine init_for_symbols(
     // Seed canonical builtin types in exact 1..17 order matching TYPE_* constants.
     match typed.pool.builtin_snap_valid && prior_pool_count >= 17u32 && pool_kind_get(@typed.pool, 0u64) == TY_KIND_UNIT {
         true -> {
-            let epoch_hi: u32 = (typed.pool.epoch as u32) << 16u32;
+            let epoch_hi: u64 = (typed.pool.epoch as u64) << 32u64;
             replay_builtin_types(@mutable typed.pool, epoch_hi, 0u64);
             typed.pool.count = 17u32;
             typed.pool.indexed_count = 17u32;
@@ -10064,7 +10124,7 @@ public machine init_for_symbols(
 
     machine replay_builtin_types(
         pool: @mutable TypePool,
-        epoch_hi: u32,
+        epoch_hi: u64,
         slot: u64
     )
         requires slot <= 17u64
@@ -10072,10 +10132,10 @@ public machine init_for_symbols(
         transition slot < 17u64 {
             false -> {},
             true -> {
-                let bkt: u64 = pool.builtin_snap_bkt[slot] as u64;
-                match bkt < TYPE_HASH_BUCKETS {
+                let bkt: u64 = pool.builtin_snap_bkt[slot];
+                match bkt < pool.buckets.length {
                     true -> {
-                        pool_buckets_set(pool, bkt, epoch_hi | ((slot + 1u64) as u32));
+                        pool_buckets_set(pool, bkt, epoch_hi | (slot + 1u64));
                     },
                     false -> {}
                 };
@@ -10105,9 +10165,9 @@ public machine init_for_symbols(
                     pool_hashes_get(pool, slot),
                     17u64
                 );
-                match probe.found && probe.bucket < TYPE_HASH_BUCKETS && probe.type_id == ((slot + 1u64) as u32) {
+                match probe.found && probe.bucket < pool.buckets.length && probe.type_id == ((slot + 1u64) as u32) {
                     true -> {
-                        pool.builtin_snap_bkt[slot] = probe.bucket as u32;
+                        pool.builtin_snap_bkt[slot] = probe.bucket;
                         capture_builtin_types(pool, slot + 1u64, captured + 1u64)
                     },
                     false -> {
