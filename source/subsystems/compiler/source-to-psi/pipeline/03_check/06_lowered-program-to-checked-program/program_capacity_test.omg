@@ -1,4 +1,10 @@
 use fixture_types.omg;
+use engine/check_workspace.omg as workspace;
+use dataflow/ssa.omg;
+use dataflow/local_states.omg;
+use borrows/borrow_checks.omg;
+use borrows/field_restoration.omg;
+use proofs/bounds/structural/projection_bounds.omg as projections;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -44,6 +50,214 @@ machine check(
         true -> {},
         false -> {
             crash Trap;
+        }
+    }
+}
+
+machine make_workspace(
+) -> |workspace|::MachineCheckWorkspace
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |workspace|::workspace_create() {
+        |workspace|::WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |workspace|::WorkspaceCreateOutcome::Ok { workspace as created } -> move created
+    }
+}
+
+public machine test_machine_windows_shrink_after_a_large_machine()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
+    check(|workspace|::workspace_prepare_program(@mutable scratch, 2, 34, 65540, 16390));
+    check(|workspace|::workspace_prepare_machine(@mutable scratch, 33, 65537, 16385));
+    check(|workspace|::reset_machine_workspace(@mutable scratch, 33, 1, 2));
+    check(|workspace|::inst_slot_in_window(@scratch, 65537) && !|workspace|::inst_slot_in_window(@scratch, 65538));
+    check(|workspace|::loan_head_in_window(@scratch, 16386) && !|workspace|::loan_head_in_window(@scratch, 16387));
+    |workspace|::set_val_def_block(@mutable scratch, 65537, 2);
+    |workspace|::mark_val_dirty(@mutable scratch, 65537);
+    match |workspace|::local_state_table_create() {
+        |workspace|::LocalStateTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |workspace|::LocalStateTableCreateOutcome::Ok { states as created } -> {
+            mutable states: |workspace|::LocalStateTable = move created;
+            check(|workspace|::local_state_table_prepare(@mutable states, 16385));
+            states.local_base = 2;
+            check(|workspace|::state_slot_in_window(@states, 16386) && !|workspace|::state_slot_in_window(@states, 16387));
+            |workspace|::set_state_init(@mutable states, 16386, true);
+            check(|local_states|::snapshot_block_exit_states(2, 16385, 524320, @states, @mutable scratch));
+            check(|workspace|::exit_init_at(@scratch, 540704));
+            check(!|local_states|::snapshot_block_exit_states(2, 16385, 524321, @states, @mutable scratch));
+            check(|workspace|::local_state_table_prepare(@mutable states, 1));
+            check(!|workspace|::state_slot_in_window(@states, 3));
+            |workspace|::local_state_table_release(move states);
+        }
+    };
+    check(|workspace|::workspace_prepare_machine(@mutable scratch, 1, 2, 1));
+    check(|workspace|::reset_machine_workspace(@mutable scratch, 1, 65538, 16387));
+    check(!|workspace|::inst_slot_in_window(@scratch, 65537) && !|workspace|::inst_slot_in_window(@scratch, 65540));
+    check(!|workspace|::loan_head_in_window(@scratch, 16388) && scratch.exit_slots == 1);
+    check(|workspace|::workspace_prepare_machine(@mutable scratch, 33, 65537, 16385));
+    check(|workspace|::reset_machine_workspace(@mutable scratch, 33, 1, 2));
+    check(|workspace|::val_def_block_at(@scratch, 65537) == 0u32);
+    |workspace|::workspace_release(move scratch);
+}
+
+public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let block: u32 = |ir|::append_block(@mutable program);
+    let preserved: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_CAST, |types|::TYPE_U64, 0, 0, 0);
+    let overwritten: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, 1, preserved, 0);
+    check(preserved == 1 && overwritten == 2);
+    mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
+    check(|workspace|::workspace_prepare_machine(@mutable scratch, 67, 2, 1));
+    |workspace|::set_pred_offsets(@mutable scratch, 65, 0);
+    |workspace|::set_pred_offsets(@mutable scratch, 66, 65);
+    |workspace|::set_pred_offsets(@mutable scratch, 67, 67);
+    seed_predecessors(@mutable scratch, 0, preserved);
+    let marker: u32 = |projections|::join(0, preserved, 66);
+    |ssa|::record_block_join_history(65, 66, @mutable scratch);
+    check(|projections|::unchanged(@program, @scratch.history, marker, 0, 1, 1, 100));
+    |workspace|::set_pred_sources(@mutable scratch, 65, 65);
+    |workspace|::set_pred_sources(@mutable scratch, 66, 0);
+    |workspace|::set_dominators(@mutable scratch, 65, |workspace|::Dominators { effect: marker,.. });
+    |workspace|::set_block_checked(@mutable scratch, 65, true);
+    let outer: u32 = |projections|::join(marker, 0, 67);
+    |workspace|::set_dominators(@mutable scratch, 66, |workspace|::Dominators { effect: outer,.. });
+    |ssa|::record_block_join_history(66, 67, @mutable scratch);
+    check(|projections|::unchanged(@program, @scratch.history, outer, 0, 1, 1, 100));
+    |workspace|::set_dominators(@mutable scratch, 64, |workspace|::Dominators { effect: overwritten,.. });
+    |ssa|::record_block_join_history(65, 66, @mutable scratch);
+    check(!|projections|::unchanged(@program, @scratch.history, outer, 0, 1, 1, 100));
+    |workspace|::set_dominators(@mutable scratch, 64, |workspace|::Dominators { effect: outer,.. });
+    |ssa|::record_block_join_history(65, 66, @mutable scratch);
+    check(!|projections|::unchanged(@program, @scratch.history, outer, 0, 1, 1, 100));
+    |workspace|::set_block_checked(@mutable scratch, 64, false);
+    |ssa|::record_block_join_history(65, 66, @mutable scratch);
+    check(!|projections|::unchanged(@program, @scratch.history, marker, 0, 1, 1, 100));
+    |workspace|::workspace_release(move scratch);
+    |ir|::lowered_program_release(move program);
+
+    machine seed_predecessors(
+        scratch: @mutable |workspace|::MachineCheckWorkspace,
+        slot: u64,
+        preserved: u32
+    )
+        requires slot <= 65u64
+        terminates by 65u64 - slot {
+        transition slot == 65u64 {
+            true -> |workspace|::set_dominators(scratch, slot, |workspace|::Dominators { effect: |projections|::join(0, preserved, 66),.. }),
+            false -> {
+                let effect: u32 = match slot == 0 {
+                    true -> 0,
+                    false -> preserved
+                };
+                |workspace|::set_pred_sources(scratch, slot, slot);
+                |workspace|::set_dominators(scratch, slot, |workspace|::Dominators { effect: effect,.. });
+                |workspace|::set_block_checked(scratch, slot, true);
+                seed_predecessors(scratch, slot + 1u64, preserved)
+            }
+        }
+    }
+}
+
+public machine test_deep_restoration_requires_a_distinct_root()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let first: u32 = |ir|::append_local(@mutable program, 1, record, false, true);
+    let second: u32 = |ir|::append_local(@mutable program, 2, record, false, true);
+    let block: u32 = |ir|::append_block(@mutable program);
+    let source: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_LOAD_LOCAL, record, first, 0, 0);
+    let other: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_LOAD_LOCAL, record, second, 0, 0);
+    let projected: u32 = project(@mutable program, block, record, source, 20);
+    let write: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_FIELD_WRITE, record, projected, other, 0);
+    check(write != 0 && first != second && |projections|::write_target_local(@program, projected) == first);
+    mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
+    check(|field_restoration|::pending_prepare(@mutable scratch.pending_fields, 1));
+    |field_restoration|::pending_set_store(@mutable scratch.pending_fields, 0, write);
+    scratch.pending_fields.count = 1;
+    check(|field_restoration|::receiver_is_clean(@program, @program.types.pool, @scratch.pending_fields, other));
+    check(!|field_restoration|::receiver_is_clean(@program, @program.types.pool, @scratch.pending_fields, source));
+    scratch.pending_fields.count = 2;
+    check(!|field_restoration|::receiver_is_clean(@program, @program.types.pool, @scratch.pending_fields, other));
+    |workspace|::workspace_release(move scratch);
+    |ir|::lowered_program_release(move program);
+
+    machine project(
+        program: @mutable |ir|::LoweredProgram,
+        block: u32,
+        record: u32,
+        previous: u32,
+        remaining: u64
+    ) -> u32
+        reaches |vm|::OsPageMemory
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> previous,
+            false -> {
+                let value: u32 = |ir|::append_inst(program, block, |ir|::OP_FIELD_READ, record, previous, 0, 0);
+                project(program, block, record, value, remaining - 1)
+            }
+        }
+    }
+}
+
+public machine test_last_derived_reference_keeps_the_loan_live()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let reference: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, |types|::TYPE_U64, |types|::REF_ACCESS_SHARED, 0);
+    let block: u32 = |ir|::append_block(@mutable program);
+    let loan: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_BORROW, reference, 0, |types|::REF_ACCESS_SHARED, 0);
+    let last: u32 = derive_references(@mutable program, block, reference, loan, 130);
+    check(last == 131 && loan == 1);
+    let owner: |ir|::LoweredMachine = |ir|::LoweredMachine { block_count: 1, .. };
+    let end: u64 = program.inst_count as u64;
+    match end >= 1 && end <= program.insts.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable exit_block: |ir|::LoweredBlock = |ir|::blocks_at(@program, 0);
+            exit_block.terminator_kind = |ir|::TERM_RETURN;
+            check(|borrow_checks|::block_loan_dead_before(@program, owner, 0, exit_block, 1, end, loan, 132, 0, 0));
+            exit_block.term_val_a = last;
+            check(!|borrow_checks|::block_loan_dead_before(@program, owner, 0, exit_block, 1, end, loan, 132, 0, 0));
+        }
+    };
+    |ir|::lowered_program_release(move program);
+
+    machine derive_references(
+        program: @mutable |ir|::LoweredProgram,
+        block: u32,
+        reference: u32,
+        previous: u32,
+        remaining: u64
+    ) -> u32
+        reaches |vm|::OsPageMemory
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> previous,
+            false -> {
+                let value: u32 = |ir|::append_inst(program, block, |ir|::OP_CAST, reference, previous, 0, 0);
+                derive_references(program, block, reference, value, remaining - 1)
+            }
         }
     }
 }
@@ -116,9 +330,16 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     program.inst_count = (|ir|::MAX_LOWERED_INSTS - 1) as u32;
     let last: u32 = |ir|::append_inst(@mutable program, 0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 11);
     check(last as u64 == |verdict|::MAX_CHECKED_VALUES);
-    check(|ir|::append_inst(@mutable program, 0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 12) == 0);
-    check(program.refusal.kind == |ir|::LOWER_REFUSAL_CAPACITY && program.inst_count == last);
+    // Grow past the former buffer ceiling, then probe the first count
+    // that cannot issue another ID without entering the reserved range.
+    let beyond: u32 = |ir|::append_inst(@mutable program, 0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 12);
+    check(beyond as u64 == |ir|::MAX_LOWERED_INSTS + 1u64 && |ir|::is_ok(@program));
+    program.inst_count = 4294967294u32;
+    check(|ir|::append_inst(@mutable program, 0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 13) == 0);
+    check(program.refusal.kind == |ir|::LOWER_REFUSAL_CAPACITY && program.inst_count == 4294967294u32);
     check(|ir|::insts_at(program, |ir|::MAX_LOWERED_INSTS - 1).imm_u64 == 11);
+    check(|ir|::insts_at(program, |ir|::MAX_LOWERED_INSTS).imm_u64 == 12);
+    program.inst_count = beyond;
     mutable facts: |verdict|::CheckedProgramVerdict = s06_test_make_verdict();
     |verdict|::init_checked_verdict(@mutable facts);
     |verdict|::set_value_range(@mutable facts, next, |verdict|::unsigned_interval(10, 10));
@@ -149,9 +370,13 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     |ir|::init_lowered_program(@mutable program);
     program.arg_count = (|ir|::MAX_LOWERED_ARGS - 1) as u32;
     check(|ir|::append_arg(@mutable program, 1));
-    check(!|ir|::append_arg(@mutable program, 2));
-    check(program.refusal.kind == |ir|::LOWER_REFUSAL_CAPACITY && program.arg_count as u64 == |ir|::MAX_LOWERED_ARGS);
+    check(|ir|::append_arg(@mutable program, 2));
+    check(program.arg_count as u64 == |ir|::MAX_LOWERED_ARGS + 1u64 && |ir|::is_ok(@program));
+    program.arg_count = 4294967294u32;
+    check(!|ir|::append_arg(@mutable program, 3));
+    check(program.refusal.kind == |ir|::LOWER_REFUSAL_CAPACITY && program.arg_count == 4294967294u32);
     check(|ir|::args_at(program, |ir|::MAX_LOWERED_ARGS - 1) == 1);
+    check(|ir|::args_at(program, |ir|::MAX_LOWERED_ARGS) == 2);
     |verdict|::verdict_release(move facts);
     |ir|::lowered_program_release(move program);
 }

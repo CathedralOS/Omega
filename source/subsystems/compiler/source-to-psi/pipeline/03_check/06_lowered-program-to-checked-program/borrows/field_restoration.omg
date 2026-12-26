@@ -155,7 +155,7 @@ public machine receiver_is_clean(
     transition pending.count == 0u64 {
         true -> true,
         false -> {
-            let read_root: u32 = root_local(program, receiver, 16u64);
+            let read_root: u32 = root_local(program, receiver, program.inst_count as u64);
             transition read_root == |ir|::LOCAL_NONE {
                 true -> false,
                 false -> all_disjoint(program, pool, pending, read_root, 0u64)
@@ -170,7 +170,7 @@ public machine receiver_is_clean(
     ) -> u32
         terminates by remaining {
         let id: u64 = value as u64;
-        transition id == 0u64 || id > program.insts.length {
+        transition id == 0u64 || id > program.insts.length || id > program.inst_count as u64 {
             true -> |ir|::LOCAL_NONE,
             false -> {
                 let node: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
@@ -194,7 +194,8 @@ public machine receiver_is_clean(
         let store_slot: u64 = (store_root as u64) -| 1u64;
         transition {
             read_root == |ir|::LOCAL_NONE || store_root == |ir|::LOCAL_NONE || read_root == store_root -> false,
-            read_slot >= program.locals.length || store_slot >= program.locals.length -> false,
+            read_slot >= program.locals.length || store_slot >= program.locals.length || read_root > program.local_count || store_root > program.local_count ->
+                false,
             _ -> {
                 let read_local: |ir|::LoweredLocal = |ir|::locals_at(program, read_slot);
                 let store_local: |ir|::LoweredLocal = |ir|::locals_at(program, store_slot);
@@ -217,13 +218,13 @@ public machine receiver_is_clean(
         requires index <= pending.stores.length
         terminates by pending.stores.length - index {
         transition index >= pending.count || index >= pending.stores.length {
-            true -> true,
+            true -> index == pending.count,
             false -> {
                 let store_id: u64 = pending_store_at(pending, index) as u64;
-                transition store_id == 0u64 || store_id > program.insts.length {
+                transition store_id == 0u64 || store_id > program.insts.length || store_id > program.inst_count as u64 {
                     true -> false,
                     false -> {
-                        let store_root: u32 = root_local(program, |ir|::insts_at(program, store_id - 1u64).arg_a, 16u64);
+                        let store_root: u32 = root_local(program, |ir|::insts_at(program, store_id - 1u64).arg_a, program.inst_count as u64);
                         transition roots_disjoint(program, pool, read_root, store_root) {
                             false -> false,
                             true -> all_disjoint(program, pool, pending, read_root, index + 1u64)

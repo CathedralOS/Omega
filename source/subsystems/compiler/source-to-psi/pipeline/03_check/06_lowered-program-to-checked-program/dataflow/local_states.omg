@@ -608,21 +608,30 @@ machine snapshot_block_exit_states(
     row_base: u64,
     states: @|check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
-)
-    requires local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start
-    requires row_base <= |check_workspace|::MAX_BLOCK_LOCAL_SLOTS && local_count <= |check_workspace|::MAX_BLOCK_LOCAL_SLOTS - row_base {
-    copy_step(local_start, 0u64, local_count, row_base, states, workspace);
+) -> bool8
+    requires local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start {
+    let slots: u64 = workspace.exit_slots;
+    transition row_base <= slots && local_count <= slots - row_base && slots <= workspace.exit_init.length && slots <= workspace.exit_ranges.length
+            && slots <= workspace.exit_kb_mask.length && slots <= workspace.exit_kb_value.length && slots <= workspace.exit_kb_width.length && local_start == states.local_base
+            && local_count == states.local_count {
+        false -> false,
+        true -> {
+            copy_step(local_start, 0u64, local_count, row_base, slots, states, workspace);
+            true
+        }
+    }
 
     machine copy_step(
         local_start: u64,
         offset: u64,
         local_count: u64,
         row_base: u64,
+        slots: u64,
         states: @|check_workspace|::LocalStateTable,
         workspace: @mutable |check_workspace|::MachineCheckWorkspace
     )
         requires offset <= local_count && local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start
-        requires row_base <= |check_workspace|::MAX_BLOCK_LOCAL_SLOTS && local_count <= |check_workspace|::MAX_BLOCK_LOCAL_SLOTS - row_base
+        requires row_base <= slots && local_count <= slots - row_base
         terminates by local_count - offset {
         transition offset < local_count {
             true -> {
@@ -633,7 +642,7 @@ machine snapshot_block_exit_states(
                 |check_workspace|::set_exit_kb_mask(workspace, cell_slot, |check_workspace|::state_kb_mask_at(states, global_slot));
                 |check_workspace|::set_exit_kb_value(workspace, cell_slot, |check_workspace|::state_kb_value_at(states, global_slot));
                 |check_workspace|::set_exit_kb_width(workspace, cell_slot, |check_workspace|::state_kb_width_at(states, global_slot));
-                copy_step(local_start, offset + 1u64, local_count, row_base, states, workspace)
+                copy_step(local_start, offset + 1u64, local_count, row_base, slots, states, workspace)
             },
             false -> {}
         }
@@ -825,7 +834,7 @@ machine merge_predecessor_local_states(
                             global_slot,
                             states
                         ),
-                    cell_slot >= |check_workspace|::MAX_BLOCK_LOCAL_SLOTS -> false,
+                    cell_slot >= workspace.exit_slots -> false,
                     _ -> {
                         let pred_reached: |s6_reach|::Reached = match |check_workspace|::exit_init_at(workspace, cell_slot) {
                             true -> |s6_reach|::reached_established(0u64),

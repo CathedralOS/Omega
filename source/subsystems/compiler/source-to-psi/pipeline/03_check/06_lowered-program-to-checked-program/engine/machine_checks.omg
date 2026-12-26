@@ -682,7 +682,7 @@ machine loop_rpo_blocks(
                     };
                     match {
                         entry in |local_states|::BlockEntry::Unreached -> {},
-                        entry in |local_states|::BlockEntry::Capacity || row_base > |check_workspace|::MAX_BLOCK_LOCAL_SLOTS || (local_count as u64) > |check_workspace|::MAX_BLOCK_LOCAL_SLOTS - row_base ->
+                        entry in |local_states|::BlockEntry::Capacity || row_base > workspace.exit_slots || (local_count as u64) > workspace.exit_slots - row_base ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, 0u32, 0u32, 0u32),
                         _ -> {
                             workspace.normal_path = block_local_slot == entry_local_slot || |check_workspace|::normal_entry_at(workspace, block_local_slot);
@@ -706,7 +706,7 @@ machine loop_rpo_blocks(
                                 },
                                 false -> {}
                             };
-                            |ssa|::record_block_join_history(block_local_slot, workspace);
+                            |ssa|::record_block_join_history(block_local_slot, order_index + 1u64, workspace);
                             workspace.history.latest = |check_workspace|::dominators_at(workspace, block_local_slot).effect;
                             |check_block|::check_block(
                                 program,
@@ -738,12 +738,19 @@ machine loop_rpo_blocks(
                                         false -> {}
                                     };
                                     forward = forwards_locals(workspace, block, block_start, entry_local_slot, block_local_slot, order_index + 1, ordered_len);
-                                    match forward {
-                                        true -> {},
-                                        false -> |local_states|::snapshot_block_exit_states(local_start as u64, local_count as u64, row_base, states, workspace)
+                                    match forward || |local_states|::snapshot_block_exit_states(
+                                            local_start as u64,
+                                            local_count as u64,
+                                            row_base,
+                                            states,
+                                            workspace
+                                        ) {
+                                        true -> {
+                                            |check_workspace|::set_block_checked(workspace, block_local_slot, true);
+                                            verdict.checked_block_count = verdict.checked_block_count +| 1u32;
+                                        },
+                                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, 0u32, 0u32, 0u32)
                                     };
-                                    |check_workspace|::set_block_checked(workspace, block_local_slot, true);
-                                    verdict.checked_block_count = verdict.checked_block_count +| 1u32;
                                 },
                                 false -> {}
                             };

@@ -2099,59 +2099,48 @@ machine check_ssa_use_at_terminator(
     };
 }
 
-// Record the incoming predecessor effect markers for a forward DAG join whose
-// predecessors differed. Any unchecked predecessor (e.g. a loop back-edge) or
-// fan-in exceeding `MAX_HISTORY_JOIN_PREDS` leaves `join_pred_count == 0`,
-// making the join an opaque barrier.
+// The CSR predecessor offsets already assign a disjoint range to each
+// block. Publish a range only after every incoming effect is available.
 machine record_block_join_history(
     block_local_slot: u64,
+    order: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
     requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
     let expected: u32 = (|lpir|::MAX_LOWERED_INSTS + block_local_slot + 1u64) as u32;
     let begin: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot);
     let end: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot + 1u64);
-    let base_slot: u64 = block_local_slot *| |projection_bounds|::MAX_HISTORY_JOIN_PREDS;
-    |projection_bounds|::history_set_join_pred_count(@mutable workspace.history, block_local_slot, 0u8);
-    match |check_workspace|::dominators_at(workspace, block_local_slot).effect == expected && begin < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
-        false -> {},
-        true -> {
-            let pcount: u64 = end - begin;
-            let ok: bool8 = pcount >= 2u64 && pcount <= |projection_bounds|::MAX_HISTORY_JOIN_PREDS && base_slot <= workspace.history.join_preds.length
-                && pcount <= workspace.history.join_preds.length - base_slot && copy_join_preds(workspace, begin, pcount, base_slot, 0u64);
-            match ok {
-                true -> {
-                    |projection_bounds|::history_set_join_pred_count(@mutable workspace.history, block_local_slot, pcount as u8);
-                },
-                false -> {}
-            };
-        }
+    let complete: bool8 = |check_workspace|::dominators_at(workspace, block_local_slot).effect == expected && begin < end && end - begin >= 2u64
+        && end <= workspace.pred_sources.length && end <= workspace.history.join_preds.length && copy_join_preds(workspace, begin, end);
+    let range: |projection_bounds|::JoinRange = match complete {
+        true -> |projection_bounds|::JoinRange { begin: begin, end: end, order: order },
+        false -> |projection_bounds|::JoinRange { .. }
     };
+    |projection_bounds|::history_set_join(@mutable workspace.history, block_local_slot, range);
 
     machine copy_join_preds(
         workspace: @mutable |check_workspace|::MachineCheckWorkspace,
-        begin: u64,
-        pcount: u64,
-        base_slot: u64,
-        offset: u64
+        edge: u64,
+        end: u64
     ) -> bool8
-        requires begin <= |check_workspace|::MAX_MACHINE_EDGES && pcount <= |check_workspace|::MAX_MACHINE_EDGES - begin
-        requires base_slot <= 4294967294u64 && pcount <= 4294967294u64 - base_slot
-        requires offset <= pcount
-        terminates by pcount - offset {
-        transition offset >= pcount {
+        requires edge <= end
+        terminates by end - edge {
+        transition edge == end {
             true -> true,
             false -> {
-                let pred: u64 = |check_workspace|::pred_sources_at(workspace, begin + offset);
-                transition pred < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(workspace, pred) {
+                let predecessor: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                transition predecessor < workspace.history.block_count && |check_workspace|::block_checked_at(workspace, predecessor) {
                     false -> false,
                     true -> {
-                        |projection_bounds|::history_set_join_pred(
-                            @mutable workspace.history,
-                            base_slot + offset,
-                            |check_workspace|::dominators_at(workspace, pred).effect
-                        );
-                        copy_join_preds(workspace, begin, pcount, base_slot, offset + 1u64)
+                        let effect: u32 = |check_workspace|::dominators_at(workspace, predecessor).effect;
+                        let effects: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.history.join_preds);
+                        transition edge < effects.length {
+                            false -> false,
+                            true -> {
+                                effects[edge] = effect;
+                                copy_join_preds(workspace, edge + 1u64, end)
+                            }
+                        }
                     }
                 }
             }

@@ -28,7 +28,20 @@ the [control-flow graph](dataflow/machine_graph.omg), compute [dominance](datafl
 and merge [local states](dataflow/local_states.omg) before checking each [block](engine/check_block.omg).
 An unconditional jump to the next block in traversal order can carry the live
 table directly when it is the only incoming edge. Branches and joins still use
-exit snapshots. Both paths check row capacity before checking the block.
+exit snapshots. The workspace grows to the active machine's instruction span,
+local count and block-by-local row count. A smaller machine can reuse that
+storage. Only its own IDs and rows are in scope.
+
+[SSA construction](dataflow/ssa.omg) records the incoming effect of each
+checked predecessor in the same edge range as the CFG. A join with an
+unchecked predecessor has no usable range. [Projection checks](proofs/bounds/structural/projection_bounds.omg)
+follow each required range once and require the observed field to survive
+every incoming path. Only earlier completed joins may supply evidence.
+
+[Loan checks](borrows/borrow_checks.omg) track references derived from both
+temporaries and immutable local bindings. Large blocks use a dynamic buffer
+sized to the instruction range. An escaping reference, an unknown use or
+unavailable scratch keeps the loan live.
 [Verdict checks](engine/verdict_checks.omg) apply the final refusal precedence.
 
 [Instruction checking](engine/check_instruction.omg) dispatches to these checks.
