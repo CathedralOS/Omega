@@ -371,6 +371,11 @@ public machine prepare_data_layout(
     transition !|pside|::is_ok(prepared) || data_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
+            let needed_syms: u64 = match (resolved.symbol_count as u64) >= (data_sym as u64) {
+                true -> resolved.symbol_count as u64,
+                false -> data_sym as u64
+            };
+            _ = |pside|::ensure_sym_len(prepared, needed_syms);
             match definition.properties.multiplicity == |semantics|::MULTIPLICITY_UNRESTRICTED {
                 true -> |pside|::set_sym_flag_bits(prepared, data_sym, |pside|::SYM_FLAG_COPYABLE),
                 false -> {}
@@ -851,6 +856,11 @@ public machine prepare_machine_spec(
     transition !|pside|::is_ok(prepared) || machine_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
+            let needed_syms: u64 = match (resolved.symbol_count as u64) >= (machine_sym as u64) {
+                true -> resolved.symbol_count as u64,
+                false -> machine_sym as u64
+            };
+            _ = |pside|::ensure_sym_len(prepared, needed_syms);
             let symbol_slot: u64 = (machine_sym - 1u32) as u64;
             let resolved_kind: u8 = match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |rside|::MAX_SYMBOLS {
                 true -> |rside|::symbol_kind_get(resolved, symbol_slot),
