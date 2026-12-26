@@ -11,35 +11,28 @@
 // compile rather than silently dropping metadata.
 
 use legalized_operations::LegalizedScalarInstructionKind as Legalized;
-use semantic_vocabulary::StructuralDomainId;
 use target_operations::TargetUnitOperation as Target;
 use target_vocabulary::{
     TargetCallResult, TargetStructuralHomeOrigin, TargetStructuralHomeRequirement,
 };
-use terminal_psi::{
-    ResultQualificationEstablishment, StructuralOperationResult, StructuralPathQualification,
-    StructuralResultClaimBinding,
-};
+use terminal_psi::StructuralOperationResult;
 
-pub(super) struct StolenResultVectors {
-    qualifications: Vec<StructuralDomainId>,
-    projected_qualifications: Vec<StructuralPathQualification>,
-    additional_input_qualifications: Vec<StructuralPathQualification>,
-    qualification_establishments: Vec<ResultQualificationEstablishment>,
-    claims: Vec<StructuralResultClaimBinding>,
-}
+pub(super) struct StolenResultVectors(StructuralOperationResult);
 
 impl StolenResultVectors {
     fn is_empty(&self) -> bool {
-        self.qualifications.is_empty()
-            && self.projected_qualifications.is_empty()
-            && self.additional_input_qualifications.is_empty()
-            && self.qualification_establishments.is_empty()
-            && self.claims.is_empty()
+        self.0.qualifications.is_empty()
+            && self.0.projected_qualifications.is_empty()
+            && self.0.additional_input_qualifications.is_empty()
+            && self.0.qualification_establishments.is_empty()
+            && self.0.claims.is_empty()
     }
 
     fn take_from(result: &mut StructuralOperationResult) -> Option<Self> {
-        let stolen = Self {
+        let stolen = Self(StructuralOperationResult {
+            place: result.place,
+            structural_type: result.structural_type,
+            multiplicity: result.multiplicity,
             qualifications: std::mem::take(&mut result.qualifications),
             projected_qualifications: std::mem::take(&mut result.projected_qualifications),
             additional_input_qualifications: std::mem::take(
@@ -47,7 +40,7 @@ impl StolenResultVectors {
             ),
             qualification_establishments: std::mem::take(&mut result.qualification_establishments),
             claims: std::mem::take(&mut result.claims),
-        };
+        });
         (!stolen.is_empty()).then_some(stolen)
     }
 
@@ -57,11 +50,11 @@ impl StolenResultVectors {
         debug_assert!(result.additional_input_qualifications.is_empty());
         debug_assert!(result.qualification_establishments.is_empty());
         debug_assert!(result.claims.is_empty());
-        result.qualifications = self.qualifications;
-        result.projected_qualifications = self.projected_qualifications;
-        result.additional_input_qualifications = self.additional_input_qualifications;
-        result.qualification_establishments = self.qualification_establishments;
-        result.claims = self.claims;
+        result.qualifications = self.0.qualifications;
+        result.projected_qualifications = self.0.projected_qualifications;
+        result.additional_input_qualifications = self.0.additional_input_qualifications;
+        result.qualification_establishments = self.0.qualification_establishments;
+        result.claims = self.0.claims;
     }
 }
 
@@ -315,29 +308,32 @@ pub(super) fn restore_result_vectors(kind: &mut Legalized, stolen: StolenResultV
     stolen.restore_into(slot);
 }
 
-pub(super) struct StolenParameterVectors {
-    qualifications: Vec<StructuralDomainId>,
-    projected_qualifications: Vec<StructuralPathQualification>,
-}
+pub(super) struct StolenParameterVectors(terminal_psi::StructuralParameterDeclaration);
 
 impl StolenParameterVectors {
     fn is_empty(&self) -> bool {
-        self.qualifications.is_empty() && self.projected_qualifications.is_empty()
+        self.0.qualifications.is_empty() && self.0.projected_qualifications.is_empty()
     }
 
     fn take_from(declaration: &mut terminal_psi::StructuralParameterDeclaration) -> Option<Self> {
-        let stolen = Self {
+        let stolen = Self(terminal_psi::StructuralParameterDeclaration {
+            place: declaration.place,
+            position: declaration.position,
+            structural_type: declaration.structural_type,
+            multiplicity: declaration.multiplicity,
+            access: declaration.access,
             qualifications: std::mem::take(&mut declaration.qualifications),
             projected_qualifications: std::mem::take(&mut declaration.projected_qualifications),
-        };
+            additional_input_qualifications: Vec::new(),
+        });
         (!stolen.is_empty()).then_some(stolen)
     }
 
     fn restore_into(self, declaration: &mut terminal_psi::StructuralParameterDeclaration) {
         debug_assert!(declaration.qualifications.is_empty());
         debug_assert!(declaration.projected_qualifications.is_empty());
-        declaration.qualifications = self.qualifications;
-        declaration.projected_qualifications = self.projected_qualifications;
+        declaration.qualifications = self.0.qualifications;
+        declaration.projected_qualifications = self.0.projected_qualifications;
     }
 }
 
@@ -512,13 +508,16 @@ mod tests {
         let mut source = legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
             declaration: sample_parameter_declaration(7, 42),
         };
-        let mismatched = StolenResultVectors {
+        let mismatched = StolenResultVectors(StructuralOperationResult {
+            place: PlaceId::new(7).unwrap(),
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Affine,
             qualifications: vec![StructuralDomainId::new(99).unwrap()],
             projected_qualifications: Vec::new(),
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        };
+        });
         restore_case_source(&mut source, StolenTerminatorVectors::Result(mismatched));
     }
 }

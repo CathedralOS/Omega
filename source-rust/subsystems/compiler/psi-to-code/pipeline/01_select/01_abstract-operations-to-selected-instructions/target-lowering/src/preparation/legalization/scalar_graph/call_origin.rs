@@ -13,11 +13,41 @@ pub(crate) struct NumericExecutionRow {
     pub realization: target_operations::NearestIeeeFloatArithmeticRealization,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct InstalledCallKey {
+    caller: MachineId,
+    invocation_site: InvocationSite,
+    boundary: BoundaryMachineId,
+}
+
+impl arena::FnvKey for InstalledCallKey {
+    #[inline]
+    fn fnv1a_hash(self) -> u64 {
+        let hash = arena::fnv1a_mix_u64(0xcbf2_9ce4_8422_2325, self.caller.get());
+        let hash = match self.invocation_site {
+            InvocationSite::Operation(operation) => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(hash, 0), operation.get())
+            }
+            InvocationSite::ExternalCompletion(edge) => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(hash, 1), edge.get())
+            }
+            InvocationSite::InvokeNoNormal(edge) => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(hash, 2), edge.get())
+            }
+            InvocationSite::Cleanup {
+                edge,
+                action_ordinal,
+            } => arena::fnv1a_mix_u32(
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(hash, 3), edge.get()),
+                action_ordinal,
+            ),
+        };
+        arena::fnv1a_mix_u64(hash, self.boundary.get())
+    }
+}
+
 pub(crate) struct BoundaryOriginValidation {
-    installed_calls: Vec<(
-        (MachineId, InvocationSite, BoundaryMachineId),
-        InstalledProviderCallEvidence,
-    )>,
+    installed_calls: arena::FlatFnvMap<InstalledCallKey, InstalledProviderCallEvidence>,
 }
 
 impl BoundaryOriginValidation {
@@ -38,26 +68,20 @@ impl BoundaryOriginValidation {
         {
             return Err(LegalizationError::custody());
         }
-        let mut installed_calls: Vec<(
-            (MachineId, InvocationSite, BoundaryMachineId),
-            InstalledProviderCallEvidence,
-        )> = Vec::new();
+        let mut installed_calls = arena::FlatFnvMap::new();
         if let Some(installation) = input.installation {
             if installation.psi() != native.psi {
                 return Err(LegalizationError::custody());
             }
             for call in installation.installed_provider_calls() {
-                let key = (call.caller, call.invocation_site, call.boundary);
-                installed_calls.push((key, call));
-            }
-            if !installed_calls.is_sorted_by_key(|(key, _)| *key) {
-                installed_calls.sort_unstable_by_key(|(key, _)| *key);
-            }
-            if installed_calls
-                .windows(2)
-                .any(|pair| pair[0].0 == pair[1].0)
-            {
-                return Err(LegalizationError::custody());
+                let key = InstalledCallKey {
+                    caller: call.caller,
+                    invocation_site: call.invocation_site,
+                    boundary: call.boundary,
+                };
+                if installed_calls.insert(key, call).is_some() {
+                    return Err(LegalizationError::custody());
+                }
             }
         }
         Ok(Self { installed_calls })
@@ -98,19 +122,14 @@ impl BoundaryOriginValidation {
                 completion_claim_sources,
                 completion_receipts,
             } => {
-                let key = (
-                    machine,
-                    InvocationSite::Operation(*psi_operation),
-                    *boundary,
-                );
-                let expected = self
-                    .installed_calls
-                    .binary_search_by_key(&key, |(existing, _)| *existing)
-                    .ok()
-                    .map(|call_index| &self.installed_calls[call_index].1)
-                    .ok_or_else(|| {
-                        LegalizationError::custody().attributed(machine, Some(*psi_operation))
-                    })?;
+                let key = InstalledCallKey {
+                    caller: machine,
+                    invocation_site: InvocationSite::Operation(*psi_operation),
+                    boundary: *boundary,
+                };
+                let expected = self.installed_calls.get(key).ok_or_else(|| {
+                    LegalizationError::custody().attributed(machine, Some(*psi_operation))
+                })?;
                 if expected.provider != *provider
                     || provider.boundary != *boundary
                     || *target
@@ -151,16 +170,14 @@ impl BoundaryOriginValidation {
                     completion_claim_sources,
                     completion_receipts,
                 } => {
-                    let key = (
-                        machine,
-                        InvocationSite::ExternalCompletion(*psi_edge),
-                        *boundary,
-                    );
+                    let key = InstalledCallKey {
+                        caller: machine,
+                        invocation_site: InvocationSite::ExternalCompletion(*psi_edge),
+                        boundary: *boundary,
+                    };
                     let expected = self
                         .installed_calls
-                        .binary_search_by_key(&key, |(existing, _)| *existing)
-                        .ok()
-                        .map(|call_index| &self.installed_calls[call_index].1)
+                        .get(key)
                         .ok_or_else(|| LegalizationError::custody().attributed(machine, None))?;
                     if *origin_boundary != *boundary
                         || expected.provider != *provider

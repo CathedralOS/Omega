@@ -433,7 +433,7 @@ pub(super) fn inline_call_site(
         edge_map,
         block_map,
         new_window_roots,
-        caller_obligation_origins: caller_obligation_origins.into_boxed_slice(),
+        caller_obligation_origins: &caller_obligation_origins,
         current_op: Cell::new(None),
         next_obligation: Cell::new(alloc.next_obligation),
         emitted_obligation_origins: RefCell::new(Vec::new()),
