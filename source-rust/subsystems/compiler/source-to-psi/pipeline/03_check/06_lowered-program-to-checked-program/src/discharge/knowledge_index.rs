@@ -98,16 +98,13 @@ fn filter_invalidated_cpu_supports(
         return;
     }
     rows.retain(|&row_idx| {
-        let row_slot = row_idx as usize;
-        let mentions_cpu = shared.propositions[row_slot]
+        let row = &shared.rows[row_idx as usize];
+        let mentions_cpu = row
+            .proposition
             .as_ref()
             .is_some_and(proposition_mentions_cpu_supports);
         !mentions_cpu
-            || !graph.vector_control_write_between(
-                shared.row_points[row_slot],
-                used_block,
-                used_pos,
-            )
+            || !graph.vector_control_write_between(row.available_from, used_block, used_pos)
     });
 }
 
@@ -205,44 +202,78 @@ struct ValueRowRef {
     row_idx: u32,
 }
 
+const ROW_FLAG_HAS_SYMBOLIC_APP: u8 = 1 << 0;
+const ROW_FLAG_IS_AXIOM: u8 = 1 << 1;
+const ROW_FLAG_IS_INCOMPLETE: u8 = 1 << 2;
+
+struct IndexedRow {
+    id: KnowledgeId,
+    fact: terminal_check_tables::FactId,
+    available_from: ProgramPoint,
+    location: RowLocation,
+    val_range: (u32, u32),
+    flags: u8,
+    // Decoding is required for symbolic-application detection. Keep that
+    // same tree for every obligation in this immutable wave.
+    proposition: Option<Proposition>,
+    // Lazily cached nonzero hash of `proposition` (0 = uncomputed).
+    prop_hash: std::sync::atomic::AtomicU64,
+}
+
+impl IndexedRow {
+    #[inline]
+    fn has_symbolic_app(&self) -> bool {
+        self.flags & ROW_FLAG_HAS_SYMBOLIC_APP != 0
+    }
+
+    #[inline]
+    fn is_axiom(&self) -> bool {
+        self.flags & ROW_FLAG_IS_AXIOM != 0
+    }
+
+    #[inline]
+    fn is_incomplete(&self) -> bool {
+        self.flags & ROW_FLAG_IS_INCOMPLETE != 0
+    }
+}
+
+#[derive(Clone, Copy)]
+struct IndexedBlock {
+    block_rows: (u32, u32),
+    edge_target_rows: (u32, u32),
+    strict_dom_block_count: usize,
+    strict_dom_edge_count: usize,
+}
+
+#[derive(Clone, Copy)]
+struct IndexedValue {
+    id: ValueId,
+    direct_rows: (u32, u32),
+    cone_rows: (u32, u32),
+}
+
 /// Assumptions point into the current wave's immutable knowledge index.
 pub(crate) type BorrowedHypotheses<'a> = Hypotheses<&'a Proposition>;
 
 /// Immutable per-machine knowledge index built once per wave or discharge pass
 /// and shared across parallel worker threads via [`KnowledgeIndexPool`].
 pub(crate) struct SharedKnowledgeIndex {
-    row_ids: Vec<KnowledgeId>,
-    row_facts: Vec<terminal_check_tables::FactId>,
-    row_has_symbolic_app: Vec<bool>,
-    row_points: Vec<ProgramPoint>,
-    row_is_axiom: Vec<bool>,
-    // Decoding is required for symbolic-application detection. Keep that
-    // same tree for every obligation in this immutable wave.
-    propositions: Vec<Option<Proposition>>,
-    // Lazily cached nonzero hashes of `propositions[idx]` (0 = uncomputed).
-    row_prop_hashes: Vec<std::sync::atomic::AtomicU64>,
-    row_locations: Vec<RowLocation>,
+    rows: Vec<IndexedRow>,
     bad_rows: Vec<(KnowledgeId, ProgramPoint)>,
-    block_row_offsets: Vec<u32>,
+    blocks: Vec<IndexedBlock>,
     block_rows: Vec<BlockKnowledgeRow>,
-    edge_target_offsets: Vec<u32>,
     edge_target_rows: Vec<u32>,
     exact_edge_rows: Vec<(semantic_vocabulary::EdgeId, u32)>,
     cleanup_rows: Vec<u32>,
-    strict_dom_block_count: Vec<usize>,
-    strict_dom_edge_count: Vec<usize>,
     has_edge_or_cleanup_rows: bool,
-    distinct_values: Vec<ValueId>,
+    values: Vec<IndexedValue>,
     val_dense: Vec<u32>,
-    val_row_ranges: Vec<(u32, u32)>,
     val_rows: Vec<ValueRowRef>,
-    cone_val_row_ranges: Vec<(u32, u32)>,
     cone_val_rows: Vec<ValueRowRef>,
-    row_val_ranges: Vec<(u32, u32)>,
+    has_cone_rows: bool,
     row_vals: Vec<u32>,
     always_kept: Vec<u32>,
     extra_rows: Vec<u32>,
-    row_is_incomplete: Vec<bool>,
     has_incomplete_rows: bool,
 }
 
@@ -347,7 +378,7 @@ impl<'graph> UsePoint<'graph> {
 struct NarrowingWalk<'index> {
     shared: &'index SharedKnowledgeIndex,
     use_point: UsePoint<'index>,
-    value_ranges: &'index [(u32, u32)], // Per dense value, its range in `value_rows`.
+    use_cone: bool,
     value_rows: &'index [ValueRowRef],
 }
 
@@ -373,7 +404,12 @@ impl NarrowingWalk<'_> {
         );
         while !scratch.pending_values.is_empty() {
             while let Some(value) = scratch.pending_values.pop() {
-                let (start, end) = self.value_ranges[value as usize];
+                let indexed = self.shared.values[value as usize];
+                let (start, end) = if self.use_cone {
+                    indexed.cone_rows
+                } else {
+                    indexed.direct_rows
+                };
                 let entries = &self.value_rows[start as usize..end as usize];
                 let limit = entries
                     .partition_point(|entry| (entry.traversal_start, entry.position) <= use_order);
@@ -387,7 +423,7 @@ impl NarrowingWalk<'_> {
                 }
             }
             for &row_idx in &self.shared.extra_rows {
-                if self.shared.row_is_incomplete[row_idx as usize]
+                if self.shared.rows[row_idx as usize].is_incomplete()
                     || scratch.considered_rows.is_marked(row_idx)
                 {
                     continue;
@@ -416,7 +452,7 @@ impl NarrowingWalk<'_> {
         let mut touched_incomplete = seeded_incomplete;
         if shared.has_incomplete_rows && !touched_incomplete {
             for &row_idx in &shared.always_kept {
-                if shared.row_is_incomplete[row_idx as usize]
+                if shared.rows[row_idx as usize].is_incomplete()
                     && scratch.reaches_any(shared.row_values(row_idx))
                     && self.dominates(row_idx)?
                 {
@@ -426,7 +462,7 @@ impl NarrowingWalk<'_> {
             }
         }
         for &row_idx in &shared.always_kept {
-            let incomplete = shared.row_is_incomplete[row_idx as usize];
+            let incomplete = shared.rows[row_idx as usize].is_incomplete();
             if (incomplete && !touched_incomplete)
                 || scratch.considered_rows.is_marked(row_idx)
                 || !self.dominates(row_idx)?
@@ -588,8 +624,8 @@ machine entry(opcode: u8, left: u64, right: u64, known: @[bool8]) -> u64 {
         let point = ProgramPoint::Edge(edge);
         let (block, position, dominance) = graph.locate_with_dominance_info(point).unwrap();
         let mut expected = 0;
-        for (row, &available) in index.row_points.iter().enumerate() {
-            let visible = graph.dominates(available, point).unwrap();
+        for (row, entry) in index.rows.iter().enumerate() {
+            let visible = graph.dominates(entry.available_from, point).unwrap();
             assert_eq!(
                 index
                     .dominates_row(&graph, row, point, block, position, dominance)
@@ -788,8 +824,5 @@ machine entry(a: u64, b: u64, flag: bool8) -> u64 requires a < 100u64 && b < 100
         u32::MAX,
         "fresh ValueId must be mapped in val_dense"
     );
-    assert_eq!(
-        incremental.shared.distinct_values.len(),
-        rebuilt.shared.distinct_values.len()
-    );
+    assert_eq!(incremental.shared.values.len(), rebuilt.shared.values.len());
 }

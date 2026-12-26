@@ -22,7 +22,7 @@ impl KnowledgeIndex {
         let Some(shared) = std::sync::Arc::get_mut(&mut self.shared) else {
             return Ok(false);
         };
-        if shared.extra_rows.len() >= 128 || shared.row_ids.len() + 1 != tables.knowledge.len() {
+        if shared.extra_rows.len() >= 128 || shared.rows.len() + 1 != tables.knowledge.len() {
             return Ok(false);
         }
         let Some(knowledge_row) = tables.knowledge.get(row) else {
@@ -52,7 +52,7 @@ impl KnowledgeIndex {
         }
         let mut dense_vals = Vec::with_capacity(values.len());
         let mut pending_new_vals: Vec<(ValueId, usize)> = Vec::new();
-        let dense_limit = (shared.distinct_values.len() + values.len()) * 4 + 64;
+        let dense_limit = (shared.values.len() + values.len()) * 4 + 64;
         for &value in values {
             if let Some(dense) = shared.lookup_val(value) {
                 dense_vals.push(dense);
@@ -63,9 +63,9 @@ impl KnowledgeIndex {
                 let next_dense = if let Some(pending_index) =
                     pending_new_vals.iter().position(|(seen, _)| *seen == value)
                 {
-                    (shared.distinct_values.len() + pending_index) as u32
+                    (shared.values.len() + pending_index) as u32
                 } else {
-                    let assigned = (shared.distinct_values.len() + pending_new_vals.len()) as u32;
+                    let assigned = (shared.values.len() + pending_new_vals.len()) as u32;
                     pending_new_vals.push((value, slot));
                     assigned
                 };
@@ -78,7 +78,7 @@ impl KnowledgeIndex {
             .as_ref()
             .is_some_and(proposition_has_symbolic_application);
         let complete = raw_complete && !has_symbolic_app;
-        let row_idx = u32::try_from(shared.row_ids.len()).unwrap_or(u32::MAX);
+        let row_idx = u32::try_from(shared.rows.len()).unwrap_or(u32::MAX);
         if row_idx == u32::MAX {
             return Ok(false);
         }
@@ -93,30 +93,35 @@ impl KnowledgeIndex {
                 shared.val_dense.resize(max_slot + 1, u32::MAX);
             }
             for (value, slot) in pending_new_vals {
-                let dense = shared.distinct_values.len() as u32;
-                shared.distinct_values.push(value);
+                let dense = shared.values.len() as u32;
+                shared.values.push(IndexedValue {
+                    id: value,
+                    direct_rows: (0, 0),
+                    cone_rows: (0, 0),
+                });
                 shared.val_dense[slot] = dense;
-                shared.val_row_ranges.push((0, 0));
-                shared.cone_val_row_ranges.push((0, 0));
             }
         }
         let val_start = shared.row_vals.len() as u32;
         shared.row_vals.extend(dense_vals);
         let val_end = shared.row_vals.len() as u32;
-        shared.row_ids.push(row);
-        shared.row_facts.push(knowledge_row.proposition);
-        shared.row_has_symbolic_app.push(has_symbolic_app);
-        shared.row_points.push(knowledge_row.available_from);
-        shared.row_is_axiom.push(false);
-        shared.propositions.push(proposition);
-        shared
-            .row_prop_hashes
-            .push(std::sync::atomic::AtomicU64::new(0));
-        shared
-            .row_locations
-            .push(RowLocation::Block { block, position });
-        shared.row_is_incomplete.push(!complete);
-        shared.row_val_ranges.push((val_start, val_end));
+        let mut flags = 0u8;
+        if has_symbolic_app {
+            flags |= ROW_FLAG_HAS_SYMBOLIC_APP;
+        }
+        if !complete {
+            flags |= ROW_FLAG_IS_INCOMPLETE;
+        }
+        shared.rows.push(IndexedRow {
+            id: row,
+            fact: knowledge_row.proposition,
+            available_from: knowledge_row.available_from,
+            location: RowLocation::Block { block, position },
+            val_range: (val_start, val_end),
+            flags,
+            proposition,
+            prop_hash: std::sync::atomic::AtomicU64::new(0),
+        });
         if !complete {
             shared.has_incomplete_rows = true;
         }
@@ -319,7 +324,7 @@ impl KnowledgeIndex {
         let block_limit = block_rows.partition_point(|row| row.position <= used_pos);
         let has_extra_seed = self.shared.extra_rows.iter().any(|&row_idx| {
             matches!(
-                self.shared.row_locations[row_idx as usize],
+                self.shared.rows[row_idx as usize].location,
                 RowLocation::Block { block: row_block, position } if row_block == used_block && position <= used_pos
             )
         });
@@ -328,7 +333,7 @@ impl KnowledgeIndex {
         }
         let shared = &*self.shared;
         let scratch = &mut self.scratch;
-        scratch.begin(shared.distinct_values.len(), shared.row_ids.len());
+        scratch.begin(shared.values.len(), shared.rows.len());
         let edge_seeds = shared.edge_target_rows_of(slot);
         let block_rows = shared.block_rows_of(slot);
         let mut seeded_incomplete = false;
@@ -336,7 +341,7 @@ impl KnowledgeIndex {
             if scratch.considered_rows.is_marked(row_idx) {
                 return;
             }
-            seeded_incomplete |= shared.row_is_incomplete[row_idx as usize];
+            seeded_incomplete |= shared.rows[row_idx as usize].is_incomplete();
             scratch.keep(row_idx);
             scratch.reach_values(shared.row_values(row_idx));
         };
@@ -348,7 +353,7 @@ impl KnowledgeIndex {
         }
         for &row_idx in &shared.extra_rows {
             if matches!(
-                shared.row_locations[row_idx as usize],
+                shared.rows[row_idx as usize].location,
                 RowLocation::Block { block: row_block, position } if row_block == used_block && position <= used_pos
             ) {
                 seed_row(row_idx);
@@ -358,14 +363,15 @@ impl KnowledgeIndex {
             .kept_rows
             .iter()
             .filter_map(|&row_idx| {
-                (!shared.row_is_axiom[row_idx as usize]).then_some(shared.row_ids[row_idx as usize])
+                let row = &shared.rows[row_idx as usize];
+                (!row.is_axiom()).then_some(row.id)
             })
             .collect();
-        let (value_ranges, value_rows) = shared.adjacency(true);
+        let (use_cone, value_rows) = shared.adjacency(true);
         NarrowingWalk {
             shared,
             use_point: UsePoint::locate(graph, point)?,
-            value_ranges,
+            use_cone,
             value_rows,
         }
         .close(scratch, seeded_incomplete)?;
@@ -468,17 +474,17 @@ impl KnowledgeIndex {
     ) -> Checked<()> {
         let shared = &*self.shared;
         let scratch = &mut self.scratch;
-        scratch.begin(shared.distinct_values.len(), shared.row_ids.len());
+        scratch.begin(shared.values.len(), shared.rows.len());
         for &value in &self.goal_vals {
             if let Some(dense) = shared.lookup_val(value) {
                 scratch.reach_values(&[dense]);
             }
         }
-        let (value_ranges, value_rows) = shared.adjacency(use_cone);
+        let (use_cone, value_rows) = shared.adjacency(use_cone);
         NarrowingWalk {
             shared,
             use_point: UsePoint::locate(graph, point)?,
-            value_ranges,
+            use_cone,
             value_rows,
         }
         .close(scratch, false)
@@ -571,7 +577,7 @@ impl KnowledgeIndex {
                 if edge != used_edge {
                     break;
                 }
-                let already_counted = match shared.row_locations[row_idx as usize] {
+                let already_counted = match shared.rows[row_idx as usize].location {
                     RowLocation::EdgeDominated { target } => {
                         graph.dominance_of(target)?.dominates(used_dom)
                     }
@@ -586,7 +592,7 @@ impl KnowledgeIndex {
         }
         for &row_idx in &shared.cleanup_rows {
             if !self.scratch.kept_marks.is_marked(row_idx)
-                && graph.dominates(shared.row_points[row_idx as usize], point)?
+                && graph.dominates(shared.rows[row_idx as usize].available_from, point)?
             {
                 disconnected.push(row_idx);
             }
