@@ -1,6 +1,5 @@
 use {omega}/language/core/process/external_binding.omg as native;
 use {omega}/language/core/types/reflect.omg;
-use firmware/platforms/uefi/x86_64/handoff.omg as uefi_handoff;
 use firmware/platforms/uefi/x86_64/handoff_session.omg as uefi_handoff_session;
 use firmware/platforms/uefi/x86_64/tables.omg as uefi_tables;
 
