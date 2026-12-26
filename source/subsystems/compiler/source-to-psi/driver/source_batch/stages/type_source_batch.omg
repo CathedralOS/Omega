@@ -1,6 +1,7 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
 use {omega}/language/core/collections/slice.omg;
+use driver/source_batch/support/row_transfer.omg;
 use {source_admission}/custody.omg;
 use source-syntax/scalar_syntax.omg as syntax;
 use driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
@@ -2013,7 +2014,7 @@ machine clone_u32_prefix(
         |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as raw } -> {
             mutable buf: |dyn|::DynamicBuffer<u32> = move raw;
-            _ = |slice|::copy_range::<u32>(src, |dyn|::as_mut_slice::<u32>(@mutable buf), 0u64, 0u64, count);
+            _ = |row_transfer|::copy_range::<u32>(src, |dyn|::as_mut_slice::<u32>(@mutable buf), 0u64, 0u64, count);
             |dyn|::CreateOutcome::Ok { buffer: move buf }
         }
     }
@@ -2029,7 +2030,7 @@ machine clone_call_routes_prefix(
         |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as raw } -> {
             mutable buf: |dyn|::DynamicBuffer<|rside|::CallRoute> = move raw;
-            _ = |slice|::copy_range::<|rside|::CallRoute>(src, |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable buf), 0u64, 0u64, count);
+            _ = |row_transfer|::copy_range::<|rside|::CallRoute>(src, |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable buf), 0u64, 0u64, count);
             |dyn|::CreateOutcome::Ok { buffer: move buf }
         }
     }
@@ -2176,17 +2177,17 @@ public machine restore_binding(
     _ = |rside|::ensure_local_sym_len(resolved, s_local.length);
     _ = |rside|::ensure_expr_len(resolved, s_expr.length);
     _ = |rside|::ensure_fact_len(resolved, s_fact.length);
-    _ = |slice|::copy_range::<u32>(s_static, |rside|::static_syms_mut_slice(resolved), 0, 0, s_static.length);
-    _ = |slice|::copy_range::<u32>(s_type, |rside|::type_syms_mut_slice(resolved), 0, 0, s_type.length);
-    _ = |slice|::copy_range::<u32>(s_local, |rside|::local_syms_mut_slice(resolved), 0, 0, s_local.length);
+    _ = |row_transfer|::copy_range::<u32>(s_static, |rside|::static_syms_mut_slice(resolved), 0, 0, s_static.length);
+    _ = |row_transfer|::copy_range::<u32>(s_type, |rside|::type_syms_mut_slice(resolved), 0, 0, s_type.length);
+    _ = |row_transfer|::copy_range::<u32>(s_local, |rside|::local_syms_mut_slice(resolved), 0, 0, s_local.length);
     // The snapshot does not say how many of its rows are in use.
     resolved.expression_extent = |rside|::ExpressionExtent::Unknown;
     resolved.syntax_extent = |rside|::SyntaxExtent::Unknown;
-    _ = |slice|::copy_range::<u32>(s_ro, |rside|::result_owner_mut_slice(resolved), 0, 0, s_ro.length);
-    _ = |slice|::copy_range::<u32>(s_expr, |rside|::expr_syms_mut_slice(resolved), 0, 0, s_expr.length);
-    _ = |slice|::copy_range::<|rside|::CallRoute>(s_cr, |rside|::call_routes_mut_slice(resolved), 0, 0, s_cr.length);
-    _ = |slice|::copy_range::<u32>(s_sgo, |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, s_sgo.length);
-    _ = |slice|::copy_range::<u32>(s_fact, |rside|::fact_syms_mut_slice(resolved), 0, 0, s_fact.length);
+    _ = |row_transfer|::copy_range::<u32>(s_ro, |rside|::result_owner_mut_slice(resolved), 0, 0, s_ro.length);
+    _ = |row_transfer|::copy_range::<u32>(s_expr, |rside|::expr_syms_mut_slice(resolved), 0, 0, s_expr.length);
+    _ = |row_transfer|::copy_range::<|rside|::CallRoute>(s_cr, |rside|::call_routes_mut_slice(resolved), 0, 0, s_cr.length);
+    _ = |row_transfer|::copy_range::<u32>(s_sgo, |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, s_sgo.length);
+    _ = |row_transfer|::copy_range::<u32>(s_fact, |rside|::fact_syms_mut_slice(resolved), 0, 0, s_fact.length);
 }
 
 public machine restore_binding_prefix(
@@ -2216,14 +2217,14 @@ public machine restore_binding_prefix(
     _ = |rside|::ensure_local_sym_len(resolved, n_local);
     _ = |rside|::ensure_expr_len(resolved, n_expr);
     _ = |rside|::ensure_fact_len(resolved, n_fact);
-    _ = |slice|::copy_range::<u32>(s_static, |rside|::static_syms_mut_slice(resolved), 0, 0, n_static);
-    _ = |slice|::copy_range::<u32>(s_type, |rside|::type_syms_mut_slice(resolved), 0, 0, n_type);
-    _ = |slice|::copy_range::<u32>(s_local, |rside|::local_syms_mut_slice(resolved), 0, 0, n_local);
-    _ = |slice|::copy_range::<u32>(s_ro, |rside|::result_owner_mut_slice(resolved), 0, 0, min_u64_len(s_ro.length, exprs));
-    _ = |slice|::copy_range::<u32>(s_expr, |rside|::expr_syms_mut_slice(resolved), 0, 0, n_expr);
-    _ = |slice|::copy_range::<|rside|::CallRoute>(s_cr, |rside|::call_routes_mut_slice(resolved), 0, 0, min_u64_len(s_cr.length, exprs));
-    _ = |slice|::copy_range::<u32>(s_sgo, |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, min_u64_len(s_sgo.length, rows.facts));
-    _ = |slice|::copy_range::<u32>(s_fact, |rside|::fact_syms_mut_slice(resolved), 0, 0, n_fact);
+    _ = |row_transfer|::copy_range::<u32>(s_static, |rside|::static_syms_mut_slice(resolved), 0, 0, n_static);
+    _ = |row_transfer|::copy_range::<u32>(s_type, |rside|::type_syms_mut_slice(resolved), 0, 0, n_type);
+    _ = |row_transfer|::copy_range::<u32>(s_local, |rside|::local_syms_mut_slice(resolved), 0, 0, n_local);
+    _ = |row_transfer|::copy_range::<u32>(s_ro, |rside|::result_owner_mut_slice(resolved), 0, 0, min_u64_len(s_ro.length, exprs));
+    _ = |row_transfer|::copy_range::<u32>(s_expr, |rside|::expr_syms_mut_slice(resolved), 0, 0, n_expr);
+    _ = |row_transfer|::copy_range::<|rside|::CallRoute>(s_cr, |rside|::call_routes_mut_slice(resolved), 0, 0, min_u64_len(s_cr.length, exprs));
+    _ = |row_transfer|::copy_range::<u32>(s_sgo, |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, min_u64_len(s_sgo.length, rows.facts));
+    _ = |row_transfer|::copy_range::<u32>(s_fact, |rside|::fact_syms_mut_slice(resolved), 0, 0, n_fact);
     resolved.expression_extent = |rside|::ExpressionExtent::Rows { count: exprs };
     resolved.syntax_extent = |rside|::SyntaxExtent::Rows { rows: rows };
 }
@@ -2241,14 +2242,14 @@ machine copy_expression_prefix_to_page(
     count: u64
 )
     requires count <= |tside|::MAX_EXPR_TYPES {
-    _ = |slice|::copy_range::<u32>(|tside|::expr_types_slice(typed), @mutable page.expr_types[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::member_fields_slice(typed), @mutable page.member_fields[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::initializer_fields_slice(typed), @mutable page.initializer_fields[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::call_targets_slice(typed), @mutable page.call_targets[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::selection_ids_slice(typed), @mutable page.selection_ids[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::inferred_calls_slice(typed), @mutable page.inferred_calls[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::default_trait_applications_slice(typed), @mutable page.default_trait_applications[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::membership_domains_slice(typed), @mutable page.membership_domains[..], 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(|tside|::expr_types_slice(typed), @mutable page.expr_types[..], 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(|tside|::member_fields_slice(typed), @mutable page.member_fields[..], 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(|tside|::initializer_fields_slice(typed), @mutable page.initializer_fields[..], 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(|tside|::call_targets_slice(typed), @mutable page.call_targets[..], 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(|tside|::selection_ids_slice(typed), @mutable page.selection_ids[..], 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(|tside|::inferred_calls_slice(typed), @mutable page.inferred_calls[..], 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(|tside|::default_trait_applications_slice(typed), @mutable page.default_trait_applications[..], 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(|tside|::membership_domains_slice(typed), @mutable page.membership_domains[..], 0, 0, count);
     _ = |slice|::copy_bytes_range(|tside|::expr_meaning_kinds_slice(typed), @mutable page.expr_meaning_kinds[..], 0, 0, count);
     _ = |slice|::copy_bytes_range(|tside|::expr_result_routes_slice(typed), @mutable page.expr_result_routes[..], 0, 0, count);
 }
@@ -2259,14 +2260,14 @@ machine copy_expression_prefix_to_typed(
     count: u64
 )
     requires count <= |tside|::MAX_EXPR_TYPES {
-    _ = |slice|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.member_fields[..], |tside|::member_fields_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.initializer_fields[..], |tside|::initializer_fields_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.call_targets[..], |tside|::call_targets_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.selection_ids[..], |tside|::selection_ids_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.inferred_calls[..], |tside|::inferred_calls_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.default_trait_applications[..], |tside|::default_trait_applications_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.membership_domains[..], |tside|::membership_domains_mut_slice(typed), 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(@page.member_fields[..], |tside|::member_fields_mut_slice(typed), 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(@page.initializer_fields[..], |tside|::initializer_fields_mut_slice(typed), 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(@page.call_targets[..], |tside|::call_targets_mut_slice(typed), 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(@page.selection_ids[..], |tside|::selection_ids_mut_slice(typed), 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(@page.inferred_calls[..], |tside|::inferred_calls_mut_slice(typed), 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(@page.default_trait_applications[..], |tside|::default_trait_applications_mut_slice(typed), 0, 0, count);
+    _ = |row_transfer|::copy_range::<u32>(@page.membership_domains[..], |tside|::membership_domains_mut_slice(typed), 0, 0, count);
     _ = |slice|::copy_bytes_range(@page.expr_meaning_kinds[..], |tside|::expr_meaning_kinds_mut_slice(typed), 0, 0, count);
     _ = |slice|::copy_bytes_range(@page.expr_result_routes[..], |tside|::expr_result_routes_mut_slice(typed), 0, 0, count);
 }
@@ -2408,7 +2409,7 @@ machine copy_min_u32(
         true -> src.length,
         false -> dst.length
     };
-    _ = |slice|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
+    _ = |row_transfer|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
 }
 
 machine copy_min_u8(
@@ -2419,7 +2420,7 @@ machine copy_min_u8(
         true -> src.length,
         false -> dst.length
     };
-    _ = |slice|::copy_range::<u8>(src, dst, 0u64, 0u64, count);
+    _ = |row_transfer|::copy_range::<u8>(src, dst, 0u64, 0u64, count);
 }
 
 machine copy_min_handle_span(
@@ -2430,7 +2431,7 @@ machine copy_min_handle_span(
         true -> src.length,
         false -> dst.length
     };
-    _ = |slice|::copy_range::<|rel|::PageHandleSpan>(src, dst, 0u64, 0u64, count);
+    _ = |row_transfer|::copy_range::<|rel|::PageHandleSpan>(src, dst, 0u64, 0u64, count);
 }
 
 machine copy_min_handle(
@@ -2441,7 +2442,7 @@ machine copy_min_handle(
         true -> src.length,
         false -> dst.length
     };
-    _ = |slice|::copy_range::<|rel|::PageHandle>(src, dst, 0u64, 0u64, count);
+    _ = |row_transfer|::copy_range::<|rel|::PageHandle>(src, dst, 0u64, 0u64, count);
 }
 
 // Clear in place without staging `[T; MAX_*]` zero templates on the stack.
@@ -2759,27 +2760,57 @@ public machine load_page(
             _ = |tside|::ensure_type_ref_len(typed, page.type_ref_types.length);
             _ = |tside|::ensure_fact_len(typed, page.fact_targets.length);
             _ = |tside|::ensure_expr_len(typed, page.expr_types.length);
-            _ = |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
-            _ = |slice|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
-            _ = |slice|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, page.expr_types.length);
-            _ = |slice|::copy_range::<u32>(@page.member_fields[..], |tside|::member_fields_mut_slice(typed), 0, 0, page.member_fields.length);
-            _ = |slice|::copy_range::<u32>(@page.initializer_fields[..], |tside|::initializer_fields_mut_slice(typed), 0, 0, page.initializer_fields.length);
-            _ = |slice|::copy_range::<u32>(@page.call_targets[..], |tside|::call_targets_mut_slice(typed), 0, 0, page.call_targets.length);
-            _ = |slice|::copy_range::<u32>(@page.selection_ids[..], |tside|::selection_ids_mut_slice(typed), 0, 0, page.selection_ids.length);
-            _ = |slice|::copy_range::<u32>(@page.inferred_calls[..], |tside|::inferred_calls_mut_slice(typed), 0, 0, page.inferred_calls.length);
-            _ = |slice|::copy_range::<u32>(
+            _ = |row_transfer|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, page.expr_types.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.member_fields[..], |tside|::member_fields_mut_slice(typed), 0, 0, page.member_fields.length);
+            _ = |row_transfer|::copy_range::<u32>(
+                @page.initializer_fields[..],
+                |tside|::initializer_fields_mut_slice(typed),
+                0,
+                0,
+                page.initializer_fields.length
+            );
+            _ = |row_transfer|::copy_range::<u32>(@page.call_targets[..], |tside|::call_targets_mut_slice(typed), 0, 0, page.call_targets.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.selection_ids[..], |tside|::selection_ids_mut_slice(typed), 0, 0, page.selection_ids.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.inferred_calls[..], |tside|::inferred_calls_mut_slice(typed), 0, 0, page.inferred_calls.length);
+            _ = |row_transfer|::copy_range::<u32>(
                 @page.default_trait_applications[..],
                 |tside|::default_trait_applications_mut_slice(typed),
                 0,
                 0,
                 page.default_trait_applications.length
             );
-            _ = |slice|::copy_range::<u32>(@page.membership_domains[..], |tside|::membership_domains_mut_slice(typed), 0, 0, page.membership_domains.length);
-            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, page.fact_indices.length);
-            _ = |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
-            _ = |slice|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
-            _ = |slice|::copy_range::<u8>(@page.expr_meaning_kinds[..], |tside|::expr_meaning_kinds_mut_slice(typed), 0, 0, page.expr_meaning_kinds.length);
-            _ = |slice|::copy_range::<u8>(@page.expr_result_routes[..], |tside|::expr_result_routes_mut_slice(typed), 0, 0, page.expr_result_routes.length);
+            _ = |row_transfer|::copy_range::<u32>(
+                @page.membership_domains[..],
+                |tside|::membership_domains_mut_slice(typed),
+                0,
+                0,
+                page.membership_domains.length
+            );
+            _ = |row_transfer|::copy_range::<|rel|::PageHandleSpan>(
+                @page.fact_indices[..],
+                |tside|::fact_indices_mut_slice(typed),
+                0,
+                0,
+                page.fact_indices.length
+            );
+            _ = |row_transfer|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
+            _ = |row_transfer|::copy_range::<u8>(
+                @page.expr_meaning_kinds[..],
+                |tside|::expr_meaning_kinds_mut_slice(typed),
+                0,
+                0,
+                page.expr_meaning_kinds.length
+            );
+            _ = |row_transfer|::copy_range::<u8>(
+                @page.expr_result_routes[..],
+                |tside|::expr_result_routes_mut_slice(typed),
+                0,
+                0,
+                page.expr_result_routes.length
+            );
         }
     };
 }
@@ -2799,20 +2830,15 @@ machine load_fixed_rows(
             _ = |tside|::ensure_static_len(typed, rows.static_arguments);
             _ = |tside|::ensure_type_ref_len(typed, rows.type_references);
             _ = |tside|::ensure_fact_len(typed, rows.facts);
-            |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
+            |row_transfer|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, rows.static_arguments) && |row_transfer|::copy_range::<u32>(
                 @page.type_ref_types[..],
                 |tside|::type_ref_types_mut_slice(typed),
                 0,
                 0,
                 rows.type_references
-            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, rows.facts)
-                && |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, rows.facts) && |slice|::copy_range::<u32>(
-                @page.fact_targets[..],
-                |tside|::fact_targets_mut_slice(typed),
-                0,
-                0,
-                rows.facts
-            )
+            ) && |row_transfer|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, rows.facts)
+                && |row_transfer|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, rows.facts)
+                && |row_transfer|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, rows.facts)
         }
     };
     match copied {
@@ -2821,11 +2847,17 @@ machine load_fixed_rows(
             _ = |tside|::ensure_static_len(typed, page.static_types.length);
             _ = |tside|::ensure_type_ref_len(typed, page.type_ref_types.length);
             _ = |tside|::ensure_fact_len(typed, page.fact_targets.length);
-            _ = |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
-            _ = |slice|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
-            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, page.fact_indices.length);
-            _ = |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
-            _ = |slice|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
+            _ = |row_transfer|::copy_range::<|rel|::PageHandleSpan>(
+                @page.fact_indices[..],
+                |tside|::fact_indices_mut_slice(typed),
+                0,
+                0,
+                page.fact_indices.length
+            );
+            _ = |row_transfer|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
+            _ = |row_transfer|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
         }
     };
 }
@@ -3050,15 +3082,11 @@ machine publish_fixed_rows(
     let copied: bool8 = match page.syntax_extent {
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } ->
-            |slice|::copy_range::<u32>(|tside|::static_types_slice(typed), @mutable page.static_types[..], 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
-                |tside|::type_ref_types_slice(typed),
-                @mutable page.type_ref_types[..],
-                0,
-                0,
-                rows.type_references
-            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..], 0, 0, rows.facts)
-                && |slice|::copy_range::<|rel|::PageHandle>(|tside|::fact_values_slice(typed), @mutable page.fact_values[..], 0, 0, rows.facts)
-                && |slice|::copy_range::<u32>(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..], 0, 0, rows.facts)
+            |row_transfer|::copy_range::<u32>(|tside|::static_types_slice(typed), @mutable page.static_types[..], 0, 0, rows.static_arguments)
+                && |row_transfer|::copy_range::<u32>(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..], 0, 0, rows.type_references)
+                && |row_transfer|::copy_range::<|rel|::PageHandleSpan>(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..], 0, 0, rows.facts)
+                && |row_transfer|::copy_range::<|rel|::PageHandle>(|tside|::fact_values_slice(typed), @mutable page.fact_values[..], 0, 0, rows.facts)
+                && |row_transfer|::copy_range::<u32>(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..], 0, 0, rows.facts)
     };
     match copied {
         true -> {},
@@ -3728,16 +3756,21 @@ machine unpack_fixed_rows(
             let copied: bool8 = match storage.ranges[slot].syntax_extent {
                 |rside|::SyntaxExtent::Unknown -> false,
                 |rside|::SyntaxExtent::Rows { rows } ->
-                    |slice|::copy_range::<u32>(@storage.ranges[slot].static_types[..], @mutable page.static_types[..], 0, 0, rows.static_arguments)
-                        && |slice|::copy_range::<u32>(@storage.ranges[slot].type_ref_types[..], @mutable page.type_ref_types[..], 0, 0, rows.type_references)
-                        && |slice|::copy_range::<|rel|::PageHandleSpan>(
+                    |row_transfer|::copy_range::<u32>(@storage.ranges[slot].static_types[..], @mutable page.static_types[..], 0, 0, rows.static_arguments)
+                        && |row_transfer|::copy_range::<u32>(
+                        @storage.ranges[slot].type_ref_types[..],
+                        @mutable page.type_ref_types[..],
+                        0,
+                        0,
+                        rows.type_references
+                    ) && |row_transfer|::copy_range::<|rel|::PageHandleSpan>(
                         @storage.ranges[slot].fact_indices[..],
                         @mutable page.fact_indices[..],
                         0,
                         0,
                         rows.facts
-                    ) && |slice|::copy_range::<|rel|::PageHandle>(@storage.ranges[slot].fact_values[..], @mutable page.fact_values[..], 0, 0, rows.facts)
-                        && |slice|::copy_range::<u32>(@storage.ranges[slot].fact_targets[..], @mutable page.fact_targets[..], 0, 0, rows.facts)
+                    ) && |row_transfer|::copy_range::<|rel|::PageHandle>(@storage.ranges[slot].fact_values[..], @mutable page.fact_values[..], 0, 0, rows.facts)
+                        && |row_transfer|::copy_range::<u32>(@storage.ranges[slot].fact_targets[..], @mutable page.fact_targets[..], 0, 0, rows.facts)
             };
             match copied {
                 true -> {},
@@ -3792,16 +3825,26 @@ machine pack_fixed_rows(
             let copied: bool8 = match page.syntax_extent {
                 |rside|::SyntaxExtent::Unknown -> false,
                 |rside|::SyntaxExtent::Rows { rows } ->
-                    cleared && |slice|::copy_range::<u32>(@page.static_types[..], @mutable storage.ranges[slot].static_types[..], 0, 0, rows.static_arguments)
-                        && |slice|::copy_range::<u32>(@page.type_ref_types[..], @mutable storage.ranges[slot].type_ref_types[..], 0, 0, rows.type_references)
-                        && |slice|::copy_range::<|rel|::PageHandleSpan>(
+                    cleared && |row_transfer|::copy_range::<u32>(
+                        @page.static_types[..],
+                        @mutable storage.ranges[slot].static_types[..],
+                        0,
+                        0,
+                        rows.static_arguments
+                    ) && |row_transfer|::copy_range::<u32>(
+                        @page.type_ref_types[..],
+                        @mutable storage.ranges[slot].type_ref_types[..],
+                        0,
+                        0,
+                        rows.type_references
+                    ) && |row_transfer|::copy_range::<|rel|::PageHandleSpan>(
                         @page.fact_indices[..],
                         @mutable storage.ranges[slot].fact_indices[..],
                         0,
                         0,
                         rows.facts
-                    ) && |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], @mutable storage.ranges[slot].fact_values[..], 0, 0, rows.facts)
-                        && |slice|::copy_range::<u32>(@page.fact_targets[..], @mutable storage.ranges[slot].fact_targets[..], 0, 0, rows.facts)
+                    ) && |row_transfer|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], @mutable storage.ranges[slot].fact_values[..], 0, 0, rows.facts)
+                        && |row_transfer|::copy_range::<u32>(@page.fact_targets[..], @mutable storage.ranges[slot].fact_targets[..], 0, 0, rows.facts)
             };
             match copied {
                 true -> {},

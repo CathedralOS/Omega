@@ -1,5 +1,5 @@
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
-use {omega}/language/core/collections/slice.omg;
+use driver/source_batch/support/row_transfer.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -1316,19 +1316,11 @@ machine load_syntax_rows(
         |rside|::SyntaxExtent::Rows { rows } -> {
             |rside|::clear_syntax(resolved);
             |rside|::cover_syntax(resolved, binding.syntax_extent);
-            |slice|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
-                @binding.type_syms[..],
-                |rside|::type_syms_mut_slice(resolved),
-                0,
-                0,
-                rows.type_references
-            ) && |slice|::copy_range::<u32>(@binding.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, rows.statements) && |slice|::copy_range::<u32>(
-                @binding.scalar_guarantee_owner[..],
-                |rside|::scalar_guarantee_owner_mut_slice(resolved),
-                0,
-                0,
-                rows.facts
-            ) && |slice|::copy_range::<u32>(@binding.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, rows.facts)
+            |row_transfer|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, rows.static_arguments)
+                && |row_transfer|::copy_range::<u32>(@binding.type_syms[..], |rside|::type_syms_mut_slice(resolved), 0, 0, rows.type_references)
+                && |row_transfer|::copy_range::<u32>(@binding.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, rows.statements)
+                && |row_transfer|::copy_range::<u32>(@binding.scalar_guarantee_owner[..], |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, rows.facts)
+                && |row_transfer|::copy_range::<u32>(@binding.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, rows.facts)
         }
     };
     match copied {
@@ -1338,17 +1330,17 @@ machine load_syntax_rows(
             _ = |rside|::ensure_type_sym_len(resolved, binding.type_syms.length);
             _ = |rside|::ensure_local_sym_len(resolved, binding.local_syms.length);
             _ = |rside|::ensure_fact_len(resolved, binding.fact_syms.length);
-            _ = |slice|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, binding.static_syms.length);
-            _ = |slice|::copy_range::<u32>(@binding.type_syms[..], |rside|::type_syms_mut_slice(resolved), 0, 0, binding.type_syms.length);
-            _ = |slice|::copy_range::<u32>(@binding.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, binding.local_syms.length);
-            _ = |slice|::copy_range::<u32>(
+            _ = |row_transfer|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, binding.static_syms.length);
+            _ = |row_transfer|::copy_range::<u32>(@binding.type_syms[..], |rside|::type_syms_mut_slice(resolved), 0, 0, binding.type_syms.length);
+            _ = |row_transfer|::copy_range::<u32>(@binding.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, binding.local_syms.length);
+            _ = |row_transfer|::copy_range::<u32>(
                 @binding.scalar_guarantee_owner[..],
                 |rside|::scalar_guarantee_owner_mut_slice(resolved),
                 0,
                 0,
                 binding.scalar_guarantee_owner.length
             );
-            _ = |slice|::copy_range::<u32>(@binding.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, binding.fact_syms.length);
+            _ = |row_transfer|::copy_range::<u32>(@binding.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, binding.fact_syms.length);
         }
     };
     resolved.syntax_extent = binding.syntax_extent;
@@ -1363,20 +1355,21 @@ machine save_syntax_rows(
     let copied: bool8 = match resolved.syntax_extent {
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } ->
-            clear_saved_rows_tail(binding, rows) && |slice|::copy_range::<u32>(
+            clear_saved_rows_tail(binding, rows) && |row_transfer|::copy_range::<u32>(
                 |rside|::static_syms_slice(resolved),
                 @mutable binding.static_syms[..],
                 0,
                 0,
                 rows.static_arguments
-            ) && |slice|::copy_range::<u32>(|rside|::type_syms_slice(resolved), @mutable binding.type_syms[..], 0, 0, rows.type_references) && |slice|::copy_range::<u32>(
-                |rside|::local_syms_slice(resolved),
-                @mutable binding.local_syms[..],
+            ) && |row_transfer|::copy_range::<u32>(|rside|::type_syms_slice(resolved), @mutable binding.type_syms[..], 0, 0, rows.type_references)
+                && |row_transfer|::copy_range::<u32>(|rside|::local_syms_slice(resolved), @mutable binding.local_syms[..], 0, 0, rows.statements)
+                && |row_transfer|::copy_range::<u32>(
+                |rside|::scalar_guarantee_owner_slice(resolved),
+                @mutable binding.scalar_guarantee_owner[..],
                 0,
                 0,
-                rows.statements
-            ) && |slice|::copy_range::<u32>(|rside|::scalar_guarantee_owner_slice(resolved), @mutable binding.scalar_guarantee_owner[..], 0, 0, rows.facts)
-                && |slice|::copy_range::<u32>(|rside|::fact_syms_slice(resolved), @mutable binding.fact_syms[..], 0, 0, rows.facts)
+                rows.facts
+            ) && |row_transfer|::copy_range::<u32>(|rside|::fact_syms_slice(resolved), @mutable binding.fact_syms[..], 0, 0, rows.facts)
     };
     match copied {
         true -> {},
@@ -1398,7 +1391,7 @@ machine save_syntax_rows(
             true -> src.length,
             false -> dst.length
         };
-        _ = |slice|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
+        _ = |row_transfer|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
         let total: u64 = dst.length;
         match count < total {
             true -> |rside|::clear_u32_rows(@mutable dst[count..total], total - count),
@@ -3640,21 +3633,21 @@ machine restore_occurrences(
         _ -> {
             let copy_len: u64 = count - index;
             let src_start: u64 = start + index;
-            _ = |slice|::copy_range::<u32>(
+            _ = |row_transfer|::copy_range::<u32>(
                 |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
                 |dyn|::as_mut_slice::<u32>(@mutable resolved.expr_syms),
                 src_start,
                 index,
                 copy_len
             );
-            _ = |slice|::copy_range::<u32>(
+            _ = |row_transfer|::copy_range::<u32>(
                 |dyn|::as_slice::<u32>(@resolved.occurrence_owners),
                 |dyn|::as_mut_slice::<u32>(@mutable resolved.result_owner),
                 src_start,
                 index,
                 copy_len
             );
-            _ = |slice|::copy_range::<|rside|::CallRoute>(
+            _ = |row_transfer|::copy_range::<|rside|::CallRoute>(
                 |dyn|::as_slice::<|rside|::CallRoute>(@resolved.occurrence_routes),
                 |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable resolved.call_routes),
                 src_start,
@@ -3680,21 +3673,21 @@ machine retain_occurrences(
         _ -> {
             let copy_len: u64 = count - index;
             let dst_start: u64 = start + index;
-            _ = |slice|::copy_range::<u32>(
+            _ = |row_transfer|::copy_range::<u32>(
                 |dyn|::as_slice::<u32>(@resolved.expr_syms),
                 |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
                 index,
                 dst_start,
                 copy_len
             );
-            _ = |slice|::copy_range::<u32>(
+            _ = |row_transfer|::copy_range::<u32>(
                 |dyn|::as_slice::<u32>(@resolved.result_owner),
                 |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_owners),
                 index,
                 dst_start,
                 copy_len
             );
-            _ = |slice|::copy_range::<|rside|::CallRoute>(
+            _ = |row_transfer|::copy_range::<|rside|::CallRoute>(
                 |dyn|::as_slice::<|rside|::CallRoute>(@resolved.call_routes),
                 |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable resolved.occurrence_routes),
                 index,

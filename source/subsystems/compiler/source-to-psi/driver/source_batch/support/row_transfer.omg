@@ -1,0 +1,54 @@
+// Borrow exact windows so a whole array assignment can transfer a run of
+// rows. Both ends retain their original backing and access permissions.
+public machine copy_range<Row [copy]>(
+    source: @[Row],
+    destination: @mutable [Row],
+    first: u64,
+    start: u64,
+    count: u64
+) -> bool8 {
+    transition {
+        first > source.length || count > source.length - first -> false,
+        start > destination.length || count > destination.length - start -> false,
+        _ -> {
+            transfer::<Row>(@source[first..first + count], @mutable destination[start..start + count], count);
+            true
+        }
+    }
+
+    machine transfer<Item [copy]>(
+        input: @[Item],
+        output: @mutable [Item],
+        remaining: u64
+    )
+        requires remaining <= input.length && remaining <= output.length
+        terminates by remaining {
+        transition {
+            remaining >= 8u64 -> {
+                let offset: u64 = remaining - 8u64;
+                let rows: @[Item; 8] = @input[offset..remaining] as @[Item; 8];
+                let target: @mutable [Item; 8] = @mutable output[offset..remaining] as @mutable [Item; 8];
+                $target = $rows;
+                transfer::<Item>(input, output, offset)
+            },
+            remaining >= 4u64 -> {
+                let offset: u64 = remaining - 4u64;
+                let rows: @[Item; 4] = @input[offset..remaining] as @[Item; 4];
+                let target: @mutable [Item; 4] = @mutable output[offset..remaining] as @mutable [Item; 4];
+                $target = $rows;
+                transfer::<Item>(input, output, offset)
+            },
+            remaining >= 2u64 -> {
+                let offset: u64 = remaining - 2u64;
+                let rows: @[Item; 2] = @input[offset..remaining] as @[Item; 2];
+                let target: @mutable [Item; 2] = @mutable output[offset..remaining] as @mutable [Item; 2];
+                $target = $rows;
+                transfer::<Item>(input, output, offset)
+            },
+            remaining == 1u64 -> {
+                output[0] = input[0];
+            },
+            remaining == 0u64 -> {}
+        }
+    }
+}
