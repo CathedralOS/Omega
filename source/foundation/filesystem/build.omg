@@ -1,3 +1,5 @@
+use capabilities/live_directory.omg as live;
+use capabilities/linux_directory.omg as linux;
 use filesystem_test.omg as fstest;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
@@ -6,6 +8,12 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "platform_custody" };
+    Build::select_provider::<|live|::DirectoryHost, |linux|::Linux>(builder, linux_x86_64);
+    Build::select_provider::<|live|::DirectoryHost, |linux|::Linux>(builder, linux_arm64);
+    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, macos_x86_64);
+    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, macos_arm64);
+    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, windows_x86_64);
+    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, windows_arm64);
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 6] = [
         Build::service::<|fsauth|::FilesystemContentRead>(builder),

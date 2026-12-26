@@ -1,0 +1,131 @@
+// The guest receives the sorted mount table only after every backing
+// directory is pinned. Never fall back to ambient names on a missing file.
+use arguments/directory_inputs.omg as inputs;
+use {cli_options}/directories.omg as names;
+use {platform_custody}/capabilities/live_directory.omg as live;
+use {platform_custody}/directories/directory_mappings.omg as mounts;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+
+public data Roots {
+    header: |mounts|::DirectoryMappingsHeader;
+    entries: |db|::DynamicBuffer<|mounts|::MountEntry>;
+    paths: |db|::DynamicBuffer<u8>;
+}
+
+public data Installation {
+    case Inactive;
+    case Refused;
+    case Ready(roots: Roots);
+}
+
+public machine install(scope: @mutable |inputs|::Scope) -> Installation
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    transition {
+        scope.header.count == 0 && !|inputs|::retain(scope, ".::/", true) -> Installation::Refused,
+        _ -> {
+            let windows: bool8 = scope.windows;
+            let saved: |inputs|::Scope = move $scope;
+            $scope = |inputs|::empty(windows);
+            let { windows as _, header, storage } = move saved;
+            transition move storage {
+                |inputs|::Storage::Empty -> Installation::Refused,
+                |inputs|::Storage::Mapped { entries as buffered, names as paths } -> {
+                    mutable entries: |db|::DynamicBuffer<|mounts|::MountEntry> = move buffered;
+                    let opened: u64 = blocks? pin(
+                        |db|::as_mut_slice::<|mounts|::MountEntry>(@mutable entries),
+                        |db|::as_slice::<u8>(@paths), header.count, 0
+                    );
+                    let roots: Roots = Roots { header: header, entries: move entries, paths: move paths };
+                    transition opened == header.count {
+                        true -> Installation::Ready { roots: move roots },
+                        false -> {
+                            release_prefix(move roots, opened);
+                            Installation::Refused
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pin(entries: @mutable [|mounts|::MountEntry], pool: @[u8], count: u64, index: u64) -> u64
+    requires index <= count
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    blocks?
+    terminates by count - index {
+    transition {
+        index == count || index >= entries.length -> index,
+        _ -> {
+            let host_path: @[u8] = |names|::host(entries[index], pool);
+            let fd: i32 = blocks? |live|::DirectoryHost::anchor(host_path);
+            transition fd >= 0 {
+                false -> index,
+                true -> {
+                    entries[index].backing_id = fd as u64;
+                    blocks? pin(entries, pool, count, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine release(roots: Roots)
+    reaches |vm|::OsPageMemory {
+    let count: u64 = roots.header.count;
+    release_prefix(move roots, count);
+}
+
+machine release_prefix(roots: Roots, count: u64)
+    reaches |vm|::OsPageMemory {
+    let { header as _, entries, paths } = move roots;
+    close_prefix(|db|::as_slice::<|mounts|::MountEntry>(@entries), count);
+    |db|::release::<|mounts|::MountEntry>(move entries);
+    |db|::release::<u8>(move paths);
+}
+
+machine close_prefix(entries: @[|mounts|::MountEntry], count: u64)
+    terminates by count {
+    transition {
+        count == 0 || count > entries.length -> {},
+        _ -> {
+            let fd: u64 = entries[count - 1].backing_id;
+            match fd <= 2147483647 {
+                true -> { _ = |live|::DirectoryHost::close(fd as i32); },
+                false -> {}
+            };
+            close_prefix(entries, count - 1)
+        }
+    }
+}
+
+public machine open(roots: @Roots, guest: @[u8], flags: u32, mode: u32) -> i32
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
+    blocks? {
+    let path: |mounts|::ResolveResult = |mounts|::mappings_resolve_entry_slice(
+        @roots.header, |db|::as_slice::<|mounts|::MountEntry>(@roots.entries), |db|::as_slice::<u8>(@roots.paths), guest, false
+    );
+    // Access mode, create, truncate, append and temporary file creation
+    // can all affect the host even before a guest issues a write.
+    let writes: bool8 = (flags & (3u32 | 64u32 | 512u32 | 1024u32 | 4194304u32)) != 0;
+    transition {
+        path.status != |mounts|::MAP_OK || path.backing_id > 2147483647 -> (-13),
+        writes && path.access != |mounts|::ACCESS_READ_WRITE -> (-13),
+        path.rel_start > guest.length || path.rel_len > guest.length - path.rel_start -> (-22),
+        path.rel_len == 0 -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, ".", flags, mode),
+        _ -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, @guest[path.rel_start..path.rel_start + path.rel_len], flags, mode)
+    }
+}
+
+public machine finish(active: Installation)
+    reaches |vm|::OsPageMemory {
+    transition move active {
+        Installation::Inactive -> {},
+        Installation::Refused -> {},
+        Installation::Ready { roots } -> release(move roots)
+    }
+}
