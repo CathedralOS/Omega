@@ -617,7 +617,7 @@
 5 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/control_flow.rs
 93 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/control_flow/scalar_graph.rs
 5 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/lib.rs
-2 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/native_geometry.rs
+1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/native_geometry.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/structural_inputs/structural_reference_input/byte_views.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/structural_inputs/structural_reference_input/collection_views.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/structural_inputs/structural_reference_input/primitive_geometry.rs
