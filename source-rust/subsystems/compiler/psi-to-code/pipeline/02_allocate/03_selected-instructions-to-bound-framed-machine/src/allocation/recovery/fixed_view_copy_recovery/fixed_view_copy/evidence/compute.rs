@@ -80,13 +80,13 @@ struct BlockClosingHomeTable {
         selected_instructions::SelectedBlockId,
         FixedPrecoloredSourceSegmentHome,
     )>,
-    slots: Option<Box<[u32]>>, // Open-addressed indices into `entries` (sentinel `CLOSING_HOME_EMPTY_SLOT`); `None` while `entries.len() <= 16`.
+    slots: Option<std::sync::Arc<[u32]>>, // Open-addressed indices into `entries` (sentinel `CLOSING_HOME_EMPTY_SLOT`); `None` while `entries.len() <= 16`.
 }
 
 impl BlockClosingHomeTable {
     fn clear(&mut self) {
         self.entries.clear();
-        if let Some(slots) = self.slots.as_deref_mut() {
+        if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
             slots.fill(CLOSING_HOME_EMPTY_SLOT);
         }
     }
@@ -145,7 +145,7 @@ impl BlockClosingHomeTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![CLOSING_HOME_EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![CLOSING_HOME_EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, &(entry_block, _)) in self.entries.iter().enumerate() {
             let compact_index =
@@ -157,7 +157,7 @@ impl BlockClosingHomeTable {
             }
             slots[slot_position] = compact_index;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_slot(&mut self, entry_index: usize) {
@@ -165,7 +165,7 @@ impl BlockClosingHomeTable {
         let compact_index =
             u32::try_from(entry_index).expect("block closing home count fits in u32");
         debug_assert_ne!(compact_index, CLOSING_HOME_EMPTY_SLOT);
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;

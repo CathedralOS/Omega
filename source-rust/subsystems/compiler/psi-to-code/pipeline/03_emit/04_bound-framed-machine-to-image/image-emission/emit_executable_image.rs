@@ -107,11 +107,11 @@ pub enum RequestedExecutableImageError {
         diagnostic: Diagnostic,
     },
     Direct(Diagnostic),
-    DynamicElf(Box<DynamicElfOrchestrationError>),
+    DynamicElf(std::sync::Arc<DynamicElfOrchestrationError>),
 }
 
 impl RequestedExecutableImageError {
-    pub const fn diagnostic(&self) -> &Diagnostic {
+    pub fn diagnostic(&self) -> &Diagnostic {
         match self {
             Self::MissingDynamicElfInterpreter { diagnostic, .. }
             | Self::UnexpectedDynamicElfInterpreter { diagnostic, .. }
@@ -151,7 +151,11 @@ pub fn emit_executable_image(
                         emission,
                     })
                 })
-                .map_err(|error| Box::new(RequestedExecutableImageError::DynamicElf(error)))
+                .map_err(|error| {
+                    Box::new(RequestedExecutableImageError::DynamicElf(
+                        std::sync::Arc::from(error),
+                    ))
+                })
         }
         (true, ExecutableImageEmissionRequest::Direct { subsystem, .. }) => Err(Box::new(
             RequestedExecutableImageError::MissingDynamicElfInterpreter {

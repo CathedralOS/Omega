@@ -309,7 +309,7 @@ struct Function {
     blocks: Vec<Block>,
 }
 
-type Publication = Option<Box<target_vocabulary::publication::SemanticEmissionFacts>>;
+type Publication = Option<std::sync::Arc<target_vocabulary::publication::SemanticEmissionFacts>>;
 pub(crate) struct Program {
     publication: Publication,
     entry: MachineId, // Entry machine invoked by the Linux `exit_group` stub in `encoding::encode`.

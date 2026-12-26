@@ -585,8 +585,8 @@ pub fn plan_transfer_for_storage(
 #[derive(Default)]
 struct SeenCalleeSet {
     inline_words: [u64; 4], // 256-bit bitmap covering dense MachineIds < 256 without heap allocation.
-    overflow_slots: Option<Box<[u64]>>, // Open-addressed linear-probing table for MachineIds >= 256; 0 is the empty sentinel (MachineId is nonzero).
-    overflow_count: usize,              // Occupied entries in `overflow_slots`; grown at 75% load.
+    overflow_slots: Option<std::sync::Arc<[u64]>>, // Open-addressed linear-probing table for MachineIds >= 256; 0 is the empty sentinel (MachineId is nonzero).
+    overflow_count: usize, // Occupied entries in `overflow_slots`; grown at 75% load.
 }
 
 impl SeenCalleeSet {
@@ -594,7 +594,11 @@ impl SeenCalleeSet {
     fn clear(&mut self) {
         self.inline_words = [0; 4];
         if self.overflow_count > 0 {
-            if let Some(slots) = &mut self.overflow_slots {
+            if let Some(slots) = self
+                .overflow_slots
+                .as_mut()
+                .and_then(std::sync::Arc::get_mut)
+            {
                 slots.fill(0);
             }
             self.overflow_count = 0;
@@ -628,6 +632,7 @@ impl SeenCalleeSet {
         let slots = self
             .overflow_slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("overflow callee table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_callee_raw(callee_raw) as usize) & slot_mask;
@@ -646,7 +651,7 @@ impl SeenCalleeSet {
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
             for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -657,7 +662,7 @@ impl SeenCalleeSet {
                 next_slots[slot_position] = existing;
             }
         }
-        self.overflow_slots = Some(next_slots);
+        self.overflow_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 

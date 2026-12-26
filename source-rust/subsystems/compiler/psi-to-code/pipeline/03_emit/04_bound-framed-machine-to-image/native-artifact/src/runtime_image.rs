@@ -63,7 +63,7 @@ impl crate::RetainedNativeArtifact {
 #[derive(Default)]
 struct UniqueKeySet {
     inline_words: [u64; 4], // Bitset for keys in `0..256`; avoids heap allocation on small images.
-    overflow_slots: Option<Box<[u64]>>, // Power-of-two linear-probing table; grows at 75% load (`(n+1)*4 >= cap*3`).
+    overflow_slots: Option<std::sync::Arc<[u64]>>, // Power-of-two linear-probing table; grows at 75% load (`(n+1)*4 >= cap*3`).
     overflow_count: usize, // Number of non-zero keys currently stored in `overflow_slots`.
 }
 
@@ -94,6 +94,7 @@ impl UniqueKeySet {
         let slots = self
             .overflow_slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("overflow key table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_u64_key(key) as usize) & slot_mask;
@@ -112,7 +113,7 @@ impl UniqueKeySet {
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
             for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -123,7 +124,7 @@ impl UniqueKeySet {
                 next_slots[slot_position] = existing;
             }
         }
-        self.overflow_slots = Some(next_slots);
+        self.overflow_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 

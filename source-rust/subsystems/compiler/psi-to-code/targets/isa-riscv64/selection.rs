@@ -118,7 +118,9 @@ pub(crate) fn select(body: native_body_plan::NativeBodyPlan) -> Result<(Program,
         .map(|function| Selector::function(function, &mut data))
         .collect::<Result<_, _>>()?;
     let program = Program {
-        publication: facts.retains_stage_inputs().then(|| Box::new(facts)),
+        publication: facts
+            .retains_stage_inputs()
+            .then(|| std::sync::Arc::new(facts)),
         entry: plan.entry,
         functions,
         data,

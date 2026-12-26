@@ -913,7 +913,7 @@ const RETAINED_USE_EMPTY_SLOT: u32 = u32::MAX;
 #[derive(Default)]
 struct RetainedUseSet {
     entries: Vec<(SelectedInstructionId, u16)>,
-    slots: Option<Box<[u32]>>, // `None` below `RETAINED_USE_INLINE_LIMIT`; power-of-two linear-probing index once promoted.
+    slots: Option<std::sync::Arc<[u32]>>, // `None` below `RETAINED_USE_INLINE_LIMIT`; power-of-two linear-probing index once promoted.
 }
 
 impl RetainedUseSet {
@@ -955,6 +955,7 @@ impl RetainedUseSet {
         let slots = self
             .slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("open-addressed retained use table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_retained_use_key(key) as usize) & slot_mask;
@@ -977,7 +978,7 @@ impl RetainedUseSet {
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut slots = vec![RETAINED_USE_EMPTY_SLOT; slot_capacity].into_boxed_slice();
+        let mut slots = vec![RETAINED_USE_EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         for (entry_index, &entry_key) in self.entries.iter().enumerate() {
             let compact_index = u32::try_from(entry_index).expect("retained use count fits in u32");
@@ -988,7 +989,7 @@ impl RetainedUseSet {
             }
             slots[slot_position] = compact_index;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 

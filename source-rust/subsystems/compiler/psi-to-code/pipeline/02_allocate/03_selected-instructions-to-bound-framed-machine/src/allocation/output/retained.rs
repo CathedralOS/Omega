@@ -10,7 +10,7 @@ pub struct RetainedAllocation {
     body: std::sync::Arc<physical_program::NativeBodyFacts>,
     current: Arc<super::current::CurrentAllocation>,
     requirements: crate::allocation::ValidatedAllocatedCalleeSavedRequirements, // Derived once at admission after all recovery rewrites have settled.
-    recovery: Box<[Optimization]>, // The catalog recovery rule(s) executed; empty for plain baseline assignment.
+    recovery: Arc<[Optimization]>, // The catalog recovery rule(s) executed; empty for plain baseline assignment.
 }
 
 impl RetainedAllocation {
@@ -100,7 +100,7 @@ impl RetainedAllocation {
     /// is the allocation-recovery rule that procedure carried out, if any.
     pub(crate) fn admit(
         staged: StagedAllocation,
-        recovery: Box<[Optimization]>,
+        recovery: Arc<[Optimization]>,
         body: std::sync::Arc<physical_program::NativeBodyFacts>,
     ) -> Result<Self, AllocationAdmissionError> {
         let current = staged.project();
