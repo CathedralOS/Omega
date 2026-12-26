@@ -224,14 +224,19 @@ fn make_copy_or_zext_instruction(
     }
 }
 
-fn build_cfg_graphs(
+fn build_cfg_graphs_into(
     function: &SelectedFunction,
     blocks_sorted: bool,
     block_index_by_id: &StampMap<usize>,
-) -> (FlatBlockGraph, FlatBlockGraph) {
+    succ_offsets: &mut Vec<usize>,
+    succ_targets: &mut Vec<usize>,
+    pred_offsets: &mut Vec<usize>,
+    pred_targets: &mut Vec<usize>,
+) {
     let num_blocks = function.blocks.len();
-    let mut succ_offsets = Vec::with_capacity(num_blocks + 1);
-    let mut succ_targets = Vec::with_capacity(num_blocks * 2);
+    succ_offsets.clear();
+    succ_offsets.reserve(num_blocks + 1);
+    succ_targets.clear();
     let mut pred_counts = vec![0usize; num_blocks];
     for block in &function.blocks {
         succ_offsets.push(succ_targets.len());
@@ -248,32 +253,24 @@ fn build_cfg_graphs(
         }
     }
     succ_offsets.push(succ_targets.len());
-    let mut pred_offsets = Vec::with_capacity(num_blocks + 1);
+    pred_offsets.clear();
+    pred_offsets.reserve(num_blocks + 1);
     let mut total_preds = 0usize;
     for &count in &pred_counts {
         pred_offsets.push(total_preds);
         total_preds += count;
     }
     pred_offsets.push(total_preds);
-    let mut pred_sources = vec![0usize; total_preds];
+    pred_targets.clear();
+    pred_targets.resize(total_preds, 0usize);
     pred_counts.copy_from_slice(&pred_offsets[..num_blocks]);
     for source_idx in 0..num_blocks {
         for &target_idx in &succ_targets[succ_offsets[source_idx]..succ_offsets[source_idx + 1]] {
             let slot = pred_counts[target_idx];
-            pred_sources[slot] = source_idx;
+            pred_targets[slot] = source_idx;
             pred_counts[target_idx] = slot + 1;
         }
     }
-    (
-        FlatBlockGraph {
-            offsets: succ_offsets,
-            targets: succ_targets,
-        },
-        FlatBlockGraph {
-            offsets: pred_offsets,
-            targets: pred_sources,
-        },
-    )
 }
 
 /// Promotes loop-carried scalar fields of non-escaping local slots and
@@ -287,7 +284,7 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
     slot_size_of: &impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
     initial_block_index_by_id: &StampMap<usize>,
-    initial_cfg: &mut Option<super::InitialLoopCfg>,
+    initial_cfg: &mut Option<super::InitialLoopCfg<'_>>,
     initial_ptr_info: Option<&PtrOriginInfo>,
     initial_view_places: Option<&[PlaceId]>,
     initial_gpr_vregs: Option<(&StampMap<usize>, usize)>,
@@ -325,6 +322,10 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
     let mut total_changed = false;
     let mut promoted_headers: Vec<SelectedBlockId> = Vec::new();
     let mut promoted_field_regs = StampSet::new();
+    let mut owned_succ_offsets: Vec<usize> = Vec::new();
+    let mut owned_succ_targets: Vec<usize> = Vec::new();
+    let mut owned_pred_offsets: Vec<usize> = Vec::new();
+    let mut owned_pred_targets: Vec<usize> = Vec::new();
 
     for pass in 0..8 {
         let is_multi_def_cur =
@@ -363,7 +364,23 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                 ) else {
                     break;
                 };
-                let (succs, preds) = build_cfg_graphs(function, blocks_sorted, &idx_map);
+                build_cfg_graphs_into(
+                    function,
+                    blocks_sorted,
+                    &idx_map,
+                    &mut owned_succ_offsets,
+                    &mut owned_succ_targets,
+                    &mut owned_pred_offsets,
+                    &mut owned_pred_targets,
+                );
+                let succs = FlatBlockGraph {
+                    offsets: &owned_succ_offsets,
+                    targets: &owned_succ_targets,
+                };
+                let preds = FlatBlockGraph {
+                    offsets: &owned_pred_offsets,
+                    targets: &owned_pred_targets,
+                };
                 let Some(doms) =
                     compute_dominators_if_cyclic(cur_num_blocks, entry_idx, &preds, &succs)
                 else {

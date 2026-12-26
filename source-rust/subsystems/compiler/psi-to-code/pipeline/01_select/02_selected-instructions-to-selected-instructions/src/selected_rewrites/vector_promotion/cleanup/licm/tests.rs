@@ -787,23 +787,23 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
 fn compute_dominators_if_cyclic_skips_dag_and_computes_euler_for_loops() {
     // Pure diamond DAG: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
     let dag_succs = FlatBlockGraph {
-        offsets: vec![0, 2, 3, 4, 4],
-        targets: vec![1, 2, 3, 3],
+        offsets: &[0, 2, 3, 4, 4],
+        targets: &[1, 2, 3, 3],
     };
     let dag_preds = FlatBlockGraph {
-        offsets: vec![0, 0, 1, 2, 4],
-        targets: vec![0, 0, 1, 2],
+        offsets: &[0, 0, 1, 2, 4],
+        targets: &[0, 0, 1, 2],
     };
     assert!(compute_dominators_if_cyclic(4, 0, &dag_preds, &dag_succs).is_none());
 
     // Cyclic CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1; unreachable block 4 -> 1.
     let loop_succs = FlatBlockGraph {
-        offsets: vec![0, 1, 3, 4, 4, 5],
-        targets: vec![1, 2, 3, 1, 1],
+        offsets: &[0, 1, 3, 4, 4, 5],
+        targets: &[1, 2, 3, 1, 1],
     };
     let loop_preds = FlatBlockGraph {
-        offsets: vec![0, 0, 3, 4, 5, 5],
-        targets: vec![0, 2, 4, 1, 1],
+        offsets: &[0, 0, 3, 4, 5, 5],
+        targets: &[0, 2, 4, 1, 1],
     };
     let doms = compute_dominators_if_cyclic(5, 0, &loop_preds, &loop_succs)
         .expect("cyclic CFG must compute dominators");
@@ -820,8 +820,8 @@ fn loop_pressure_liveness_worklist_handles_backedge_params_and_exit_live() {
     // Loop blocks [1, 2, 3] plus exit block [4] inside a 5-block function (0=preheader).
     // Edges: 0 -> 1, 1 -> {2, 4}, 2 -> {3, 1}, 3 -> 1.
     let succs = FlatBlockGraph {
-        offsets: vec![0, 1, 3, 5, 6, 6],
-        targets: vec![1, 2, 4, 3, 1, 1],
+        offsets: &[0, 1, 3, 5, 6, 6],
+        targets: &[1, 2, 4, 3, 1, 1],
     };
     let ordered = [1usize, 2, 3, 4];
     let block_to_local = [usize::MAX, 0, 1, 2, 3];
@@ -865,8 +865,8 @@ fn loop_pressure_liveness_keeps_disjoint_exit_blocks_separate() {
     // block 2 and used only in exit 4. Exact liveness must NOT leak bit 1 into block 1
     // or bit 0 into block 2.
     let succs = FlatBlockGraph {
-        offsets: vec![0, 1, 3, 5, 5, 5],
-        targets: vec![1, 2, 3, 1, 4],
+        offsets: &[0, 1, 3, 5, 5, 5],
+        targets: &[1, 2, 3, 1, 4],
     };
     let ordered = [1usize, 2, 3, 4];
     let block_to_local = [usize::MAX, 0, 1, 2, 3];
