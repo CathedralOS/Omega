@@ -94,7 +94,7 @@ pub(crate) struct BranchWarningInputs {
 pub(crate) struct MachineStructure {
     rankings: Checked<rankings::Plan>, // Fixed at lowering; admitted per check against live callee write effects.
     pub(crate) join_plan: joins::JoinPlan, // Fixed join candidates/edges plus caches cleared on contract changes.
-    pub(crate) types: IdTable<ValueId, ScalarType>, // Dense mirror of tables.values scalar types.
+    pub(crate) types: std::sync::Arc<IdTable<ValueId, ScalarType>>,
     pub(crate) branch_inputs: std::sync::Arc<BranchWarningInputs>, // Shared with deferred branch-warning reporting.
     storage_boundaries: Checked<std::sync::Arc<places::StorageBoundaries>>,
 }
@@ -121,22 +121,16 @@ impl MachineStructure {
         declarations: &[terminal_psi::StructuralTypeDeclaration],
     ) -> Checked<Self> {
         let id = lowered.id;
-        let types = tables.values.map(|_, row| row.scalar_type);
         let graph = Graph::new(id, lowered, tables)?;
         // A value of a type parameter has no type the kernel could hold it at,
         // so the context does not list it (`concrete`). The machine's own places
         // are listed so a goal may name one: a byte predicate of an input view
         // (`Storage::byte_source`) stays a term over that input's place.
         let context = PropositionContext::from_value_types_and_places(
-            types
+            tables
+                .values
                 .iter()
-                .filter(|(value, _)| {
-                    !tables
-                        .values
-                        .get(*value)
-                        .is_some_and(|row| row.rigid.is_some())
-                })
-                .map(|(value, scalar_type)| (value, *scalar_type)),
+                .filter_map(|(id, row)| row.rigid.is_none().then_some((id, row.scalar_type))),
             lowered
                 .structural_places
                 .iter()
@@ -150,6 +144,10 @@ impl MachineStructure {
                 "value types do not form a proposition context",
             )
         })?;
+        // Only the checker sees the stand-in type of a rigid value.
+        let types = context
+            .machine_value_types(tables.values.len())
+            .unwrap_or_else(|| std::sync::Arc::new(tables.values.map(|_, row| row.scalar_type)));
         Ok(Self {
             rankings: rankings::form(lowered, tables, &graph, declarations),
             join_plan: joins::JoinPlan::form(lowered, tables, &graph)?,
