@@ -337,20 +337,22 @@ impl VectorSsaPlan {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn analyze(
         source: &NativeFunction<'_>,
-        place_facts: &[operation_operands::place_facts::PlaceFact],
-        selected_positions: &[usize],
-        wide_features: Option<WideFeatures<'_>>,
-        deployment_features: X86FeatureSet,
-        target_env: NativeTarget,
-        constraints: &SelectedConstraintKeys,
-        allow_vector128_copy: bool,
-        place_aliasing: &PlaceAliasingFacts,
-        publication: Option<&target_vocabulary::NativeFunctionPublication>,
-        byte_slice_aliases: &super::aggregates::scalar_array::ByteSliceArrayAliasPlan,
+        inputs: VectorSsaAnalysisInputs<'_>,
     ) -> Self {
+        let VectorSsaAnalysisInputs {
+            place_facts,
+            selected_positions,
+            wide_features,
+            deployment_features,
+            target_env,
+            constraints,
+            allow_vector128_copy,
+            place_aliasing,
+            publication,
+            byte_slice_aliases,
+        } = inputs;
         if source.structural.is_none() || !place_aliasing.has_mention_index() {
             return Self::all_memory_required(
                 place_facts,
@@ -2260,15 +2262,18 @@ impl VectorSsaPlan {
                             reject_reason = Some(VectorMemoryReason::UnsupportedBlockVectorFeature);
                             break;
                         }
+                        let place_target = VectorPlaceTarget {
+                            source,
+                            target_env,
+                            place,
+                            spec,
+                            constraints,
+                        };
                         if inst_u32 == place_aliasing::TERMINATOR_MENTION_SITE {
                             if let Err(reason) = terminator_admits_vector_place(
-                                source,
-                                target_env,
+                                place_target,
                                 &source.blocks[block_index].terminator,
-                                place,
-                                spec,
                                 block_features[block_index],
-                                constraints,
                                 |other_place| {
                                     lookup_active(&candidate_reasons, other_place)
                                         .map(|(_, other_spec, other_kind)| (other_spec, other_kind))
@@ -2284,16 +2289,12 @@ impl VectorSsaPlan {
                             continue;
                         }
                         if let Err(reason) = instruction_admits_vector_place(
-                            source,
-                            target_env,
+                            place_target,
                             inst,
-                            place,
-                            spec,
                             BlockVectorFeatures {
                                 chunk: block_features[block_index],
                                 proved: proved_block_features[block_index],
                             },
-                            constraints,
                             place_aliasing,
                             &has_view_length,
                             |other_place| {
@@ -2413,17 +2414,31 @@ impl VectorSsaPlan {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct VectorSsaAnalysisInputs<'a> {
+    pub(crate) place_facts: &'a [operation_operands::place_facts::PlaceFact],
+    pub(crate) selected_positions: &'a [usize],
+    pub(crate) wide_features: Option<WideFeatures<'a>>,
+    pub(crate) deployment_features: X86FeatureSet,
+    pub(crate) target_env: NativeTarget,
+    pub(crate) constraints: &'a SelectedConstraintKeys,
+    pub(crate) allow_vector128_copy: bool,
+    pub(crate) place_aliasing: &'a PlaceAliasingFacts,
+    pub(crate) publication: Option<&'a target_vocabulary::NativeFunctionPublication>,
+    pub(crate) byte_slice_aliases: &'a super::aggregates::scalar_array::ByteSliceArrayAliasPlan,
+}
+
 mod admission;
 mod emission;
 #[cfg(test)]
 mod tests;
 
 use admission::{
-    BlockVectorFeatures, element_view_stride, instruction_admits_vector_place, is_defining_mention,
-    multi_field_vector_record_sources, ordinary_vector_leaf_copy_path, packed_op_uses_zmm,
-    projected_element_view_window, staged_scalar_lane_read_chunk, supports_broadcast_gpr,
-    supports_materialize_zero, terminator_admits_vector_place, terminator_structural_successors,
-    vector_slice_compatible,
+    BlockVectorFeatures, VectorPlaceTarget, element_view_stride, instruction_admits_vector_place,
+    is_defining_mention, multi_field_vector_record_sources, ordinary_vector_leaf_copy_path,
+    packed_op_uses_zmm, projected_element_view_window, staged_scalar_lane_read_chunk,
+    supports_broadcast_gpr, supports_materialize_zero, terminator_admits_vector_place,
+    terminator_structural_successors, vector_slice_compatible,
 };
 pub(super) use admission::{argument_projects_vector_chunk_bytes, argument_projects_whole_zero};
 #[cfg(test)]

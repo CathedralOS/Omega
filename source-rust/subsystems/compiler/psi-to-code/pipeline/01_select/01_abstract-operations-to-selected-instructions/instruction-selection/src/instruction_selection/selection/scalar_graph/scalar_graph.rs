@@ -231,55 +231,58 @@ pub(crate) struct ContractDeferral {
     pub(crate) structural: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_with_environment(
+#[derive(Clone, Copy)]
+pub(crate) struct SelectionContext<'a> {
+    pub(crate) constraints: &'a SelectedConstraintKeys,
+    pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
+    pub(crate) call_key_index:
+        &'a crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex,
+    pub(crate) backings:
+        &'a crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<
+            'a,
+        >,
+    pub(crate) input: &'a crate::input::BoundExecutionPlan<'a>,
+    pub(crate) wide_features: Option<WideFeatures<'a>>,
+    pub(crate) normalize_entry_integers: bool,
+    pub(crate) defer_contracts: ContractDeferral,
+}
+
+pub(crate) fn build(
     function: usize,
     source: &legalized_operations::LegalizedScalarFunction,
     geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
-    constraints: &SelectedConstraintKeys,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    call_key_index: &crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex,
-    backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
-    input: &crate::input::BoundExecutionPlan<'_>,
-    wide_features: Option<WideFeatures<'_>>,
-    normalize_entry_integers: bool,
+    context: SelectionContext<'_>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
-    defer_contracts: ContractDeferral,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
     let mut current_operation = None;
     select_function(
         function,
         &source,
-        constraints,
-        environment,
-        call_key_index,
+        context,
         &mut current_operation,
-        backings,
-        input,
-        wide_features,
-        normalize_entry_integers,
         cleanup_scratch,
-        defer_contracts,
     )
     .map_err(|error| error.attributed(source.machine, current_operation))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn select_function(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    constraints: &SelectedConstraintKeys,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    call_key_index: &crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex,
+    context: SelectionContext<'_>,
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
-    backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
-    input: &crate::input::BoundExecutionPlan<'_>,
-    wide_features: Option<WideFeatures<'_>>,
-    normalize_entry_integers: bool,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
-    defer_contracts: ContractDeferral,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
+    let SelectionContext {
+        constraints,
+        environment,
+        call_key_index,
+        backings,
+        input,
+        wide_features,
+        normalize_entry_integers,
+        defer_contracts,
+    } = context;
     let _verified_places =
         crate::instruction_selection::selection::place_declaration::verify_function_places(source);
     let invalid = || SelectedInstructionError::unsupported_shape(function);
@@ -321,16 +324,18 @@ pub(crate) fn select_function(
         );
     let vector_ssa = structural::vector_ssa::VectorSsaPlan::analyze(
         source,
-        place_facts,
-        &selected_positions,
-        wide_features,
-        input.x86_deployment_features,
-        environment.target(),
-        constraints,
-        input.allow_vector128_copy,
-        &place_aliasing,
-        publication,
-        &byte_slice_aliases,
+        structural::vector_ssa::VectorSsaAnalysisInputs {
+            place_facts,
+            selected_positions: &selected_positions,
+            wide_features,
+            deployment_features: input.x86_deployment_features,
+            target_env: environment.target(),
+            constraints,
+            allow_vector128_copy: input.allow_vector128_copy,
+            place_aliasing: &place_aliasing,
+            publication,
+            byte_slice_aliases: &byte_slice_aliases,
+        },
     );
     byte_slice_aliases.analyze_packed_chunk_copies(
         structural::aggregates::scalar_array::PackedChunkCopyContext {
@@ -3031,7 +3036,8 @@ mod provenance_tests {
                     origin_operation: caller_call_op,
                     origin_obligation: real_outer_obl,
                 },
-            ],
+            ]
+            .into(),
         };
         origins.sort_and_dedup();
 

@@ -125,21 +125,23 @@ pub(super) fn build_plan_with_deferral(
                 let (declarations, inputs) = source.native_layout_inputs();
                 let normalize_entry_integers =
                     base_contracts.requires_entry_integer_normalization(source.machine);
-                scalar_graph::build_with_environment(
+                scalar_graph::build(
                     index,
                     source,
                     native_geometry
                         .get(declarations, inputs)
                         .ok_or_else(SelectedInstructionError::custody)?,
-                    constraints,
-                    environment,
-                    &call_key_index,
-                    &backings,
-                    &selection,
-                    None,
-                    normalize_entry_integers,
+                    scalar_graph::SelectionContext {
+                        constraints,
+                        environment,
+                        call_key_index: &call_key_index,
+                        backings: &backings,
+                        input: &selection,
+                        wide_features: None,
+                        normalize_entry_integers,
+                        defer_contracts,
+                    },
                     &mut cleanup_scratch,
-                    defer_contracts,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?
@@ -196,21 +198,24 @@ pub(super) fn build_plan_with_deferral(
                 continue;
             }
             let (declarations, inputs) = source.native_layout_inputs();
-            bundles[position] = scalar_graph::build_with_environment(
+            bundles[position] = scalar_graph::build(
                 index,
                 source,
                 native_geometry
                     .get(declarations, inputs)
                     .ok_or_else(SelectedInstructionError::custody)?,
-                constraints,
-                environment,
-                &call_key_index,
-                &backings,
-                &selection,
-                Some(proof),
-                base_contracts.requires_entry_integer_normalization(source.machine),
+                scalar_graph::SelectionContext {
+                    constraints,
+                    environment,
+                    call_key_index: &call_key_index,
+                    backings: &backings,
+                    input: &selection,
+                    wide_features: Some(proof),
+                    normalize_entry_integers: base_contracts
+                        .requires_entry_integer_normalization(source.machine),
+                    defer_contracts,
+                },
                 &mut reselect_scratch,
-                defer_contracts,
             )?;
         }
     }

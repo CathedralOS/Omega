@@ -512,20 +512,20 @@ impl ScopedValueRanges {
                         None
                     };
                     join_block_entry(
-                        b_idx,
                         block,
-                        incoming_slice,
-                        &outgoing_edges,
-                        &edge_bindings,
-                        &visited_block,
-                        &edge_refinements,
-                        &edge_binding_ranges,
-                        &value_slots,
+                        RangeJoinState {
+                            incoming: incoming_slice,
+                            outgoing_edges: &outgoing_edges,
+                            edge_bindings: &edge_bindings,
+                            visited_block: &visited_block,
+                            edge_refinements: &edge_refinements,
+                            edge_binding_ranges: &edge_binding_ranges,
+                            value_slots: &value_slots,
+                        },
                         value_entries,
                         current_refinements,
                         &mut next_refinements_scratch,
-                        false,
-                        false,
+                        JoinMode::Standard,
                         None,
                     );
                 }
@@ -550,12 +550,14 @@ impl ScopedValueRanges {
                 let edge_end = outgoing_offsets[b_idx + 1] as usize;
                 if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                     update_outgoing_edges(
-                        &outgoing_edges[edge_start..edge_end],
-                        &edge_bindings,
-                        block_ref_slice,
-                        &guards,
-                        &value_slots,
-                        value_entries,
+                        OutgoingEdgeInputs {
+                            outgoing: &outgoing_edges[edge_start..edge_end],
+                            edge_bindings: &edge_bindings,
+                            block_refinements: block_ref_slice,
+                            guards: &guards,
+                            value_slots: &value_slots,
+                            value_entries,
+                        },
                         if any_edge_guard {
                             &mut edge_refinements[edge_start..edge_end]
                         } else {
@@ -578,10 +580,12 @@ impl ScopedValueRanges {
             slot_user_blocks = SlotUserBlocks::build(
                 source,
                 rpo,
-                &outgoing_offsets,
-                &outgoing_edges,
-                &edge_bindings,
-                &guards,
+                RangeEdgeGraph {
+                    outgoing_offsets: &outgoing_offsets,
+                    outgoing_edges: &outgoing_edges,
+                    edge_bindings: &edge_bindings,
+                    guards: &guards,
+                },
                 &value_slots,
                 value_entries,
             );
@@ -605,20 +609,20 @@ impl ScopedValueRanges {
                         None
                     };
                     join_block_entry(
-                        b_idx,
                         block,
-                        incoming_slice,
-                        &outgoing_edges,
-                        &edge_bindings,
-                        &visited_block,
-                        &edge_refinements,
-                        &edge_binding_ranges,
-                        &value_slots,
+                        RangeJoinState {
+                            incoming: incoming_slice,
+                            outgoing_edges: &outgoing_edges,
+                            edge_bindings: &edge_bindings,
+                            visited_block: &visited_block,
+                            edge_refinements: &edge_refinements,
+                            edge_binding_ranges: &edge_binding_ranges,
+                            value_slots: &value_slots,
+                        },
                         value_entries,
                         current_refinements,
                         &mut next_refinements_scratch,
-                        false,
-                        false,
+                        JoinMode::Standard,
                         Some(&mut changed_slots),
                     );
                 }
@@ -645,12 +649,14 @@ impl ScopedValueRanges {
                 let edge_end = outgoing_offsets[b_idx + 1] as usize;
                 if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                     update_outgoing_edges(
-                        &outgoing_edges[edge_start..edge_end],
-                        &edge_bindings,
-                        block_ref_slice,
-                        &guards,
-                        &value_slots,
-                        value_entries,
+                        OutgoingEdgeInputs {
+                            outgoing: &outgoing_edges[edge_start..edge_end],
+                            edge_bindings: &edge_bindings,
+                            block_refinements: block_ref_slice,
+                            guards: &guards,
+                            value_slots: &value_slots,
+                            value_entries,
+                        },
                         if any_edge_guard {
                             &mut edge_refinements[edge_start..edge_end]
                         } else {
@@ -697,20 +703,24 @@ impl ScopedValueRanges {
                                 None
                             };
                             join_block_entry(
-                                b_idx,
                                 block,
-                                incoming_slice,
-                                &outgoing_edges,
-                                &edge_bindings,
-                                &visited_block,
-                                &edge_refinements,
-                                &edge_binding_ranges,
-                                &value_slots,
+                                RangeJoinState {
+                                    incoming: incoming_slice,
+                                    outgoing_edges: &outgoing_edges,
+                                    edge_bindings: &edge_bindings,
+                                    visited_block: &visited_block,
+                                    edge_refinements: &edge_refinements,
+                                    edge_binding_ranges: &edge_binding_ranges,
+                                    value_slots: &value_slots,
+                                },
                                 value_entries,
                                 current_refinements,
                                 &mut next_refinements_scratch,
-                                widen_here,
-                                false,
+                                if widen_here {
+                                    JoinMode::Widen
+                                } else {
+                                    JoinMode::Standard
+                                },
                                 Some(&mut changed_slots),
                             );
                         }
@@ -737,12 +747,14 @@ impl ScopedValueRanges {
                         let edge_end = outgoing_offsets[b_idx + 1] as usize;
                         if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                             update_outgoing_edges(
-                                &outgoing_edges[edge_start..edge_end],
-                                &edge_bindings,
-                                block_ref_slice,
-                                &guards,
-                                &value_slots,
-                                value_entries,
+                                OutgoingEdgeInputs {
+                                    outgoing: &outgoing_edges[edge_start..edge_end],
+                                    edge_bindings: &edge_bindings,
+                                    block_refinements: block_ref_slice,
+                                    guards: &guards,
+                                    value_slots: &value_slots,
+                                    value_entries,
+                                },
                                 if any_edge_guard {
                                     &mut edge_refinements[edge_start..edge_end]
                                 } else {
@@ -807,20 +819,20 @@ impl ScopedValueRanges {
                         None
                     };
                     join_block_entry(
-                        b_idx,
                         block,
-                        incoming_slice,
-                        &outgoing_edges,
-                        &edge_bindings,
-                        &visited_block,
-                        &edge_refinements,
-                        &edge_binding_ranges,
-                        &value_slots,
+                        RangeJoinState {
+                            incoming: incoming_slice,
+                            outgoing_edges: &outgoing_edges,
+                            edge_bindings: &edge_bindings,
+                            visited_block: &visited_block,
+                            edge_refinements: &edge_refinements,
+                            edge_binding_ranges: &edge_binding_ranges,
+                            value_slots: &value_slots,
+                        },
                         value_entries,
                         current_refinements,
                         &mut next_refinements_scratch,
-                        false,
-                        false,
+                        JoinMode::Standard,
                         None,
                     );
                 }
@@ -846,12 +858,14 @@ impl ScopedValueRanges {
                 let edge_end = outgoing_offsets[b_idx + 1] as usize;
                 if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                     update_outgoing_edges(
-                        &outgoing_edges[edge_start..edge_end],
-                        &edge_bindings,
-                        block_ref_slice,
-                        &guards,
-                        &value_slots,
-                        value_entries,
+                        OutgoingEdgeInputs {
+                            outgoing: &outgoing_edges[edge_start..edge_end],
+                            edge_bindings: &edge_bindings,
+                            block_refinements: block_ref_slice,
+                            guards: &guards,
+                            value_slots: &value_slots,
+                            value_entries,
+                        },
                         if any_edge_guard {
                             &mut edge_refinements[edge_start..edge_end]
                         } else {
@@ -894,20 +908,20 @@ impl ScopedValueRanges {
                             None
                         };
                         join_block_entry(
-                            b_idx,
                             block,
-                            incoming_slice,
-                            &outgoing_edges,
-                            &edge_bindings,
-                            &visited_block,
-                            &edge_refinements,
-                            &edge_binding_ranges,
-                            &value_slots,
+                            RangeJoinState {
+                                incoming: incoming_slice,
+                                outgoing_edges: &outgoing_edges,
+                                edge_bindings: &edge_bindings,
+                                visited_block: &visited_block,
+                                edge_refinements: &edge_refinements,
+                                edge_binding_ranges: &edge_binding_ranges,
+                                value_slots: &value_slots,
+                            },
                             value_entries,
                             current_refinements,
                             &mut next_refinements_scratch,
-                            false,
-                            true,
+                            JoinMode::Narrow,
                             Some(&mut changed_slots),
                         );
                     }
@@ -932,12 +946,14 @@ impl ScopedValueRanges {
                     let edge_end = outgoing_offsets[b_idx + 1] as usize;
                     if (any_edge_guard || !edge_bindings.is_empty()) && edge_start < edge_end {
                         update_outgoing_edges(
-                            &outgoing_edges[edge_start..edge_end],
-                            &edge_bindings,
-                            block_ref_slice,
-                            &guards,
-                            &value_slots,
-                            value_entries,
+                            OutgoingEdgeInputs {
+                                outgoing: &outgoing_edges[edge_start..edge_end],
+                                edge_bindings: &edge_bindings,
+                                block_refinements: block_ref_slice,
+                                guards: &guards,
+                                value_slots: &value_slots,
+                                value_entries,
+                            },
                             if any_edge_guard {
                                 &mut edge_refinements[edge_start..edge_end]
                             } else {
@@ -1235,18 +1251,28 @@ struct SlotUserBlocks {
     slot_count: usize,
 }
 
+#[derive(Clone, Copy)]
+struct RangeEdgeGraph<'a> {
+    outgoing_offsets: &'a [u32],
+    outgoing_edges: &'a [OutgoingEdge],
+    edge_bindings: &'a [(ValueId, ValueId)],
+    guards: &'a GuardComparisons,
+}
+
 impl SlotUserBlocks {
-    #[allow(clippy::too_many_arguments)]
     fn build(
         source: &LegalizedScalarFunction,
         rpo: &[u32],
-        outgoing_offsets: &[u32],
-        outgoing_edges: &[OutgoingEdge],
-        edge_bindings: &[(ValueId, ValueId)],
-        guards: &GuardComparisons,
+        graph: RangeEdgeGraph<'_>,
         value_slots: &ValueSlotTable,
         value_entries: &[ValueSlotEntry],
     ) -> Self {
+        let RangeEdgeGraph {
+            outgoing_offsets,
+            outgoing_edges,
+            edge_bindings,
+            guards,
+        } = graph;
         let slot_count = value_entries.len();
         if slot_count == 0 {
             return Self::default();
@@ -1471,19 +1497,31 @@ impl RpoPassWorklist {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct OutgoingEdgeInputs<'a> {
+    outgoing: &'a [OutgoingEdge],
+    edge_bindings: &'a [(ValueId, ValueId)],
+    block_refinements: &'a [(ValueId, ValueRange)],
+    guards: &'a GuardComparisons,
+    value_slots: &'a ValueSlotTable,
+    value_entries: &'a [ValueSlotEntry],
+}
+
 fn update_outgoing_edges(
-    outgoing: &[OutgoingEdge],
-    edge_bindings: &[(ValueId, ValueId)],
-    block_refinements: &[(ValueId, ValueRange)],
-    guards: &GuardComparisons,
-    value_slots: &ValueSlotTable,
-    value_entries: &[ValueSlotEntry],
+    inputs: OutgoingEdgeInputs<'_>,
     edge_refinements: &mut [InlineRefinements],
     edge_binding_ranges: &mut [Option<ValueRange>],
     refined_scratch: &mut Vec<(ValueId, ValueRange)>,
     mut changed_targets: Option<&mut Vec<u32>>,
 ) -> bool {
+    let OutgoingEdgeInputs {
+        outgoing,
+        edge_bindings,
+        block_refinements,
+        guards,
+        value_slots,
+        value_entries,
+    } = inputs;
     let mut changed = false;
     let track_refinements = !edge_refinements.is_empty();
     let track_params = !edge_binding_ranges.is_empty();
@@ -1646,24 +1684,44 @@ fn compute_cfg_order_into(
     dfs_state
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct RangeJoinState<'a> {
+    incoming: &'a [(u32, u32)],
+    outgoing_edges: &'a [OutgoingEdge],
+    edge_bindings: &'a [(ValueId, ValueId)],
+    visited_block: &'a [bool],
+    edge_refinements: &'a [InlineRefinements],
+    edge_binding_ranges: &'a [Option<ValueRange>],
+    value_slots: &'a ValueSlotTable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JoinMode {
+    Standard,
+    Widen,
+    Narrow,
+}
+
 fn join_block_entry(
-    _b_idx: usize,
     block: &legalized_operations::LegalizedScalarBlock,
-    incoming: &[(u32, u32)],
-    outgoing_edges: &[OutgoingEdge],
-    edge_bindings: &[(ValueId, ValueId)],
-    visited_block: &[bool],
-    edge_refinements: &[InlineRefinements],
-    edge_binding_ranges: &[Option<ValueRange>],
-    value_slots: &ValueSlotTable,
+    state: RangeJoinState<'_>,
     value_entries: &mut [ValueSlotEntry],
     current_refinements: Option<&mut InlineRefinements>,
     next_refinements: &mut Vec<(ValueId, ValueRange)>,
-    widen_here: bool,
-    narrow_only: bool,
+    mode: JoinMode,
     mut changed_slots: Option<&mut Vec<u32>>,
 ) -> bool {
+    let RangeJoinState {
+        incoming,
+        outgoing_edges,
+        edge_bindings,
+        visited_block,
+        edge_refinements,
+        edge_binding_ranges,
+        value_slots,
+    } = state;
+    let widen_here = mode == JoinMode::Widen;
+    let narrow_only = mode == JoinMode::Narrow;
     let mut changed = false;
 
     // 1. Join block parameters (SSA phis) across all visited incoming edges

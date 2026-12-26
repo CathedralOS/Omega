@@ -246,10 +246,12 @@ pub(crate) fn emit_invocation(
         super::super::call_arguments::structural_argument(
             source,
             operation.ok_or(SelectedInstructionError::custody())?,
-            argument_index,
-            &semantic,
-            argument,
-            indices,
+            super::super::call_arguments::StructuralCallArgument {
+                argument_index,
+                semantic: &semantic,
+                target: argument,
+                indices,
+            },
             builder,
             |register| operands.push((argument_index as u32, register)),
         )?;
