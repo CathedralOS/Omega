@@ -1204,43 +1204,33 @@ fn publish_synchronization_retry_rankings(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct TailStorageCapture<'a> {
+    pub(crate) first_machine_id: MachineId,
+    pub(crate) last_machine_id: MachineId,
+    pub(crate) pre_identities: &'a terminal_psi::TerminalIdentityTable,
+    pub(crate) added_identities: &'a [std::sync::Arc<str>],
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct FinishSideTableStorageOptions<'a> {
+    pub(crate) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
+    pub(crate) prelude_ledger: Option<&'a super::prelude_storage::FinishedPreludeStorageLedger>,
+    pub(crate) frozen_tail: Option<&'a super::prelude_storage::FrozenTailElaboration>,
+    pub(crate) capture_tail: Option<TailStorageCapture<'a>>,
+}
+
 pub(crate) fn finish_side_table_storage(
     diagnostic: MachineId,
     program: &mut Elaboration,
-) -> Checked<()> {
-    finish_side_table_storage_with_prelude(diagnostic, program, None, None)
-}
-
-pub(crate) fn finish_side_table_storage_with_prelude(
-    diagnostic: MachineId,
-    program: &mut Elaboration,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
-) -> Checked<()> {
-    finish_side_table_storage_with_frozen_tail(
-        diagnostic,
-        program,
+    options: FinishSideTableStorageOptions<'_>,
+) -> Checked<Option<super::prelude_storage::FrozenTailElaboration>> {
+    let FinishSideTableStorageOptions {
         sources,
         prelude_ledger,
-        None,
-        None,
-    )
-    .map(|_| ())
-}
-
-pub(crate) fn finish_side_table_storage_with_frozen_tail(
-    diagnostic: MachineId,
-    program: &mut Elaboration,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
-    frozen_tail: Option<&super::prelude_storage::FrozenTailElaboration>,
-    capture_tail: Option<(
-        MachineId,
-        MachineId,
-        terminal_psi::TerminalIdentityTable,
-        Vec<std::sync::Arc<str>>,
-    )>,
-) -> Checked<Option<super::prelude_storage::FrozenTailElaboration>> {
+        frozen_tail,
+        capture_tail,
+    } = options;
     let (tail_finished_slots, tail_spliced_origins, tail_seeded_semantics) =
         if let Some(tail) = frozen_tail {
             let machine_count = program.module.machines.len();
@@ -1317,20 +1307,19 @@ pub(crate) fn finish_side_table_storage_with_frozen_tail(
     program.with_provisional_provider_candidates(|program| {
         publish_frame_demands(diagnostic, program)
     })?;
-    let captured_tail =
-        if let Some((first_id, last_id, pre_identities, added_identities)) = capture_tail {
-            super::prelude_storage::FinishedPreludeSession::try_capture_frozen_tail(
-                program,
-                sources,
-                retained_analyses.as_mut(),
-                first_id,
-                last_id,
-                pre_identities,
-                added_identities,
-            )
-        } else {
-            None
-        };
+    let captured_tail = if let Some(capture) = capture_tail {
+        super::prelude_storage::FinishedPreludeSession::try_capture_frozen_tail(
+            program,
+            sources,
+            retained_analyses.as_mut(),
+            capture.first_machine_id,
+            capture.last_machine_id,
+            capture.pre_identities.clone(),
+            capture.added_identities.to_vec(),
+        )
+    } else {
+        None
+    };
     if let (Some(session), Some(ledger)) = (prelude_session, prelude_ledger) {
         session.finish_and_record(program, retained_analyses.as_mut(), ledger);
     }

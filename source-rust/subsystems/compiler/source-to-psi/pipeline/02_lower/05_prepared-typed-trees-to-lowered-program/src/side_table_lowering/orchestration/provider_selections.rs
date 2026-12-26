@@ -260,23 +260,26 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
         prepared_provider_selections,
         lowered_requirements,
     );
-    let capture_args = frozen_tail_commit
-        .as_ref()
-        .map(|(_, pending, _, _, pre_id, added_id)| {
-            (
-                pending.first_machine_id,
-                pending.last_machine_id,
-                pre_id.clone(),
-                added_id.clone(),
-            )
-        });
-    let captured_elab = crate::elaboration::finish_side_table_storage_with_frozen_tail(
+    let capture_tail =
+        frozen_tail_commit
+            .as_ref()
+            .map(|(_, pending, _, _, pre_identities, added_identities)| {
+                crate::elaboration::TailStorageCapture {
+                    first_machine_id: pending.first_machine_id,
+                    last_machine_id: pending.last_machine_id,
+                    pre_identities,
+                    added_identities,
+                }
+            });
+    let captured_elab = crate::elaboration::finish_side_table_storage(
         entry,
         elaboration,
-        sources,
-        finished_prelude_storage,
-        frozen_tail,
-        capture_args,
+        crate::elaboration::FinishSideTableStorageOptions {
+            sources,
+            prelude_ledger: finished_prelude_storage,
+            frozen_tail,
+            capture_tail,
+        },
     )?;
     if let (Some((snapshot, pending, tail_names, tail_calls, _, _)), Some(frozen_elab)) =
         (frozen_tail_commit, captured_elab)

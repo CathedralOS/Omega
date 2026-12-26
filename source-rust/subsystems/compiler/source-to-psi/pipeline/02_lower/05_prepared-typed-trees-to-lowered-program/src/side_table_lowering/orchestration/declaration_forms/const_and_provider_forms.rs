@@ -228,7 +228,13 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
             ) else {
                 continue;
             };
-            if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration).is_err() {
+            if crate::elaboration::finish_side_table_storage(
+                entry_id,
+                &mut elaboration,
+                crate::elaboration::FinishSideTableStorageOptions::default(),
+            )
+            .is_err()
+            {
                 continue;
             }
             if !publish_layout_observation_scalar_applications(
@@ -672,8 +678,12 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 ) else {
                     continue;
                 };
-                if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration)
-                    .is_err()
+                if crate::elaboration::finish_side_table_storage(
+                    entry_id,
+                    &mut elaboration,
+                    crate::elaboration::FinishSideTableStorageOptions::default(),
+                )
+                .is_err()
                 {
                     continue;
                 }
@@ -743,12 +753,10 @@ pub(super) fn lower_const_standing_requires_forms(
         context.target = target;
         if lower_declarations_and_signatures(
             &mut context,
-            input.entry_specialization,
-            &[],
-            &[],
-            &[],
-            &[],
-            true,
+            DeclarationLoweringOptions {
+                entry_specialization: input.entry_specialization,
+                ..Default::default()
+            },
         )
         .is_ok()
         {
@@ -851,8 +859,12 @@ pub(super) fn lower_const_standing_requires_forms(
                 ) else {
                     continue;
                 };
-                if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration)
-                    .is_err()
+                if crate::elaboration::finish_side_table_storage(
+                    entry_id,
+                    &mut elaboration,
+                    crate::elaboration::FinishSideTableStorageOptions::default(),
+                )
+                .is_err()
                 {
                     continue;
                 }

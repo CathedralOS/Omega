@@ -310,18 +310,19 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                 && selection.provider_type_args.is_empty()
         })
         && !matches!(scope, EntryScope::Initializer(_));
-    let (mut signatures, tail_plan_outcome) =
-        declarations::lower_declarations_and_signatures_with_prelude_and_tail(
-            &mut context,
-            input.entry_specialization,
+    let (mut signatures, tail_plan_outcome) = declarations::lower_declarations_and_signatures(
+        &mut context,
+        declarations::DeclarationLoweringOptions {
+            entry_specialization: input.entry_specialization,
             extra_root_symbols,
             provider_conformance_symbols,
             calling_policy_specs,
             closed_native_specializations,
-            matches!(scope, EntryScope::PrimaryFile),
-            matched_prelude_declarations,
+            seed_primary_file: matches!(scope, EntryScope::PrimaryFile),
+            prelude_snapshot: matched_prelude_declarations,
             allow_frozen_tail,
-        )?;
+        },
+    )?;
     let (frozen_tail_hit, mut pending_tail_plan) = match tail_plan_outcome {
         declarations::TailPlanOutcome::Hit(frozen) => (Some(frozen), None),
         declarations::TailPlanOutcome::Pending(pending) => (None, Some(pending)),

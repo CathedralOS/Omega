@@ -102,7 +102,7 @@ use crate::{Unserved, refuse};
 
 pub use self::bodies::{SideTableCallSite, SideTableScratchStats};
 use self::context::SideTableContext;
-use self::declarations::lower_declarations_and_signatures;
+use self::declarations::{DeclarationLoweringOptions, lower_declarations_and_signatures};
 
 /// Borrowed read-only inputs for Stage 05 additive side-table lowering.
 ///

@@ -136,49 +136,47 @@ fn checked_numeric_body(
         })
 }
 
-/// Indexes all top-level, nested, and conformance items by their Stage 02 `SymbolId`,
-/// lowers the primary record graph and cleanup owners, and builds
-/// the multi-state machine specialization plan and `IdTable<MachineId, Signature>`.
-pub(crate) fn lower_declarations_and_signatures(
-    context: &mut SideTableContext<'_>,
-    entry_specialization: Option<SpecId>,
-    extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[super::SideTableCallingPolicySpec],
-    closed_native_specializations: &[super::ClosedNativeSpecialization],
-    seed_primary_file: bool,
-) -> Checked<IdTable<MachineId, Signature>> {
-    lower_declarations_and_signatures_with_prelude(
-        context,
-        entry_specialization,
-        extra_root_symbols,
-        provider_conformance_symbols,
-        calling_policy_specs,
-        closed_native_specializations,
-        seed_primary_file,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) enum TailPlanOutcome {
+pub(crate) enum TailPlanOutcome {
     None,
     Hit(std::sync::Arc<super::prelude_declarations::FrozenPreludeTail>),
     Pending(super::prelude_declarations::PendingTailPlanRecord),
 }
 
-pub(crate) fn lower_declarations_and_signatures_with_prelude(
+#[derive(Clone, Copy)]
+pub(crate) struct DeclarationLoweringOptions<'a> {
+    pub(crate) entry_specialization: Option<SpecId>,
+    pub(crate) extra_root_symbols: &'a [u32],
+    pub(crate) provider_conformance_symbols: &'a [(u32, bool)],
+    pub(crate) calling_policy_specs: &'a [super::SideTableCallingPolicySpec],
+    pub(crate) closed_native_specializations: &'a [super::ClosedNativeSpecialization],
+    pub(crate) seed_primary_file: bool,
+    pub(crate) prelude_snapshot: Option<&'a super::prelude_declarations::BuildPreludeDeclarations>,
+    pub(crate) allow_frozen_tail: bool,
+}
+
+impl Default for DeclarationLoweringOptions<'_> {
+    fn default() -> Self {
+        Self {
+            entry_specialization: None,
+            extra_root_symbols: &[],
+            provider_conformance_symbols: &[],
+            calling_policy_specs: &[],
+            closed_native_specializations: &[],
+            seed_primary_file: true,
+            prelude_snapshot: None,
+            allow_frozen_tail: false,
+        }
+    }
+}
+
+/// Indexes all top-level, nested, and conformance items by their Stage 02 `SymbolId`,
+/// lowers the primary record graph and cleanup owners, and builds the multi-state
+/// machine specialization plan and `IdTable<MachineId, Signature>`.
+pub(crate) fn lower_declarations_and_signatures(
     context: &mut SideTableContext<'_>,
-    entry_specialization: Option<SpecId>,
-    extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[super::SideTableCallingPolicySpec],
-    closed_native_specializations: &[super::ClosedNativeSpecialization],
-    seed_primary_file: bool,
-    prelude_snapshot: Option<&super::prelude_declarations::BuildPreludeDeclarations>,
-) -> Checked<IdTable<MachineId, Signature>> {
-    lower_declarations_and_signatures_with_prelude_and_tail(
-        context,
+    options: DeclarationLoweringOptions<'_>,
+) -> Checked<(IdTable<MachineId, Signature>, TailPlanOutcome)> {
+    let DeclarationLoweringOptions {
         entry_specialization,
         extra_root_symbols,
         provider_conformance_symbols,
@@ -186,23 +184,8 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
         closed_native_specializations,
         seed_primary_file,
         prelude_snapshot,
-        false,
-    )
-    .map(|(signatures, _)| signatures)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
-    context: &mut SideTableContext<'_>,
-    entry_specialization: Option<SpecId>,
-    extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[super::SideTableCallingPolicySpec],
-    closed_native_specializations: &[super::ClosedNativeSpecialization],
-    seed_primary_file: bool,
-    prelude_snapshot: Option<&super::prelude_declarations::BuildPreludeDeclarations>,
-    allow_frozen_tail: bool,
-) -> Checked<(IdTable<MachineId, Signature>, TailPlanOutcome)> {
+        allow_frozen_tail,
+    } = options;
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
     context.explicit_entry_spec = entry_specialization;
 

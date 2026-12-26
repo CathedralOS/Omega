@@ -1906,12 +1906,7 @@ fn sets_boundary_termination_envelope_from_terminates_guarantee() {
             super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
         let _ = super::super::declarations::lower_declarations_and_signatures(
             &mut context,
-            None,
-            &[],
-            &[],
-            &[],
-            &[],
-            true,
+            super::super::declarations::DeclarationLoweringOptions::default(),
         )
         .expect("declarations should lower");
         context

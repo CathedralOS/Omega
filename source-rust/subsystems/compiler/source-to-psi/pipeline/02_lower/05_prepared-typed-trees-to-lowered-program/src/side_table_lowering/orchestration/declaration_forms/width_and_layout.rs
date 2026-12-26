@@ -603,7 +603,11 @@ pub(super) fn lower_width_and_layout_forms(
                     ..Default::default()
                 },
             )?;
-            crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration)?;
+            crate::elaboration::finish_side_table_storage(
+                entry_id,
+                &mut elaboration,
+                crate::elaboration::FinishSideTableStorageOptions::default(),
+            )?;
             attach_single_form_declaration_and_envelope(
                 &mut elaboration,
                 entry_id,
@@ -1031,7 +1035,13 @@ pub(super) fn lower_width_and_layout_forms(
             ) else {
                 continue;
             };
-            if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration).is_err() {
+            if crate::elaboration::finish_side_table_storage(
+                entry_id,
+                &mut elaboration,
+                crate::elaboration::FinishSideTableStorageOptions::default(),
+            )
+            .is_err()
+            {
                 continue;
             }
             if !publish_layout_observation_scalar_applications(
@@ -1256,6 +1266,7 @@ pub(super) fn lower_width_and_layout_forms(
                         ) && crate::elaboration::finish_side_table_storage(
                             entry_id,
                             &mut elaboration,
+                            crate::elaboration::FinishSideTableStorageOptions::default(),
                         )
                         .is_ok()
                         {
@@ -1415,6 +1426,7 @@ pub(super) fn lower_width_and_layout_forms(
                         ) && crate::elaboration::finish_side_table_storage(
                             entry_id,
                             &mut elaboration,
+                            crate::elaboration::FinishSideTableStorageOptions::default(),
                         )
                         .is_ok()
                         {

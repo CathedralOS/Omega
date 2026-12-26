@@ -7647,12 +7647,7 @@ fn nested_parameters_follow_item_identity_even_when_spans_coincide() {
     let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
     super::declarations::lower_declarations_and_signatures(
         &mut context,
-        None,
-        &[],
-        &[],
-        &[],
-        &[],
-        true,
+        super::declarations::DeclarationLoweringOptions::default(),
     )
     .unwrap();
     for (child, parameter) in families {
@@ -9427,12 +9422,10 @@ fn qualified_result_local_binding_retains_only_the_selected_imported_member() {
             super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
         super::declarations::lower_declarations_and_signatures(
             &mut context,
-            None,
-            &[root.raw()],
-            &[],
-            &[],
-            &[],
-            true,
+            super::declarations::DeclarationLoweringOptions {
+                extra_root_symbols: &[root.raw()],
+                ..Default::default()
+            },
         )
         .unwrap();
         assert_eq!(
