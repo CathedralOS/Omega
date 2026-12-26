@@ -1335,6 +1335,59 @@ mod refusal_tests {
         }
     }
 
+    #[test]
+    fn wide_operation_batches_produce_the_same_ordered_seals_as_serial_checking() {
+        use std::fmt::Write;
+        let mut source =
+            String::from("machine entry(base: u64) -> u64 { mutable total: u64 = base;\n");
+        for increment in 1..=80 {
+            writeln!(source, "total = (total % 1000u64) + {increment}u64;").unwrap();
+        }
+        source.push_str("total }");
+        let check = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let elaboration = crate::test_pipeline::lower_entry_with_core(&source);
+                    let mut snapshots = None;
+                    let mut further = Vec::new();
+                    let examined = examine_with_retention_and_reuse(
+                        Ok(elaboration),
+                        &[],
+                        &[],
+                        None,
+                        crate::discharge::DischargeRetention::ReleaseProofEvidence {
+                            seal_operations: true,
+                            retain_branch_warnings: false,
+                            eager_branch_warnings: false,
+                            fact_accounting: crate::FactAccountingMode::Disabled,
+                        },
+                        crate::PassOneDischargeReuse::Capture(&mut snapshots),
+                        None,
+                        None,
+                        crate::ProofWorkPolicy::default(),
+                        &mut None,
+                        &mut crate::ProofSearchActivity::default(),
+                        &mut further,
+                    )
+                    .expect("valid accumulator");
+                    assert!(further.is_empty());
+                    assert!(snapshots.is_some());
+                    assert!(
+                        examined
+                            .discharged
+                            .machines
+                            .values()
+                            .all(|machine| machine.verdicts.values().all(Result::is_ok))
+                    );
+                    examined.discharged.seals
+                })
+        };
+        let serial = check(1);
+        assert!(serial.len() >= 160);
+        assert_eq!(check(3), serial);
+    }
+
     fn minimal_elaboration() -> Elaboration {
         crate::test_pipeline::lower_entry_with_core("machine entry() {}")
     }
