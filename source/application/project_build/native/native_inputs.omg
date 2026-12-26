@@ -796,8 +796,8 @@ machine from_page(
                         @inputs_pool[start..start + size],
                         id,
                         generation,
-                        @roots.imports[..count],
-                        @roots.members[..members],
+                        @|parser|::root_imports_slice(roots)[..count],
+                        @|parser|::root_members_slice(roots)[..members],
                         row.declaration.operand,
                         names,
                         output

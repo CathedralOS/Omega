@@ -108,7 +108,7 @@ machine project_named(
     transition {
         index >= roots.count || index >= roots.items.length || plan >= roots.conformances.used as u64 || plan >= roots.conformances.items.length -> false,
         _ -> {
-            let row: |parser|::Root = roots.items[index];
+            let row: |parser|::Root = |parser|::root_items_get(roots, index);
             let alias: |ids|::Identifier = match row {
                 |parser|::Root::Conformance { declaration } -> declaration.alias,
                 _ -> |ids|::ident_missing()

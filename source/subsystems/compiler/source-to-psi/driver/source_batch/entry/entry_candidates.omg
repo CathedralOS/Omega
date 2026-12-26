@@ -273,14 +273,14 @@ machine index_traits(
         index == roots.count -> count,
         index >= roots.items.length -> 0,
         _ -> {
-            let item: |parser|::Root = roots.items[index];
+            let item: |parser|::Root = |parser|::root_items_get(roots, index);
             match item {
                 |parser|::Root::Trait { declaration } -> {
                     let symbol: u64 = |resolve|::index_trait_declaration(
                         source,
                         @roots.tables,
                         @roots.signatures,
-                        @roots.members[..],
+                        |parser|::root_members_slice(roots),
                         declaration,
                         index as u32,
                         symbols

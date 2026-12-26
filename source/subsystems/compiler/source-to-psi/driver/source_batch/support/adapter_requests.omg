@@ -79,9 +79,9 @@ machine prepare_pair(
     transition {
         adapter == test || adapter >= roots.count || test >= roots.count || roots.count > roots.items.length -> false,
         _ -> {
-            transition roots.items[adapter] {
+            transition |parser|::root_items_get(roots, adapter) {
                 |parser|::Root::Machine { declaration as fixture } -> {
-                    transition roots.items[test] {
+                    transition |parser|::root_items_get(roots, test) {
                         |parser|::Root::Machine { declaration as body } ->
                             fixture.parameters.count == 0 && fixture.satisfies_clause.arena_index == 0 && runnable(fixture, typed, request.adapter)
                                 && body.generics.type_parameters.count == 0 && body.satisfies_clause.arena_index != 0 && body.satisfies_clause.generation == entry.generation

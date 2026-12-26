@@ -35,7 +35,8 @@ machine binding(
 ) -> |flow|::TableLocalData
     crashes? Trap {
     transition statement {
-        |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < statements.local_data.length -> |flow|::stmt_local_data_get(statements, stmt_slot as u64),
+        |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < statements.local_data.length ->
+            |flow|::stmt_local_data_get(statements, stmt_slot as u64),
         _ -> {
             crash Trap;
         }
@@ -46,22 +47,24 @@ public machine test_typed_locals_share_statement_and_expression_pages()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f() { let x: u8 = 1; mutable y: u8; y = x; y }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 4 && file.roots.tables.type_references.count == 2);
-    let first_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
-    let second_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1));
-    check(first_value.name.source_span.span.start == 18 && !first_value.is_mutable && first_value.role == |semantics|::ROLE_VALUE);
-    check(first_value.type_reference.arena_index == 1 && first_value.initial_value.arena_index == 1 && first_value.initial_value.generation == 1);
-    check(second_value.name.source_span.span.start == 37 && second_value.is_mutable && second_value.initial_value.arena_index == 0);
-    check(second_value.type_reference.arena_index == 2 && second_value.pattern_fields.count == 0);
-    check(|flow|::stmt_statements_get(@file.roots.tables.statements, 2) in |flow|::StatementNode::Assignment);
-    check(|flow|::stmt_statements_get(@file.roots.tables.statements, 3) in |flow|::StatementNode::Transition);
-    check(|syntax|::parse_text("machine f() { let mutable: T = n; mutable = n; mutable() }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(!binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0)).is_mutable);
-    check(|flow|::stmt_statements_get(@file.roots.tables.statements, 1) in |flow|::StatementNode::Assignment);
+            check(|syntax|::parse_text("machine f() { let x: u8 = 1; mutable y: u8; y = x; y }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 4 && file.roots.tables.type_references.count == 2);
+            let first_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
+            let second_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1));
+            check(first_value.name.source_span.span.start == 18 && !first_value.is_mutable && first_value.role == |semantics|::ROLE_VALUE);
+            check(first_value.type_reference.arena_index == 1 && first_value.initial_value.arena_index == 1 && first_value.initial_value.generation == 1);
+            check(second_value.name.source_span.span.start == 37 && second_value.is_mutable && second_value.initial_value.arena_index == 0);
+            check(second_value.type_reference.arena_index == 2 && second_value.pattern_fields.count == 0);
+            check(|flow|::stmt_statements_get(@file.roots.tables.statements, 2) in |flow|::StatementNode::Assignment);
+            check(|flow|::stmt_statements_get(@file.roots.tables.statements, 3) in |flow|::StatementNode::Transition);
+            check(|syntax|::parse_text("machine f() { let mutable: T = n; mutable = n; mutable() }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(!binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0)).is_mutable);
+            check(|flow|::stmt_statements_get(@file.roots.tables.statements, 1) in |flow|::StatementNode::Assignment);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -71,21 +74,23 @@ public machine test_local_relevance_and_qualified_initializer()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f() { let x[erased,]: @mutable T = v; mutable y[]: [u8; N] = [1,2]; }", @mutable file) in |syntax|::ParseResult::Complete);
-    let first_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
-    let second_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1));
-    check(!first_value.is_mutable && first_value.relevance == |semantics|::RELEVANCE_ERASED);
-    check(second_value.is_mutable && second_value.relevance == |semantics|::RELEVANCE_RELEVANT && second_value.initial_value.arena_index == 5);
-    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::ArrayLiteral);
-    check(|syntax|::parse_text("machine f() { let local: |lib|::T = |lib|::make(); local } use lib.omg;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.imports[0].qualifiers.count == 2);
-    check(file.roots.qualifiers.rows[0].offset == 25 && file.roots.qualifiers.rows[1].offset == 36);
-    check(file.roots.qualifiers.rows[0].in_machine_body && file.roots.qualifiers.rows[1].in_machine_body);
-    check(file.roots.qualifiers.rows[0].declaration.start == 8 && file.roots.qualifiers.rows[1].declaration.end == 9);
-    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Call);
+            check(|syntax|::parse_text("machine f() { let x[erased,]: @mutable T = v; mutable y[]: [u8; N] = [1,2]; }", @mutable file) in |syntax|::ParseResult::Complete);
+            let first_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
+            let second_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1));
+            check(!first_value.is_mutable && first_value.relevance == |semantics|::RELEVANCE_ERASED);
+            check(second_value.is_mutable && second_value.relevance == |semantics|::RELEVANCE_RELEVANT && second_value.initial_value.arena_index == 5);
+            check(|values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::ArrayLiteral);
+            check(|syntax|::parse_text("machine f() { let local: |lib|::T = |lib|::make(); local } use lib.omg;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2);
+            check(file.roots.qualifiers.rows[0].offset == 25 && file.roots.qualifiers.rows[1].offset == 36);
+            check(file.roots.qualifiers.rows[0].in_machine_body && file.roots.qualifiers.rows[1].in_machine_body);
+            check(file.roots.qualifiers.rows[0].declaration.start == 8 && file.roots.qualifiers.rows[1].declaration.end == 9);
+            check(|values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Call);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -95,57 +100,65 @@ public machine test_local_diagnostics_and_reuse()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    refusal(@mutable file, "machine f() { let (x, x) = data_pair; }", 22, 23, "pattern binding `x` is introduced more than once in this pattern");
-    refusal(
-        @mutable file,
-        "machine inspect() { let { item, ignored as _, items, entry as item } = packet; }",
-        53,
-        58,
-        "pattern binding `item` is introduced more than once in this pattern"
-    );
-    check(file.roots.tables.expressions.match_field_count == 0);
-    refusal(
-        @mutable file,
-        "machine inspect() { let { left as item, right as item } = pair; }",
-        40,
-        45,
-        "pattern binding `item` is introduced more than once in this pattern"
-    );
-    refusal(
-        @mutable file,
-        "machine f() { let (x,..,) = data_pair; }",
-        23,
-        24,
-        "`..` waives the remaining components, so it is the last thing in a positional pattern"
-    );
-    refusal(
-        @mutable file,
-        "machine f() { let Pair {a: v} = data_pair; }",
-        25,
-        26,
-        "a `let` pattern binds or waives each field and cannot test its value; use a `match` arm for a pattern that can fail"
-    );
-    refusal(@mutable file, "machine f() { let Pair<T> in Domain {x} = p; }", 26, 28, "expected `{` to open the fields of this data pattern");
-    let fallback: @[u8] = "expected identifier, found punctuation `(`";
-    refusal(@mutable file, "machine f() { let (;) = f(); }", 18, 19, fallback);
-    refusal(@mutable file, "machine f() { let (v; proof) = f(); }", 18, 19, fallback);
-    refusal(@mutable file, "machine f() { let (v; proof: p) = f().x; }", 18, 19, fallback);
-    refusal(@mutable file, "machine f() { let (x; a:y) = f()..x; x }", 18, 19, fallback);
-    refusal(@mutable file, "machine f() { let (v; proof: p) = f()..=n; }", 18, 19, fallback);
-    refusal(@mutable file, "machine f() { let (v; proof: p) = f(,); }", 18, 19, fallback);
-    refusal(@mutable file, "machine f() { let (v; proof: p) = f() }", 18, 19, fallback);
-    refusal(@mutable file, "machine f() { let mutable n: u8 = 1; }", 18, 25, "declare a writable local with `mutable name: T`");
-    refusal(@mutable file, "machine f() { let x = 1; }", 20, 21, "a named local must declare its type");
-    refusal(@mutable file, "machine f() { let x[erased, erased]: T; }", 34, 35, "duplicate binding property `erased`");
-    refusal(@mutable file, "machine f() { mutable x[other]: T; }", 29, 30, "unknown local binding property `other`; declared binding properties are `erased`");
-    refusal(@mutable file, "machine f() { let x: u8 = ; }", 26, 27, "expected expression");
-    refusal(@mutable file, "machine f() { f()..x; }", 17, 19, "expected `;`, found punctuation `..`");
-    refusal(@mutable file, "machine f() { let n: u8 = a + b..=3; }", 31, 34, "expected `;`, found punctuation `..=`");
-    refusal(@mutable file, "machine f() { (i + 1..=n) }", 20, 23, "expected `)`, found punctuation `..=`");
-    check(|syntax|::parse_text("machine f() { let x: T; }", @mutable file) in |syntax|::ParseResult::Complete);
+            refusal(@mutable file, "machine f() { let (x, x) = data_pair; }", 22, 23, "pattern binding `x` is introduced more than once in this pattern");
+            refusal(
+                @mutable file,
+                "machine inspect() { let { item, ignored as _, items, entry as item } = packet; }",
+                53,
+                58,
+                "pattern binding `item` is introduced more than once in this pattern"
+            );
+            check(file.roots.tables.expressions.match_field_count == 0);
+            refusal(
+                @mutable file,
+                "machine inspect() { let { left as item, right as item } = pair; }",
+                40,
+                45,
+                "pattern binding `item` is introduced more than once in this pattern"
+            );
+            refusal(
+                @mutable file,
+                "machine f() { let (x,..,) = data_pair; }",
+                23,
+                24,
+                "`..` waives the remaining components, so it is the last thing in a positional pattern"
+            );
+            refusal(
+                @mutable file,
+                "machine f() { let Pair {a: v} = data_pair; }",
+                25,
+                26,
+                "a `let` pattern binds or waives each field and cannot test its value; use a `match` arm for a pattern that can fail"
+            );
+            refusal(@mutable file, "machine f() { let Pair<T> in Domain {x} = p; }", 26, 28, "expected `{` to open the fields of this data pattern");
+            let fallback: @[u8] = "expected identifier, found punctuation `(`";
+            refusal(@mutable file, "machine f() { let (;) = f(); }", 18, 19, fallback);
+            refusal(@mutable file, "machine f() { let (v; proof) = f(); }", 18, 19, fallback);
+            refusal(@mutable file, "machine f() { let (v; proof: p) = f().x; }", 18, 19, fallback);
+            refusal(@mutable file, "machine f() { let (x; a:y) = f()..x; x }", 18, 19, fallback);
+            refusal(@mutable file, "machine f() { let (v; proof: p) = f()..=n; }", 18, 19, fallback);
+            refusal(@mutable file, "machine f() { let (v; proof: p) = f(,); }", 18, 19, fallback);
+            refusal(@mutable file, "machine f() { let (v; proof: p) = f() }", 18, 19, fallback);
+            refusal(@mutable file, "machine f() { let mutable n: u8 = 1; }", 18, 25, "declare a writable local with `mutable name: T`");
+            refusal(@mutable file, "machine f() { let x = 1; }", 20, 21, "a named local must declare its type");
+            refusal(@mutable file, "machine f() { let x[erased, erased]: T; }", 34, 35, "duplicate binding property `erased`");
+            refusal(
+                @mutable file,
+                "machine f() { mutable x[other]: T; }",
+                29,
+                30,
+                "unknown local binding property `other`; declared binding properties are `erased`"
+            );
+            refusal(@mutable file, "machine f() { let x: u8 = ; }", 26, 27, "expected expression");
+            refusal(@mutable file, "machine f() { f()..x; }", 17, 19, "expected `;`, found punctuation `..`");
+            refusal(@mutable file, "machine f() { let n: u8 = a + b..=3; }", 31, 34, "expected `;`, found punctuation `..=`");
+            refusal(@mutable file, "machine f() { (i + 1..=n) }", 20, 23, "expected `)`, found punctuation `..=`");
+            check(|syntax|::parse_text("machine f() { let x: T; }", @mutable file) in |syntax|::ParseResult::Complete);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -177,18 +190,20 @@ public machine test_failed_sequence_preserves_earlier_type_and_expression_handle
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine first() { let n: u8 = 1; }", @mutable file) in |syntax|::ParseResult::Complete);
-    let source: @[u8] = "let y: Box<T> = v; mutable z: [u8; N] = ; }";
-    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
-    check(scan.status == |lexer|::OK);
-    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
-    check(file.roots.tables.statements.count == 1 && file.roots.tables.expressions.count == 1);
-    check(file.roots.tables.type_references.count == 1 && file.roots.tables.type_references.used == 1);
-    check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.expressions.path_count == 0);
+            check(|syntax|::parse_text("machine first() { let n: u8 = 1; }", @mutable file) in |syntax|::ParseResult::Complete);
+            let source: @[u8] = "let y: Box<T> = v; mutable z: [u8; N] = ; }";
+            let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+            check(scan.status == |lexer|::OK);
+            let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
+            check(file.roots.tables.statements.count == 1 && file.roots.tables.expressions.count == 1);
+            check(file.roots.tables.type_references.count == 1 && file.roots.tables.type_references.used == 1);
+            check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.expressions.path_count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -198,43 +213,55 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine inspect() { let (result; proof: checked, proof: verified,) = |support|::produce(1; fact); let (; ok: accepted) = produce(); let (total;) = produce(); } use support.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 3 && file.roots.tables.statements.selector_count == 5);
-    let mixed: |flow|::TableProofOutputBindingStatement = outputs(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
-    check(mixed.bindings.start.arena_index == 1 && mixed.bindings.start.generation == 1 && mixed.bindings.count == 3);
-    let first: |flow|::TableProofOutputSelector = |flow|::stmt_selectors_get(@file.roots.tables.statements, 0);
-    check(first.output_field.kind == |ids|::IDENT_KIND_OWNED && first.output_field.owned_start == 0 && first.output_field.owned_len == 5);
-    check(|keywords|::lexeme_equals(@file.roots.tables.statements.generated_names.owned_bytes[..5], "value"));
-    check(first.binding.source_span.span.start == 25 && first.binding.source_gen == 1);
-    check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 1).output_field.source_span.span.start == 33);
-    check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 1).binding.source_span.span.start == 40);
-    check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 2).binding.source_span.span.start == 56);
-    let call_index: u64 = mixed.call.arena_index as u64;
-    match call_index > 0 && call_index <= file.roots.tables.expressions.nodes.length {
-        true ->
-            match |values|::expr_nodes_get(@file.roots.tables.expressions, call_index - 1) {
-                |values|::ExpressionNode::Call { slot as call_slot } ->
-                    check(|values|::call_at(@file.roots.tables.expressions, call_slot).evidence_arguments.count == 1),
-                _ -> check(false)
-            },
-        false -> check(false)
-    };
-    check(file.roots.imports[0].qualifiers.count == 1);
-    let proof_only: |flow|::TableProofOutputBindingStatement = outputs(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1));
-    let value_only: |flow|::TableProofOutputBindingStatement = outputs(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 2));
-    check(proof_only.bindings.start.arena_index == 4 && proof_only.bindings.count == 1);
-    check(value_only.bindings.start.arena_index == 5 && value_only.bindings.count == 1);
-    check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 4).output_field.owned_start == 5);
-    check(|syntax|::parse_text("machine reset() {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.selector_count == 0 && file.roots.tables.statements.generated_names.owned_len == 0);
+            let source: @[u8] = "machine inspect() { let (result; proof: checked, proof: verified,) = |support|::produce(1; fact); let (; ok: accepted) = produce(); let (total;) = produce(); } use support.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 3 && file.roots.tables.statements.selector_count == 5);
+            let mixed: |flow|::TableProofOutputBindingStatement = outputs(
+                @file.roots.tables.statements,
+                |flow|::stmt_statements_get(@file.roots.tables.statements, 0)
+            );
+            check(mixed.bindings.start.arena_index == 1 && mixed.bindings.start.generation == 1 && mixed.bindings.count == 3);
+            let first: |flow|::TableProofOutputSelector = |flow|::stmt_selectors_get(@file.roots.tables.statements, 0);
+            check(first.output_field.kind == |ids|::IDENT_KIND_OWNED && first.output_field.owned_start == 0 && first.output_field.owned_len == 5);
+            check(|keywords|::lexeme_equals(@file.roots.tables.statements.generated_names.owned_bytes[..5], "value"));
+            check(first.binding.source_span.span.start == 25 && first.binding.source_gen == 1);
+            check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 1).output_field.source_span.span.start == 33);
+            check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 1).binding.source_span.span.start == 40);
+            check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 2).binding.source_span.span.start == 56);
+            let call_index: u64 = mixed.call.arena_index as u64;
+            match call_index > 0 && call_index <= file.roots.tables.expressions.nodes.length {
+                true ->
+                    match |values|::expr_nodes_get(@file.roots.tables.expressions, call_index - 1) {
+                        |values|::ExpressionNode::Call { slot as call_slot } ->
+                            check(|values|::call_at(@file.roots.tables.expressions, call_slot).evidence_arguments.count == 1),
+                        _ -> check(false)
+                    },
+                false -> check(false)
+            };
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1);
+            let proof_only: |flow|::TableProofOutputBindingStatement = outputs(
+                @file.roots.tables.statements,
+                |flow|::stmt_statements_get(@file.roots.tables.statements, 1)
+            );
+            let value_only: |flow|::TableProofOutputBindingStatement = outputs(
+                @file.roots.tables.statements,
+                |flow|::stmt_statements_get(@file.roots.tables.statements, 2)
+            );
+            check(proof_only.bindings.start.arena_index == 4 && proof_only.bindings.count == 1);
+            check(value_only.bindings.start.arena_index == 5 && value_only.bindings.count == 1);
+            check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 4).output_field.owned_start == 5);
+            check(|syntax|::parse_text("machine reset() {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.selector_count == 0 && file.roots.tables.statements.generated_names.owned_len == 0);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine outputs(
         statements: @|flow|::StatementTable,
         node: |flow|::StatementNode
@@ -254,28 +281,30 @@ public machine test_failed_proof_output_sequence_restores_selector_page()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine inspect() { let (result;) = produce(); }", @mutable file) in |syntax|::ParseResult::Complete);
-    let before: u64 = file.roots.tables.expressions.count;
-    let source: @[u8] = "let (result; proof: checked) = produce(); let (ignored;) = produce().field; }";
-    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
-    check(scan.status == |lexer|::OK);
-    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
-    check(file.roots.tables.statements.count == 1 && file.roots.tables.expressions.count == before);
-    check(file.roots.tables.statements.selector_count == 1 && file.roots.tables.statements.generated_names.owned_len == 5);
-    file.roots.tables.statements.selector_count = 127u32;
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.statements.selector_count == 127 && file.roots.tables.statements.generated_names.owned_len == 5);
-    let retry: @[u8] = "let (; proof: checked) = produce(); }";
-    let retry_scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(retry, @mutable file.tokens);
-    check(retry_scan.status == |lexer|::OK);
-    let opening: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(retry, @file.tokens, opening, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
-    check(file.roots.tables.statements.selector_count == 128);
-    check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 127).binding.source_span.span.start == 14);
+            check(|syntax|::parse_text("machine inspect() { let (result;) = produce(); }", @mutable file) in |syntax|::ParseResult::Complete);
+            let before: u64 = file.roots.tables.expressions.count;
+            let source: @[u8] = "let (result; proof: checked) = produce(); let (ignored;) = produce().field; }";
+            let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+            check(scan.status == |lexer|::OK);
+            let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
+            check(file.roots.tables.statements.count == 1 && file.roots.tables.expressions.count == before);
+            check(file.roots.tables.statements.selector_count == 1 && file.roots.tables.statements.generated_names.owned_len == 5);
+            file.roots.tables.statements.selector_count = 127u32;
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+            check(file.roots.tables.statements.selector_count == 127 && file.roots.tables.statements.generated_names.owned_len == 5);
+            let retry: @[u8] = "let (; proof: checked) = produce(); }";
+            let retry_scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(retry, @mutable file.tokens);
+            check(retry_scan.status == |lexer|::OK);
+            let opening: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            check(|sequence|::parse_statements(retry, @file.tokens, opening, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+            check(file.roots.tables.statements.selector_count == 128);
+            check(|flow|::stmt_selectors_get(@file.roots.tables.statements, 127).binding.source_span.span.start == 14);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -285,29 +314,31 @@ public machine test_positional_pattern_retries_in_the_last_free_field()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let capacity: u64 = file.roots.tables.expressions.match_fields.length;
-    check(capacity >= 1);
-    let last: u32 = (capacity - 1) as u32;
-    file.roots.tables.expressions.match_field_count = last;
-    let pair: @[u8] = "let (first, second) = pair; }";
-    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(pair, @mutable file.tokens);
-    check(scan.status == |lexer|::OK);
-    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(pair, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.expressions.match_field_count == last && file.roots.tables.statements.count == 0);
+            let capacity: u64 = file.roots.tables.expressions.match_fields.length;
+            check(capacity >= 1);
+            let last: u32 = (capacity - 1) as u32;
+            file.roots.tables.expressions.match_field_count = last;
+            let pair: @[u8] = "let (first, second) = pair; }";
+            let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(pair, @mutable file.tokens);
+            check(scan.status == |lexer|::OK);
+            let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            check(|sequence|::parse_statements(pair, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+            check(file.roots.tables.expressions.match_field_count == last && file.roots.tables.statements.count == 0);
 
-    let single: @[u8] = "let (item,) = record; }";
-    let retry: |lexer|::LexResult = |lexer|::lex_unit_reusing(single, @mutable file.tokens);
-    check(retry.status == |lexer|::OK);
-    let opening: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(single, @file.tokens, opening, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
-    let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
-    check((file.roots.tables.expressions.match_field_count as u64) == capacity);
-    check((marker.pattern_fields.start.arena_index as u64) == capacity && marker.pattern_fields.count == 1);
-    check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1)).name.source_span.span.end == 9);
+            let single: @[u8] = "let (item,) = record; }";
+            let retry: |lexer|::LexResult = |lexer|::lex_unit_reusing(single, @mutable file.tokens);
+            check(retry.status == |lexer|::OK);
+            let opening: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            check(|sequence|::parse_statements(single, @file.tokens, opening, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+            let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
+            check((file.roots.tables.expressions.match_field_count as u64) == capacity);
+            check((marker.pattern_fields.start.arena_index as u64) == capacity && marker.pattern_fields.count == 1);
+            check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1)).name.source_span.span.end == 9);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -317,48 +348,51 @@ public machine test_positional_binding_captures_computed_subject_once()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine f() { let (x, _, y, ..) = make(1); x } machine g() { let (k,) = p; }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 7 && file.roots.tables.expressions.match_field_count == 5);
-    match file.roots.items[0] {
-        |parser|::Root::Machine { declaration } -> check(declaration.statements.count == 5),
-        _ -> {
-            crash Trap;
-        }
-    };
-    match file.roots.items[1] {
-        |parser|::Root::Machine { declaration } -> check(declaration.statements.start.arena_index == 6 && declaration.statements.count == 2),
-        _ -> {
-            crash Trap;
-        }
-    };
-    let capture: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
-    let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1));
-    check(capture.initial_value.arena_index == 3 && (|values|::expr_nodes_get(@file.roots.tables.expressions, 2) in |values|::ExpressionNode::Call));
-    check(capture.name.kind == |ids|::IDENT_KIND_OWNED && |keywords|::lexeme_equals(
-        @file.roots.tables.statements.generated_names.owned_bytes[..20],
-        "__pattern_subject#34"
-    ));
-    check(marker.role == |semantics|::ROLE_RECORD_PATTERN && marker.type_reference.arena_index == 0);
-    check(marker.pattern_fields.start.arena_index == 1 && marker.pattern_fields.start.generation == 1 && marker.pattern_fields.count == 4);
-    check(marker.initial_value.arena_index == 4 && (|values|::expr_nodes_get(@file.roots.tables.expressions, 3) in |values|::ExpressionNode::Name));
-    check(|values|::expr_spans_get(@file.roots.tables.expressions, 3).span.start == 34 && |values|::expr_spans_get(@file.roots.tables.expressions, 3).span.end == 41);
-    check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 1).action in |values|::MatchFieldAction::Waive);
-    check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 3).selector.tag == |semantics|::PATTERN_SELECTOR_REST);
-    check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 3).member.source_span.span.start == 28);
-    check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 2)).name.source_span.span.start == 19);
-    check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 3)).name.source_span.span.start == 25);
-    check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 5)).pattern_fields.start.arena_index == 5);
-    check(|values|::expr_spans_get(@file.roots.tables.expressions, 5).span.start == 25);
-    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 4), 0u32);
-    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 5), 2u32);
+            let source: @[u8] = "machine f() { let (x, _, y, ..) = make(1); x } machine g() { let (k,) = p; }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 7 && file.roots.tables.expressions.match_field_count == 5);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Machine { declaration } -> check(declaration.statements.count == 5),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |parser|::root_items_get(@file.roots, 1) {
+                |parser|::Root::Machine { declaration } -> check(declaration.statements.start.arena_index == 6 && declaration.statements.count == 2),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            let capture: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
+            let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1));
+            check(capture.initial_value.arena_index == 3 && (|values|::expr_nodes_get(@file.roots.tables.expressions, 2) in |values|::ExpressionNode::Call));
+            check(capture.name.kind == |ids|::IDENT_KIND_OWNED && |keywords|::lexeme_equals(
+                @file.roots.tables.statements.generated_names.owned_bytes[..20],
+                "__pattern_subject#34"
+            ));
+            check(marker.role == |semantics|::ROLE_RECORD_PATTERN && marker.type_reference.arena_index == 0);
+            check(marker.pattern_fields.start.arena_index == 1 && marker.pattern_fields.start.generation == 1 && marker.pattern_fields.count == 4);
+            check(marker.initial_value.arena_index == 4 && (|values|::expr_nodes_get(@file.roots.tables.expressions, 3) in |values|::ExpressionNode::Name));
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 3).span.start == 34 && |values|::expr_spans_get(@file.roots.tables.expressions, 3).span.end == 41);
+            check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 1).action in |values|::MatchFieldAction::Waive);
+            check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 3).selector.tag == |semantics|::PATTERN_SELECTOR_REST);
+            check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 3).member.source_span.span.start == 28);
+            check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 2)).name.source_span.span.start == 19);
+            check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 3)).name.source_span.span.start == 25);
+            check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 5)).pattern_fields.start.arena_index == 5);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 5).span.start == 25);
+            projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 4), 0u32);
+            projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 5), 2u32);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine projection(
         table: @|values|::ExpressionTable,
         node: |values|::ExpressionNode,
@@ -382,16 +416,18 @@ public machine test_named_patterns_compare_only_bound_names_in_the_current_patte
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine inspect() { let { item } = first; let { item as _, ignored as _, items, entry as item } = second; }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.match_field_count == 5);
-    let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 2));
-    check(marker.pattern_fields.start.arena_index == 2 && marker.pattern_fields.count == 4);
-    check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 3)).name.source_span.span.start == 73);
-    check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 4)).name.source_span.span.start == 89);
+            let source: @[u8] = "machine inspect() { let { item } = first; let { item as _, ignored as _, items, entry as item } = second; }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.match_field_count == 5);
+            let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 2));
+            check(marker.pattern_fields.start.arena_index == 2 && marker.pattern_fields.count == 4);
+            check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 3)).name.source_span.span.start == 73);
+            check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 4)).name.source_span.span.start == 89);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -401,31 +437,33 @@ public machine test_named_binding_keeps_type_and_projects_the_original_member()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine f() { let |lib|::Pair<u8> { a as x, b as _, c, .., } = record.pair; x } use lib.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 4 && file.roots.imports[0].qualifiers.count == 1);
-    let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
-    check(marker.role == |semantics|::ROLE_RECORD_PATTERN && marker.type_reference.arena_index > 0);
-    check(marker.initial_value.arena_index == 2 && marker.pattern_fields.count == 4);
-    check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1)).name.source_span.span.start == 41);
-    check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 2)).name.source_span.span.start == 52);
-    match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
-        |values|::ExpressionNode::Member { slot as member_slot } -> {
-            let value: |values|::TableMemberExpression = |values|::member_at(@file.roots.tables.expressions, member_slot);
-            check(value.receiver.arena_index == 2 && value.member.source_span.span.start == 36);
-            check(value.selector.tag == |semantics|::PATTERN_SELECTOR_NAME);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 1).action in |values|::MatchFieldAction::Waive);
-    check(|syntax|::parse_text("machine f() { let Pair<T in Domain> {x} = p; }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("machine g() { let {} = p; }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.statements.count == 1);
+            let source: @[u8] = "machine f() { let |lib|::Pair<u8> { a as x, b as _, c, .., } = record.pair; x } use lib.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 4 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1);
+            let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 0));
+            check(marker.role == |semantics|::ROLE_RECORD_PATTERN && marker.type_reference.arena_index > 0);
+            check(marker.initial_value.arena_index == 2 && marker.pattern_fields.count == 4);
+            check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 1)).name.source_span.span.start == 41);
+            check(binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, 2)).name.source_span.span.start == 52);
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
+                |values|::ExpressionNode::Member { slot as member_slot } -> {
+                    let value: |values|::TableMemberExpression = |values|::member_at(@file.roots.tables.expressions, member_slot);
+                    check(value.receiver.arena_index == 2 && value.member.source_span.span.start == 36);
+                    check(value.selector.tag == |semantics|::PATTERN_SELECTOR_NAME);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 1).action in |values|::MatchFieldAction::Waive);
+            check(|syntax|::parse_text("machine f() { let Pair<T in Domain> {x} = p; }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine g() { let {} = p; }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.statements.count == 1);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -435,26 +473,28 @@ public machine test_pattern_refusal_rewinds_only_the_new_sequence()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f() { let (x,) = p; }", @mutable file) in |syntax|::ParseResult::Complete);
-    let bytes: u64 = file.roots.tables.statements.generated_names.owned_len;
-    let source: @[u8] = "let Pair<T> { a, .. } = f(); let { a, b as a } = y; }";
-    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
-    check(scan.status == |lexer|::OK);
-    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
-    check(file.roots.tables.statements.count == 2 && file.roots.tables.statements.generated_names.owned_len == bytes);
-    check(file.roots.tables.expressions.match_field_count == 1 && file.roots.tables.expressions.count == 2);
-    check(file.roots.tables.expressions.path_count == 1 && file.roots.tables.expressions.path_text.owned_len == 0);
-    check(file.roots.tables.type_references.count == 0);
-    check(file.roots.tables.statements.statements.length >= 1);
-    let almost_full: u32 = (file.roots.tables.statements.statements.length - 1) as u32;
-    file.roots.tables.statements.count = almost_full;
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.statements.count == almost_full && file.roots.tables.expressions.match_field_count == 1);
-    check(file.roots.tables.statements.generated_names.owned_len == bytes && file.roots.tables.expressions.path_text.owned_len == 0);
+            check(|syntax|::parse_text("machine f() { let (x,) = p; }", @mutable file) in |syntax|::ParseResult::Complete);
+            let bytes: u64 = file.roots.tables.statements.generated_names.owned_len;
+            let source: @[u8] = "let Pair<T> { a, .. } = f(); let { a, b as a } = y; }";
+            let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+            check(scan.status == |lexer|::OK);
+            let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Refused);
+            check(file.roots.tables.statements.count == 2 && file.roots.tables.statements.generated_names.owned_len == bytes);
+            check(file.roots.tables.expressions.match_field_count == 1 && file.roots.tables.expressions.count == 2);
+            check(file.roots.tables.expressions.path_count == 1 && file.roots.tables.expressions.path_text.owned_len == 0);
+            check(file.roots.tables.type_references.count == 0);
+            check(file.roots.tables.statements.statements.length >= 1);
+            let almost_full: u32 = (file.roots.tables.statements.statements.length - 1) as u32;
+            file.roots.tables.statements.count = almost_full;
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+            check(file.roots.tables.statements.count == almost_full && file.roots.tables.expressions.match_field_count == 1);
+            check(file.roots.tables.statements.generated_names.owned_len == bytes && file.roots.tables.expressions.path_text.owned_len == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -464,26 +504,34 @@ public machine test_record_pattern_around_a_block_keeps_separate_statement_lists
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine f() { let (a, b) = match x { _ -> { let { y } = pair; y } }; a }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.block_count == 2 && file.roots.tables.statements.handle_count == 5);
-    check(file.roots.tables.expressions.match_field_count == 3);
-    let inside: u64 = |flow|::stmt_block_statements_get(@file.roots.tables.statements, 0).arena_index as u64;
-    let outside: u64 = |flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index as u64;
-    match inside > 0 && inside <= file.roots.tables.statements.statements.length && outside > 0 && outside <= file.roots.tables.statements.statements.length {
-        true -> {
-            let inner: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, inside - 1));
-            let outer: |flow|::TableLocalData = binding(@file.roots.tables.statements, |flow|::stmt_statements_get(@file.roots.tables.statements, outside - 1));
-            check(inner.pattern_fields.start.arena_index == 3 && inner.pattern_fields.count == 1);
-            check(outer.pattern_fields.start.arena_index == 1 && outer.pattern_fields.count == 2);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "machine f() { let (a, b) = match x { _ -> { let { y } = pair; y } }; a }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.block_count == 2 && file.roots.tables.statements.handle_count == 5);
+            check(file.roots.tables.expressions.match_field_count == 3);
+            let inside: u64 = |flow|::stmt_block_statements_get(@file.roots.tables.statements, 0).arena_index as u64;
+            let outside: u64 = |flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index as u64;
+            match inside > 0 && inside <= file.roots.tables.statements.statements.length && outside > 0 && outside <= file.roots.tables.statements.statements.length {
+                true -> {
+                    let inner: |flow|::TableLocalData = binding(
+                        @file.roots.tables.statements,
+                        |flow|::stmt_statements_get(@file.roots.tables.statements, inside - 1)
+                    );
+                    let outer: |flow|::TableLocalData = binding(
+                        @file.roots.tables.statements,
+                        |flow|::stmt_statements_get(@file.roots.tables.statements, outside - 1)
+                    );
+                    check(inner.pattern_fields.start.arena_index == 3 && inner.pattern_fields.count == 1);
+                    check(outer.pattern_fields.start.arena_index == 1 && outer.pattern_fields.count == 2);
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -510,31 +558,36 @@ public machine test_statement_handles_across_machine_bodies()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine a() { 0; } machine b() { 1; }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 2 && file.roots.tables.statements.handle_count == 2);
-    let source: @[u8] = "2; 3; }";
-    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
-    check(scan.status == |lexer|::OK);
-    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            check(|syntax|::parse_text("machine a() { 0; } machine b() { 1; }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 2 && file.roots.tables.statements.handle_count == 2);
+            let source: @[u8] = "2; 3; }";
+            let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+            check(scan.status == |lexer|::OK);
+            let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
 
-    // Leave one free slot for two statements. The refused sequence must
-    // rewind both pages before the retry with two slots.
-    let capacity: u32 = file.roots.tables.statements.statements.length as u32;
-    check(capacity >= 512 && file.roots.tables.statements.handles.length == (capacity as u64));
-    file.roots.tables.statements.count = capacity - 1u32;
-    file.roots.tables.statements.handle_count = capacity - 1u32;
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.statements.count == capacity - 1u32 && file.roots.tables.statements.handle_count == capacity - 1u32);
-    check(file.roots.tables.expressions.count == 2);
-    file.roots.tables.statements.count = capacity - 2u32;
-    file.roots.tables.statements.handle_count = capacity - 2u32;
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
-    check(file.roots.tables.statements.count == capacity && file.roots.tables.statements.handle_count == capacity);
-    check(|flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 1 && |flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index == 2);
-    check(|flow|::stmt_handles_get(@file.roots.tables.statements, (capacity as u64) - 2).arena_index == capacity - 1u32 && |flow|::stmt_handles_get(@file.roots.tables.statements, (capacity as u64) - 1).arena_index == capacity);
+            // Leave one free slot for two statements. The refused sequence must
+            // rewind both pages before the retry with two slots.
+            let capacity: u32 = file.roots.tables.statements.statements.length as u32;
+            check(capacity >= 512 && file.roots.tables.statements.handles.length == (capacity as u64));
+            file.roots.tables.statements.count = capacity - 1u32;
+            file.roots.tables.statements.handle_count = capacity - 1u32;
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+            check(file.roots.tables.statements.count == capacity - 1u32 && file.roots.tables.statements.handle_count == capacity - 1u32);
+            check(file.roots.tables.expressions.count == 2);
+            file.roots.tables.statements.count = capacity - 2u32;
+            file.roots.tables.statements.handle_count = capacity - 2u32;
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+            check(file.roots.tables.statements.count == capacity && file.roots.tables.statements.handle_count == capacity);
+            check(|flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 1 && |flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index == 2);
+            check(|flow|::stmt_handles_get(@file.roots.tables.statements, (capacity as u64) - 2).arena_index == capacity - 1u32 && |flow|::stmt_handles_get(
+                @file.roots.tables.statements,
+                (capacity as u64) - 1
+            ).arena_index == capacity);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -544,18 +597,20 @@ public machine test_large_nested_block_keeps_its_own_statement_range()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; 360];
-    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { 0; transition x { _ -> {");
-    let end: u64 = write_statements(@mutable source[..], first, 129);
-    let length: u64 = |src|::append_bytes(@mutable source[..], end, "} } }");
-    check(|syntax|::parse_text(@source[..length], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 131 && file.roots.tables.statements.handle_count == 2);
-    check(file.roots.tables.statements.block_count == 129 && |flow|::stmt_block_statements_get(@file.roots.tables.statements, 0).arena_index == 2);
-    check(|flow|::stmt_block_statements_get(@file.roots.tables.statements, 128).arena_index == 130);
-    check(|flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 1 && |flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index == 131);
+            mutable source: [u8; 360];
+            let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { 0; transition x { _ -> {");
+            let end: u64 = write_statements(@mutable source[..], first, 129);
+            let length: u64 = |src|::append_bytes(@mutable source[..], end, "} } }");
+            check(|syntax|::parse_text(@source[..length], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 131 && file.roots.tables.statements.handle_count == 2);
+            check(file.roots.tables.statements.block_count == 129 && |flow|::stmt_block_statements_get(@file.roots.tables.statements, 0).arena_index == 2);
+            check(|flow|::stmt_block_statements_get(@file.roots.tables.statements, 128).arena_index == 130);
+            check(|flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 1 && |flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index == 131);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -565,36 +620,41 @@ public machine test_operator_span_at_the_end_of_the_expression_page()
     satisfies LocalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine a() { 0; }", @mutable file) in |syntax|::ParseResult::Complete);
-    let source: @[u8] = "1 + 2; }";
-    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
-    check(scan.status == |lexer|::OK);
-    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    let capacity: u64 = file.roots.tables.expressions.nodes.length;
-    check(capacity >= 4096 && file.roots.tables.expressions.spans.length == capacity);
+            check(|syntax|::parse_text("machine a() { 0; }", @mutable file) in |syntax|::ParseResult::Complete);
+            let source: @[u8] = "1 + 2; }";
+            let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+            check(scan.status == |lexer|::OK);
+            let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            let capacity: u64 = file.roots.tables.expressions.nodes.length;
+            check(capacity >= 4096 && file.roots.tables.expressions.spans.length == capacity);
 
-    // Both operands fit. If the binary node does not, retrying the
-    // statement must be able to reuse both slots.
-    file.roots.tables.expressions.count = capacity - 2;
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
-    check(file.roots.tables.expressions.count == capacity - 2 && file.roots.tables.statements.count == 1);
-    file.roots.tables.expressions.count = capacity - 3;
-    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
-    check(file.roots.tables.expressions.count == capacity && file.roots.tables.statements.count == 2);
-    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 0) in |values|::ExpressionNode::Integer);
-    check(|values|::expr_spans_get(@file.roots.tables.expressions, capacity - 1).span.start == 2 && |values|::expr_spans_get(@file.roots.tables.expressions, capacity - 1).span.end == 3);
-    match |values|::expr_nodes_get(@file.roots.tables.expressions, capacity - 1) {
-        |values|::ExpressionNode::Binary { expression } -> {
-            check(expression.operator in |values|::BinaryOperator::Add);
-            check((expression.left.arena_index as u64) == capacity - 2 && (expression.right.arena_index as u64) == capacity - 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+            // Both operands fit. If the binary node does not, retrying the
+            // statement must be able to reuse both slots.
+            file.roots.tables.expressions.count = capacity - 2;
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+            check(file.roots.tables.expressions.count == capacity - 2 && file.roots.tables.statements.count == 1);
+            file.roots.tables.expressions.count = capacity - 3;
+            check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+            check(file.roots.tables.expressions.count == capacity && file.roots.tables.statements.count == 2);
+            check(|values|::expr_nodes_get(@file.roots.tables.expressions, 0) in |values|::ExpressionNode::Integer);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, capacity - 1).span.start == 2 && |values|::expr_spans_get(
+                @file.roots.tables.expressions,
+                capacity - 1
+            ).span.end == 3);
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, capacity - 1) {
+                |values|::ExpressionNode::Binary { expression } -> {
+                    check(expression.operator in |values|::BinaryOperator::Add);
+                    check((expression.left.arena_index as u64) == capacity - 2 && (expression.right.arena_index as u64) == capacity - 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };

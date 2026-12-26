@@ -56,19 +56,223 @@ public const ROOT_MEMBER_CAPACITY: u64 = 1024u64;
 public const ROOT_IMPORT_CAPACITY: u64 = 192u64;
 
 public data ParsedRootItems [linear] {
-    items: [Root; ROOT_ITEM_CAPACITY];
+    items: |dyn|::DynamicBuffer<Root>;
     signatures: |machine_declarations|::MachinePage;
     conformances: |machine_declarations|::ConformancePage;
     clauses: |machine_declarations|::ClausePage;
     parameters: |machine_declarations|::ParameterPage;
     count: u64;
     // Each import and declaration can own multiple path components.
-    members: [|ids|::Identifier; ROOT_MEMBER_CAPACITY];
+    members: |dyn|::DynamicBuffer<|ids|::Identifier>;
     used: u32;
-    imports: [|imports|::UseItem; ROOT_IMPORT_CAPACITY];
+    imports: |dyn|::DynamicBuffer<|imports|::UseItem>;
     import_count: u64;
     tables: |trees|::SyntaxTreeTables;
     qualifiers: |qualifiers|::QualifierPage;
+}
+
+public machine root_items_slice(
+    roots: @ParsedRootItems
+) -> @[Root]
+    ensures result.length == roots.items.length
+    reaches none {
+    |dyn|::as_slice::<Root>(@roots.items)
+}
+
+public machine root_items_mut_slice(
+    roots: @mutable ParsedRootItems
+) -> @mutable [Root]
+    ensures result.length == roots.items.length
+    reaches none {
+    |dyn|::as_mut_slice::<Root>(@mutable roots.items)
+}
+
+public machine root_items_get(
+    roots: @ParsedRootItems,
+    slot: u64
+) -> Root
+    reaches none {
+    let rows: @[Root] = |dyn|::as_slice::<Root>(@roots.items);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<Root>()
+    }
+}
+
+public machine root_items_set(
+    roots: @mutable ParsedRootItems,
+    slot: u64,
+    value: Root
+)
+    ensures roots.items.length == old(roots.items.length)
+    reaches none {
+    let rows: @mutable [Root] = |dyn|::as_mut_slice::<Root>(@mutable roots.items);
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine root_items_ensure_len(
+    roots: @mutable ParsedRootItems,
+    needed: u64
+) -> bool8
+    ensures !result || roots.items.length >= needed
+    reaches |vm|::OsPageMemory {
+    transition {
+        needed > 4294967294u64 -> false,
+        needed <= roots.items.length -> true,
+        _ -> {
+            let current: u64 = roots.items.length;
+            let doubled: u64 = match current > 2147483647u64 {
+                true -> 4294967294u64,
+                false -> current * 2u64
+            };
+            let target: u64 = match doubled >= needed {
+                true -> doubled,
+                false -> needed
+            };
+            |dyn|::resize_zeroed_in_place::<Root>(@mutable roots.items, target)
+        }
+    }
+}
+
+public machine root_members_slice(
+    roots: @ParsedRootItems
+) -> @[|ids|::Identifier]
+    ensures result.length == roots.members.length
+    reaches none {
+    |dyn|::as_slice::<|ids|::Identifier>(@roots.members)
+}
+
+public machine root_members_mut_slice(
+    roots: @mutable ParsedRootItems
+) -> @mutable [|ids|::Identifier]
+    ensures result.length == roots.members.length
+    reaches none {
+    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members)
+}
+
+public machine root_members_get(
+    roots: @ParsedRootItems,
+    slot: u64
+) -> |ids|::Identifier
+    reaches none {
+    let rows: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@roots.members);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> |ids|::ident_missing()
+    }
+}
+
+public machine root_members_set(
+    roots: @mutable ParsedRootItems,
+    slot: u64,
+    value: |ids|::Identifier
+)
+    ensures roots.members.length == old(roots.members.length)
+    reaches none {
+    let rows: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members);
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine root_members_ensure_len(
+    roots: @mutable ParsedRootItems,
+    needed: u64
+) -> bool8
+    ensures !result || roots.members.length >= needed
+    reaches |vm|::OsPageMemory {
+    transition {
+        needed > 4294967294u64 -> false,
+        needed <= roots.members.length -> true,
+        _ -> {
+            let current: u64 = roots.members.length;
+            let doubled: u64 = match current > 2147483647u64 {
+                true -> 4294967294u64,
+                false -> current * 2u64
+            };
+            let target: u64 = match doubled >= needed {
+                true -> doubled,
+                false -> needed
+            };
+            |dyn|::resize_zeroed_in_place::<|ids|::Identifier>(@mutable roots.members, target)
+        }
+    }
+}
+
+public machine root_imports_slice(
+    roots: @ParsedRootItems
+) -> @[|imports|::UseItem]
+    ensures result.length == roots.imports.length
+    reaches none {
+    |dyn|::as_slice::<|imports|::UseItem>(@roots.imports)
+}
+
+public machine root_imports_mut_slice(
+    roots: @mutable ParsedRootItems
+) -> @mutable [|imports|::UseItem]
+    ensures result.length == roots.imports.length
+    reaches none {
+    |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)
+}
+
+public machine root_imports_get(
+    roots: @ParsedRootItems,
+    slot: u64
+) -> |imports|::UseItem
+    reaches none {
+    let rows: @[|imports|::UseItem] = |dyn|::as_slice::<|imports|::UseItem>(@roots.imports);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<|imports|::UseItem>()
+    }
+}
+
+public machine root_imports_set(
+    roots: @mutable ParsedRootItems,
+    slot: u64,
+    value: |imports|::UseItem
+)
+    ensures roots.imports.length == old(roots.imports.length)
+    reaches none {
+    let rows: @mutable [|imports|::UseItem] = |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports);
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine root_imports_ensure_len(
+    roots: @mutable ParsedRootItems,
+    needed: u64
+) -> bool8
+    ensures !result || roots.imports.length >= needed
+    reaches |vm|::OsPageMemory {
+    transition {
+        needed > 4294967294u64 -> false,
+        needed <= roots.imports.length -> true,
+        _ -> {
+            let current: u64 = roots.imports.length;
+            let doubled: u64 = match current > 2147483647u64 {
+                true -> 4294967294u64,
+                false -> current * 2u64
+            };
+            let target: u64 = match doubled >= needed {
+                true -> doubled,
+                false -> needed
+            };
+            |dyn|::resize_zeroed_in_place::<|imports|::UseItem>(@mutable roots.imports, target)
+        }
+    }
 }
 
 public data ParsedRootItemsCreateOutcome {
@@ -80,8 +284,44 @@ public machine parsed_root_items_create(
     tables: |trees|::SyntaxTreeTables
 ) -> ParsedRootItemsCreateOutcome
     reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<Root>(ROOT_ITEM_CAPACITY) {
+        |dyn|::CreateOutcome::Failed -> {
+            |trees|::syntax_tree_tables_release(move tables);
+            ParsedRootItemsCreateOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as items } ->
+            match |dyn|::allocate_zeroed::<|ids|::Identifier>(ROOT_MEMBER_CAPACITY) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<Root>(move items);
+                    |trees|::syntax_tree_tables_release(move tables);
+                    ParsedRootItemsCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as members } ->
+                    match |dyn|::allocate_zeroed::<|imports|::UseItem>(ROOT_IMPORT_CAPACITY) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|ids|::Identifier>(move members);
+                            |dyn|::release::<Root>(move items);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            ParsedRootItemsCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as imports } -> parsed_root_items_create_pages(move tables, move items, move members, move imports)
+                    }
+            }
+    }
+}
+
+machine parsed_root_items_create_pages(
+    tables: |trees|::SyntaxTreeTables,
+    items: |dyn|::DynamicBuffer<Root>,
+    members: |dyn|::DynamicBuffer<|ids|::Identifier>,
+    imports: |dyn|::DynamicBuffer<|imports|::UseItem>
+) -> ParsedRootItemsCreateOutcome
+    reaches |vm|::OsPageMemory {
     transition |machine_declarations|::machine_page_create() {
         |machine_declarations|::MachinePageCreateOutcome::Failed -> {
+            |dyn|::release::<|imports|::UseItem>(move imports);
+            |dyn|::release::<|ids|::Identifier>(move members);
+            |dyn|::release::<Root>(move items);
             |trees|::syntax_tree_tables_release(move tables);
             ParsedRootItemsCreateOutcome::Failed
         },
@@ -89,6 +329,9 @@ public machine parsed_root_items_create(
             transition |machine_declarations|::conformance_page_create() {
                 |machine_declarations|::ConformancePageCreateOutcome::Failed -> {
                     |machine_declarations|::machine_page_release(move signatures);
+                    |dyn|::release::<|imports|::UseItem>(move imports);
+                    |dyn|::release::<|ids|::Identifier>(move members);
+                    |dyn|::release::<Root>(move items);
                     |trees|::syntax_tree_tables_release(move tables);
                     ParsedRootItemsCreateOutcome::Failed
                 },
@@ -97,6 +340,9 @@ public machine parsed_root_items_create(
                         |machine_declarations|::ClausePageCreateOutcome::Failed -> {
                             |machine_declarations|::conformance_page_release(move conformances);
                             |machine_declarations|::machine_page_release(move signatures);
+                            |dyn|::release::<|imports|::UseItem>(move imports);
+                            |dyn|::release::<|ids|::Identifier>(move members);
+                            |dyn|::release::<Root>(move items);
                             |trees|::syntax_tree_tables_release(move tables);
                             ParsedRootItemsCreateOutcome::Failed
                         },
@@ -106,21 +352,24 @@ public machine parsed_root_items_create(
                                     |machine_declarations|::clause_page_release(move clauses);
                                     |machine_declarations|::conformance_page_release(move conformances);
                                     |machine_declarations|::machine_page_release(move signatures);
+                                    |dyn|::release::<|imports|::UseItem>(move imports);
+                                    |dyn|::release::<|ids|::Identifier>(move members);
+                                    |dyn|::release::<Root>(move items);
                                     |trees|::syntax_tree_tables_release(move tables);
                                     ParsedRootItemsCreateOutcome::Failed
                                 },
                                 |machine_declarations|::ParameterPageCreateOutcome::Ok { value as parameters } ->
                                     ParsedRootItemsCreateOutcome::Ok {
                                         roots: ParsedRootItems {
-                                            items: zero_value::<[Root; ROOT_ITEM_CAPACITY]>(),
+                                            items: move items,
                                             signatures: move signatures,
                                             conformances: move conformances,
                                             clauses: move clauses,
                                             parameters: move parameters,
                                             count: 0u64,
-                                            members: zero_value::<[|ids|::Identifier; ROOT_MEMBER_CAPACITY]>(),
+                                            members: move members,
                                             used: 0u32,
-                                            imports: zero_value::<[|imports|::UseItem; ROOT_IMPORT_CAPACITY]>(),
+                                            imports: move imports,
                                             import_count: 0u64,
                                             tables: move tables,
                                             qualifiers: zero_value::<|qualifiers|::QualifierPage>()
@@ -140,15 +389,15 @@ public machine parsed_root_items_release(
 )
     reaches |vm|::OsPageMemory {
     let {
-        items as _,
+        items,
         signatures,
         conformances,
         clauses,
         parameters,
         count as _,
-        members as _,
+        members,
         used as _,
-        imports as _,
+        imports,
         import_count as _,
         tables,
         qualifiers as _
@@ -157,6 +406,9 @@ public machine parsed_root_items_release(
     |machine_declarations|::clause_page_release(move clauses);
     |machine_declarations|::conformance_page_release(move conformances);
     |machine_declarations|::machine_page_release(move signatures);
+    |dyn|::release::<|imports|::UseItem>(move imports);
+    |dyn|::release::<|ids|::Identifier>(move members);
+    |dyn|::release::<Root>(move items);
     |trees|::syntax_tree_tables_release(move tables);
 }
 
@@ -279,17 +531,21 @@ public machine parse_into_reusing(
             let _retained: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
             scratch.pending.count = 0;
             scratch.seq_stack.depth = 0;
-            let result: ParseResult = parse_input_items(
-                source,
-                stream,
-                cursor,
-                generation,
-                roots,
-                @mutable scratch.seq_stack,
-                @mutable scratch.mitem_stack,
-                @mutable scratch.pending,
-                0u64
-            );
+            let result: ParseResult = match cursor.pos <= cursor.end {
+                true ->
+                    parse_input_items(
+                        source,
+                        stream,
+                        cursor,
+                        generation,
+                        roots,
+                        @mutable scratch.seq_stack,
+                        @mutable scratch.mitem_stack,
+                        @mutable scratch.pending,
+                        0u64
+                    ),
+                false -> ParseResult::Incomplete
+            };
             match result {
                 ParseResult::Complete -> {},
                 _ -> {
@@ -319,8 +575,8 @@ machine finish_imports(
                 source,
                 source_id as u64,
                 generation,
-                @roots.imports[0..count],
-                @roots.members[0..used]
+                @root_imports_slice(roots)[0..count],
+                @root_members_slice(roots)[0..used]
             );
             transition checked {
                 |imports|::FileImportCheck::Valid -> {
@@ -328,8 +584,8 @@ machine finish_imports(
                     transition |qualifiers|::attach(
                             source,
                             generation,
-                            @mutable roots.imports[0..count],
-                            @roots.members[..used],
+                            @mutable |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)[0..count],
+                            @|dyn|::as_slice::<|ids|::Identifier>(@roots.members)[..used],
                             pending,
                             @mutable roots.qualifiers
                         ) {
@@ -375,6 +631,7 @@ machine parse_definition(
     roots: @mutable ParsedRootItems,
     ref_stack: @mutable |refs|::Stack
 ) -> DefinitionResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition {
         word == |items|::ITEM_WORD_MEASURE -> {
@@ -440,7 +697,7 @@ machine parse_definition(
                     generation,
                     visible,
                     word == |items|::ITEM_WORD_BOUNDARY,
-                    @mutable roots.members[..],
+                    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members),
                     @mutable roots.used,
                     @mutable roots.signatures,
                     @mutable roots.parameters,
@@ -481,8 +738,9 @@ machine parse_input_items(
     pending: @mutable |qualifiers|::Pending,
     slot: u64
 ) -> ParseResult
-    requires slot <= roots.items.length
-    terminates by roots.items.length - slot
+    requires cursor.pos <= cursor.end && slot <= 4294967294u64
+    terminates by cursor.end - cursor.pos
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     roots.count = slot;
     let used: u32 = roots.used;
@@ -501,7 +759,7 @@ machine parse_input_items(
                 error: |expected|::duplicate_public(span.start as u64, span.end as u64)
             },
         keyword.pos == keyword.end -> ParseResult::Refused { error: |expected|::declaration(stream, keyword) },
-        slot >= roots.items.length || spelling.length == 0 -> ParseResult::Incomplete,
+        spelling.length == 0 || slot >= 4294967294u64 || !root_items_ensure_len(roots, slot + 1u64) -> ParseResult::Incomplete,
         _ -> {
             let start: u64 = span.start as u64;
             let end: u64 = span.end as u64;
@@ -526,31 +784,40 @@ machine parse_input_items(
             };
             transition {
                 word == |items|::ITEM_WORD_MACHINE || boundary_machine || assembly_machine -> {
-                    transition |machine_items|::parse(
-                            source,
-                            stream,
-                            head,
-                            visible,
-                            boundary_machine,
-                            assembly_machine,
-                            |ids|::ident_missing(),
-                            generation,
-                            @mutable roots.members[..],
-                            used,
-                            @mutable roots.clauses,
-                            @mutable roots.parameters,
-                            @mutable roots.tables,
-                            seq_stack,
-                            mitem_stack,
-                            pending
-                        ) {
-                        |machine_items|::Result::Parsed { declaration, rest, next_member } -> {
-                            roots.items[slot] = Root::Machine { declaration: declaration };
-                            roots.used = next_member;
-                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
-                        },
-                        |machine_items|::Result::Refused { error } -> ParseResult::Refused { error: error },
-                        |machine_items|::Result::Incomplete -> ParseResult::Incomplete
+                    transition root_members_ensure_len(roots, (used as u64) + 256u64) {
+                        false -> ParseResult::Incomplete,
+                        true ->
+                            match |machine_items|::parse(
+                                    source,
+                                    stream,
+                                    head,
+                                    visible,
+                                    boundary_machine,
+                                    assembly_machine,
+                                    |ids|::ident_missing(),
+                                    generation,
+                                    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members),
+                                    used,
+                                    @mutable roots.clauses,
+                                    @mutable roots.parameters,
+                                    @mutable roots.tables,
+                                    seq_stack,
+                                    mitem_stack,
+                                    pending
+                                ) {
+                                |machine_items|::Result::Parsed { declaration, rest, next_member } -> {
+                                    transition rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                        true -> {
+                                            root_items_set(roots, slot, Root::Machine { declaration: declaration });
+                                            roots.used = next_member;
+                                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
+                                        },
+                                        false -> ParseResult::Incomplete
+                                    }
+                                },
+                                |machine_items|::Result::Refused { error } -> ParseResult::Refused { error: error },
+                                |machine_items|::Result::Incomplete -> ParseResult::Incomplete
+                            }
                     }
                 },
                 boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_MEASURE -> {
@@ -575,8 +842,13 @@ machine parse_input_items(
                                 !|qualifiers|::close_declaration(pending, @roots.tables, first, owner, owner, |spans|::SyntaxSpan { .. }, |ids|::ident_missing()) ->
                                     ParseResult::Incomplete,
                                 _ -> {
-                                    roots.items[slot] = root;
-                                    parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
+                                    transition rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                        true -> {
+                                            root_items_set(roots, slot, root);
+                                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
+                                        },
+                                        false -> ParseResult::Incomplete
+                                    }
                                 }
                             }
                         },
@@ -585,79 +857,101 @@ machine parse_input_items(
                     }
                 },
                 word == |items|::ITEM_WORD_PACKAGE -> {
-                    let package_result: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(
-                        stream,
-                        after,
-                        generation,
-                        @mutable roots.members[..],
-                        used,
-                        generation
-                    );
-                    transition package_result {
-                        |namespaces|::PackageResult::Parsed { declaration, rest } -> {
-                            let member_count: u32 = declaration.path.count;
-                            transition {
-                                visible -> refuse_visibility(stream, rest),
-                                (used as u64) + (member_count as u64) <= roots.members.length && member_count <= 4294967295u32 - used && rest.pos > cursor.pos -> {
-                                    roots.items[slot] = Root::Package { declaration: declaration };
-                                    roots.used = used + member_count;
-                                    parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
+                    transition root_members_ensure_len(roots, (used as u64) + 256u64) {
+                        false -> ParseResult::Incomplete,
+                        true -> {
+                            let package_result: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(
+                                stream,
+                                after,
+                                generation,
+                                root_members_mut_slice(roots),
+                                used,
+                                generation
+                            );
+                            transition package_result {
+                                |namespaces|::PackageResult::Parsed { declaration, rest } -> {
+                                    let member_count: u32 = declaration.path.count;
+                                    transition {
+                                        visible -> refuse_visibility(stream, rest),
+                                        (used as u64) + (member_count as u64) <= roots.members.length && member_count <= 4294967295u32 - used && rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end -> {
+                                            root_items_set(roots, slot, Root::Package { declaration: declaration });
+                                            roots.used = used + member_count;
+                                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
+                                        },
+                                        _ -> ParseResult::Incomplete
+                                    }
                                 },
-                                _ -> ParseResult::Incomplete
+                                |namespaces|::PackageResult::Refused { refusal } -> ParseResult::Refused { error: |expected|::identifier(refusal) },
+                                |namespaces|::PackageResult::Full -> ParseResult::Incomplete
                             }
-                        },
-                        |namespaces|::PackageResult::Refused { refusal } -> ParseResult::Refused { error: |expected|::identifier(refusal) },
-                        |namespaces|::PackageResult::Full -> ParseResult::Incomplete
+                        }
                     }
                 },
                 word == |items|::ITEM_WORD_USE -> {
-                    let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after, @mutable roots.members[..], used, generation);
                     let index: u64 = roots.import_count;
-                    let component_count: u32 = parsed.item.components.count;
-                    transition {
-                        parsed.status in |imports|::ImportStatus::PageFull || parsed.status in |imports|::ImportStatus::InvalidInput -> ParseResult::Incomplete,
-                        !(parsed.status in |imports|::ImportStatus::Parsed) -> ParseResult::Refused { error: |expected|::import_error(stream, parsed) },
-                        visible -> refuse_visibility(stream, parsed.rest),
-                        index < roots.imports.length && (used as u64) + (component_count as u64) <= roots.members.length && component_count <= 4294967295u32 - used && parsed.rest.pos > cursor.pos -> {
-                            roots.imports[index] = parsed.item;
-                            roots.import_count = index + 1;
-                            roots.items[slot] = Root::Use { index: index };
-                            roots.used = used + component_count;
-                            parse_input_items(source, stream, parsed.rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
-                        },
-                        _ -> ParseResult::Incomplete
+                    transition index < 4294967294u64 && root_members_ensure_len(roots, (used as u64) + 256u64) && root_imports_ensure_len(roots, index + 1u64) {
+                        false -> ParseResult::Incomplete,
+                        true -> {
+                            let parsed: |imports|::ImportResult = |imports|::parse_use_item(
+                                source,
+                                stream,
+                                after,
+                                root_members_mut_slice(roots),
+                                used,
+                                generation
+                            );
+                            let component_count: u32 = parsed.item.components.count;
+                            transition {
+                                parsed.status in |imports|::ImportStatus::PageFull || parsed.status in |imports|::ImportStatus::InvalidInput ->
+                                    ParseResult::Incomplete,
+                                !(parsed.status in |imports|::ImportStatus::Parsed) -> ParseResult::Refused { error: |expected|::import_error(stream, parsed) },
+                                visible -> refuse_visibility(stream, parsed.rest),
+                                index < roots.imports.length && (used as u64) + (component_count as u64) <= roots.members.length && component_count <= 4294967295u32 - used && parsed.rest.end == cursor.end && parsed.rest.pos > cursor.pos && parsed.rest.pos <= parsed.rest.end -> {
+                                    root_imports_set(roots, index, parsed.item);
+                                    roots.import_count = index + 1u64;
+                                    root_items_set(roots, slot, Root::Use { index: index });
+                                    roots.used = used + component_count;
+                                    parse_input_items(source, stream, parsed.rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
+                                },
+                                _ -> ParseResult::Incomplete
+                            }
+                        }
                     }
                 },
                 word == |items|::ITEM_WORD_TRAIT || boundary_trait -> {
-                    transition |tc|::parse_trait(
-                            source,
-                            stream,
-                            head,
-                            visible,
-                            boundary_trait,
-                            generation,
-                            @mutable roots.members[..],
-                            used,
-                            @mutable roots.clauses,
-                            @mutable roots.parameters,
-                            @mutable roots.tables,
-                            seq_stack,
-                            mitem_stack,
-                            pending,
-                            @mutable roots.signatures
-                        ) {
-                        |tc|::TraitResult::Parsed { declaration, rest, next_member } -> {
-                            transition rest.pos > cursor.pos {
-                                true -> {
-                                    roots.used = next_member;
-                                    roots.items[slot] = Root::Trait { declaration: declaration };
-                                    parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
+                    transition root_members_ensure_len(roots, (used as u64) + 256u64) {
+                        false -> ParseResult::Incomplete,
+                        true ->
+                            match |tc|::parse_trait(
+                                    source,
+                                    stream,
+                                    head,
+                                    visible,
+                                    boundary_trait,
+                                    generation,
+                                    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members),
+                                    used,
+                                    @mutable roots.clauses,
+                                    @mutable roots.parameters,
+                                    @mutable roots.tables,
+                                    seq_stack,
+                                    mitem_stack,
+                                    pending,
+                                    @mutable roots.signatures
+                                ) {
+                                |tc|::TraitResult::Parsed { declaration, rest, next_member } -> {
+                                    transition rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                        true -> {
+                                            roots.used = next_member;
+                                            root_items_set(roots, slot, Root::Trait { declaration: declaration });
+                                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
+                                        },
+                                        false -> ParseResult::Incomplete
+                                    }
                                 },
-                                false -> ParseResult::Incomplete
+                                |tc|::TraitResult::Refused { error } -> ParseResult::Refused { error: error },
+                                |tc|::TraitResult::Incomplete -> ParseResult::Incomplete
                             }
-                        },
-                        |tc|::TraitResult::Refused { error } -> ParseResult::Refused { error: error },
-                        |tc|::TraitResult::Incomplete -> ParseResult::Incomplete
                     }
                 },
                 boundary && kind == |items|::BOUNDARY_ITEM_RETIRED_REQUIREMENT ->
@@ -683,28 +977,37 @@ machine parse_input_items(
                 is_name && has_target_machine_prefix_after(stream, after, next_word) ->
                     ParseResult::Refused { error: |expected|::retired_target_prefix(start, end) },
                 is_name && |conformances|::starts_after_name(source, stream, after) -> {
-                    transition |conformances|::parse(
-                            source,
-                            stream,
-                            keyword,
-                            visible,
-                            generation,
-                            @mutable roots.members[..],
-                            @mutable roots.used,
-                            @mutable roots.clauses,
-                            @mutable roots.parameters,
-                            @mutable roots.tables,
-                            seq_stack,
-                            mitem_stack,
-                            pending,
-                            @mutable roots.conformances
-                        ) {
-                        |conformances|::Result::Parsed { declaration, rest } -> {
-                            roots.items[slot] = Root::Conformance { declaration: declaration };
-                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
-                        },
-                        |conformances|::Result::Refused { error } -> ParseResult::Refused { error: error },
-                        |conformances|::Result::Incomplete -> ParseResult::Incomplete
+                    transition root_members_ensure_len(roots, (used as u64) + 256u64) {
+                        false -> ParseResult::Incomplete,
+                        true ->
+                            match |conformances|::parse(
+                                    source,
+                                    stream,
+                                    keyword,
+                                    visible,
+                                    generation,
+                                    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members),
+                                    @mutable roots.used,
+                                    @mutable roots.clauses,
+                                    @mutable roots.parameters,
+                                    @mutable roots.tables,
+                                    seq_stack,
+                                    mitem_stack,
+                                    pending,
+                                    @mutable roots.conformances
+                                ) {
+                                |conformances|::Result::Parsed { declaration, rest } -> {
+                                    transition rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                        true -> {
+                                            root_items_set(roots, slot, Root::Conformance { declaration: declaration });
+                                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
+                                        },
+                                        false -> ParseResult::Incomplete
+                                    }
+                                },
+                                |conformances|::Result::Refused { error } -> ParseResult::Refused { error: error },
+                                |conformances|::Result::Incomplete -> ParseResult::Incomplete
+                            }
                     }
                 },
                 word == |items|::ITEM_WORD_RETIRED_SATISFIES -> ParseResult::Refused { error: |expected|::retired_satisfies(start, end) },
@@ -736,8 +1039,8 @@ machine resolve_root_operands(
                     match needed.needs_root_operand_traits {
                         false -> {},
                         true -> {
-                            let named: bool8 = record(source, @roots.items[..count], "Build", true, 0);
-                            resolve(source, @roots.items[..count], @roots.tables, named, @mutable rows_mut[..used], 0);
+                            let named: bool8 = record(source, @root_items_slice(roots)[..count], "Build", true, 0);
+                            resolve(source, @root_items_slice(roots)[..count], @roots.tables, named, @mutable rows_mut[..used], 0);
                         }
                     };
                 }
@@ -1091,7 +1394,8 @@ machine retain_number(
     requires index < |tokens|::COMPACT_MAX_TOKENS {
     let first: u32 = match {
         |tokens|::stream_kind(stream, index) < |tokens|::FLOAT_BASE || index == 0 || span.start == 0 -> span.start,
-        |tokens|::stream_kind(stream, index - 1) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS && |tokens|::stream_start(stream, index - 1) == span.start - 1 -> span.start - 1,
+        |tokens|::stream_kind(stream, index - 1) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS && |tokens|::stream_start(stream, index - 1) == span.start - 1 ->
+            span.start - 1,
         _ -> span.start
     };
     let start: u64 = first as u64;

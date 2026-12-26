@@ -1117,7 +1117,13 @@ machine translate_machine_item(
             let last_slot: u64 = start_slot + count_minus_one;
             match last_slot < parsed.roots.members.length {
                 true -> {
-                    item.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, parsed.roots.members[last_slot]);
+                    item.name = append_identifier(
+                        target,
+                        pool,
+                        source,
+                        @parsed.roots.tables.expressions.path_text,
+                        |parser|::root_members_get(@parsed.roots, last_slot)
+                    );
                 },
                 false -> {}
             };
@@ -1129,7 +1135,7 @@ machine translate_machine_item(
                         pool,
                         source,
                         @parsed.roots.tables.expressions.path_text,
-                        @parsed.roots.members[..],
+                        |parser|::root_members_slice(@parsed.roots),
                         start_slot,
                         count_minus_one,
                         0u64
@@ -1239,7 +1245,7 @@ machine translate_use_item(
     match import_index < parsed.roots.import_count && import_index < parsed.roots.imports.length {
         false -> item,
         true -> {
-            let declaration: |use_items|::Row = parsed.roots.imports[import_index];
+            let declaration: |use_items|::Row = |parser|::root_imports_get(@parsed.roots, import_index);
             let is_dep_module: bool8 = |layout|::dependency_import(source, parsed, import_index);
             let alias_span: |projection|::TextSpan = append_identifier(
                 target,
@@ -1283,7 +1289,7 @@ machine translate_roots_loop(
     transition root_index < parsed.roots.count {
         false -> !target.overflowed,
         true -> {
-            let root: |parser|::Root = parsed.roots.items[root_index];
+            let root: |parser|::Root = |parser|::root_items_get(@parsed.roots, root_index);
             let translated_item: |projection|::RootItem = match root {
                 |parser|::Root::Data { item } -> {
                     mutable range_value: |projection|::RootItem = |projection|::empty_item();

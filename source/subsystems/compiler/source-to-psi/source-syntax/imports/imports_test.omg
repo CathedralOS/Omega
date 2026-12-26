@@ -46,26 +46,28 @@ public machine test_rooted_file_and_following_import()
     satisfies ImportTests::run
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    mutable members: [|ids|::Identifier; 3];
-    let source: @[u8] = "use {geometry}/vector-math/reader.omg as chosen; use writer.omg;";
-    let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
-    check(result.status in |imports|::ImportStatus::Parsed);
-    check(result.item.root.source_span.span.start == 5 && result.item.root.source_span.span.end == 13);
-    check(result.item.components.count == 2 && result.item.components.start.arena_index == 1);
-    check(result.item.components.start.generation == 42 && result.item.span.source_id == 12);
-    check(result.item.span.span.start == 4 && result.item.span.span.end == 47);
-    check(members[0].source_span.span.start == 15 && members[0].source_span.span.end == 26);
-    check(members[1].source_span.span.start == 27 && members[1].source_span.span.end == 33);
-    check(result.item.alias.source_span.span.start == 41 && result.item.alias.source_span.span.end == 47);
-    let after_use: |input|::ParserCursor = |input|::cursor_advance(@stream, result.rest);
-    let second: |imports|::ImportResult = |imports|::parse_use_item(source, @stream, after_use, @mutable members[..], 2u32, 42u32);
-    check(second.status in |imports|::ImportStatus::Parsed && second.rest.pos == second.rest.end);
-    check(second.item.root.kind == |ids|::IDENT_KIND_MISSING && second.item.components.start.arena_index == 3);
-    check(second.item.alias.source_span.span.start == 53 && second.item.alias.source_span.span.end == 59);
-    check(members[2].source_span.span.start == 53 && members[0].source_span.span.start == 15);
+            mutable members: [|ids|::Identifier; 3];
+            let source: @[u8] = "use {geometry}/vector-math/reader.omg as chosen; use writer.omg;";
+            let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
+            check(result.status in |imports|::ImportStatus::Parsed);
+            check(result.item.root.source_span.span.start == 5 && result.item.root.source_span.span.end == 13);
+            check(result.item.components.count == 2 && result.item.components.start.arena_index == 1);
+            check(result.item.components.start.generation == 42 && result.item.span.source_id == 12);
+            check(result.item.span.span.start == 4 && result.item.span.span.end == 47);
+            check(members[0].source_span.span.start == 15 && members[0].source_span.span.end == 26);
+            check(members[1].source_span.span.start == 27 && members[1].source_span.span.end == 33);
+            check(result.item.alias.source_span.span.start == 41 && result.item.alias.source_span.span.end == 47);
+            let after_use: |input|::ParserCursor = |input|::cursor_advance(@stream, result.rest);
+            let second: |imports|::ImportResult = |imports|::parse_use_item(source, @stream, after_use, @mutable members[..], 2u32, 42u32);
+            check(second.status in |imports|::ImportStatus::Parsed && second.rest.pos == second.rest.end);
+            check(second.item.root.kind == |ids|::IDENT_KIND_MISSING && second.item.components.start.arena_index == 3);
+            check(second.item.alias.source_span.span.start == 53 && second.item.alias.source_span.span.end == 59);
+            check(members[2].source_span.span.start == 53 && members[0].source_span.span.start == 15);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -78,14 +80,16 @@ machine accepted(
 )
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    mutable members: [|ids|::Identifier; 3];
-    let parsed: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
-    check(parsed.status in |imports|::ImportStatus::Parsed && parsed.rest.pos == parsed.rest.end);
-    check(parsed.item.alias.source_span.span.start == start && parsed.item.alias.source_span.span.end == end);
-    check(parsed.item.alias.kind == |ids|::IDENT_KIND_SOURCE_BACKED && parsed.item.alias.source_gen == 42);
+            mutable members: [|ids|::Identifier; 3];
+            let parsed: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
+            check(parsed.status in |imports|::ImportStatus::Parsed && parsed.rest.pos == parsed.rest.end);
+            check(parsed.item.alias.source_span.span.start == start && parsed.item.alias.source_span.span.end == end);
+            check(parsed.item.alias.kind == |ids|::IDENT_KIND_SOURCE_BACKED && parsed.item.alias.source_gen == 42);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -111,16 +115,18 @@ machine refused(
 ) -> |imports|::ImportStatus
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    mutable members: [|ids|::Identifier; 3];
-    let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
-    check(result.error_span.source_id == 12 && result.error_span.start == start && result.error_span.end == end);
-    check(result.item.components.count == 0);
-    let status_out: |imports|::ImportStatus = result.status;
-    |tokens|::compact_token_stream_release(move stream);
-    status_out
+            mutable members: [|ids|::Identifier; 3];
+            let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
+            check(result.error_span.source_id == 12 && result.error_span.start == start && result.error_span.end == end);
+            check(result.item.components.count == 0);
+            let status_out: |imports|::ImportStatus = result.status;
+            |tokens|::compact_token_stream_release(move stream);
+            status_out
         }
     };
 }
@@ -148,25 +154,27 @@ public machine test_refused_imports_leave_the_identifier_page_ready_for_the_next
     satisfies ImportTests::run
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    mutable members: [|ids|::Identifier; 3];
-    let retained: |imports|::ImportResult = parse("use retained.omg;", @mutable stream, @mutable members[..], 0);
-    check(retained.status in |imports|::ImportStatus::Parsed);
-    let used: u32 = retained.item.components.count;
-    check(used == 1);
-    let missing: |imports|::ImportResult = parse("use library/value-cell.omg as chosen", @mutable stream, @mutable members[..], used);
-    check(missing.status in |imports|::ImportStatus::ExpectedSemicolon);
-    check(missing.item.components.start.arena_index == 0 && missing.item.components.count == 0);
-    let writer: |imports|::ImportResult = parse("use library/writer.omg;", @mutable stream, @mutable members[..], used);
-    check(writer.status in |imports|::ImportStatus::Parsed);
-    check(writer.item.components.start.arena_index == 2 && writer.item.components.count == 2);
-    check(writer.item.components.start.generation == retained.item.components.start.generation);
-    check(members[0].source_span.span.start == 4 && members[0].source_span.span.end == 12);
-    check(members[1].source_span.span.start == 4 && members[1].source_span.span.end == 11);
-    check(members[2].source_span.span.start == 12 && members[2].source_span.span.end == 18);
-    check(writer.item.alias.source_span.span.start == 12 && writer.item.alias.source_span.span.end == 18);
+            mutable members: [|ids|::Identifier; 3];
+            let retained: |imports|::ImportResult = parse("use retained.omg;", @mutable stream, @mutable members[..], 0);
+            check(retained.status in |imports|::ImportStatus::Parsed);
+            let used: u32 = retained.item.components.count;
+            check(used == 1);
+            let missing: |imports|::ImportResult = parse("use library/value-cell.omg as chosen", @mutable stream, @mutable members[..], used);
+            check(missing.status in |imports|::ImportStatus::ExpectedSemicolon);
+            check(missing.item.components.start.arena_index == 0 && missing.item.components.count == 0);
+            let writer: |imports|::ImportResult = parse("use library/writer.omg;", @mutable stream, @mutable members[..], used);
+            check(writer.status in |imports|::ImportStatus::Parsed);
+            check(writer.item.components.start.arena_index == 2 && writer.item.components.count == 2);
+            check(writer.item.components.start.generation == retained.item.components.start.generation);
+            check(members[0].source_span.span.start == 4 && members[0].source_span.span.end == 12);
+            check(members[1].source_span.span.start == 4 && members[1].source_span.span.end == 11);
+            check(members[2].source_span.span.start == 12 && members[2].source_span.span.end == 18);
+            check(writer.item.alias.source_span.span.start == 12 && writer.item.alias.source_span.span.end == 18);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -176,13 +184,15 @@ public machine test_full_identifier_page()
     satisfies ImportTests::run
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    mutable members: [|ids|::Identifier; 1];
-    let result: |imports|::ImportResult = parse("use library/writer.omg;", @mutable stream, @mutable members[..], 0);
-    check(result.status in |imports|::ImportStatus::PageFull && result.item.components.count == 0);
-    check(result.error_span.start == 12 && result.error_span.end == 18);
+            mutable members: [|ids|::Identifier; 1];
+            let result: |imports|::ImportResult = parse("use library/writer.omg;", @mutable stream, @mutable members[..], 0);
+            check(result.status in |imports|::ImportStatus::PageFull && result.item.components.count == 0);
+            check(result.error_span.start == 12 && result.error_span.end == 18);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -195,19 +205,22 @@ machine file_check(
 ) -> |imports|::FileImportCheck
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
-    check(scan.status == |lexer|::OK);
-    let first: |input|::ParserCursor = |input|::cursor_new(@stream, 12u32);
-    mutable members: [|ids|::Identifier; 16];
-    mutable items: [|imports|::UseItem; 4];
-    let out_check: |imports|::FileImportCheck = entries(source, @stream, first, @mutable items[..], 0, @mutable members[..], 0, generation);
-    |tokens|::compact_token_stream_release(move stream);
-    out_check
+            let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+            check(scan.status == |lexer|::OK);
+            let first: |input|::ParserCursor = |input|::cursor_new(@stream, 12u32);
+            mutable members: [|ids|::Identifier; 16];
+            mutable items: [|imports|::UseItem; 4];
+            let out_check: |imports|::FileImportCheck = entries(source, @stream, first, @mutable items[..], 0, @mutable members[..], 0, generation);
+            |tokens|::compact_token_stream_release(move stream);
+            out_check
         }
     };
+
     machine entries(
         source: @[u8],
         stream: @|tokens|::CompactTokenStream,
@@ -276,15 +289,17 @@ public machine test_interleaved_imports_preserve_duplicate_sites()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use z.omg; use z.omg; use a.omg; data Record {} use one.omg; use two.omg; use three.omg; use four.omg; use five.omg; use six.omg; use seven.omg; use eight.omg; use nine.omg; use ten.omg; use eleven.omg; use twelve.omg; use thirteen.omg; use last.omg as a;";
-    match |syntax|::parse_text(source, @mutable file) {
-        |syntax|::ParseResult::Parse { error } -> check(error.start == source.length - 2 && error.end == source.length - 1),
-        _ -> check(false)
-    };
-    check(file.roots.count == 0 && file.roots.import_count == 0);
+            let source: @[u8] = "use z.omg; use z.omg; use a.omg; data Record {} use one.omg; use two.omg; use three.omg; use four.omg; use five.omg; use six.omg; use seven.omg; use eight.omg; use nine.omg; use ten.omg; use eleven.omg; use twelve.omg; use thirteen.omg; use last.omg as a;";
+            match |syntax|::parse_text(source, @mutable file) {
+                |syntax|::ParseResult::Parse { error } -> check(error.start == source.length - 2 && error.end == source.length - 1),
+                _ -> check(false)
+            };
+            check(file.roots.count == 0 && file.roots.import_count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -321,41 +336,43 @@ public machine test_file_roots_share_one_identifier_page()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as text_init } -> {
             mutable text: |syntax|::ParsedText = move text_init;
-    let result: |syntax|::ParseResult = |syntax|::parse_text(
-        "package graphics.geometry; use math/vector.omg; package layout use layout/point.omg as local;",
-        @mutable text
-    );
-    check(result in |syntax|::ParseResult::Complete);
-    check(text.roots.count == 4 && text.roots.import_count == 2 && text.roots.used == 7u32);
-    match text.roots.items[2] {
-        |parser|::Root::Package { declaration } -> {
-            check(declaration.path.start.arena_index == 5u32 && declaration.path.count == 1u32);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match text.roots.items[3] {
-        |parser|::Root::Use { index } -> {
-            check(index == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(text.roots.imports[0].components.start.arena_index == 3u32);
-    check(text.roots.imports[1].components.start.arena_index == 6u32 && text.roots.imports[1].components.count == 2u32);
-    check(|syntax|::parse_text("use reader.omg; package layout; use reader.omg;", @mutable text) in |syntax|::ParseResult::Parse);
-    check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
-    check(|syntax|::parse_text("use reader.omg; machine", @mutable text) in |syntax|::ParseResult::Parse);
-    check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
-    check(|syntax|::parse_text("use reader.omg;", @mutable text) in |syntax|::ParseResult::Complete);
-    check(text.roots.count == 1 && text.roots.used == 1u32);
-    check(|syntax|::parse_text("/*", @mutable text) in |syntax|::ParseResult::Lex);
-    check(text.roots.count == 0);
+            let result: |syntax|::ParseResult = |syntax|::parse_text(
+                "package graphics.geometry; use math/vector.omg; package layout use layout/point.omg as local;",
+                @mutable text
+            );
+            check(result in |syntax|::ParseResult::Complete);
+            check(text.roots.count == 4 && text.roots.import_count == 2 && text.roots.used == 7u32);
+            match |parser|::root_items_get(@text.roots, 2) {
+                |parser|::Root::Package { declaration } -> {
+                    check(declaration.path.start.arena_index == 5u32 && declaration.path.count == 1u32);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |parser|::root_items_get(@text.roots, 3) {
+                |parser|::Root::Use { index } -> {
+                    check(index == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|parser|::root_imports_get(@text.roots, 0).components.start.arena_index == 3u32);
+            check(|parser|::root_imports_get(@text.roots, 1).components.start.arena_index == 6u32 && |parser|::root_imports_get(@text.roots, 1).components.count == 2u32);
+            check(|syntax|::parse_text("use reader.omg; package layout; use reader.omg;", @mutable text) in |syntax|::ParseResult::Parse);
+            check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
+            check(|syntax|::parse_text("use reader.omg; machine", @mutable text) in |syntax|::ParseResult::Parse);
+            check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
+            check(|syntax|::parse_text("use reader.omg;", @mutable text) in |syntax|::ParseResult::Complete);
+            check(text.roots.count == 1 && text.roots.used == 1u32);
+            check(|syntax|::parse_text("/*", @mutable text) in |syntax|::ParseResult::Lex);
+            check(text.roots.count == 0);
             |syntax|::parsed_text_release(move text);
         }
     };
@@ -365,25 +382,27 @@ public machine test_type_qualifiers_follow_imports_and_keep_declaration_spans()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "public data D { x: | /*c*/ a|::M::T; y: [|z|::U]; w: |a|::W; } use z.omg; use idle.omg; use lib.omg as a; data A = |a|::K; data Q = |A|::T;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.import_count == 3 && file.roots.qualifiers.used == 4);
-    check(file.roots.imports[0].qualifiers.start.generation == 1 && file.roots.imports[0].qualifiers.start.arena_index == 1);
-    check(file.roots.imports[0].qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 41);
-    check(file.roots.imports[1].qualifiers.count == 0 && file.roots.imports[1].qualifiers.start.arena_index == 0);
-    check(file.roots.imports[2].qualifiers.start.generation == 1 && file.roots.imports[2].qualifiers.start.arena_index == 2);
-    check(file.roots.imports[2].qualifiers.count == 3);
-    let first: |page|::FileQualifier = file.roots.qualifiers.rows[1];
-    let second: |page|::FileQualifier = file.roots.qualifiers.rows[2];
-    let third: |page|::FileQualifier = file.roots.qualifiers.rows[3];
-    check(first.offset == 19 && second.offset == 53 && third.offset == 115);
-    check(first.declaration.start == 0 && first.declaration.end == 62);
-    check(second.declaration.start == 0 && second.declaration.end == 62);
-    check(third.declaration.start == 106 && third.declaration.end == 122);
-    check(!first.in_machine_body && first.role in |page|::FileQualifierRole::Code);
+            let source: @[u8] = "public data D { x: | /*c*/ a|::M::T; y: [|z|::U]; w: |a|::W; } use z.omg; use idle.omg; use lib.omg as a; data A = |a|::K; data Q = |A|::T;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.import_count == 3 && file.roots.qualifiers.used == 4);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.start.generation == 1 && |parser|::root_imports_get(@file.roots, 0).qualifiers.start.arena_index == 1);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 41);
+            check(|parser|::root_imports_get(@file.roots, 1).qualifiers.count == 0 && |parser|::root_imports_get(@file.roots, 1).qualifiers.start.arena_index == 0);
+            check(|parser|::root_imports_get(@file.roots, 2).qualifiers.start.generation == 1 && |parser|::root_imports_get(@file.roots, 2).qualifiers.start.arena_index == 2);
+            check(|parser|::root_imports_get(@file.roots, 2).qualifiers.count == 3);
+            let first: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+            let second: |page|::FileQualifier = file.roots.qualifiers.rows[2];
+            let third: |page|::FileQualifier = file.roots.qualifiers.rows[3];
+            check(first.offset == 19 && second.offset == 53 && third.offset == 115);
+            check(first.declaration.start == 0 && first.declaration.end == 62);
+            check(second.declaration.start == 0 && second.declaration.end == 62);
+            check(third.declaration.start == 106 && third.declaration.end == 122);
+            check(!first.in_machine_body && first.role in |page|::FileQualifierRole::Code);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -393,18 +412,20 @@ public machine test_reusing_file_clears_type_qualifiers()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("use a.omg; data D = |a|::X;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 1);
-    check(|syntax|::parse_text("data D = |a|::X;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.import_count == 0 && file.roots.qualifiers.used == 0);
-    check(|syntax|::parse_text("use a.omg; use a.omg;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("use a.omg; data D = |a|::X; use a.omg;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.qualifiers.used == 0 && file.roots.import_count == 0);
-    check(|syntax|::parse_text("use a.omg; data D = X;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 0 && file.roots.imports[0].qualifiers.count == 0);
+            check(|syntax|::parse_text("use a.omg; data D = |a|::X;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 1);
+            check(|syntax|::parse_text("data D = |a|::X;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.import_count == 0 && file.roots.qualifiers.used == 0);
+            check(|syntax|::parse_text("use a.omg; use a.omg;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("use a.omg; data D = |a|::X; use a.omg;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.qualifiers.used == 0 && file.roots.import_count == 0);
+            check(|syntax|::parse_text("use a.omg; data D = X;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 0 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -414,21 +435,23 @@ public machine test_machine_signature_qualifiers_belong_to_machine_name()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use util.omg; machine first(a: |util|::Byte) -> |util|::Word {} machine Box::run(b: |util|::Byte) {}";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 3);
-    check(file.roots.imports[0].qualifiers.start.arena_index == 1 && file.roots.imports[0].qualifiers.count == 3);
-    let parameter: |page|::FileQualifier = file.roots.qualifiers.rows[0];
-    let returned: |page|::FileQualifier = file.roots.qualifiers.rows[1];
-    let attached: |page|::FileQualifier = file.roots.qualifiers.rows[2];
-    check(parameter.offset == 31 && returned.offset == 48 && attached.offset == 84);
-    check(parameter.declaration.start == 22 && parameter.declaration.end == 27);
-    check(returned.declaration.start == 22 && returned.declaration.end == 27);
-    check(attached.declaration.start == 72 && attached.declaration.end == 80);
-    check(!parameter.in_machine_body && !returned.in_machine_body && !attached.in_machine_body);
+            let source: @[u8] = "use util.omg; machine first(a: |util|::Byte) -> |util|::Word {} machine Box::run(b: |util|::Byte) {}";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 3);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.start.arena_index == 1 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 3);
+            let parameter: |page|::FileQualifier = file.roots.qualifiers.rows[0];
+            let returned: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+            let attached: |page|::FileQualifier = file.roots.qualifiers.rows[2];
+            check(parameter.offset == 31 && returned.offset == 48 && attached.offset == 84);
+            check(parameter.declaration.start == 22 && parameter.declaration.end == 27);
+            check(returned.declaration.start == 22 && returned.declaration.end == 27);
+            check(attached.declaration.start == 72 && attached.declaration.end == 80);
+            check(!parameter.in_machine_body && !returned.in_machine_body && !attached.in_machine_body);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -438,22 +461,24 @@ public machine test_machine_head_and_signature_share_the_qualified_owner()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "public boundary machine [] |lib|::Table::at(x: |lib|::K) -> |lib|::V; use lib.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.import_count == 1 && file.roots.qualifiers.used == 3);
-    check(file.roots.imports[0].qualifiers.count == 3 && file.roots.imports[0].qualifiers.start.arena_index == 1);
-    let head: |page|::FileQualifier = file.roots.qualifiers.rows[0];
-    let parameter: |page|::FileQualifier = file.roots.qualifiers.rows[1];
-    let returned: |page|::FileQualifier = file.roots.qualifiers.rows[2];
-    check(head.offset == 27 && parameter.offset == 47 && returned.offset == 60);
-    check(head.declaration.start == 27 && head.declaration.end == 43);
-    check(parameter.declaration.start == head.declaration.start && returned.declaration.end == head.declaration.end);
-    check(head.role in |page|::FileQualifierRole::Code && !head.in_machine_body);
-    check(|syntax|::parse_text("use lib.omg; machine |lib|::T::f() {} machine |lib|::() {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.qualifiers.used == 0 && file.roots.import_count == 0);
+            let source: @[u8] = "public boundary machine [] |lib|::Table::at(x: |lib|::K) -> |lib|::V; use lib.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.import_count == 1 && file.roots.qualifiers.used == 3);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 3 && |parser|::root_imports_get(@file.roots, 0).qualifiers.start.arena_index == 1);
+            let head: |page|::FileQualifier = file.roots.qualifiers.rows[0];
+            let parameter: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+            let returned: |page|::FileQualifier = file.roots.qualifiers.rows[2];
+            check(head.offset == 27 && parameter.offset == 47 && returned.offset == 60);
+            check(head.declaration.start == 27 && head.declaration.end == 43);
+            check(parameter.declaration.start == head.declaration.start && returned.declaration.end == head.declaration.end);
+            check(head.role in |page|::FileQualifierRole::Code && !head.in_machine_body);
+            check(|syntax|::parse_text("use lib.omg; machine |lib|::T::f() {} machine |lib|::() {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.qualifiers.used == 0 && file.roots.import_count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -463,21 +488,23 @@ public machine test_expression_qualifiers_keep_signature_and_body_uses_in_source
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine Box::f(a: [u8; |lib|::N]) -> |lib|::T { | /*x*/ lib | :: T::value + a. |lib|::T::size } use lib.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 4 && file.roots.imports[0].qualifiers.count == 4);
-    let extent: |page|::FileQualifier = file.roots.qualifiers.rows[0];
-    let result: |page|::FileQualifier = file.roots.qualifiers.rows[1];
-    let path: |page|::FileQualifier = file.roots.qualifiers.rows[2];
-    let member: |page|::FileQualifier = file.roots.qualifiers.rows[3];
-    check(extent.offset == 23 && result.offset == 37 && path.offset == 48 && member.offset == 79);
-    check(!extent.in_machine_body && !result.in_machine_body && path.in_machine_body && member.in_machine_body);
-    check(extent.declaration.start == 8 && extent.declaration.end == 14);
-    check(path.declaration.start == 8 && member.declaration.end == 14);
-    check(path.role in |page|::FileQualifierRole::Code && member.role in |page|::FileQualifierRole::Code);
+            let source: @[u8] = "machine Box::f(a: [u8; |lib|::N]) -> |lib|::T { | /*x*/ lib | :: T::value + a. |lib|::T::size } use lib.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 4 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 4);
+            let extent: |page|::FileQualifier = file.roots.qualifiers.rows[0];
+            let result: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+            let path: |page|::FileQualifier = file.roots.qualifiers.rows[2];
+            let member: |page|::FileQualifier = file.roots.qualifiers.rows[3];
+            check(extent.offset == 23 && result.offset == 37 && path.offset == 48 && member.offset == 79);
+            check(!extent.in_machine_body && !result.in_machine_body && path.in_machine_body && member.in_machine_body);
+            check(extent.declaration.start == 8 && extent.declaration.end == 14);
+            check(path.declaration.start == 8 && member.declaration.end == 14);
+            check(path.role in |page|::FileQualifierRole::Code && member.role in |page|::FileQualifierRole::Code);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -487,23 +514,25 @@ public machine test_expression_qualifiers_group_by_alias_and_rewind()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use lib.omg; public data Row = [u8; |lib|::T::N]; machine g() { |other|::V; |lib|::X } use other.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 3 && file.roots.imports[0].qualifiers.count == 2);
-    check(file.roots.imports[1].qualifiers.start.arena_index == 3 && file.roots.imports[1].qualifiers.count == 1);
-    let extent: |page|::FileQualifier = file.roots.qualifiers.rows[0];
-    let last: |page|::FileQualifier = file.roots.qualifiers.rows[1];
-    let other: |page|::FileQualifier = file.roots.qualifiers.rows[2];
-    check(extent.offset == 36 && !extent.in_machine_body && extent.declaration.start == 13 && extent.declaration.end == 49);
-    check(last.offset == 76 && last.in_machine_body && last.declaration.start == 58);
-    check(other.offset == 64 && other.in_machine_body && other.declaration.end == 59);
-    check(|syntax|::parse_text("use lib.omg; machine bad() { |lib|::T + }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
-    check(|syntax|::parse_text("use lib.omg; machine clean() { a.b }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 0 && file.roots.imports[0].qualifiers.count == 0);
+            let source: @[u8] = "use lib.omg; public data Row = [u8; |lib|::T::N]; machine g() { |other|::V; |lib|::X } use other.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 3 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2);
+            check(|parser|::root_imports_get(@file.roots, 1).qualifiers.start.arena_index == 3 && |parser|::root_imports_get(@file.roots, 1).qualifiers.count == 1);
+            let extent: |page|::FileQualifier = file.roots.qualifiers.rows[0];
+            let last: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+            let other: |page|::FileQualifier = file.roots.qualifiers.rows[2];
+            check(extent.offset == 36 && !extent.in_machine_body && extent.declaration.start == 13 && extent.declaration.end == 49);
+            check(last.offset == 76 && last.in_machine_body && last.declaration.start == 58);
+            check(other.offset == 64 && other.in_machine_body && other.declaration.end == 59);
+            check(|syntax|::parse_text("use lib.omg; machine bad() { |lib|::T + }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
+            check(|syntax|::parse_text("use lib.omg; machine clean() { a.b }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 0 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -513,16 +542,18 @@ public machine test_constructor_and_field_qualifiers_are_recorded_once()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("use lib.omg; machine build_it() { |lib|::T { | lib | :: Foo::x: |lib|::V } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 3 && file.roots.imports[0].qualifiers.count == 3);
-    let field: |page|::FileQualifier = file.roots.qualifiers.rows[1];
-    check(file.roots.qualifiers.rows[0].offset == 34 && field.offset == 45 && file.roots.qualifiers.rows[2].offset == 64);
-    check(field.in_machine_body && field.declaration.start == 21 && field.declaration.end == 29);
-    check(|syntax|::parse_text("use lib.omg; machine f() { T { |lib|::Other::field: } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
+            check(|syntax|::parse_text("use lib.omg; machine build_it() { |lib|::T { | lib | :: Foo::x: |lib|::V } }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 3 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 3);
+            let field: |page|::FileQualifier = file.roots.qualifiers.rows[1];
+            check(file.roots.qualifiers.rows[0].offset == 34 && field.offset == 45 && file.roots.qualifiers.rows[2].offset == 64);
+            check(field.in_machine_body && field.declaration.start == 21 && field.declaration.end == 29);
+            check(|syntax|::parse_text("use lib.omg; machine f() { T { |lib|::Other::field: } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.expressions.qualifier_count == 0 && file.roots.qualifiers.used == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -532,27 +563,30 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; |page|::FILE_QUALIFIER_CAPACITY * 8 + 64];
-    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use t.omg; machine f() { ");
-    let end: u64 = operands(@mutable source[..], first, |page|::FILE_QUALIFIER_CAPACITY);
-    let full: u64 = |src|::append_bytes(@mutable source[..], end, "0 }");
-    // One type use overflows the file collector without adding an expression.
-    let extra: u64 = |src|::append_bytes(@mutable source[..], full, " data D = |t|::T;");
-    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(file.roots.qualifiers.used == 0 && file.roots.tables.expressions.qualifier_count == 0);
-    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == |page|::FILE_QUALIFIER_CAPACITY);
-    check(file.roots.imports[0].qualifiers.start.arena_index == 1 && (file.roots.imports[0].qualifiers.count as u64) == |page|::FILE_QUALIFIER_CAPACITY);
-    let rows: @[|page|::FileQualifier] = @file.roots.qualifiers.rows[..];
-    let last: |page|::FileQualifier = rows[|page|::FILE_QUALIFIER_CAPACITY - 1];
-    check(file.roots.qualifiers.rows[0].offset == first && end >= 8 && last.offset == end - 8 && last.in_machine_body);
+            mutable source: [u8; |page|::FILE_QUALIFIER_CAPACITY * 8 + 64];
+            let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use t.omg; machine f() { ");
+            let end: u64 = operands(@mutable source[..], first, |page|::FILE_QUALIFIER_CAPACITY);
+            let full: u64 = |src|::append_bytes(@mutable source[..], end, "0 }");
+            // One type use overflows the file collector without adding an expression.
+            let extra: u64 = |src|::append_bytes(@mutable source[..], full, " data D = |t|::T;");
+            check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+            check(file.roots.qualifiers.used == 0 && file.roots.tables.expressions.qualifier_count == 0);
+            check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == |page|::FILE_QUALIFIER_CAPACITY);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.start.arena_index == 1 && (|parser|::root_imports_get(@file.roots, 0).qualifiers.count as u64) == |page|::FILE_QUALIFIER_CAPACITY);
+            let rows: @[|page|::FileQualifier] = @file.roots.qualifiers.rows[..];
+            let last: |page|::FileQualifier = rows[|page|::FILE_QUALIFIER_CAPACITY - 1];
+            check(file.roots.qualifiers.rows[0].offset == first && end >= 8 && last.offset == end - 8 && last.in_machine_body);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine operands(
         output: @mutable [u8],
         start: u64,
@@ -575,18 +609,20 @@ public machine test_root_paths_are_product_uses_only_at_their_own_offsets()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine f(b: u64) { Build::bind(b, |api|::Slot, | /*c*/ app|::main); |api|::help(); } use main.omg as app; use api.omg; use idle.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 3 && file.roots.import_count == 3);
-    check(|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
-    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 2));
-    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[1], 1));
-    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[2], 1));
-    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
-    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+            let source: @[u8] = "machine f(b: u64) { Build::bind(b, |api|::Slot, | /*c*/ app|::main); |api|::help(); } use main.omg as app; use api.omg; use idle.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 3 && file.roots.import_count == 3);
+            check(|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 0), 1));
+            check(!|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 0), 2));
+            check(!|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 1), 1));
+            check(!|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 2), 1));
+            check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
+            check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -598,16 +634,18 @@ public machine test_applied_reflection_preserves_each_file_qualifier_role()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use {omega}/language/core/types/reflect.omg as reflection; use {api}/types.omg as model; machine inspect(input: |model|::Visible) -> |reflection|::FieldInfo { |reflection|::field(|model|::Outcome::<[|model|::Visible; 2]>::Ready::value) }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.imports[0].qualifiers.count == 2 && file.roots.imports[1].qualifiers.count == 3);
-    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
-    check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Description);
-    check(file.roots.qualifiers.rows[4].role in |page|::FileQualifierRole::Description);
-    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[1], 1));
+            let source: @[u8] = "use {omega}/language/core/types/reflect.omg as reflection; use {api}/types.omg as model; machine inspect(input: |model|::Visible) -> |reflection|::FieldInfo { |reflection|::field(|model|::Outcome::<[|model|::Visible; 2]>::Ready::value) }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && |parser|::root_imports_get(@file.roots, 1).qualifiers.count == 3);
+            check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+            check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Description);
+            check(file.roots.qualifiers.rows[4].role in |page|::FileQualifierRole::Description);
+            check(!|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 1), 1));
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -617,18 +655,20 @@ public machine test_local_descriptions_defer_to_product_but_supplied_files_remai
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use main.omg as app; use {api}/items.omg; machine f() { _ = | r | :: parameter(|app|::Scheduler::notify::provider); _ = |r|::field(|items|::T::value); _ = |r|::case_of(|app|::Result::Ok); } use {omega}/language/core/types/reflect.omg as r;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.imports[0].qualifiers.count == 2 && file.roots.imports[1].qualifiers.count == 1);
-    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Description);
-    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Description);
-    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Description);
-    check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Code);
-    check(|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
-    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[1], 1));
+            let source: @[u8] = "use main.omg as app; use {api}/items.omg; machine f() { _ = | r | :: parameter(|app|::Scheduler::notify::provider); _ = |r|::field(|items|::T::value); _ = |r|::case_of(|app|::Result::Ok); } use {omega}/language/core/types/reflect.omg as r;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && |parser|::root_imports_get(@file.roots, 1).qualifiers.count == 1);
+            check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Description);
+            check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Description);
+            check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Description);
+            check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Code);
+            check(|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 0), 1));
+            check(!|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 1), 1));
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -638,17 +678,19 @@ public machine test_reflection_requires_the_installed_file_and_one_symbolic_argu
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use app.omg; use {omega}/language/core/types/reflect.omg as r; use {other}/language/core/types/reflect.omg as fake; machine f() { _ = |fake|::field(|app|::T::x); _ = |r|::field(|app|::get()); _ = |r|::field(|app|::T::x, 0); _ = |r|::other(|app|::T); }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.imports[0].qualifiers.count == 4);
-    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
-    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Code);
-    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
-    check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Code);
-    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
+            let source: @[u8] = "use app.omg; use {omega}/language/core/types/reflect.omg as r; use {other}/language/core/types/reflect.omg as fake; machine f() { _ = |fake|::field(|app|::T::x); _ = |r|::field(|app|::get()); _ = |r|::field(|app|::T::x, 0); _ = |r|::other(|app|::T); }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 4);
+            check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+            check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Code);
+            check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+            check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Code);
+            check(!|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 0), 1));
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -658,16 +700,18 @@ public machine test_reflected_local_alias_still_loads_for_an_ordinary_call()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use app.omg; use {omega}/language/core/types/reflect.omg; machine f(b: u64) { _ = |reflect|::field(|app|::T::x); _ = Build::service::<|app|::Output>(b); |app|::configure(b); }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.imports[0].qualifiers.count == 3);
-    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Description);
-    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Description);
-    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
-    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
+            let source: @[u8] = "use app.omg; use {omega}/language/core/types/reflect.omg; machine f(b: u64) { _ = |reflect|::field(|app|::T::x); _ = Build::service::<|app|::Output>(b); |app|::configure(b); }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 3);
+            check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Description);
+            check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Description);
+            check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+            check(!|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 0), 1));
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -677,15 +721,17 @@ public machine test_root_descriptions_and_invalid_calls_keep_host_imports()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use app.omg; machine f(b: u64) { Build::bind(b, Slot, |app|::describe()); Build::bind(b, 0, |app|::main); _ = Build::bind(b, Slot, |app|::main); }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 3);
-    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
-    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Code);
-    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+            let source: @[u8] = "use app.omg; machine f(b: u64) { Build::bind(b, Slot, |app|::describe()); Build::bind(b, 0, |app|::main); _ = Build::bind(b, Slot, |app|::main); }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 3);
+            check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+            check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Code);
+            check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -695,17 +741,19 @@ public machine test_build_record_shadowing_precedes_product_selection()
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use app.omg; machine f<const Build: Writer>(b: u64) { Build::bind(b, Slot, |app|::main); } machine g(b: u64) { Build::bind(b, Slot, |app|::main); } trait Writer { machine bind(x: u64); }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 2);
-    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
-    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
-    let local: @[u8] = "use app.omg; machine f(b: u64) { Build::bind(b, Slot, |app|::main); } trait Build { machine bind(x: u64); }";
-    check(|syntax|::parse_text(local, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+            let source: @[u8] = "use app.omg; machine f<const Build: Writer>(b: u64) { Build::bind(b, Slot, |app|::main); } machine g(b: u64) { Build::bind(b, Slot, |app|::main); } trait Writer { machine bind(x: u64); }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 2);
+            check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+            check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
+            let local: @[u8] = "use app.omg; machine f(b: u64) { Build::bind(b, Slot, |app|::main); } trait Build { machine bind(x: u64); }";
+            check(|syntax|::parse_text(local, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -715,14 +763,16 @@ public machine test_static_product_roles_cover_nested_arguments_but_not_runtime_
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use app.omg; use helper.omg; machine f(b: u64) { Build::select_provider::<|app|::Plan<|app|::T>, |app|::Map>(b, |helper|::choice); _ = b.tests.group::<|app|::Suite::run>(); }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 5 && file.roots.imports[0].qualifiers.count == 4);
-    check(|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
-    check(file.roots.qualifiers.rows[4].role in |page|::FileQualifierRole::Code);
+            let source: @[u8] = "use app.omg; use helper.omg; machine f(b: u64) { Build::select_provider::<|app|::Plan<|app|::T>, |app|::Map>(b, |helper|::choice); _ = b.tests.group::<|app|::Suite::run>(); }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 5 && |parser|::root_imports_get(@file.roots, 0).qualifiers.count == 4);
+            check(|qualifiers|::product_only(@file.roots.qualifiers, |parser|::root_imports_get(@file.roots, 0), 1));
+            check(file.roots.qualifiers.rows[4].role in |page|::FileQualifierRole::Code);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -732,15 +782,17 @@ public machine test_ordinary_generics_and_non_designated_operands_stay_host_uses
     satisfies ImportTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use api.omg; machine f(b: u64) { Other::select_provider::<|api|::A>(b); Build::accept_boundary::<|api|::B, |api|::C>(b); }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.qualifiers.used == 3);
-    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
-    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
-    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+            let source: @[u8] = "use api.omg; machine f(b: u64) { Other::select_provider::<|api|::A>(b); Build::accept_boundary::<|api|::B, |api|::C>(b); }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.qualifiers.used == 3);
+            check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+            check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
+            check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
             |syntax|::parsed_text_release(move file);
         }
     };

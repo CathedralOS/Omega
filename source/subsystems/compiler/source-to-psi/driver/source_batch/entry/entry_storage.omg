@@ -122,7 +122,7 @@ public machine storage_import(
         transition {
             index == roots.import_count -> found,
             _ -> {
-                let item: |imports|::UseItem = roots.imports[index];
+                let item: |imports|::UseItem = |parser|::root_imports_get(roots, index);
                 let alias: @[u8] = |calling|::text(source, item.alias);
                 transition {
                     alias.length == 0 || !|calling|::qualified(source, roots, parent.reference, alias, "HostedProgramEntry") ->
@@ -205,7 +205,7 @@ machine matches_arrival(
                     let signature: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, index);
                     let member: u64 = signature.path.start.arena_index as u64;
                     let name: |ids|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
-                        true -> roots.members[member - 1],
+                        true -> |parser|::root_members_get(roots, member - 1),
                         false -> |ids|::ident_missing()
                     };
                     let method: @[u8] = |calling|::text(source, name);
@@ -241,7 +241,7 @@ machine index_declarations(
         index == roots.count -> selected,
         index >= roots.items.length || index > 4294967295 -> 0,
         _ -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let next: u32 = match root {
                 |parser|::Root::Trait { declaration } -> {
                     match declaration.is_public && declaration.is_boundary && |keywords|::lexeme_equals(
@@ -249,7 +249,15 @@ machine index_declarations(
                             "HostedProgramEntry"
                         ) {
                         true ->
-                            |resolve|::index_trait_declaration(source, @roots.tables, @roots.signatures, @roots.members[..], declaration, index as u32, symbols),
+                            |resolve|::index_trait_declaration(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                |parser|::root_members_slice(roots),
+                                declaration,
+                                index as u32,
+                                symbols
+                            ),
                         false -> selected
                     }
                 },

@@ -2289,7 +2289,7 @@ machine root_kinds(
     transition remaining > 0 && remaining <= roots.items.length {
         false -> kinds,
         true -> {
-            let kind: u32 = match roots.items[remaining - 1] {
+            let kind: u32 = match |parser|::root_items_get(roots, remaining - 1) {
                 |parser|::Root::Constant { .. } -> KIND_CONSTANT,
                 |parser|::Root::Data { .. } -> KIND_DATA,
                 |parser|::Root::Trait { .. } -> KIND_TRAIT,
@@ -2358,17 +2358,17 @@ machine store_group_0(
         entry.roots_items.start > 18446744073709551615u64 - entry.roots_items.len -> false,
         entry.roots_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|parser|::Root>(@mutable block.roots_items, entry.roots_items.start + entry.roots_items.len) ->
             false,
-        !|slice|::copy_range::<|parser|::Root>(@page.roots.items[..], |dyn|::as_mut_slice::<|parser|::Root>(@mutable block.roots_items), 0u64, entry.roots_items.start, entry.roots_items.len) ->
+        !|slice|::copy_range::<|parser|::Root>(|parser|::root_items_slice(@page.roots), |dyn|::as_mut_slice::<|parser|::Root>(@mutable block.roots_items), 0u64, entry.roots_items.start, entry.roots_items.len) ->
             false,
         entry.roots_members.start > 18446744073709551615u64 - entry.roots_members.len -> false,
         entry.roots_members.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.roots_members, entry.roots_members.start + entry.roots_members.len) ->
             false,
-        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.members[..], |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.roots_members), 0u64, entry.roots_members.start, entry.roots_members.len) ->
+        !|slice|::copy_range::<|ids|::Identifier>(|parser|::root_members_slice(@page.roots), |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable block.roots_members), 0u64, entry.roots_members.start, entry.roots_members.len) ->
             false,
         entry.roots_imports.start > 18446744073709551615u64 - entry.roots_imports.len -> false,
         entry.roots_imports.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|imports|::UseItem>(@mutable block.roots_imports, entry.roots_imports.start + entry.roots_imports.len) ->
             false,
-        !|slice|::copy_range::<|imports|::UseItem>(@page.roots.imports[..], |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable block.roots_imports), 0u64, entry.roots_imports.start, entry.roots_imports.len) ->
+        !|slice|::copy_range::<|imports|::UseItem>(|parser|::root_imports_slice(@page.roots), |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable block.roots_imports), 0u64, entry.roots_imports.start, entry.roots_imports.len) ->
             false,
         entry.roots_signatures_items.start > 18446744073709551615u64 - entry.roots_signatures_items.len -> false,
         entry.roots_signatures_items.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::Machine>(@mutable block.roots_signatures_items, entry.roots_signatures_items.start + entry.roots_signatures_items.len) ->
@@ -2402,11 +2402,14 @@ machine load_group_0(
         entry.spelling_entries.len > 0 && !|string_pool|::string_pool_reserve_entries(@mutable page.roots.tables.spellings, entry.spelling_entries.len) -> false,
         !|slice|::copy_range::<|string_pool|::Occurrence>(|dyn|::as_slice::<|string_pool|::Occurrence>(@block.spelling_entries), |string_pool|::string_pool_entries_mut(@mutable page.roots.tables.spellings), entry.spelling_entries.start, 0u64, entry.spelling_entries.len) ->
             false,
-        !|slice|::copy_range::<|parser|::Root>(|dyn|::as_slice::<|parser|::Root>(@block.roots_items), @mutable page.roots.items[..], entry.roots_items.start, 0u64, entry.roots_items.len) ->
+        entry.roots_items.len > 0 && !|parser|::root_items_ensure_len(@mutable page.roots, entry.roots_items.len) -> false,
+        !|slice|::copy_range::<|parser|::Root>(|dyn|::as_slice::<|parser|::Root>(@block.roots_items), |parser|::root_items_mut_slice(@mutable page.roots), entry.roots_items.start, 0u64, entry.roots_items.len) ->
             false,
-        !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.roots_members), @mutable page.roots.members[..], entry.roots_members.start, 0u64, entry.roots_members.len) ->
+        entry.roots_members.len > 0 && !|parser|::root_members_ensure_len(@mutable page.roots, entry.roots_members.len) -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.roots_members), |parser|::root_members_mut_slice(@mutable page.roots), entry.roots_members.start, 0u64, entry.roots_members.len) ->
             false,
-        !|slice|::copy_range::<|imports|::UseItem>(|dyn|::as_slice::<|imports|::UseItem>(@block.roots_imports), @mutable page.roots.imports[..], entry.roots_imports.start, 0u64, entry.roots_imports.len) ->
+        entry.roots_imports.len > 0 && !|parser|::root_imports_ensure_len(@mutable page.roots, entry.roots_imports.len) -> false,
+        !|slice|::copy_range::<|imports|::UseItem>(|dyn|::as_slice::<|imports|::UseItem>(@block.roots_imports), |parser|::root_imports_mut_slice(@mutable page.roots), entry.roots_imports.start, 0u64, entry.roots_imports.len) ->
             false,
         !|slice|::copy_range::<|machines|::Machine>(|dyn|::as_slice::<|machines|::Machine>(@block.roots_signatures_items), |machines|::mach_items_mut_slice(@mutable page.roots.signatures), entry.roots_signatures_items.start, 0u64, entry.roots_signatures_items.len) ->
             false,

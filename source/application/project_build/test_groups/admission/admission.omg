@@ -119,7 +119,7 @@ machine select(
         root == count || count > parsed.items.length || count > binding.root_syms.length -> 0,
         imports > roots.imports.length || members > roots.members.length || names > parsed.members.length -> 0,
         _ -> {
-            let item: |parser|::Root = parsed.items[root];
+            let item: |parser|::Root = |parser|::root_items_get(parsed, root);
             let projected: Projection = match item {
                 |parser|::Root::Trait { declaration as definition } ->
                     match required {
@@ -144,8 +144,8 @@ machine select(
                         resolved,
                         |symbols|::ROOT_SYMBOL,
                         roots.tables.text.sources[0].generation,
-                        @roots.imports[..imports],
-                        @roots.members[..members],
+                        @|parser|::root_imports_slice(roots)[..imports],
+                        @|parser|::root_members_slice(roots)[..members],
                         build_pool,
                         product_pool,
                         file,
@@ -156,7 +156,7 @@ machine select(
                         root,
                         declaration,
                         @parsed.signatures,
-                        @parsed.members[..names],
+                        @|parser|::root_members_slice(parsed)[..names],
                         binding.module_scope
                     )
                 }

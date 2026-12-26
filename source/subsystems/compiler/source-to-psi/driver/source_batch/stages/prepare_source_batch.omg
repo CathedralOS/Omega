@@ -75,7 +75,7 @@ public machine prepare_file_headers(
         transition index < roots.count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
-                let root: |parser|::Root = roots.items[index];
+                let root: |parser|::Root = |parser|::root_items_get(roots, index);
                 match root {
                     |parser|::Root::Data { item } ->
                         match item {
@@ -258,7 +258,7 @@ machine prepare_page(
         transition index < roots.count {
             false -> count,
             true -> {
-                let root: |parser|::Root = roots.items[index];
+                let root: |parser|::Root = |parser|::root_items_get(roots, index);
                 match root {
                     |parser|::Root::Constant { declaration } -> {
                         let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
@@ -287,7 +287,7 @@ machine prepare_roots(
         false -> {},
         true -> {
             let declarations: bool8 = declares(phase);
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             match root {
                 _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
                 _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
@@ -2077,7 +2077,7 @@ machine scan_const_strings(
     transition index >= roots.count {
         true -> ModuleResult::Complete,
         false -> {
-            let ok: bool8 = match roots.items[index] {
+            let ok: bool8 = match |parser|::root_items_get(roots, index) {
                 |parser|::Root::Constant { .. } -> {
                     let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
                     materialize_one_string_const(roots, decoded, decoded_len, sym, prepared)

@@ -422,9 +422,9 @@ machine resolve_import_from_roots(
     transition import_ordinal >= roots.imports.length || used_members > roots.members.length {
         true -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
         false -> {
-            let first_comp: u64 = roots.imports[import_ordinal].components.start.arena_index as u64;
-            let comp_count: u64 = roots.imports[import_ordinal].components.count as u64;
-            let root_ident: |syntax_ids|::Identifier = roots.imports[import_ordinal].root;
+            let first_comp: u64 = |parser|::root_imports_get(roots, import_ordinal).components.start.arena_index as u64;
+            let comp_count: u64 = |parser|::root_imports_get(roots, import_ordinal).components.count as u64;
+            let root_ident: |syntax_ids|::Identifier = |parser|::root_imports_get(roots, import_ordinal).root;
             transition first_comp > 0u64 && comp_count > 0u64 {
                 false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
                 true -> {
@@ -440,7 +440,7 @@ machine resolve_import_from_roots(
                                 importer_package,
                                 importer_source,
                                 root_ident,
-                                @roots.members[start_idx..end_idx]
+                                @|parser|::root_members_slice(roots)[start_idx..end_idx]
                             )
                     }
                 }

@@ -301,7 +301,7 @@ machine boundary(
             transition index < roots.count && index < roots.items.length {
                 false -> missing,
                 true -> {
-                    let root: |parser|::Root = roots.items[index];
+                    let root: |parser|::Root = |parser|::root_items_get(roots, index);
                     match root {
                         |parser|::Root::Trait { declaration } ->
                             match declaration.refines.arena_index == 0 && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0 {
@@ -506,7 +506,7 @@ machine index_requirements(
                                         @roots.signatures,
                                         @roots.parameters,
                                         @roots.clauses,
-                                        @roots.members[..],
+                                        |parser|::root_members_slice(roots),
                                         signature,
                                         symbol,
                                         table
@@ -607,7 +607,7 @@ public machine type_arrival_record(
             transition index < roots.count && index < roots.items.length {
                 false -> false,
                 true -> {
-                    let root: |parser|::Root = roots.items[index];
+                    let root: |parser|::Root = |parser|::root_items_get(roots, index);
                     transition root {
                         |parser|::Root::Data { item } -> type_record(source, roots, item, owner, table, @mutable surface.types),
                         _ -> false

@@ -236,8 +236,8 @@ machine from_page(
                     @pool[start..start + length],
                     file,
                     generation,
-                    @roots.imports[..count],
-                    @roots.members[..members],
+                    @|parser|::root_imports_slice(roots)[..count],
+                    @|parser|::root_members_slice(roots)[..members],
                     output
                 ) {
                 |imports|::Selection::Refused -> Request::Refused,
@@ -245,7 +245,7 @@ machine from_page(
                     transition {
                         ordinal >= count || ordinal >= roots.imports.length -> Request::Refused,
                         _ -> {
-                            let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[ordinal]);
+                            let import_route: |import_paths|::Route = |import_paths|::route(|parser|::root_imports_get(roots, ordinal));
                             let first: u64 = import_route.alias_start;
                             let limit: u64 = import_route.alias_end;
                             transition {

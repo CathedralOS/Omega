@@ -269,8 +269,8 @@ machine resolve_operand_in_roots(
                         source,
                         source_id,
                         roots.tables.text.sources[0].generation,
-                        @roots.imports[..import_count],
-                        @roots.members[..member_count],
+                        @|parser|::root_imports_slice(roots)[..import_count],
+                        @|parser|::root_members_slice(roots)[..member_count],
                         written,
                         true,
                         @mutable selected_header,
@@ -288,7 +288,7 @@ machine resolve_operand_in_roots(
                     transition {
                         ordinal >= import_count || ordinal >= roots.imports.length -> false,
                         _ -> {
-                            let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[ordinal]);
+                            let import_route: |import_paths|::Route = |import_paths|::route(|parser|::root_imports_get(roots, ordinal));
                             let begin: u64 = import_route.alias_start;
                             let end: u64 = import_route.alias_end;
                             transition {
@@ -316,8 +316,8 @@ machine resolve_operand_in_roots(
                                                         source,
                                                         source_id,
                                                         roots.tables.text.sources[0].generation,
-                                                        @roots.imports[..import_count],
-                                                        @roots.members[..member_count],
+                                                        @|parser|::root_imports_slice(roots)[..import_count],
+                                                        @|parser|::root_members_slice(roots)[..member_count],
                                                         arg_slice,
                                                         retained,
                                                         @mutable first_arg,

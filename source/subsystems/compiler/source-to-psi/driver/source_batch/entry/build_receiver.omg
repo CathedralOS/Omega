@@ -48,7 +48,7 @@ machine inspect(
                     absent,
                 page.root_syms[index] != selected || |symbols|::machine_name_spans_get(resolved, slot).source_id != page.source_id -> absent,
                 _ ->
-                    match roots.items[index] {
+                    match |parser|::root_items_get(roots, index) {
                         |parser|::Root::Machine { declaration } -> admit_machine(roots, page, resolved, info, selected, declaration),
                         _ -> absent
                     }

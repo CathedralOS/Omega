@@ -473,7 +473,8 @@ machine publish(
     let start: u64 = page.used as u64;
     transition {
         children.length == 0 -> true,
-        start >= page.items.length || children.length > page.items.length - start || start > 4294967295u64 - children.length -> false,
+        start >= page.items.length || start >= 4294967294u64 || children.length > page.items.length - start || children.length > 4294967294u64 || start > 4294967294u64 - children.length ->
+            false,
         _ -> {
             copy_children(@mutable |declarations|::mach_items_mut_slice(page)[start..start + children.length], children, 0);
             item.nested_machines = |spans|::PageHandleSpan {

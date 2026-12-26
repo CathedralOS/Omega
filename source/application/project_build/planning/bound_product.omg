@@ -248,8 +248,8 @@ public machine select_imports(
                 source,
                 inputs.files[0].source_id.index,
                 1,
-                @roots.imports[..count],
-                @roots.members[..used],
+                @|parser|::root_imports_slice(roots)[..count],
+                @|parser|::root_members_slice(roots)[..used],
                 @workspace.selected,
                 @mutable workspace.imports
             );
@@ -447,7 +447,7 @@ machine binding_pages_loop(
                     false,
                 pages.files[page].source_id.index != page -> false,
                 _ -> {
-                    let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[ordinal]);
+                    let import_route: |import_paths|::Route = |import_paths|::route(|parser|::root_imports_get(roots, ordinal));
                     let start: u64 = import_route.alias_start;
                     let end: u64 = import_route.alias_end;
                     output[entry_index] = |imported|::Page {
@@ -858,7 +858,7 @@ machine entry_id(
                 _ -> {
                     let row: |ir|::LoweredMachine = |ir|::machines_at(@checked.lowered, (id - 1) as u64);
                     let limit: u64 = (row.block_start as u64) + (row.block_count as u64);
-                    let item: |parser|::Root = checked.parsed.roots.items[root];
+                    let item: |parser|::Root = |parser|::root_items_get(@checked.parsed.roots, root);
                     let body: bool8 = match item {
                         |parser|::Root::Machine { declaration } -> {
                             match {

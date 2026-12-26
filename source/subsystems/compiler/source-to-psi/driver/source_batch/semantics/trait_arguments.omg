@@ -69,7 +69,7 @@ public machine check(
             let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@roots.tables.type_references, id - 1);
             match node {
                 |refs|::TypeReferenceNode::Generic { arguments,.. } -> {
-                    let trait_root: |parser|::Root = roots.items[owner];
+                    let trait_root: |parser|::Root = |parser|::root_items_get(roots, owner);
                     match trait_root {
                         |parser|::Root::Trait { declaration } ->
                             arguments_match(source, roots, table, root_syms, declaration.generics.type_parameters, arguments, arguments.count, typed),
@@ -141,7 +141,7 @@ machine arguments_match(
                                         root_syms,
                                         formal.name,
                                         symbol(table, type_reference),
-                                        roots.items[implementation],
+                                        |parser|::root_items_get(roots, implementation),
                                         typed
                                     ),
                                 _ -> mismatch(typed, formal.name)
@@ -169,7 +169,7 @@ machine select_provider(
     transition {
         required >= roots.count || required >= roots.items.length -> mismatch(typed, name),
         _ -> {
-            let schema_root: |parser|::Root = roots.items[required];
+            let schema_root: |parser|::Root = |parser|::root_items_get(roots, required);
             match schema_root {
                 |parser|::Root::Trait { declaration } -> check_bound(source, roots, table, root_syms, name, schema, selected, declaration, typed),
                 _ -> mismatch(typed, name)
@@ -214,7 +214,7 @@ machine check_provider(
         root >= roots.count || root >= roots.items.length || symbol(table, provider.trait_reference) != base || provider.generics.type_parameters.count != 0 ->
             mismatch(typed, provider.alias),
         _ -> {
-            let parent: |parser|::Root = roots.items[root];
+            let parent: |parser|::Root = |parser|::root_items_get(roots, root);
             match parent {
                 |parser|::Root::Trait { declaration } ->
                     match {
@@ -466,7 +466,7 @@ machine requirements(
             transition {
                 at == 0 || at > roots.members.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 _ -> {
-                    let name: |ids|::Identifier = roots.members[at - 1];
+                    let name: |ids|::Identifier = |parser|::root_members_get(roots, at - 1);
                     let operation: u32 = |symbols|::find_child_by_decl_and_kind(table, base_symbol, (id - 1) as u32, |symbols|::KIND_STATE);
                     let key: u32 = match operation > 0 && (operation as u64) <= table.symbol_name.length {
                         true -> |symbols|::symbol_name_get(table, (operation - 1) as u64),
@@ -576,7 +576,7 @@ machine ceilings(
             let clause: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, at - 1);
             let path: u64 = clause.path.start.arena_index as u64;
             let key: u32 = match clause.path.count == 1 && path > 0 && path <= roots.members.length {
-                true -> name_id(source, table, roots.members[path - 1]),
+                true -> name_id(source, table, |parser|::root_members_get(roots, path - 1)),
                 false -> 0
             };
             match (clause.path.count != 0 && |symbols|::find_child_by_name_and_kind(table, operation.owner, key, |symbols|::KIND_STATE) == 0) {

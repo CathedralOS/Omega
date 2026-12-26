@@ -395,7 +395,7 @@ machine walk(
         true -> true,
         false -> {
             output[index] = Entry { .. };
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let accepted: bool8 = match root {
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = binding.root_syms[index];
@@ -410,7 +410,7 @@ machine walk(
                             false,
                         path.count != 1 || path.start.generation != binding.generation || component == 0 || component >(roots.used as u64) || component > roots.members.length ->
                             false,
-                        name(source, binding, table, roots.members[component - 1]) != |symbols|::symbol_name_get(table, slot) -> false,
+                        name(source, binding, table, |parser|::root_members_get(roots, component - 1)) != |symbols|::symbol_name_get(table, slot) -> false,
                         _ -> {
                             let target: Requirement = requirement(source, roots, binding, table, typed, fact_values, expr_types, expr_const, declaration);
                             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
@@ -496,13 +496,13 @@ machine registered_body(
         |symbols|::symbol_parent_get(table, slot) != binding.module_scope || |symbols|::machine_attached_data_get(table, slot) != 0 || |symbols|::machine_name_spans_get(table, slot).source_id != binding.source_id ->
             false,
         _ -> {
-            transition roots.items[index] {
+            transition |parser|::root_items_get(roots, index) {
                 |parser|::Root::Machine { declaration } -> {
                     let path: |syntax|::PageHandleSpan = declaration.path;
                     let part: u64 = path.start.arena_index as u64;
                     transition {
                         declaration.bodyless || path.count != 1 || path.start.generation != binding.generation -> false,
-                        part == 0 || part >(roots.used as u64) || part > roots.members.length || name(source, binding, table, roots.members[part - 1]) != |symbols|::symbol_name_get(table, slot) ->
+                        part == 0 || part >(roots.used as u64) || part > roots.members.length || name(source, binding, table, |parser|::root_members_get(roots, part - 1)) != |symbols|::symbol_name_get(table, slot) ->
                             false,
                         required_symbol == 0 ->
                             declaration.satisfies_clause.arena_index == 0 && permitted(

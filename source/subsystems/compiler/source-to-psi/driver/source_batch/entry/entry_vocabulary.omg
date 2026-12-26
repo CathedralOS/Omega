@@ -99,7 +99,7 @@ machine unique(
         index == roots.count -> found,
         index >= roots.items.length -> roots.count,
         _ -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let matching: bool8 = match root {
                 |parser|::Root::Trait { declaration } -> trait_name && |keywords|::lexeme_equals(|calling|::text(source, declaration.name), name),
                 |parser|::Root::Data { item } ->
@@ -127,7 +127,7 @@ machine trait_at(
     transition index < roots.count && index < roots.items.length {
         false -> missing,
         true ->
-            match roots.items[index] {
+            match |parser|::root_items_get(roots, index) {
                 |parser|::Root::Trait { declaration } -> declaration,
                 _ -> missing
             }
@@ -192,7 +192,7 @@ machine check_interface(
             // path component has no explicit entry-state suffix.
             let member: u64 = plan.path.start.arena_index as u64;
             let name: |ids|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
-                true -> roots.members[member - 1],
+                true -> |parser|::root_members_get(roots, member - 1),
                 false -> |ids|::ident_missing()
             };
             let slot: u64 = plan.parameters.start.arena_index as u64;

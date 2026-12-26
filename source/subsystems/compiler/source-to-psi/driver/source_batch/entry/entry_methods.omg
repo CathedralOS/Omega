@@ -202,7 +202,7 @@ public machine classify_physical_arrival_storage(
                 transition root_index >= roots.count || root_index >= roots.items.length {
                     true -> PhysicalArrivalStorage::Unsupported,
                     false -> {
-                        let root_item: |parser|::Root = roots.items[root_index];
+                        let root_item: |parser|::Root = |parser|::root_items_get(roots, root_index);
                         match root_item {
                             |parser|::Root::Data { item } -> {
                                 let field_ty: u32 = unwrap_data_field_type(roots, types, item);
@@ -306,13 +306,13 @@ machine project(
             transition owner < roots.count && owner < roots.items.length && member > 0 && member <= roots.used as u64 && member <= roots.members.length {
                 false -> false,
                 true -> {
-                    let root: |parser|::Root = roots.items[owner];
+                    let root: |parser|::Root = |parser|::root_items_get(roots, owner);
                     let id: |ids|::Identifier = match root {
                         |parser|::Root::Trait { declaration } -> declaration.name,
                         _ -> |ids|::ident_missing()
                     };
                     let alias: @[u8] = |calling|::text(source, id);
-                    let name: @[u8] = |calling|::text(source, roots.members[member - 1]);
+                    let name: @[u8] = |calling|::text(source, |parser|::root_members_get(roots, member - 1));
                     |text|::start(@mutable method.owner, prefix);
                     |text|::append(@mutable method.owner, alias);
                     |text|::start(@mutable method.name, name);

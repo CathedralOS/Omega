@@ -2444,7 +2444,7 @@ machine unused_imports(
     transition index < roots.import_count && index < roots.imports.length {
         false -> {},
         true -> {
-            let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[index]);
+            let import_route: |import_paths|::Route = |import_paths|::route(|parser|::root_imports_get(roots, index));
             let start: u64 = import_route.alias_start;
             let end: u64 = import_route.alias_end;
             let at: u64 = import_route.declaration_start;
@@ -8003,8 +8003,8 @@ machine select_registered_imports(
         @build_workspace.resolved,
         |symbols|::ROOT_SYMBOL,
         roots.tables.text.sources[0].generation,
-        @roots.imports[..imports],
-        @roots.members[..members],
+        @|parser|::root_imports_slice(roots)[..imports],
+        @|parser|::root_members_slice(roots)[..members],
         @mutable product.imports
     ) && product.imports.local_count != 0 && product.imports.local_count <= product.files.files.length
 }

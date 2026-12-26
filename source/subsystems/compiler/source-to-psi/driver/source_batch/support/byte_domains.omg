@@ -138,7 +138,7 @@ machine imported_observer(
     transition {
         index == roots.import_count || index >= roots.imports.length || head.length <= 4 -> 0,
         _ -> {
-            let item: |imports|::UseItem = roots.imports[index];
+            let item: |imports|::UseItem = |parser|::root_imports_get(roots, index);
             let alias: @[u8] = |calling|::text(source, item.alias);
             let size: u64 = alias.length;
             let suffix: u64 = size +| 4;
@@ -151,7 +151,7 @@ machine imported_observer(
                     0,
                 item.components.start.generation != generation || item.components.count != 4 || start == 0 || start + 3 > roots.members.length || start + 3 > roots.used as u64 ->
                     0,
-                !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start - 1]), "language") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start]), "core") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start + 1]), "collections") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start + 2]), "byte_observation") ->
+                !|keywords|::lexeme_equals(|calling|::text(source, |parser|::root_members_get(roots, start - 1)), "language") || !|keywords|::lexeme_equals(|calling|::text(source, |parser|::root_members_get(roots, start)), "core") || !|keywords|::lexeme_equals(|calling|::text(source, |parser|::root_members_get(roots, start + 1)), "collections") || !|keywords|::lexeme_equals(|calling|::text(source, |parser|::root_members_get(roots, start + 2)), "byte_observation") ->
                     0,
                 _ -> {
                     let result: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(

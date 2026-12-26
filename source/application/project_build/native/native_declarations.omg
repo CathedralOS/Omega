@@ -639,7 +639,7 @@ machine locate(
             let state: u32 = |symbols|::find_child_by_name_and_kind(resolved, owner, leaf, |symbols|::KIND_STATE);
             let slot: u64 = (state as u64) -| 1;
             transition {
-                root >= roots.count || roots.count > roots.items.length || root >= |parser|::ROOT_ITEM_CAPACITY -> missing,
+                root >= roots.count || root >= roots.items.length -> missing,
                 |typing|::lookup_root(resolved, @binding.root_syms[..], root, |symbols|::KIND_TRAIT) != owner -> missing,
                 state == 0 || state > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> missing,
                 // Capture validates the binders against the frozen signature.
@@ -649,7 +649,7 @@ machine locate(
                     missing,
                 |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, slot)) != |types|::TY_KIND_MACHINE -> missing,
                 _ -> {
-                    let item: |parser|::Root = roots.items[root];
+                    let item: |parser|::Root = |parser|::root_items_get(roots, root);
                     match item {
                         |parser|::Root::Trait { declaration } ->
                             signature(file, source, binding.generation, roots, resolved, typed, root, declaration, owner, state, output, work, contract_bytes),
@@ -694,7 +694,8 @@ machine signature(
                         index >= used || index >= roots.members.length -> missing,
                         |symbols|::machine_overloads_get(resolved, slot).parameters != method.parameters.start.arena_index || |symbols|::machine_overloads_get(resolved, slot).parameter_count != method.parameters.count ->
                             missing,
-                        !|syntax|::same_source_span(|symbols|::machine_name_spans_get(resolved, slot), roots.members[index].source_span) -> missing,
+                        !|syntax|::same_source_span(|symbols|::machine_name_spans_get(resolved, slot), |parser|::root_members_get(roots, index).source_span) ->
+                            missing,
                         _ -> {
                             let evidence: |contracts|::Evidence = |contracts|::capture(
                                 file,
@@ -705,7 +706,7 @@ machine signature(
                                 definition,
                                 @roots.signatures,
                                 @roots.parameters,
-                                @roots.members[..used],
+                                @|parser|::root_members_slice(roots)[..used],
                                 root,
                                 generation,
                                 owner,
@@ -717,7 +718,7 @@ machine signature(
                             Anchor {
                                 valid: !(evidence in |contracts|::Evidence::Invalid),
                                 owner: definition.name.source_span,
-                                member: roots.members[index].source_span,
+                                member: |parser|::root_members_get(roots, index).source_span,
                                 root: root,
                                 position: at - base,
                                 evidence: evidence

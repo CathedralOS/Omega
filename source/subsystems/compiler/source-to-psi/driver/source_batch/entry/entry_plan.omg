@@ -301,7 +301,7 @@ machine bind_in(
         import_index >= roots.import_count || import_index >= roots.imports.length || conformance_index >= roots.count || conformance_index >= roots.items.length ->
             missing,
         _ -> {
-            let alias: @[u8] = |calling|::text(source, roots.imports[import_index].alias);
+            let alias: @[u8] = |calling|::text(source, |parser|::root_imports_get(roots, import_index).alias);
             let name: u32 = |symbols|::intern_name(@mutable table.names, alias);
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
             let owner: u32 = table.active_module;
@@ -318,7 +318,7 @@ machine bind_in(
                     |types|::extend_typed_side_table(table, typed, first);
                     let ready: bool8 = type_fields_in(records_page, vocabulary_id, row.generation, imported, page, roots, scope, table, typed, scratch);
                     let next: u64 = table.symbol_count as u64;
-                    let item: |parser|::Root = roots.items[conformance_index];
+                    let item: |parser|::Root = |parser|::root_items_get(roots, conformance_index);
                     match item {
                         |parser|::Root::Conformance { declaration } ->
                             |resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, row.provider, table),
@@ -365,7 +365,7 @@ machine index_imports(
         index == roots.count -> |symbols|::is_ok(table),
         index >= roots.items.length || !|symbols|::is_ok(table) -> false,
         _ -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             match root {
                 |parser|::Root::Domain { declaration } -> {
                     _ = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, table);
@@ -377,7 +377,7 @@ machine index_imports(
                                 source,
                                 @roots.tables,
                                 @roots.signatures,
-                                @roots.members[..],
+                                |parser|::root_members_slice(roots),
                                 declaration,
                                 index as u32,
                                 table
@@ -495,7 +495,7 @@ machine type_field_decls(
         index == roots.count -> true,
         index >= roots.items.length -> false,
         _ -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             match root {
                 |parser|::Root::Domain { declaration } -> {
                     let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
@@ -570,7 +570,7 @@ machine index_helpers(
         index == roots.count -> |symbols|::is_ok(table),
         index >= roots.items.length || index >= root_syms.length || !|symbols|::is_ok(table) -> false,
         _ -> {
-            let item: |parser|::Root = roots.items[index];
+            let item: |parser|::Root = |parser|::root_items_get(roots, index);
             let owner: u32 = table.active_module;
             match item {
                 |parser|::Root::Machine { declaration } ->
@@ -579,7 +579,7 @@ machine index_helpers(
                             let id: u32 = |resolve|::index_machine_declaration(
                                 source,
                                 @roots.tables,
-                                @roots.members[..],
+                                |parser|::root_members_slice(roots),
                                 owner,
                                 declaration,
                                 index as u32,
@@ -641,7 +641,7 @@ machine forwarding_body(
                 @roots.signatures,
                 @roots.parameters,
                 @roots.clauses,
-                @roots.members[..],
+                |parser|::root_members_slice(roots),
                 declaration,
                 row.machine,
                 table
@@ -697,7 +697,7 @@ machine machine_at(
 ) -> |machines|::Machine {
     transition index < roots.count && index < roots.items.length {
         true -> {
-            let item: |parser|::Root = roots.items[index];
+            let item: |parser|::Root = |parser|::root_items_get(roots, index);
             match item {
                 |parser|::Root::Machine { declaration } -> declaration,
                 _ -> |machines|::Machine { .. }
@@ -1277,8 +1277,8 @@ machine module_alias(
         index == roots.import_count -> found,
         index >= roots.imports.length -> |ids|::Identifier { .. },
         !|import_path|::imports_file(source, roots, index, path) -> module_alias(source, roots, path, index + 1, found),
-        found.kind != |ids|::IDENT_KIND_MISSING || roots.imports[index].alias.kind == |ids|::IDENT_KIND_MISSING -> |ids|::Identifier { .. },
-        _ -> module_alias(source, roots, path, index + 1, roots.imports[index].alias)
+        found.kind != |ids|::IDENT_KIND_MISSING || |parser|::root_imports_get(roots, index).alias.kind == |ids|::IDENT_KIND_MISSING -> |ids|::Identifier { .. },
+        _ -> module_alias(source, roots, path, index + 1, |parser|::root_imports_get(roots, index).alias)
     }
 }
 
@@ -1305,7 +1305,7 @@ machine visit_helpers(
         index == roots.count -> true,
         index >= roots.items.length -> false,
         _ -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             match root {
                 |parser|::Root::Machine { declaration } ->
                     match index != realization && declaration.path.count == 1 {
@@ -1337,7 +1337,7 @@ machine visit_helpers(
                                                 @roots.signatures,
                                                 @roots.parameters,
                                                 @roots.clauses,
-                                                @roots.members[..],
+                                                |parser|::root_members_slice(roots),
                                                 declaration,
                                                 id,
                                                 table
@@ -1525,7 +1525,7 @@ machine predicates(
         index == roots.count -> true,
         index >= roots.items.length || index >= symbols.length -> false,
         _ -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let ready: bool8 = match root {
                 |parser|::Root::Data { item } ->
                     match item {

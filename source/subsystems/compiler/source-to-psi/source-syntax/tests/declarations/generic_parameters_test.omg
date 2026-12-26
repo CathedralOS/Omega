@@ -30,54 +30,56 @@ public machine test_generic_declarations_own_distinct_ranges()
     satisfies GenericParameterTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "public data Row<'a, T [copy], const N: u64, some U> { value: T; } data Other<T> = T;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.generics.type_count == 4 && file.roots.tables.generics.lifetime_count == 1);
-    check(|decl|::gen_lifetimes_get(@file.roots.tables.generics, 0).source_span.span.start == 17);
-    check(|decl|::gen_types_get(@file.roots.tables.generics, 0).kind in |decl|::TypeParameterKind::Type);
-    check(|decl|::gen_types_get(@file.roots.tables.generics, 0).bounds.multiplicity == |semantics|::MULTIPLICITY_UNRESTRICTED);
-    match |decl|::gen_types_get(@file.roots.tables.generics, 1).kind {
-        |decl|::TypeParameterKind::Const { type_reference } -> check(type_reference.arena_index == 1 && type_reference.generation == 1),
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|decl|::gen_types_get(@file.roots.tables.generics, 2).kind in |decl|::TypeParameterKind::SomeType);
-    match file.roots.items[0] {
-        |parser|::Root::Data { item } -> {
-            match item {
-                |records|::DataItem::Definition { definition } -> {
-                    check(definition.generics.lifetime_parameters.count == 1 && definition.generics.lifetime_parameters.start.arena_index == 1);
-                    check(definition.generics.type_parameters.count == 3 && definition.generics.type_parameters.start.arena_index == 1);
+            let source: @[u8] = "public data Row<'a, T [copy], const N: u64, some U> { value: T; } data Other<T> = T;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.generics.type_count == 4 && file.roots.tables.generics.lifetime_count == 1);
+            check(|decl|::gen_lifetimes_get(@file.roots.tables.generics, 0).source_span.span.start == 17);
+            check(|decl|::gen_types_get(@file.roots.tables.generics, 0).kind in |decl|::TypeParameterKind::Type);
+            check(|decl|::gen_types_get(@file.roots.tables.generics, 0).bounds.multiplicity == |semantics|::MULTIPLICITY_UNRESTRICTED);
+            match |decl|::gen_types_get(@file.roots.tables.generics, 1).kind {
+                |decl|::TypeParameterKind::Const { type_reference } -> check(type_reference.arena_index == 1 && type_reference.generation == 1),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|decl|::gen_types_get(@file.roots.tables.generics, 2).kind in |decl|::TypeParameterKind::SomeType);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Data { item } -> {
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            check(definition.generics.lifetime_parameters.count == 1 && definition.generics.lifetime_parameters.start.arena_index == 1);
+                            check(definition.generics.type_parameters.count == 3 && definition.generics.type_parameters.start.arena_index == 1);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                 },
                 _ -> {
                     crash Trap;
                 }
             };
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match file.roots.items[1] {
-        |parser|::Root::Data { item } -> {
-            match item {
-                |records|::DataItem::Alias { definition } -> {
-                    check(definition.generics.type_parameters.count == 1 && definition.generics.type_parameters.start.arena_index == 4);
-                    check(definition.generics.lifetime_parameters.count == 0);
+            match |parser|::root_items_get(@file.roots, 1) {
+                |parser|::Root::Data { item } -> {
+                    match item {
+                        |records|::DataItem::Alias { definition } -> {
+                            check(definition.generics.type_parameters.count == 1 && definition.generics.type_parameters.start.arena_index == 4);
+                            check(definition.generics.lifetime_parameters.count == 0);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                 },
                 _ -> {
                     crash Trap;
                 }
             };
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -87,30 +89,32 @@ public machine test_trait_and_machine_parameter_kinds()
     satisfies GenericParameterTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use p.omg; trait T<const K: |p|::Key> { machine f<'a, T, const F: machine>(x: T); } machine g<T, N: u64>() {}";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.generics.type_count == 5 && file.roots.tables.generics.lifetime_count == 1);
-    check(file.roots.qualifiers.used == 1 && file.roots.signatures.used == 1);
-    check(|machines|::mach_items_get(@file.roots.signatures, 0).generics.type_parameters.start.arena_index == 2);
-    check(|machines|::mach_items_get(@file.roots.signatures, 0).generics.type_parameters.count == 2);
-    check(|machines|::mach_items_get(@file.roots.signatures, 0).generics.lifetime_parameters.count == 1);
-    check(|decl|::gen_types_get(@file.roots.tables.generics, 2).kind in |decl|::TypeParameterKind::InferredMachine);
-    check(|decl|::gen_types_get(@file.roots.tables.generics, 4).kind in |decl|::TypeParameterKind::Value);
-    match file.roots.items[1] {
-        |parser|::Root::Trait { declaration } -> check(declaration.generics.type_parameters.count == 1),
-        _ -> {
-            crash Trap;
-        }
-    };
-    match file.roots.items[2] {
-        |parser|::Root::Machine { declaration } -> check(declaration.generics.type_parameters.start.arena_index == 4),
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "use p.omg; trait T<const K: |p|::Key> { machine f<'a, T, const F: machine>(x: T); } machine g<T, N: u64>() {}";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.generics.type_count == 5 && file.roots.tables.generics.lifetime_count == 1);
+            check(file.roots.qualifiers.used == 1 && file.roots.signatures.used == 1);
+            check(|machines|::mach_items_get(@file.roots.signatures, 0).generics.type_parameters.start.arena_index == 2);
+            check(|machines|::mach_items_get(@file.roots.signatures, 0).generics.type_parameters.count == 2);
+            check(|machines|::mach_items_get(@file.roots.signatures, 0).generics.lifetime_parameters.count == 1);
+            check(|decl|::gen_types_get(@file.roots.tables.generics, 2).kind in |decl|::TypeParameterKind::InferredMachine);
+            check(|decl|::gen_types_get(@file.roots.tables.generics, 4).kind in |decl|::TypeParameterKind::Value);
+            match |parser|::root_items_get(@file.roots, 1) {
+                |parser|::Root::Trait { declaration } -> check(declaration.generics.type_parameters.count == 1),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |parser|::root_items_get(@file.roots, 2) {
+                |parser|::Root::Machine { declaration } -> check(declaration.generics.type_parameters.start.arena_index == 4),
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -120,22 +124,24 @@ public machine test_generic_errors_rewind_every_declaration()
     satisfies GenericParameterTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine g<'a, T, const N: u64>() {} data D<T, T> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0);
-    check(file.roots.tables.generics.lifetime_count == 0 && file.roots.tables.generics.type_count == 0);
-    check(|syntax|::parse_text("data D<'a, a> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T { machine f<T,'a>(); }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f<some T>() {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("data Alias<some U> = T;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f<const F: machine [copy]>() {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f<proposition R>() {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T<machine F> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f<T,>() {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("data D<T [linear]> {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.generics.type_count == 1 && |decl|::gen_types_get(@file.roots.tables.generics, 0).bounds.multiplicity == |semantics|::MULTIPLICITY_LINEAR);
+            check(|syntax|::parse_text("machine g<'a, T, const N: u64>() {} data D<T, T> {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.tables.type_references.count == 0);
+            check(file.roots.tables.generics.lifetime_count == 0 && file.roots.tables.generics.type_count == 0);
+            check(|syntax|::parse_text("data D<'a, a> {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait T { machine f<T,'a>(); }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine f<some T>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("data Alias<some U> = T;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine f<const F: machine [copy]>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine f<proposition R>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait T<machine F> {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine f<T,>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("data D<T [linear]> {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.generics.type_count == 1 && |decl|::gen_types_get(@file.roots.tables.generics, 0).bounds.multiplicity == |semantics|::MULTIPLICITY_LINEAR);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -145,31 +151,39 @@ public machine test_trait_relations_keep_domain_names_order_and_result_sort()
     satisfies GenericParameterTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use proof.omg; trait Reflexive<Carrier, Relation: Carrier -> Carrier -> |proof|::Type, Compare: (pivot: Carrier) -> Carrier -> Sort> { machine reflexive(value: Carrier) ensures Relation(value, value); }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.generics.type_count == 3 && file.roots.tables.mathematics.used.parameters == 4);
-    match |decl|::gen_types_get(@file.roots.tables.generics, 1).kind {
-        |decl|::TypeParameterKind::Proposition { contract } -> {
-            check(contract.parameters.start.arena_index == 1 && contract.parameters.count == 2);
-            check(contract.result.arena_index != 0 && contract.result.generation == 1);
-        },
-        _ -> check(false)
-    };
-    match |decl|::gen_types_get(@file.roots.tables.generics, 2).kind {
-        |decl|::TypeParameterKind::Proposition { contract } -> {
-            check(contract.parameters.start.arena_index == 3 && contract.parameters.count == 2);
-            check(contract.result.arena_index != 0 && contract.result.generation == 1);
-        },
-        _ -> check(false)
-    };
-    check(|math|::math_parameters_get(@file.roots.tables.mathematics, 0).name.kind == |ids|::IDENT_KIND_OWNED);
-    check(|math|::math_parameters_get(@file.roots.tables.mathematics, 2).name.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[0..29], "Relation#0Relation#1Compare#1"));
-    check(|math|::math_parameters_get(@file.roots.tables.mathematics, 0).annotation.arena_index == 1 && |math|::math_parameters_get(@file.roots.tables.mathematics, 1).annotation.arena_index == 2);
-    check(|math|::math_types_get(@file.roots.tables.mathematics, 0) in |math|::TypeNode::Ordinary && |math|::math_types_get(@file.roots.tables.mathematics, 1) in |math|::TypeNode::Ordinary);
+            let source: @[u8] = "use proof.omg; trait Reflexive<Carrier, Relation: Carrier -> Carrier -> |proof|::Type, Compare: (pivot: Carrier) -> Carrier -> Sort> { machine reflexive(value: Carrier) ensures Relation(value, value); }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.generics.type_count == 3 && file.roots.tables.mathematics.used.parameters == 4);
+            match |decl|::gen_types_get(@file.roots.tables.generics, 1).kind {
+                |decl|::TypeParameterKind::Proposition { contract } -> {
+                    check(contract.parameters.start.arena_index == 1 && contract.parameters.count == 2);
+                    check(contract.result.arena_index != 0 && contract.result.generation == 1);
+                },
+                _ -> check(false)
+            };
+            match |decl|::gen_types_get(@file.roots.tables.generics, 2).kind {
+                |decl|::TypeParameterKind::Proposition { contract } -> {
+                    check(contract.parameters.start.arena_index == 3 && contract.parameters.count == 2);
+                    check(contract.result.arena_index != 0 && contract.result.generation == 1);
+                },
+                _ -> check(false)
+            };
+            check(|math|::math_parameters_get(@file.roots.tables.mathematics, 0).name.kind == |ids|::IDENT_KIND_OWNED);
+            check(|math|::math_parameters_get(@file.roots.tables.mathematics, 2).name.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[0..29], "Relation#0Relation#1Compare#1"));
+            check(|math|::math_parameters_get(@file.roots.tables.mathematics, 0).annotation.arena_index == 1 && |math|::math_parameters_get(
+                @file.roots.tables.mathematics,
+                1
+            ).annotation.arena_index == 2);
+            check(|math|::math_types_get(@file.roots.tables.mathematics, 0) in |math|::TypeNode::Ordinary && |math|::math_types_get(
+                @file.roots.tables.mathematics,
+                1
+            ) in |math|::TypeNode::Ordinary);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -179,22 +193,24 @@ public machine test_relation_family_ordinals_include_named_domains()
     satisfies GenericParameterTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "trait Ordered<Element, Compare: Element -> (pivot: Element) -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Sort> {}";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.mathematics.used.parameters == 11);
-    let pivot: |ids|::Identifier = |math|::math_parameters_get(@file.roots.tables.mathematics, 1).name;
-    check(pivot.kind == |ids|::IDENT_KIND_SOURCE_BACKED && pivot.source_span.span.start == 44 && pivot.source_span.span.end == 49);
-    let last: |ids|::Identifier = |math|::math_parameters_get(@file.roots.tables.mathematics, 10).name;
-    check(last.kind == |ids|::IDENT_KIND_OWNED && last.owned_start == 81 && last.owned_len == 10);
-    check(last.source_span.span.start == 23 && last.source_span.span.end == 30);
-    check(file.roots.tables.type_references.generated_names.owned_len == 91);
-    check(|keywords|::lexeme_equals(
-        @file.roots.tables.type_references.generated_names.owned_bytes[..91],
-        "Compare#0Compare#2Compare#3Compare#4Compare#5Compare#6Compare#7Compare#8Compare#9Compare#10"
-    ));
+            let source: @[u8] = "trait Ordered<Element, Compare: Element -> (pivot: Element) -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Sort> {}";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.mathematics.used.parameters == 11);
+            let pivot: |ids|::Identifier = |math|::math_parameters_get(@file.roots.tables.mathematics, 1).name;
+            check(pivot.kind == |ids|::IDENT_KIND_SOURCE_BACKED && pivot.source_span.span.start == 44 && pivot.source_span.span.end == 49);
+            let last: |ids|::Identifier = |math|::math_parameters_get(@file.roots.tables.mathematics, 10).name;
+            check(last.kind == |ids|::IDENT_KIND_OWNED && last.owned_start == 81 && last.owned_len == 10);
+            check(last.source_span.span.start == 23 && last.source_span.span.end == 30);
+            check(file.roots.tables.type_references.generated_names.owned_len == 91);
+            check(|keywords|::lexeme_equals(
+                @file.roots.tables.type_references.generated_names.owned_bytes[..91],
+                "Compare#0Compare#2Compare#3Compare#4Compare#5Compare#6Compare#7Compare#8Compare#9Compare#10"
+            ));
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -204,19 +220,21 @@ public machine test_invalid_relation_shapes_rewind_the_file_pages()
     satisfies GenericParameterTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text(
-        "trait Ordered<Element, Compare: Element -> Element -> Sort> requires proposition Compare(left: Element, right: Element); {}",
-        @mutable file
-    ) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait Ordered<Element, Compare: Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait Ordered<Element, Compare: (Element -> Element) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait Ordered<Element, Compare: Family(value) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait Ordered<Element, Compare: Element -> Family(value)> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.generics.type_count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
-    check(file.roots.tables.mathematics.used.parameters == 0 && file.roots.tables.mathematics.used.types == 0 && file.roots.tables.expressions.handle_count == 0);
+            check(|syntax|::parse_text(
+                "trait Ordered<Element, Compare: Element -> Element -> Sort> requires proposition Compare(left: Element, right: Element); {}",
+                @mutable file
+            ) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait Ordered<Element, Compare: Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait Ordered<Element, Compare: (Element -> Element) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait Ordered<Element, Compare: Family(value) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait Ordered<Element, Compare: Element -> Family(value)> {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.generics.type_count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
+            check(file.roots.tables.mathematics.used.parameters == 0 && file.roots.tables.mathematics.used.types == 0 && file.roots.tables.expressions.handle_count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };

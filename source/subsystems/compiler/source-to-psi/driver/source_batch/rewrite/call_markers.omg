@@ -154,7 +154,7 @@ machine ordinary_caller(
     transition offset >= roots.count || offset == roots.items.length {
         true -> false,
         false ->
-            match roots.items[offset] {
+            match |parser|::root_items_get(roots, offset) {
                 |parser|::Root::Machine { declaration } -> {
                     let location: |spans|::SyntaxSourceSpan = declaration.span;
                     match location.source_id == 0 && location.span.start <= target.start && location.span.end >= target.end {
