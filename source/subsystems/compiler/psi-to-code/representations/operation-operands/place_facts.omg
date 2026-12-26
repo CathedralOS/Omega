@@ -120,7 +120,7 @@ public machine sort_inlined_operations(
             false -> {
                 let key: InlinedOperationOrigin = items[current];
                 shift_down(items, current, key);
-                outer(items, length_limit, current + 1u64);
+                outer(items, length_limit, current + 1u64)
             }
         }
     }
@@ -141,7 +141,7 @@ public machine sort_inlined_operations(
                 match prev.operation > key.operation {
                     true -> {
                         items[slot] = prev;
-                        shift_down(items, slot - 1u64, key);
+                        shift_down(items, slot - 1u64, key)
                     },
                     false -> {
                         items[slot] = key;
@@ -171,7 +171,7 @@ public machine sort_inlined_edges(
             false -> {
                 let key: InlinedEdgeOrigin = items[current];
                 shift_down(items, current, key);
-                outer(items, length_limit, current + 1u64);
+                outer(items, length_limit, current + 1u64)
             }
         }
     }
@@ -192,7 +192,7 @@ public machine sort_inlined_edges(
                 match prev.edge > key.edge {
                     true -> {
                         items[slot] = prev;
-                        shift_down(items, slot - 1u64, key);
+                        shift_down(items, slot - 1u64, key)
                     },
                     false -> {
                         items[slot] = key;
@@ -222,7 +222,7 @@ public machine sort_inlined_blocks(
             false -> {
                 let key: InlinedBlockOrigin = items[current];
                 shift_down(items, current, key);
-                outer(items, length_limit, current + 1u64);
+                outer(items, length_limit, current + 1u64)
             }
         }
     }
@@ -243,7 +243,7 @@ public machine sort_inlined_blocks(
                 match prev.block > key.block {
                     true -> {
                         items[slot] = prev;
-                        shift_down(items, slot - 1u64, key);
+                        shift_down(items, slot - 1u64, key)
                     },
                     false -> {
                         items[slot] = key;
@@ -280,7 +280,7 @@ public machine sort_inlined_obligations(
             false -> {
                 let key: InlinedObligationOrigin = items[current];
                 shift_down(items, current, key);
-                outer(items, length_limit, current + 1u64);
+                outer(items, length_limit, current + 1u64)
             }
         }
     }
@@ -301,7 +301,7 @@ public machine sort_inlined_obligations(
                 match obligation_row_greater(prev, key) {
                     true -> {
                         items[slot] = prev;
-                        shift_down(items, slot - 1u64, key);
+                        shift_down(items, slot - 1u64, key)
                     },
                     false -> {
                         items[slot] = key;

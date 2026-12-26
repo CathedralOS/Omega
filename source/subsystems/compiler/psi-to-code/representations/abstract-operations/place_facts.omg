@@ -637,7 +637,7 @@ machine pf_sort_facts(
             false -> {
                 let key: |opf|::PlaceFact = items[current];
                 shift(items, current, key);
-                outer(items, limit, current + 1u64);
+                outer(items, limit, current + 1u64)
             }
         }
     }
@@ -658,7 +658,7 @@ machine pf_sort_facts(
                 match prev.place > key.place {
                     true -> {
                         items[slot] = prev;
-                        shift(items, slot - 1u64, key);
+                        shift(items, slot - 1u64, key)
                     },
                     false -> {
                         items[slot] = key;
@@ -1445,7 +1445,7 @@ machine pf_mark_escaped(
                 },
                 false -> {}
             };
-            pf_mark_escaped(facts, fact_count, escaped_places, escaped_count, index + 1u64);
+            pf_mark_escaped(facts, fact_count, escaped_places, escaped_count, index + 1u64)
         }
     }
 }
