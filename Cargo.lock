@@ -1666,6 +1666,7 @@ dependencies = [
  "terminal-semantics",
  "typed-trees",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -3206,6 +3207,7 @@ dependencies = [
  "source-provenance",
  "terminal-psi",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]

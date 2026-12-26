@@ -670,21 +670,23 @@ pub(super) fn lower_program_with_parallel(
             tail.last_machine_id.get() as usize,
         )
     });
-    let lowered_machines: Vec<Checked<Option<lower::Lowered>>> =
-        if let Some((first_pos, last_pos)) = frozen_range {
-            (1..=bodies.len())
-                .map(|position| {
-                    if position >= first_pos && position <= last_pos {
-                        Ok(None)
-                    } else {
-                        lower_one(position).map(Some)
-                    }
-                })
-                .collect()
+    let lower_slot = |slot: usize| {
+        let position = slot + 1;
+        if frozen_range.is_some_and(|(first, last)| (first..=last).contains(&position)) {
+            Ok(None)
         } else {
-            (1..=bodies.len())
-                .map(|position| lower_one(position).map(Some))
-                .collect()
+            lower_one(position).map(Some)
+        }
+    };
+    // Workers lower bodies independently. The ordered merge below still
+    // assigns identities, publishes tables and selects the first refusal.
+    let slots = 0..bodies.len();
+    let lowered_machines: Vec<Checked<Option<lower::Lowered>>> =
+        if bodies.len() >= 16 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            slots.into_par_iter().map(lower_slot).collect()
+        } else {
+            slots.map(lower_slot).collect()
         };
     drop(loop_rows);
     drop(structural_type_index);

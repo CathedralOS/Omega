@@ -83,11 +83,11 @@ pub use source_compiler::compile_product::{
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
     DeclarationUsageAdvisories, PublishedPsi, RewriteSourceId, RewriteSpan,
-    Section6InterfaceBundle, SideTableCheckedProgram, SideTableCoreSnapshot,
-    SideTableLoweredCompilation, SideTablePipelineRequest, SourceRewriteAnalysis,
-    SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot,
-    StageSource, StagedSourceOverride, analyze_source_rewrites, check_syntax_via_side_tables,
-    inspect, publish_syntax_via_side_tables, recheck_staged_source_rewrites,
+    Section6InterfaceBundle, SideTableCheckedProgram, SideTableLoweredCompilation,
+    SideTablePipelineRequest, SourceRewriteAnalysis, SourceRewriteFinding,
+    SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot, StageSource,
+    StagedSourceOverride, analyze_source_rewrites, check_syntax_via_side_tables, inspect,
+    publish_syntax_via_side_tables, recheck_staged_source_rewrites,
 };
 pub use source_compiler::{
     InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,

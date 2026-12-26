@@ -535,6 +535,36 @@ fn seeded_borrowed_storage_semantics_reuses_rows_and_summaries_and_fails_closed(
 }
 
 #[test]
+fn workers_publish_only_selected_frames_with_a_shared_callee() {
+    let mut module = TerminalModule::for_entry(id(ROOT));
+    module.machines.push(machine(ROOT, Vec::new()));
+    for caller in 2..=33 {
+        module.machines.push(machine(caller, vec![call(1, ROOT)]));
+    }
+
+    let infer = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let analyses = ModuleAnalyses::new(&module).unwrap();
+                crate::borrowed_storage::inferred_published_write_frames_for_in(
+                    &analyses,
+                    std::iter::empty(),
+                    &|machine| machine.id != id(ROOT),
+                )
+                .unwrap()
+            })
+    };
+    let serial = infer(1);
+    let parallel = infer(3);
+    assert_eq!(parallel.get(id(ROOT)), Some(&None));
+    for caller in 2..=33 {
+        assert!(serial.get(id(caller)).unwrap().is_some());
+        assert_eq!(parallel.get(id(caller)), serial.get(id(caller)));
+    }
+}
+
+#[test]
 fn scoped_write_frame_rows_adapt_only_included_closure_with_exact_parity() {
     let module = module();
     let leaf_slot = module.machine_position(id(LEAF)).unwrap();

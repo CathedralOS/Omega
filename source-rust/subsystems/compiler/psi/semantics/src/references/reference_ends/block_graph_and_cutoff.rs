@@ -172,15 +172,24 @@ pub(super) fn candidates_with(
             }
         }
     }
-    let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-    let mut callee_may_store = vec![0u8; n + 1];
-    let mut scratch = MachineCandidatesScratch::default();
-    let compute_machine = |slot: usize,
-                           machine: &terminal_psi::TerminalMachine,
-                           analysis: &mut DescriptorAnalysis<'_>,
-                           callee_may_store: &mut [u8],
-                           scratch: &mut MachineCandidatesScratch|
+    let new_state = || {
+        (
+            analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+            vec![0u8; n + 1],
+            MachineCandidatesScratch::default(),
+        )
+    };
+    let compute_machine = |(analysis, callee_may_store, scratch): &mut (
+        DescriptorAnalysis<'_>,
+        Vec<u8>,
+        MachineCandidatesScratch,
+    ),
+                           slot: usize|
      -> Result<Candidates, Error> {
+        if !needs_analysis[slot] {
+            return Ok(Candidates::new());
+        }
+        let machine = &module.machines[slot];
         let prepared = graph.machine(machine.id).ok_or_else(|| Error {
             machine: machine.id,
             operation: None,
@@ -195,7 +204,7 @@ pub(super) fn candidates_with(
         if has_caller[slot] {
             analysis.publish_summary(machine.id);
         }
-        machine_candidates(
+        let candidates = machine_candidates(
             module,
             type_index,
             machine,
@@ -204,32 +213,27 @@ pub(super) fn candidates_with(
             analysis,
             callee_may_store,
             scratch,
-        )
+        );
+        analysis.release_storage_snapshots();
+        if analysis.prepared_flow_count() >= 128 {
+            analysis.clear_prepared_flows();
+        }
+        candidates
     };
-    let per_machine: Vec<Result<Candidates, Error>> = module
-        .machines
-        .iter()
-        .enumerate()
-        .zip(needs_analysis.iter())
-        .map(|((slot, machine), &active)| {
-            if !active {
-                Ok(Candidates::new())
-            } else {
-                let res = compute_machine(
-                    slot,
-                    machine,
-                    &mut analysis,
-                    &mut callee_may_store,
-                    &mut scratch,
-                );
-                analysis.release_storage_snapshots();
-                if analysis.prepared_flow_count() >= 128 {
-                    analysis.clear_prepared_flows();
-                }
-                res
-            }
-        })
-        .collect();
+    // Each worker reuses its own flow scratch. Indexed collection keeps
+    // identity checks and the first refusal in module order.
+    let per_machine: Vec<_> = if active_count >= 16 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        (0..n)
+            .into_par_iter()
+            .map_init(new_state, compute_machine)
+            .collect()
+    } else {
+        let mut state = new_state();
+        (0..n)
+            .map(|slot| compute_machine(&mut state, slot))
+            .collect()
+    };
     let mut result = IdTable::default();
     for (machine, candidates) in module.machines.iter().zip(per_machine) {
         let owner = result.push(candidates?);

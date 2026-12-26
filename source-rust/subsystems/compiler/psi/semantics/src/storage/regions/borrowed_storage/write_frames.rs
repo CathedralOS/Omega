@@ -224,7 +224,7 @@ fn derive_write_frames(
         Some(rows) => rows.iter().collect(),
         None => owned_graph.iter().collect(),
     };
-    let mut analysis = match (analyses, &shared_rows) {
+    let new_analysis = || match (analyses, &shared_rows) {
         (Some(analyses), Some(rows)) => analyses.analysis(
             crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
             rows,
@@ -239,18 +239,41 @@ fn derive_write_frames(
             &owned_graph,
         ),
     };
-    for &body in &graph_refs {
+    let infer = |analysis: &mut DescriptorAnalysis<'_>, body: &&DescriptorMachine| {
         let machine = frame_owner(module, body.id)?;
         if !include(machine) {
-            continue;
+            return Ok(None);
         }
-        let frame = machine_write_frame(machine, &mut analysis)
-            .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
-        *frames
-            .get_mut(machine.id)
-            .ok_or_else(|| WriteFrameError::at(machine.id, "write-frame owner disappeared"))? =
-            frame;
+        let result = machine_write_frame(machine, analysis)
+            .map_err(|detail| WriteFrameError::at(machine.id, detail));
         analysis.release_storage_snapshots();
+        result.map(|frame| Some((machine.id, frame)))
+    };
+    let mut publish = |selected: Option<(MachineId, terminal_psi::PublishedWriteFrame)>| {
+        if let Some((identity, frame)) = selected {
+            *frames
+                .get_mut(identity)
+                .ok_or_else(|| WriteFrameError::at(identity, "write-frame owner disappeared"))? =
+                frame;
+        }
+        Ok::<_, WriteFrameError>(())
+    };
+    // Immutable shared rows expose the same callee summaries to every
+    // worker. Keep publication and refusal order identical to the serial walk.
+    if shared_rows.is_some() && included_slots.len() >= 16 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        let results = graph_refs
+            .par_iter()
+            .map_init(new_analysis, infer)
+            .collect::<Vec<_>>();
+        for result in results {
+            publish(result?)?;
+        }
+    } else {
+        let mut analysis = new_analysis();
+        for body in &graph_refs {
+            publish(infer(&mut analysis, body)?)?;
+        }
     }
     Ok(frames)
 }

@@ -1628,6 +1628,13 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> Result<DescriptorRows<'_>, DescriptorGraphError> {
         let roots = roots.into_iter().collect::<Vec<_>>();
         let family = self.family(kind);
+        self.prepare_root_rows(
+            kind,
+            family,
+            roots
+                .iter()
+                .filter_map(|&root| self.machine_slots.slot(root)),
+        );
         let reached = self.reach(roots.iter().copied(), |slot, pending| {
             if let Ok(row) = self.shared_row(kind, family, slot) {
                 pending.extend_from_slice(row.callees.as_slice());
@@ -1917,6 +1924,30 @@ impl<'m> ModuleAnalyses<'m> {
         })
     }
 
+    /// Root rows depend only on the module. Populate independent cold cells
+    /// before the serial walk follows callees and reports errors in module order.
+    fn prepare_root_rows(
+        &self,
+        kind: DescriptorSlotKind,
+        family: &DescriptorRowFamily,
+        slots: impl Iterator<Item = usize>,
+    ) {
+        use worker_budget::prelude::*;
+        if worker_budget::current_workers() == 1
+            || slots.size_hint().1.is_some_and(|count| count < 16)
+        {
+            return;
+        }
+        let cold: Vec<_> = slots
+            .filter(|&slot| family.by_slot[slot].get().is_none())
+            .collect();
+        if cold.len() >= 16 {
+            cold.par_iter().for_each(|&slot| {
+                let _ = self.shared_row(kind, family, slot);
+            });
+        }
+    }
+
     fn shared_row<'f>(
         &self,
         kind: DescriptorSlotKind,
@@ -2149,9 +2180,7 @@ impl<'m> ModuleAnalyses<'m> {
         let kind = DescriptorSlotKind::BorrowedStorage;
         let family = self.family(kind);
         let machine_count = self.module.machines.len();
-        for slot in 0..machine_count {
-            let _ = self.shared_row(kind, family, slot);
-        }
+        self.prepare_root_rows(kind, family, 0..machine_count);
         let mut members = Vec::with_capacity(machine_count);
         let mut missing: Option<MachineId> = None;
         let max_id = machine_count as u64;
@@ -2230,6 +2259,7 @@ impl<'m> ModuleAnalyses<'m> {
                 worklist.push(slot);
             }
         }
+        self.prepare_root_rows(kind, family, worklist.iter().copied());
         let mut members = Vec::with_capacity(worklist.len());
         let mut missing: Option<MachineId> = None;
         let mut cursor = 0usize;

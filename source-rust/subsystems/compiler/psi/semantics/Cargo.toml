@@ -12,6 +12,7 @@ path = "src/lib.rs"
 publication-profile = []
 
 [dependencies]
+worker-budget = { path = "../../foundation/worker-budget" }
 record-storage = { path = "../../../../foundation/record-storage" }
 closed-predicates = { path = "closed-predicates" }
 graphs = { path = "../../foundation/graphs" }
