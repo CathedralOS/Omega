@@ -85,27 +85,31 @@ pub(crate) fn macho_data_segment_index(image: &FinalImage, dylib: bool) -> Optio
     Some(pagezero_segments + 1) // TEXT precedes DATA.
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MachoLinkeditSizes {
+    pub import_count: usize,
+    pub rebase_size: usize,
+    pub bind_size: usize,
+    pub export_size: usize,
+    pub symtab_size: usize,
+    pub strtab_size: usize,
+}
+
 pub(crate) fn plan_macho_container(
     image: &FinalImage,
-    import_count: usize,
-    rebase_size: usize,
-    bind_size: usize,
+    linkedit: MachoLinkeditSizes,
     dylibs: &[MachoDylib],
     code_signature_identifier: &str,
     isa: MachoIsa,
     identity: Option<&MachoDylib>,
-    export_size: usize,
-    symtab_size: usize,
-    strtab_size: usize,
 ) -> Result<MachOImagePlan, Diagnostic> {
     if !image.memory.bss_alignment.is_power_of_two() {
         return Err(layout_error("BSS alignment must be a nonzero power of two"));
     }
     let page_size =
         usize::try_from(isa.page_size()).map_err(|_| layout_error("page size overflows usize"))?;
-    let has_imports = import_count > 0;
-    let has_dyld_info = rebase_size > 0 || has_imports;
+    let has_imports = linkedit.import_count > 0;
+    let has_dyld_info = linkedit.rebase_size > 0 || has_imports;
     let data_section_count =
         usize::from(!image.memory.data.is_empty()) + usize::from(image.memory.bss_size > 0);
     let has_data_segment = data_section_count > 0;
@@ -198,19 +202,23 @@ pub(crate) fn plan_macho_container(
     };
     let rebase_offset = checked_align_to(unsigned_file_end, page_size)
         .ok_or_else(|| layout_error("rebase offset alignment overflows"))?;
-    let rebase_end = checked_add_usize(rebase_offset, rebase_size, "rebase end offset")?;
+    let rebase_end = checked_add_usize(rebase_offset, linkedit.rebase_size, "rebase end offset")?;
     let bind_offset = checked_align_to(rebase_end, 8)
         .ok_or_else(|| layout_error("bind offset alignment overflows"))?;
-    let bind_end = checked_add_usize(bind_offset, bind_size, "bind end offset")?;
+    let bind_end = checked_add_usize(bind_offset, linkedit.bind_size, "bind end offset")?;
     let export_offset = checked_align_to(bind_end, 8)
         .ok_or_else(|| layout_error("export trie offset alignment overflows"))?;
-    let export_end = checked_add_usize(export_offset, export_size, "export trie end offset")?;
+    let export_end = checked_add_usize(
+        export_offset,
+        linkedit.export_size,
+        "export trie end offset",
+    )?;
     let symtab_offset = checked_align_to(export_end, 8)
         .ok_or_else(|| layout_error("symtab offset alignment overflows"))?;
-    let symtab_end = checked_add_usize(symtab_offset, symtab_size, "symtab end offset")?;
+    let symtab_end = checked_add_usize(symtab_offset, linkedit.symtab_size, "symtab end offset")?;
     let strtab_offset = checked_align_to(symtab_end, 8)
         .ok_or_else(|| layout_error("strtab offset alignment overflows"))?;
-    let strtab_end = checked_add_usize(strtab_offset, strtab_size, "strtab end offset")?;
+    let strtab_end = checked_add_usize(strtab_offset, linkedit.strtab_size, "strtab end offset")?;
     // Apple's `ld64`, `bitcode_strip`, and `codesign_allocate` require `LC_CODE_SIGNATURE`
     // to follow the preceding `__LINKEDIT` payload at 16-byte alignment (no multi-KiB gap).
     let code_signature_offset = checked_align_to(strtab_end, 16)
@@ -249,15 +257,15 @@ pub(crate) fn plan_macho_container(
     checked_u32(text_offset, "text offset")?;
     checked_u32(data_offset, "data offset")?;
     checked_u32(rebase_offset, "rebase offset")?;
-    checked_u32(rebase_size, "rebase size")?;
+    checked_u32(linkedit.rebase_size, "rebase size")?;
     checked_u32(bind_offset, "bind offset")?;
-    checked_u32(bind_size, "bind size")?;
+    checked_u32(linkedit.bind_size, "bind size")?;
     checked_u32(export_offset, "export trie offset")?;
-    checked_u32(export_size, "export trie size")?;
+    checked_u32(linkedit.export_size, "export trie size")?;
     checked_u32(symtab_offset, "symtab offset")?;
-    checked_u32(symtab_size, "symtab size")?;
+    checked_u32(linkedit.symtab_size, "symtab size")?;
     checked_u32(strtab_offset, "strtab offset")?;
-    checked_u32(strtab_size, "strtab size")?;
+    checked_u32(linkedit.strtab_size, "strtab size")?;
     checked_u32(code_signature_offset, "code signature offset")?;
     checked_u32(code_signature_size, "code signature size")?;
 

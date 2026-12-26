@@ -410,18 +410,19 @@ fn emit_macho_container_contents(
             "Mach-O dyld rebase or bind opcodes require an emitted __DATA segment",
         ));
     }
+    let linkedit = file_layout::plan::MachoLinkeditSizes {
+        import_count: import_thunks.len(),
+        rebase_size: rebase_bytes.len(),
+        bind_size: bind_info.len(),
+        ..Default::default()
+    };
     let mut plan = file_layout::plan::plan_macho_container(
         &image,
-        import_thunks.len(),
-        rebase_bytes.len(),
-        bind_info.len(),
+        linkedit,
         &dylibs,
         code_signature_identifier,
         isa,
         identity,
-        0,
-        0,
-        0,
     )?;
     let export_bytes =
         shared_component::export_trie(&image, exports, plan.text_offset, plan.data_offset)?;
@@ -439,16 +440,16 @@ fn emit_macho_container_contents(
         let data_offset = plan.data_offset;
         plan = file_layout::plan::plan_macho_container(
             &image,
-            import_thunks.len(),
-            rebase_bytes.len(),
-            bind_info.len(),
+            file_layout::plan::MachoLinkeditSizes {
+                export_size: export_bytes.len(),
+                symtab_size: symtab_len,
+                strtab_size: strtab_len,
+                ..linkedit
+            },
             &dylibs,
             code_signature_identifier,
             isa,
             identity,
-            export_bytes.len(),
-            symtab_len,
-            strtab_len,
         )?;
         if plan.text_offset != text_offset
             || plan.data_offset != data_offset
