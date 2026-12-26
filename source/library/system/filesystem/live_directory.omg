@@ -68,6 +68,12 @@ public boundary trait DirectoryHost {
         blocks?
         reaches |auth|::DirectoryEnumeration;
 
+    machine same_directory(
+        held: i32,
+        current: i32
+    ) -> bool8
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery;
     machine metadata_size(
     ) -> u64
         reaches none;
@@ -180,6 +186,14 @@ public Unavailable satisfies DirectoryHost {
         (-95)
     }
 
+    machine same_directory(
+        held: i32,
+        current: i32
+    ) -> bool8
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery {
+        false
+    }
     machine metadata_size(
     ) -> u64
         reaches none {

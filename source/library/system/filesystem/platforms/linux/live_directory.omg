@@ -104,6 +104,18 @@ public Linux satisfies |live|::DirectoryHost {
         |posix|::PosixFilesystemHost::read_dir(fd, out, out.length, @mutable position)
     }
 
+    machine same_directory(
+        held: i32,
+        current: i32
+    ) -> bool8
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery {
+        // Both supported Linux stat records start with dev_t and ino_t.
+        mutable left: [u8; 144];
+        mutable right: [u8; 144];
+        |posix|::PosixFilesystemHost::read_file_metadata(held, @mutable left) == 0 && |posix|::PosixFilesystemHost::read_file_metadata(current, @mutable right) == 0
+            && same_identity(@left, @right, 0)
+    }
     machine metadata_size(
     ) -> u64
         reaches none {
@@ -240,5 +252,19 @@ machine reopen(pinned: i32, flags: u32) -> i32
             _ = |posix|::PosixFilesystemHost::close(pinned);
             result
         }
+    }
+}
+
+machine same_identity(
+    left: @[u8; 144],
+    right: @[u8; 144],
+    index: u64
+) -> bool8
+    requires index <= 16
+    terminates by 16 - index {
+    transition {
+        index == 16 -> true,
+        left[index] != right[index] -> false,
+        _ -> same_identity(left, right, index + 1)
     }
 }

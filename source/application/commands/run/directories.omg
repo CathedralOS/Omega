@@ -122,14 +122,13 @@ public data Opened [copy] {
 }
 
 public machine open(
-    roots: @Roots,
+    path: |mounts|::ResolveResult,
     guest: @[u8],
     flags: u32,
     mode: u32
 ) -> Opened
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks? {
-    let path: |mounts|::ResolveResult = locate(roots, guest);
     let native: i32 = blocks? resolve(path, guest, false, flags, mode);
     Opened {
         fd: native,
