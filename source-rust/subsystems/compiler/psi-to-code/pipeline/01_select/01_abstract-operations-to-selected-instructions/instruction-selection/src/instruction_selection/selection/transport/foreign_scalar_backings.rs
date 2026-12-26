@@ -36,6 +36,7 @@ struct Coordinate {
     function: usize,            // Index into `program.scalar_functions`.
     source: StructuralArgument, // Projected structural argument being traced in `function`.
     backing: bool, // True once this coordinate reaches a concrete width-matched backing.
+    next_in_bucket: u32, // Intrusive singly-linked list link within `(function, place)` bucket (`EMPTY_SLOT` terminates).
 }
 impl<'program> ForeignScalarBackingsIndex<'program> {
     pub(crate) fn new(
@@ -281,6 +282,7 @@ impl<'program> ForeignScalarBackings<'program> {
             function,
             source: source.clone(),
             backing: false,
+            next_in_bucket: EMPTY_SLOT,
         }];
         let mut coordinate_buckets = CoordinateBucketIndex::new(function, source.place);
         let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
@@ -394,9 +396,10 @@ impl<'program> ForeignScalarBackings<'program> {
                                 function: *caller,
                                 source,
                                 backing: false,
+                                next_in_bucket: EMPTY_SLOT,
                             });
                             coordinate_buckets.record(
-                                &coordinates,
+                                &mut coordinates,
                                 dependency,
                                 *caller,
                                 source_place,
@@ -472,28 +475,41 @@ fn coordinate_bucket_hash(function_index: usize, place: semantic_vocabulary::Pla
 
 const EMPTY_SLOT: u32 = u32::MAX;
 
+#[derive(Clone, Copy)]
+struct CoordinateBucket {
+    function_index: usize,
+    place_raw: u64,
+    head: u32,
+}
+
+impl CoordinateBucket {
+    const EMPTY: Self = Self {
+        function_index: 0,
+        place_raw: 0,
+        head: EMPTY_SLOT,
+    };
+}
+
 /// Groups explored BFS coordinates by `(function_index, place)` so exact and
 /// prefix-cycle lookups scan only coordinates sharing the same caller and root
 /// rather than the entire interprocedural queue.
 struct CoordinateBucketIndex {
-    buckets: Vec<((usize, semantic_vocabulary::PlaceId), u32)>, // `(key, head_coordinate_index)` entries.
-    slots: Vec<u32>, // Open-addressed power-of-two hash table (`EMPTY_SLOT` when empty); empty while inline.
-    next_in_bucket: Vec<u32>, // Intrusive singly-linked list per coordinate index (`EMPTY_SLOT` terminates).
+    slots: Vec<CoordinateBucket>, // Open-addressed power-of-two hash table (`head == EMPTY_SLOT` when empty); empty while inline.
+    bucket_count: usize,
 }
 
 impl CoordinateBucketIndex {
     fn new(function_index: usize, place: semantic_vocabulary::PlaceId) -> Self {
         let _ = (function_index, place);
         Self {
-            buckets: Vec::new(),
             slots: Vec::new(),
-            next_in_bucket: Vec::new(),
+            bucket_count: 0,
         }
     }
 
     fn record(
         &mut self,
-        coordinates: &[Coordinate],
+        coordinates: &mut [Coordinate],
         coordinate_index: usize,
         function_index: usize,
         place: semantic_vocabulary::PlaceId,
@@ -505,49 +521,45 @@ impl CoordinateBucketIndex {
             self.promote(coordinates);
             return;
         }
-        self.next_in_bucket.resize(coordinates.len(), EMPTY_SLOT);
-        self.link_entry(coordinate_index, function_index, place);
+        self.link_entry(coordinates, coordinate_index, function_index, place);
     }
 
-    fn promote(&mut self, coordinates: &[Coordinate]) {
+    fn promote(&mut self, coordinates: &mut [Coordinate]) {
         let capacity = coordinates
             .len()
             .saturating_mul(2)
             .max(COORDINATE_BUCKET_INLINE_THRESHOLD * 2)
             .next_power_of_two();
-        self.slots = vec![EMPTY_SLOT; capacity];
-        self.buckets.clear();
-        self.next_in_bucket = vec![EMPTY_SLOT; coordinates.len()];
-        for (coordinate_index, coordinate) in coordinates.iter().enumerate() {
-            self.link_entry(
-                coordinate_index,
-                coordinate.function,
-                coordinate.source.place,
-            );
+        self.slots = vec![CoordinateBucket::EMPTY; capacity];
+        self.bucket_count = 0;
+        for coordinate_index in 0..coordinates.len() {
+            let function = coordinates[coordinate_index].function;
+            let place = coordinates[coordinate_index].source.place;
+            self.link_entry(coordinates, coordinate_index, function, place);
         }
     }
 
     fn rehash_buckets(&mut self, new_capacity: usize) {
         let mask = new_capacity - 1;
-        let mut slots: Vec<u32> = vec![EMPTY_SLOT; new_capacity];
-        for (bucket_index, &((function_index, place), _)) in self.buckets.iter().enumerate() {
-            let bucket_slot =
-                u32::try_from(bucket_index).expect("coordinate bucket table exceeded u32 limit");
-            assert!(
-                bucket_slot != EMPTY_SLOT,
-                "coordinate bucket table exceeded u32 limit"
-            );
-            let mut slot_position = coordinate_bucket_hash(function_index, place) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
+        let mut slots = vec![CoordinateBucket::EMPTY; new_capacity];
+        for &bucket in &self.slots {
+            if bucket.head == EMPTY_SLOT {
+                continue;
+            }
+            let place = semantic_vocabulary::PlaceId::new(bucket.place_raw)
+                .expect("occupied coordinate bucket holds non-zero PlaceId");
+            let mut slot_position = coordinate_bucket_hash(bucket.function_index, place) & mask;
+            while slots[slot_position].head != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = bucket_slot;
+            slots[slot_position] = bucket;
         }
         self.slots = slots;
     }
 
     fn link_entry(
         &mut self,
+        coordinates: &mut [Coordinate],
         coordinate_index: usize,
         function_index: usize,
         place: semantic_vocabulary::PlaceId,
@@ -558,33 +570,28 @@ impl CoordinateBucketIndex {
             coord_slot != EMPTY_SLOT,
             "coordinate index exceeded u32 limit"
         );
-        let key = (function_index, place);
+        let place_raw = place.get();
         let mask = self.slots.len() - 1;
         let mut slot_position = coordinate_bucket_hash(function_index, place) & mask;
         loop {
-            let entry_slot = self.slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
-                let bucket_index = self.buckets.len();
-                let bucket_slot = u32::try_from(bucket_index)
-                    .expect("coordinate bucket table exceeded u32 limit");
-                assert!(
-                    bucket_slot != EMPTY_SLOT,
-                    "coordinate bucket table exceeded u32 limit"
-                );
-                self.buckets.push((key, coord_slot));
-                self.next_in_bucket[coordinate_index] = EMPTY_SLOT;
-                if self.buckets.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let entry = &mut self.slots[slot_position];
+            if entry.head == EMPTY_SLOT {
+                *entry = CoordinateBucket {
+                    function_index,
+                    place_raw,
+                    head: coord_slot,
+                };
+                coordinates[coordinate_index].next_in_bucket = EMPTY_SLOT;
+                self.bucket_count += 1;
+                if self.bucket_count.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
                     self.rehash_buckets(self.slots.len().saturating_mul(2));
-                } else {
-                    self.slots[slot_position] = bucket_slot;
                 }
                 return;
             }
-            let bucket_index = entry_slot as usize;
-            if self.buckets[bucket_index].0 == key {
-                let previous_head = self.buckets[bucket_index].1;
-                self.next_in_bucket[coordinate_index] = previous_head;
-                self.buckets[bucket_index].1 = coord_slot;
+            if entry.function_index == function_index && entry.place_raw == place_raw {
+                let previous_head = entry.head;
+                coordinates[coordinate_index].next_in_bucket = previous_head;
+                entry.head = coord_slot;
                 return;
             }
             slot_position = (slot_position + 1) & mask;
@@ -592,17 +599,16 @@ impl CoordinateBucketIndex {
     }
 
     fn bucket_head(&self, function_index: usize, place: semantic_vocabulary::PlaceId) -> u32 {
-        let key = (function_index, place);
+        let place_raw = place.get();
         let mask = self.slots.len() - 1;
         let mut slot_position = coordinate_bucket_hash(function_index, place) & mask;
         loop {
-            let entry_slot = self.slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
+            let entry = self.slots[slot_position];
+            if entry.head == EMPTY_SLOT {
                 return EMPTY_SLOT;
             }
-            let bucket_index = entry_slot as usize;
-            if self.buckets[bucket_index].0 == key {
-                return self.buckets[bucket_index].1;
+            if entry.function_index == function_index && entry.place_raw == place_raw {
+                return entry.head;
             }
             slot_position = (slot_position + 1) & mask;
         }
@@ -628,7 +634,7 @@ impl CoordinateBucketIndex {
             if terminal_semantics::same_descriptor_coordinate(&previous.source, source) {
                 best = Some(best.map_or(coordinate_index, |prev| prev.min(coordinate_index)));
             }
-            current = self.next_in_bucket[coordinate_index];
+            current = previous.next_in_bucket;
         }
         best
     }
@@ -656,7 +662,7 @@ impl CoordinateBucketIndex {
             {
                 return true;
             }
-            current = self.next_in_bucket[coordinate_index];
+            current = previous.next_in_bucket;
         }
         false
     }
@@ -664,7 +670,7 @@ impl CoordinateBucketIndex {
 
 #[cfg(test)]
 mod coordinate_bucket_tests {
-    use super::{Coordinate, CoordinateBucketIndex};
+    use super::{Coordinate, CoordinateBucketIndex, EMPTY_SLOT};
 
     fn arg(place_raw: u64, fields: &[u32]) -> terminal_psi::StructuralArgument {
         terminal_psi::StructuralArgument {
@@ -687,6 +693,7 @@ mod coordinate_bucket_tests {
             function: 0,
             source: arg(1, &[0]),
             backing: false,
+            next_in_bucket: EMPTY_SLOT,
         }];
         let mut index = CoordinateBucketIndex::new(0, coordinates[0].source.place);
         for step in 1usize..=24 {
@@ -697,8 +704,9 @@ mod coordinate_bucket_tests {
                 function: step % 4,
                 source,
                 backing: false,
+                next_in_bucket: EMPTY_SLOT,
             });
-            index.record(&coordinates, bucket_index, step % 4, place);
+            index.record(&mut coordinates, bucket_index, step % 4, place);
         }
         assert!(!index.slots.is_empty());
         assert_eq!(index.find_exact(&coordinates, 0, &arg(1, &[0])), Some(0));

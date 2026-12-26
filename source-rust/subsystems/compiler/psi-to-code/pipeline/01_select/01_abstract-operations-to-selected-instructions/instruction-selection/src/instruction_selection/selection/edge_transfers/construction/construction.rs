@@ -614,18 +614,29 @@ fn is_conditional_branch_terminator(terminator: &SelectedTerminator) -> bool {
 
 const NONE_BLOCK_SLOT: u32 = u32::MAX;
 
+#[derive(Clone, Copy)]
+struct FallthroughSlot {
+    next_target: u32, // `NONE_BLOCK_SLOT` if this block has no recorded fallthrough.
+    claimed: bool,    // True once a predecessor falls through into this block.
+}
+
+impl FallthroughSlot {
+    const EMPTY: Self = Self {
+        next_target: NONE_BLOCK_SLOT,
+        claimed: false,
+    };
+}
+
 // Tracks claimed fallthrough targets and directed fallthrough edges so we never
 // assign two predecessors to fall through into the same block or close a cycle.
 struct FallthroughChainIndex {
-    claimed: Vec<bool>, // Indexed by `SelectedBlockId.0`; true once a predecessor falls through into this block.
-    next_target: Vec<u32>, // Indexed by `SelectedBlockId.0`; `NONE_BLOCK_SLOT` if this block has no recorded fallthrough.
+    slots: Vec<FallthroughSlot>, // Indexed by `SelectedBlockId.0`.
 }
 
 impl FallthroughChainIndex {
     fn with_capacity(block_slot_count: usize) -> Self {
         Self {
-            claimed: vec![false; block_slot_count],
-            next_target: vec![NONE_BLOCK_SLOT; block_slot_count],
+            slots: vec![FallthroughSlot::EMPTY; block_slot_count],
         }
     }
 
@@ -647,25 +658,23 @@ impl FallthroughChainIndex {
             .unwrap_or(0);
         let mut table = Self::with_capacity(max_id);
         for &target in claimed_targets {
-            table.claimed[target.0 as usize] = true;
+            table.slots[target.0 as usize].claimed = true;
         }
         for &(origin, target) in edges {
-            table.next_target[origin.0 as usize] = target.0;
+            table.slots[origin.0 as usize].next_target = target.0;
         }
         table
     }
 
     fn record(&mut self, source_id: SelectedBlockId, target: SelectedBlockId) {
         let target_idx = target.0 as usize;
-        if target_idx >= self.claimed.len() {
-            self.claimed.resize(target_idx + 1, false);
-        }
-        self.claimed[target_idx] = true;
         let source_idx = source_id.0 as usize;
-        if source_idx >= self.next_target.len() {
-            self.next_target.resize(source_idx + 1, NONE_BLOCK_SLOT);
+        let needed = target_idx.max(source_idx) + 1;
+        if needed > self.slots.len() {
+            self.slots.resize(needed, FallthroughSlot::EMPTY);
         }
-        self.next_target[source_idx] = target.0;
+        self.slots[target_idx].claimed = true;
+        self.slots[source_idx].next_target = target.0;
     }
 
     fn can_fall_through_directly(
@@ -676,10 +685,9 @@ impl FallthroughChainIndex {
     ) -> bool {
         if target == entry_block
             || self
-                .claimed
+                .slots
                 .get(target.0 as usize)
-                .copied()
-                .unwrap_or(false)
+                .is_some_and(|slot| slot.claimed)
         {
             return false;
         }
@@ -687,10 +695,9 @@ impl FallthroughChainIndex {
         let mut closes_cycle = current == source_id;
         while !closes_cycle {
             let next = self
-                .next_target
+                .slots
                 .get(current.0 as usize)
-                .copied()
-                .unwrap_or(NONE_BLOCK_SLOT);
+                .map_or(NONE_BLOCK_SLOT, |slot| slot.next_target);
             if next == NONE_BLOCK_SLOT {
                 break;
             }
@@ -701,6 +708,13 @@ impl FallthroughChainIndex {
     }
 }
 
+#[derive(Clone, Copy)]
+struct BlockHeatSlot {
+    heat: u32,    // 0 for exits, `1 + natural_loop_depth` otherwise.
+    idom: u32,    // Immediate dominator, or `NONE_BLOCK_SLOT` when acyclic / unreachable.
+    rpo_num: u32, // Reverse-postorder position, or `NONE_BLOCK_SLOT` if unreachable.
+}
+
 // Rank blocks by static execution heat:
 // - `0` for unconditional function exits (`Return`/`TailCall`/`Trap`/`Crash`
 //   and unconditional `Jump` chains leading directly to them),
@@ -709,18 +723,16 @@ impl FallthroughChainIndex {
 // (`dominates(taken, source)`) stay backward branches instead of inverting.
 struct BlockHeatAnalysis {
     block_index: Vec<u32>, // Maps `SelectedBlockId.0` -> dense index in `blocks`, or `NONE_BLOCK_SLOT`.
-    heat: Vec<u32>, // Indexed by dense block index: 0 for exits, `1 + natural_loop_depth` otherwise.
-    idom: Vec<u32>, // Immediate dominator per dense block index; empty on acyclic CFGs.
-    rpo_num: Vec<u32>, // Reverse-postorder position per dense block index, or `NONE_BLOCK_SLOT` if unreachable.
+    blocks: Vec<BlockHeatSlot>, // Indexed by dense block index.
+    has_dominators: bool,  // False on acyclic CFGs and empty analyses.
 }
 
 impl BlockHeatAnalysis {
     fn empty() -> Self {
         Self {
             block_index: Vec::new(),
-            heat: Vec::new(),
-            idom: Vec::new(),
-            rpo_num: Vec::new(),
+            blocks: Vec::new(),
+            has_dominators: false,
         }
     }
 
@@ -867,15 +879,19 @@ impl BlockHeatAnalysis {
             }
         }
         if !has_retreating_edge {
-            let heat = exits
+            let blocks = exits
                 .into_iter()
-                .map(|is_exit| if is_exit { 0 } else { 1 })
+                .zip(rpo_num)
+                .map(|(is_exit, rpo_pos)| BlockHeatSlot {
+                    heat: if is_exit { 0 } else { 1 },
+                    idom: NONE_BLOCK_SLOT,
+                    rpo_num: rpo_pos,
+                })
                 .collect();
             return Self {
                 block_index,
-                heat,
-                idom: Vec::new(),
-                rpo_num,
+                blocks,
+                has_dominators: false,
             };
         }
 
@@ -995,15 +1011,20 @@ impl BlockHeatAnalysis {
             }
         }
         if backedges.is_empty() {
-            let heat = exits
+            let blocks = exits
                 .into_iter()
-                .map(|is_exit| if is_exit { 0 } else { 1 })
+                .zip(idom)
+                .zip(rpo_num)
+                .map(|((is_exit, idom_val), rpo_pos)| BlockHeatSlot {
+                    heat: if is_exit { 0 } else { 1 },
+                    idom: idom_val,
+                    rpo_num: rpo_pos,
+                })
                 .collect();
             return Self {
                 block_index,
-                heat,
-                idom,
-                rpo_num,
+                blocks,
+                has_dominators: block_count > 0,
             };
         }
         if backedges.len() > 1 && !backedges.is_sorted_by_key(|&(header, _)| header) {
@@ -1045,21 +1066,22 @@ impl BlockHeatAnalysis {
             }
         }
 
-        let heat = (0..block_count)
-            .map(|position| {
-                if exits[position] {
+        let blocks = (0..block_count)
+            .map(|position| BlockHeatSlot {
+                heat: if exits[position] {
                     0
                 } else {
                     1u32.saturating_add(loop_depth[position])
-                }
+                },
+                idom: idom[position],
+                rpo_num: rpo_num[position],
             })
             .collect();
 
         Self {
             block_index,
-            heat,
-            idom,
-            rpo_num,
+            blocks,
+            has_dominators: block_count > 0,
         }
     }
 
@@ -1068,11 +1090,11 @@ impl BlockHeatAnalysis {
             .get(id.0 as usize)
             .copied()
             .filter(|&block_slot| block_slot != NONE_BLOCK_SLOT)
-            .map_or(1, |block_slot| self.heat[block_slot as usize])
+            .map_or(1, |block_slot| self.blocks[block_slot as usize].heat)
     }
 
     fn is_loop_backedge(&self, source: SelectedBlockId, target: SelectedBlockId) -> bool {
-        if self.idom.is_empty() {
+        if !self.has_dominators {
             return false;
         }
         self.dominates(target, source)
@@ -1095,19 +1117,26 @@ impl BlockHeatAnalysis {
         };
         let a_slot = a_idx as usize;
         let b_slot = b_idx as usize;
-        if self.idom.get(b_slot).copied().unwrap_or(NONE_BLOCK_SLOT) == NONE_BLOCK_SLOT {
+        if self
+            .blocks
+            .get(b_slot)
+            .map_or(NONE_BLOCK_SLOT, |slot| slot.idom)
+            == NONE_BLOCK_SLOT
+        {
             return false;
         }
-        if !self.rpo_num.is_empty() && self.rpo_num[a_slot] > self.rpo_num[b_slot] {
+        let a_rpo = self.blocks[a_slot].rpo_num;
+        let b_rpo = self.blocks[b_slot].rpo_num;
+        if a_rpo != NONE_BLOCK_SLOT && b_rpo != NONE_BLOCK_SLOT && a_rpo > b_rpo {
             return false;
         }
-        let a_rpo = self.rpo_num.get(a_slot).copied().unwrap_or(0);
         let mut current = b_idx;
-        while current != a_idx && current != self.idom[current as usize] {
-            if !self.rpo_num.is_empty() && self.rpo_num[current as usize] <= a_rpo {
+        while current != a_idx && current != self.blocks[current as usize].idom {
+            let cur_rpo = self.blocks[current as usize].rpo_num;
+            if a_rpo != NONE_BLOCK_SLOT && cur_rpo != NONE_BLOCK_SLOT && cur_rpo <= a_rpo {
                 break;
             }
-            current = self.idom[current as usize];
+            current = self.blocks[current as usize].idom;
         }
         current == a_idx
     }
@@ -1404,12 +1433,15 @@ mod tests {
     fn heat_from_exits(exits: &[bool]) -> BlockHeatAnalysis {
         BlockHeatAnalysis {
             block_index: (0..exits.len() as u32).collect(),
-            heat: exits
+            blocks: exits
                 .iter()
-                .map(|&is_exit| if is_exit { 0 } else { 1 })
+                .map(|&is_exit| super::BlockHeatSlot {
+                    heat: if is_exit { 0 } else { 1 },
+                    idom: super::NONE_BLOCK_SLOT,
+                    rpo_num: 0,
+                })
                 .collect(),
-            idom: vec![super::NONE_BLOCK_SLOT; exits.len()],
-            rpo_num: Vec::new(),
+            has_dominators: false,
         }
     }
 
