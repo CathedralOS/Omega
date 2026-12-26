@@ -26,7 +26,7 @@ use lower/lower_syntax.omg;
 use read/coverage/finite_coverage.omg as coverage;
 use private_progress.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 public trait PreparedTypedTreesToLoweredProgramTests {
     machine run()
         reaches |vm|::OsPageMemory
@@ -1875,8 +1875,14 @@ public machine test_stage05_deep_result_length_field_paths_twins(
     }
 }
 
+public trait Stage05GrowthTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
 public machine test_stage05_dynamic_worklists_and_coverage_twins_suite()
-    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    satisfies Stage05GrowthTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(test_stage05_dynamic_worklists_and_coverage_twins() == 0i32);
@@ -1886,50 +1892,63 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
 ) -> i32
     reaches |vm|::OsPageMemory {
     // 1. Dynamic ExprValueMap.bindings grows past former WORKLIST_CAP (512).
-    let bind_code: i32 = match |lower_syntax|::expr_value_map_create() {
-        |lower_syntax|::ExprValueMapCreateOutcome::Failed -> 10i32,
-        |lower_syntax|::ExprValueMapCreateOutcome::Ok { values as created } -> {
-            mutable values: |lower_syntax|::ExprValueMap = move created;
-            |lower_syntax|::begin_instance(@mutable values, 1u32);
-            let pushed: bool8 = push_bindings(@mutable values, 0u64, 600u64);
-            let v1: u32 = |lower_syntax|::predicate_value(@values, 1u32);
-            let v512: u32 = |lower_syntax|::predicate_value(@values, 512u32);
-            let v513: u32 = |lower_syntax|::predicate_value(@values, 513u32);
-            let v600: u32 = |lower_syntax|::predicate_value(@values, 600u32);
-            let lookups_ok: bool8 = pushed && v1 == 1001u32 && v512 == 1512u32 && v513 == 1513u32 && v600 == 1600u32;
-            let wrong_pop_refused: bool8 = !|lower_syntax|::pop_predicate_binding(@mutable values, 599u32);
-            let popped: bool8 = pop_bindings(@mutable values, 600u64);
-            let empty_ok: bool8 = popped && values.binding_count == 0u64;
-            |lower_syntax|::expr_value_map_release(move values);
-            match {
-                !lookups_ok -> 11i32,
-                !wrong_pop_refused -> 12i32,
-                !empty_ok -> 13i32,
-                _ -> 0i32
-            }
-        }
-    };
+    let bind_code: i32 = check_bindings();
     transition bind_code != 0i32 {
         true -> bind_code,
-        false ->
-            // 2. Dynamic finite_coverage::Matrix grows past SMALL_SUBJECTS (64) & SMALL_TERMS (256).
-            match |coverage|::matrix_create(64u64, 256u64) {
-                |coverage|::MatrixCreateOutcome::Failed -> 20i32,
-                |coverage|::MatrixCreateOutcome::Ok { matrix as created_m } -> {
-                    mutable matrix: |coverage|::Matrix = move created_m;
-                    let added_subj: bool8 = add_subjects(@mutable matrix, 0u64, 80u64);
-                    let added_extra: bool8 = add_extra_terms(@mutable matrix, 0u64, 220u64);
-                    let added_terms: bool8 = added_subj && added_extra;
-                    let bad_expected_refused: bool8 = |coverage|::constrain(@mutable matrix, 0u32, 0u32, 0u32) == |ir|::LOWER_REFUSAL_INVALID_HANDLE;
-                    let shape_ok: bool8 = added_terms && matrix.axes == 80u64 && matrix.count == 300u64;
-                    |coverage|::matrix_release(move matrix);
-                    match {
-                        !shape_ok -> 21i32,
-                        !bad_expected_refused -> 22i32,
-                        _ -> 0i32
-                    }
+        false -> check_coverage_growth()
+    }
+
+    machine check_bindings(
+    ) -> i32
+        reaches |vm|::OsPageMemory {
+        transition |lower_syntax|::expr_value_map_create() {
+            |lower_syntax|::ExprValueMapCreateOutcome::Failed -> 10i32,
+            |lower_syntax|::ExprValueMapCreateOutcome::Ok { values as created } -> {
+                mutable values: |lower_syntax|::ExprValueMap = move created;
+                |lower_syntax|::begin_instance(@mutable values, 1u32);
+                let pushed: bool8 = push_bindings(@mutable values, 0u64, 600u64);
+                let v1: u32 = |lower_syntax|::predicate_value(@values, 1u32);
+                let v512: u32 = |lower_syntax|::predicate_value(@values, 512u32);
+                let v513: u32 = |lower_syntax|::predicate_value(@values, 513u32);
+                let v600: u32 = |lower_syntax|::predicate_value(@values, 600u32);
+                let lookups_ok: bool8 = pushed && v1 == 1001u32 && v512 == 1512u32 && v513 == 1513u32 && v600 == 1600u32;
+                let wrong_pop_refused: bool8 = !|lower_syntax|::pop_predicate_binding(@mutable values, 599u32);
+                let popped: bool8 = pop_bindings(@mutable values, 600u64);
+                let ready: bool8 = |lower_syntax|::begin_operand_probe(@mutable values, 129u64);
+                let sized: bool8 = values.operand_probe.length >= 258u64 && values.operand_probe_header.slot_count == values.operand_probe.length;
+                let refused: bool8 = !|lower_syntax|::begin_operand_probe(@mutable values, 4294967296u64);
+                let empty_ok: bool8 = popped && values.binding_count == 0u64 && ready && sized && refused;
+                |lower_syntax|::expr_value_map_release(move values);
+                match {
+                    !lookups_ok -> 11i32,
+                    !wrong_pop_refused -> 12i32,
+                    !empty_ok -> 13i32,
+                    _ -> 0i32
                 }
             }
+        }
+    }
+
+    machine check_coverage_growth(
+    ) -> i32
+        reaches |vm|::OsPageMemory {
+        match |coverage|::matrix_create(64u64, 256u64) {
+            |coverage|::MatrixCreateOutcome::Failed -> 20i32,
+            |coverage|::MatrixCreateOutcome::Ok { matrix as created_m } -> {
+                mutable matrix: |coverage|::Matrix = move created_m;
+                let added_subj: bool8 = add_subjects(@mutable matrix, 0u64, 80u64);
+                let added_extra: bool8 = add_extra_terms(@mutable matrix, 0u64, 220u64);
+                let added_terms: bool8 = added_subj && added_extra;
+                let bad_expected_refused: bool8 = |coverage|::constrain(@mutable matrix, 0u32, 0u32, 0u32) == |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                let shape_ok: bool8 = added_terms && matrix.axes == 80u64 && matrix.count == 300u64;
+                |coverage|::matrix_release(move matrix);
+                match {
+                    !shape_ok -> 21i32,
+                    !bad_expected_refused -> 22i32,
+                    _ -> 0i32
+                }
+            }
+        }
     }
 
     machine push_bindings(
@@ -2002,6 +2021,56 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
                         add_extra_terms(matrix, index + 1u64, limit)
                     }
                 }
+        }
+    }
+}
+
+public machine test_progress_above_256_machines()
+    satisfies Stage05GrowthTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable machines: [|ir|::MachineContractRow; 257];
+    mutable offsets: [u32; 258];
+    let calls: [u32; 1] = [256u32];
+    machines[256].progress.derive_termination = true;
+    offsets[257] = 1u32;
+    require_ok(|private_progress|::settle(@mutable machines[..], @offsets[..], @calls[..]));
+    require_ok(machines[256].progress.may_diverge);
+    require_ok(!|private_progress|::settle(@mutable machines[..], @offsets[..257], @calls[..]));
+}
+
+public machine test_measure_with_more_than_65536_frames()
+    satisfies Stage05GrowthTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |dyn|::allocate_zeroed::<|rankings|::RankingFrame>(65537u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable storage: |dyn|::DynamicBuffer<|rankings|::RankingFrame> = move buffer;
+            let frames: @mutable [|rankings|::RankingFrame] = |dyn|::as_mut_slice::<|rankings|::RankingFrame>(@mutable storage);
+            mutable output: [|rankings|::RankExprNode; 1];
+            mutable stack: [u64; 1];
+            let source: [|rankings|::RankExprNode; 1] = [|rankings|::RankExprNode { kind: |rankings|::EXPR_SLOT,.. }];
+            match frames.length == 65537u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let result: |rankings|::SubstResult = |rankings|::substitute_measure_slot(
+                        @source[..],
+                        0u64,
+                        42u64,
+                        @mutable output[..],
+                        frames,
+                        @mutable stack[..]
+                    );
+                    require_ok(result.ok && result.root_id == 42u64);
+                    require_ok(!|rankings|::substitute_measure_slot(@source[..], 1u64, 42u64, @mutable output[..], frames, @mutable stack[..]).ok);
+                }
+            };
+            |dyn|::release::<|rankings|::RankingFrame>(move storage);
         }
     }
 }

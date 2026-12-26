@@ -92,21 +92,10 @@ public machine test_ranking_substitution_and_lexicographic()
         }
     ];
     mutable out: [|rk|::RankExprNode; 16];
-    mutable f_node: [u64; 16];
-    mutable f_phase: [u64; 16];
-    mutable f_c0: [u64; 16];
+    mutable frames: [|rk|::RankingFrame; 16];
     mutable vals: [u64; 16];
 
-    let ok_res: |rk|::SubstResult = |rk|::substitute_measure_slot(
-        @source[..],
-        3u64,
-        777u64,
-        @mutable out[..],
-        @mutable f_node[..],
-        @mutable f_phase[..],
-        @mutable f_c0[..],
-        @mutable vals[..]
-    );
+    let ok_res: |rk|::SubstResult = |rk|::substitute_measure_slot(@source[..], 3u64, 777u64, @mutable out[..], @mutable frames[..], @mutable vals[..]);
     assert_true(ok_res.ok && ok_res.node_count == 3u64 && ok_res.root_id < 16u64);
     assert_true(out[ok_res.root_id].kind == |rk|::EXPR_STRICT);
     let field_id: u64 = out[ok_res.root_id].child1;
@@ -119,28 +108,10 @@ public machine test_ranking_substitution_and_lexicographic()
         }
     };
 
-    let bad_bool: |rk|::SubstResult = |rk|::substitute_measure_slot(
-        @source[..],
-        4u64,
-        777u64,
-        @mutable out[..],
-        @mutable f_node[..],
-        @mutable f_phase[..],
-        @mutable f_c0[..],
-        @mutable vals[..]
-    );
+    let bad_bool: |rk|::SubstResult = |rk|::substitute_measure_slot(@source[..], 4u64, 777u64, @mutable out[..], @mutable frames[..], @mutable vals[..]);
     assert_true(!bad_bool.ok);
 
-    let bad_slot: |rk|::SubstResult = |rk|::substitute_measure_slot(
-        @source[..],
-        5u64,
-        777u64,
-        @mutable out[..],
-        @mutable f_node[..],
-        @mutable f_phase[..],
-        @mutable f_c0[..],
-        @mutable vals[..]
-    );
+    let bad_slot: |rk|::SubstResult = |rk|::substitute_measure_slot(@source[..], 5u64, 777u64, @mutable out[..], @mutable frames[..], @mutable vals[..]);
     assert_true(!bad_slot.ok);
 }
 
@@ -1007,21 +978,10 @@ public machine test_substitute_measure_slot_above_256_frames()
 
     // Each of the 300 binary nodes emits 1 EXPR_INT (child1) + 1 EXPR_INDEX = 600 output nodes.
     mutable out_600: [|rk|::RankExprNode; 600];
-    mutable frame_node: [u64; 320];
-    mutable frame_phase: [u64; 320];
-    mutable frame_child0: [u64; 320];
+    mutable frames: [|rk|::RankingFrame; 320];
     mutable val_stack: [u64; 320];
 
-    let ok_res: |rk|::SubstResult = |ep|::substitute_measure_slot(
-        @source[..],
-        0u64,
-        4242u64,
-        @mutable out_600[..],
-        @mutable frame_node[..],
-        @mutable frame_phase[..],
-        @mutable frame_child0[..],
-        @mutable val_stack[..]
-    );
+    let ok_res: |rk|::SubstResult = |ep|::substitute_measure_slot(@source[..], 0u64, 4242u64, @mutable out_600[..], @mutable frames[..], @mutable val_stack[..]);
     assert_true(ok_res.ok && ok_res.node_count == 600u64 && ok_res.root_id == 599u64);
     // Deepest substituted node (out[1]) has child0 = subject_id (4242) and child1 = out[0] (EXPR_INT 7).
     assert_true(out_600[0u64].kind == |rk|::EXPR_INT && out_600[0u64].value == 7u64);
@@ -1033,9 +993,7 @@ public machine test_substitute_measure_slot_above_256_frames()
         0u64,
         4242u64,
         @mutable out_600[..],
-        @mutable frame_node[0u64..256u64],
-        @mutable frame_phase[0u64..256u64],
-        @mutable frame_child0[0u64..256u64],
+        @mutable frames[0u64..256u64],
         @mutable val_stack[..]
     );
     assert_true(!short_frames.ok);
@@ -1046,9 +1004,7 @@ public machine test_substitute_measure_slot_above_256_frames()
         0u64,
         4242u64,
         @mutable out_600[0u64..599u64],
-        @mutable frame_node[..],
-        @mutable frame_phase[..],
-        @mutable frame_child0[..],
+        @mutable frames[..],
         @mutable val_stack[..]
     );
     assert_true(!short_out.ok);
