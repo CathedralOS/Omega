@@ -321,7 +321,12 @@ machine compress_slice_in_place(
     columns.top = [cv[0], cv[1], cv[2], cv[3]];
     columns.middle = [cv[4], cv[5], cv[6], cv[7]];
     columns.bottom = [IV0, IV1, IV2, IV3];
-    columns.control = [(counter & 0xffffffffu64) as u32, ((counter >> 32u64) & 0xffffffffu64) as u32, block_len, flags];
+    columns.control = [
+        (counter & 0xffffffffu64) as u32,
+        ((counter >> 32u64) & 0xffffffffu64) as u32,
+        block_len,
+        flags
+    ];
     let words: [u32; 16] = [
         |byte_obs|::load_u32_le(block, 0u64),
         |byte_obs|::load_u32_le(block, 4u64),
