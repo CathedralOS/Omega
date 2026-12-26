@@ -4434,6 +4434,7 @@ public machine test_call_progress_compares_ordered_ranks()
         mutable graph: |check_workspace|::MachineCheckWorkspace = s06_test_make_workspace();
         mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         |cverdict|::init_checked_verdict(@mutable verdict);
+        require_ok(|cverdict|::checked_calls_prepare(@mutable verdict.calls, program.inst_count as u64));
         |cverdict|::set_exact_arithmetic_proved(@mutable verdict, 3, true);
         |cverdict|::set_exact_arithmetic_proved(@mutable verdict, 4, true);
         |progress|::record(@mutable graph, program, @program.types, 1, 1, 1, call, @mutable verdict);
@@ -4510,6 +4511,7 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
         mutable graph: |check_workspace|::MachineCheckWorkspace = s06_test_make_workspace();
         mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         |cverdict|::init_checked_verdict(@mutable verdict);
+        require_ok(|cverdict|::checked_calls_prepare(@mutable verdict.calls, program.inst_count as u64));
         |cverdict|::set_exact_arithmetic_proved(@mutable verdict, 2, proved);
         |progress|::record_machine_stores(@mutable graph.calls, program, 0u64, 1u64);
         |progress|::record(@mutable graph, program, @program.types, 1, 1, 1, call, @mutable verdict);
@@ -14293,6 +14295,8 @@ machine seed_rvalue_sum_lower_bound_program(
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 64u64, test_type_u16(sum_ty));
     _ = |lowered_types|::set_variant_owner(@mutable program.types, 63u64, 62u32);
     _ = |lowered_types|::set_variant_owner(@mutable program.types, 64u64, 62u32);
+    // The synthetic publication includes untyped declarations through ID 80.
+    require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 80u64));
     program.types.symbol_count = 80u64;
     program.types.publication.symbol_count = 80u32;
     program.field_count = 2u64;

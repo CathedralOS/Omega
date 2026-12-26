@@ -507,9 +507,17 @@ machine transfer_value(
                     ).type_id == field_ty;
                     let reads_root_directly: bool8 = row.arg_a > 0u32 && recv_slot < program.insts.length && (|lpir|::insts_at(program, recv_slot).op == |lpir|::OP_PARAM
                         || |lpir|::insts_at(program, recv_slot).op == |lpir|::OP_LOAD_LOCAL) && |lpir|::insts_at(program, recv_slot).arg_a == root;
-                    let allowed_step: bool8 = op == |lpir|::OP_LOAD_LOCAL || (op == |lpir|::OP_STORE_LOCAL && row.arg_a != root) || (op == |lpir|::OP_FIELD_READ
-                        && !reads_root_directly) || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT || op == |lpir|::OP_CONST_FLOAT
-                        || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_CONST_INTEGER128 || op == |lpir|::OP_CAST;
+                    // A separate incoming parameter can supply the replacement.
+                    // Its read must name an actual parameter other than the owner.
+                    let parameter: u64 = row.arg_a as u64;
+                    let separate_parameter: bool8 = op == |lpir|::OP_PARAM && row.arg_a != root && parameter > 0u64 && parameter <= (program.local_count as u64)
+                        && parameter <= program.locals.length && |lpir|::locals_at(program, parameter - 1u64).is_param && |lpir|::locals_at(
+                        program,
+                        parameter - 1u64
+                    ).type_id == row.type_id;
+                    let allowed_step: bool8 = separate_parameter || op == |lpir|::OP_LOAD_LOCAL || (op == |lpir|::OP_STORE_LOCAL && row.arg_a != root)
+                        || (op == |lpir|::OP_FIELD_READ && !reads_root_directly) || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT
+                        || op == |lpir|::OP_CONST_FLOAT || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_CONST_INTEGER128 || op == |lpir|::OP_CAST;
                     transition {
                         is_restore -> true,
                         allowed_step -> scan_restore(program, root, field_off, field_ty, cursor + 1u64, b_end),
