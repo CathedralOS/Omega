@@ -772,17 +772,6 @@ fn resolve_with_geometry_ordered(
     }))
 }
 
-/// Resolve a symbolic instruction address and enforce every invariant checked
-/// by [`validate_address_with_geometry`] in a single pass, avoiding duplicate
-/// `slot_region`, `incoming_frame_base_bytes`, and alignment lookups.
-pub fn resolve_and_validate_with_geometry(
-    function: &PostAllocationMachineFunction,
-    geometry: Option<&FunctionTargetFrameLayout>,
-    instruction: &PostAllocationMachineInstruction,
-) -> Result<Option<ResolvedPhysicalAddress>, Error> {
-    resolve_and_validate_with_geometry_ordered(function, geometry, instruction, None)
-}
-
 #[derive(Clone, Copy)]
 struct LocalSlotInfo {
     id: LocalStorageSlotId,
@@ -952,8 +941,11 @@ impl FunctionSlotTable {
     }
 }
 
+/// Resolve a symbolic instruction address and enforce every frame-address
+/// invariant in a single pass using the prebuilt `table` fast path, falling
+/// back to ordered geometry validation for non-fast-path address shapes.
 #[inline]
-pub fn resolve_and_validate_with_table(
+pub fn resolve_and_validate(
     function: &PostAllocationMachineFunction,
     geometry: Option<&FunctionTargetFrameLayout>,
     instruction: &PostAllocationMachineInstruction,
@@ -1122,19 +1114,19 @@ pub fn resolve_and_validate_with_table(
             | Address::AccessorScalarAccess { .. } => {}
         }
     }
-    resolve_and_validate_with_geometry_ordered(function, geometry, instruction, Some(table.order))
+    resolve_and_validate_ordered_fallback(function, geometry, instruction, table.order)
 }
 
-pub fn resolve_and_validate_with_geometry_ordered(
+fn resolve_and_validate_ordered_fallback(
     function: &PostAllocationMachineFunction,
     geometry: Option<&FunctionTargetFrameLayout>,
     instruction: &PostAllocationMachineInstruction,
-    order: Option<FunctionSlotOrder>,
+    order: FunctionSlotOrder,
 ) -> Result<Option<ResolvedPhysicalAddress>, Error> {
     let Some(symbolic) = instruction.address() else {
         return Ok(None);
     };
-    let candidate = resolve_with_geometry_ordered(function, geometry, instruction, order)?;
+    let candidate = resolve_with_geometry_ordered(function, geometry, instruction, Some(order))?;
     let Some(resolved) = candidate else {
         return Err(Error::ArtifactMismatch);
     };
