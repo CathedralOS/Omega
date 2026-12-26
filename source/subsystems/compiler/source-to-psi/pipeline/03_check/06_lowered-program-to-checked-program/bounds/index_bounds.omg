@@ -3223,27 +3223,6 @@ machine guarded_equal_length_slice_access(
     scan_equal_length_branches(program, facts, workspace, verdict, block, index, index_op, width, receiver, 0u64)
 }
 
-machine value_is_bounded_by_fixed_cap(
-    program: @|lpir|::LoweredProgram,
-    facts: @|lowered_types|::LoweredTypes,
-    workspace: @|check_workspace|::MachineCheckWorkspace,
-    verdict: @|cverdict|::CheckedProgramVerdict,
-    block: u64,
-    val_id: u32,
-    capacity: u64
-) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
-    let count: ConstU64 = read_const_u64(program, verdict, val_id);
-    let peeled: u32 = |branch_bounds|::unique_immutable_init(program, val_id);
-    let pid: u64 = peeled as u64;
-    let is_field: bool8 = pid > 0u64 && pid <= program.insts.length && |lpir|::insts_at(program, pid - 1u64).op == |lpir|::OP_FIELD_READ;
-    let field_le_cap: bool8 = match is_field && |projection_bounds|::unmodified(@workspace.history, peeled) {
-        true -> branch_conjunct_le_const(program, facts, workspace, verdict, block, peeled, capacity),
-        false -> false
-    };
-    (count.known && count.value <= capacity) || field_le_cap
-}
-
 machine cmp_le_const(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,

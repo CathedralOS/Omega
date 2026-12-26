@@ -83,10 +83,7 @@ machine collect_service_row_atoms(
             false -> accumulated,
             true -> {
                 let row_syms: @[u64] = |lpir|::service_row_symbols_slice(rows);
-                let raw_symbol: u64 = match base + symbol_index < row_syms.length {
-                    true -> row_syms[base + symbol_index],
-                    false -> 0u64
-                };
+                let raw_symbol: u64 = row_syms[base + symbol_index];
                 let atom_bit: u8 = match raw_symbol > 0u64 && raw_symbol <= 4294967295u64 {
                     true -> decode_unsafe_atom_bit(facts, raw_symbol as u32, machine_id, verdict),
                     false -> 0u8

@@ -369,17 +369,6 @@ machine cg_buffers_b_create(
     }
 }
 
-machine cg_buffers_b_release(
-    part: CallGraphBuffersB
-)
-    reaches |vm|::OsPageMemory {
-    let { head, edge_by_callee, edge_next, edge_kind } = move part;
-    |dyn|::release::<u8>(move edge_kind);
-    |dyn|::release::<u32>(move edge_next);
-    |dyn|::release::<u32>(move edge_by_callee);
-    |dyn|::release::<u32>(move head);
-}
-
 public machine call_graph_create(
 ) -> CallGraphCreateOutcome
     reaches |vm|::OsPageMemory {
@@ -1640,10 +1629,7 @@ public machine callee_at(
     match raw > 0u64 && raw - 1u64 < graph.callees.values.length {
         true -> {
             let vs: @[u32] = |dyn|::as_slice::<u32>(@graph.callees.values);
-            match raw - 1u64 < vs.length {
-                true -> vs[raw - 1u64],
-                false -> 0u32
-            }
+            vs[raw - 1u64]
         },
         false -> 0u32
     }
@@ -1711,10 +1697,7 @@ public machine tail_caller_at(
     match raw > 0u64 && raw - 1u64 < graph.tail_callers.values.length {
         true -> {
             let vs: @[u32] = |dyn|::as_slice::<u32>(@graph.tail_callers.values);
-            match raw - 1u64 < vs.length {
-                true -> vs[raw - 1u64],
-                false -> 0u32
-            }
+            vs[raw - 1u64]
         },
         false -> 0u32
     }
@@ -1734,10 +1717,7 @@ public machine tail_callee_at(
     match raw > 0u64 && raw - 1u64 < graph.tail_callers.callees.length {
         true -> {
             let vs: @[u32] = |dyn|::as_slice::<u32>(@graph.tail_callers.callees);
-            match raw - 1u64 < vs.length {
-                true -> vs[raw - 1u64],
-                false -> 0u32
-            }
+            vs[raw - 1u64]
         },
         false -> 0u32
     }
@@ -1757,10 +1737,7 @@ public machine block_call_head_at(
     match raw > 0u64 && raw - 1u64 < graph.block_call_heads.values.length {
         true -> {
             let vs: @[u32] = |dyn|::as_slice::<u32>(@graph.block_call_heads.values);
-            match raw - 1u64 < vs.length {
-                true -> vs[raw - 1u64],
-                false -> 0u32
-            }
+            vs[raw - 1u64]
         },
         false -> 0u32
     }

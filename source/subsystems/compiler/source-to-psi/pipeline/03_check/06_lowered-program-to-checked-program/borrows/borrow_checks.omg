@@ -733,14 +733,9 @@ machine block_reaches(
                                 mutable stack_dyn: |dyn|::DynamicBuffer<u64> = move stack_buf;
                                 let visited: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable visited_dyn);
                                 let stack: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable stack_dyn);
-                                let res: bool8 = match block_count <= visited.length && block_count <= stack.length {
-                                    false -> true,
-                                    true -> {
-                                        visited[start_local] = start_local != target_local;
-                                        stack[0] = start_local;
-                                        dfs(workspace, block_count, target_local, visited, stack, 1u64, block_count)
-                                    }
-                                };
+                                visited[start_local] = start_local != target_local;
+                                stack[0] = start_local;
+                                let res: bool8 = dfs(workspace, block_count, target_local, visited, stack, 1u64, block_count);
                                 |dyn|::release::<u64>(move stack_dyn);
                                 |dyn|::release::<bool8>(move visited_dyn);
                                 res
@@ -3538,13 +3533,8 @@ machine callee_preserves_stored_references(
                     |dyn|::CreateOutcome::Ok { buffer } -> {
                         mutable queue_buf: |dyn|::DynamicBuffer<u32> = move buffer;
                         let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable queue_buf);
-                        let ok: bool8 = match slice.length >= 1u64 {
-                            false -> false,
-                            true -> {
-                                slice[0] = cid;
-                                walk_stored_ref_queue(program, facts, slice, 0u64, 1u64, mcount)
-                            }
-                        };
+                        slice[0] = cid;
+                        let ok: bool8 = walk_stored_ref_queue(program, facts, slice, 0u64, 1u64, mcount);
                         |dyn|::release::<u32>(move queue_buf);
                         ok
                     }

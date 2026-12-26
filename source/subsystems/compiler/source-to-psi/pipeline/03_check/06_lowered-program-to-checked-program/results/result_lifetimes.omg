@@ -112,11 +112,7 @@ machine call_dependencies(
         },
         _ -> {
             let args_v1: @[u32] = |lpir|::args_slice(program);
-            match start <= end && end <= args_v1.length {
-                true ->
-                    select_call_args(program, @args_v1[start..end], stack, visited, lens, |lpir|::machine_result_lifetime_params_at(program, id - 1u64), 0u64),
-                false -> false
-            }
+            select_call_args(program, @args_v1[start..end], stack, visited, lens, |lpir|::machine_result_lifetime_params_at(program, id - 1u64), 0u64)
         }
     }
 }
@@ -154,10 +150,7 @@ machine struct_init_dependencies(
         true -> false,
         false -> {
             let args_v2: @[u32] = |lpir|::args_slice(program);
-            match start <= end && end <= args_v2.length {
-                true -> scan_fields(program, @args_v2[start..end], stack, visited, lens, 0u64),
-                false -> false
-            }
+            scan_fields(program, @args_v2[start..end], stack, visited, lens, 0u64)
         }
     }
 
@@ -208,10 +201,7 @@ machine boundary_call_dependencies(
         true -> false,
         false -> {
             let args_v3: @[u32] = |lpir|::args_slice(program);
-            match start <= end && end <= args_v3.length {
-                true -> scan_ref_args(program, @args_v3[start..end], stack, visited, lens, 0u64, false),
-                false -> false
-            }
+            scan_ref_args(program, @args_v3[start..end], stack, visited, lens, 0u64, false)
         }
     }
 }
