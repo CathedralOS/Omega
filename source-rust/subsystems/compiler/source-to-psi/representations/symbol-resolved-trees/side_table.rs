@@ -988,6 +988,15 @@ impl PartialEq for ResolvedSideTable {
 
 impl Eq for ResolvedSideTable {}
 
+/// Dense expression, type, and local symbol writes produced by a parallel body
+/// resolution chunk and merged back into a [`ResolvedSideTable`].
+#[derive(Clone, Copy, Debug)]
+pub struct BodyChunkWrites<'a> {
+    pub expr_writes: &'a [(u32, u32)],
+    pub type_writes: &'a [(u32, u32)],
+    pub local_writes: &'a [(u32, u32)],
+}
+
 impl ResolvedSideTable {
     /// Pre-sizes all dense sentinel tables in O(1) from frozen syntax arena counts.
     pub fn from_counts(counts: SyntaxTableCounts) -> Self {
@@ -1146,17 +1155,19 @@ impl ResolvedSideTable {
     /// Merges one parallel Pass-2 body chunk back into `self` in deterministic
     /// chunk order, shifting any chunk-local transient `SymbolId` (`>= transient_base`)
     /// by `transient_delta`.
-    #[allow(clippy::too_many_arguments)]
     pub fn merge_body_chunk(
         &mut self,
         chunk: Self,
         base_parameter_symbols_len: usize,
-        expr_writes: &[(u32, u32)],
-        type_writes: &[(u32, u32)],
-        local_writes: &[(u32, u32)],
+        writes: BodyChunkWrites<'_>,
         transient_base: usize,
         transient_delta: usize,
     ) {
+        let BodyChunkWrites {
+            expr_writes,
+            type_writes,
+            local_writes,
+        } = writes;
         let remap_id = |id: SymbolId| -> SymbolId {
             let slot = id.zero_based_index();
             if slot >= transient_base {

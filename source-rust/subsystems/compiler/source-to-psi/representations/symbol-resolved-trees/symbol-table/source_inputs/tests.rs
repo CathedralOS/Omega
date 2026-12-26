@@ -285,13 +285,14 @@ mod source_map_tests {
     fn source_free_reference_remains_permissive_with_an_extension_declaration() {
         let mut sources = SourceMap::default();
         let extension = sources
-            .add_with_metadata_and_resolution_stratum(
+            .add_checked_instance(
                 PathBuf::from(".omega/generated/extension.omg"),
                 String::from("data Extension {}"),
                 PathBuf::from("."),
                 None,
                 SourceOrigin::User,
                 SourceResolutionStratum::CurrentActivationExtension,
+                DependencyScope::Product,
             )
             .source_span(Span::new(5, 14));
         let source_free = sources
@@ -317,13 +318,14 @@ mod source_map_tests {
             )
             .source_span(Span::new(29, 44));
         let generated = sources
-            .add_with_metadata_and_resolution_stratum(
+            .add_checked_instance(
                 PathBuf::from("kit/.omega/generated/generated.omg"),
                 String::from("public machine generated_value() -> i32 { seed() }"),
                 PathBuf::from("kit"),
                 Some(kit),
                 SourceOrigin::User,
                 SourceResolutionStratum::DependencyActivationExtension,
+                DependencyScope::Product,
             )
             .source_span(Span::new(12, 27));
         let generated_reference = SourceSpan::new(generated.source_id, Span::new(39, 43));

@@ -269,13 +269,14 @@ fn authored_extension_appends_without_mutating_base_symbol_identity() {
         .add(PathBuf::from("reference.omg"), String::from("Base"))
         .source_id;
     let extension_source = sources
-        .add_with_metadata_and_resolution_stratum(
+        .add_checked_instance(
             PathBuf::from("generated.omg"),
             String::from("Extension"),
             PathBuf::from("."),
             None,
             SourceOrigin::User,
             SourceResolutionStratum::CurrentActivationExtension,
+            source_provenance::DependencyScope::Product,
         )
         .source_id;
     let mut builder = SymbolTableBuilder::with_sources_and_top_level_bindings(
@@ -362,23 +363,25 @@ fn handwritten_and_generated_files_need_imports_to_name_other_files() {
         )
         .source_id;
     let first_extension = sources
-        .add_with_metadata_and_resolution_stratum(
+        .add_checked_instance(
             PathBuf::from("package/.omega/generated/first.omg"),
             String::from("Value ExtensionOnly"),
             PathBuf::from("package"),
             Some(package_identity),
             SourceOrigin::User,
             SourceResolutionStratum::CurrentActivationExtension,
+            source_provenance::DependencyScope::Product,
         )
         .source_id;
     let second_extension = sources
-        .add_with_metadata_and_resolution_stratum(
+        .add_checked_instance(
             PathBuf::from("package/.omega/generated/second.omg"),
             String::from("use"),
             PathBuf::from("package"),
             Some(package_identity),
             SourceOrigin::User,
             SourceResolutionStratum::CurrentActivationExtension,
+            source_provenance::DependencyScope::Product,
         )
         .source_id;
     let mut builder = SymbolTableBuilder::with_sources_and_top_level_bindings(
