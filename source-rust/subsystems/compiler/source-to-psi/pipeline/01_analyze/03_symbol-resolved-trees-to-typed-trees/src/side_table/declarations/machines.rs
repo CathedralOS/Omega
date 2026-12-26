@@ -350,7 +350,7 @@ impl<'input> SideTableTyper<'input> {
                 machine_symbol,
                 required,
                 std::sync::Arc::from(req_name),
-                trait_args,
+                std::sync::Arc::from(trait_args),
                 lifetimes,
             ));
         }
@@ -374,7 +374,7 @@ impl<'input> SideTableTyper<'input> {
                                 generic_owner,
                                 index as u32,
                                 method,
-                                Vec::new(),
+                                std::sync::Arc::from([]),
                             ));
                         }
                     }

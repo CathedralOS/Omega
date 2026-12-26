@@ -469,7 +469,7 @@ impl<'input> SideTableTyper<'input> {
                                 self.pending_selection_checks.push((
                                     source_conf,
                                     required_trait_sym,
-                                    lowered_trait_args.clone(),
+                                    std::sync::Arc::from(lowered_trait_args.as_slice()),
                                     requirement.source_span(),
                                 ));
                             } else if let Some(machine) = self.root_machine_by_symbol(target) {

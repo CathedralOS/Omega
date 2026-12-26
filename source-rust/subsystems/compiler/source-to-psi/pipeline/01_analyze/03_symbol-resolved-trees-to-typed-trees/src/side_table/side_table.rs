@@ -79,7 +79,7 @@ mod bodies;
 #[path = "declarations/build_prelude.rs"]
 mod build_prelude;
 pub use build_prelude::BuildTypeDeclarations;
-use build_prelude::{DeclarationNames, DeclarationTable};
+use build_prelude::{DeclarationNames, DeclarationSlice, DeclarationTable};
 #[path = "expressions/calls/calls.rs"]
 mod calls;
 #[path = "declarations/conformance_checks.rs"]
@@ -421,9 +421,13 @@ fn new_typer<'input>(
     // Only a fresh declaration pass needs to defer implementation checks.
     // Appended Build bodies already have the installed conformances.
     typer.pending_data_implementations = Some(Vec::new());
-    typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(domains_by_source));
-    typer.all_domain_items = DeclarationTable(std::borrow::Cow::Owned(all_domain_items));
-    typer.type_alias_items = DeclarationTable(std::borrow::Cow::Owned(type_alias_items));
+    let mut frozen_domains_by_source = FlatFnvMap::with_capacity(domains_by_source.len());
+    for (source, domains) in domains_by_source.iter() {
+        frozen_domains_by_source.insert(*source, std::sync::Arc::from(domains.as_slice()));
+    }
+    typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(frozen_domains_by_source));
+    typer.all_domain_items = DeclarationSlice::from_owned(all_domain_items);
+    typer.type_alias_items = DeclarationSlice::from_owned(type_alias_items);
     typer
         .const_values_by_symbol
         .resize(counts.symbol_count, None);
@@ -449,16 +453,16 @@ fn empty_typer<'input>(
         root_by_symbol: Vec::new(),
         deferred_body_symbol_set: DeclarationTable::default(),
         domains_by_source: DeclarationTable::default(),
-        all_domain_items: DeclarationTable::default(),
-        type_alias_items: DeclarationTable::default(),
+        all_domain_items: DeclarationSlice::default(),
+        type_alias_items: DeclarationSlice::default(),
         data_names: FlatFnvMap::new(),
         data_symbols_by_name: DeclarationNames::new(),
         data_symbols_by_source_name: DeclarationNames::new(),
-        empty_data: DeclarationTable::default(),
+        empty_data: DeclarationSlice::default(),
         data_sources: DeclarationTable::default(),
-        machine_satisfies: DeclarationTable::default(),
-        callback_applications: DeclarationTable::default(),
-        const_param_callable_requirements: DeclarationTable::default(),
+        machine_satisfies: DeclarationSlice::default(),
+        callback_applications: DeclarationSlice::default(),
+        const_param_callable_requirements: DeclarationSlice::default(),
         data_fields: Vec::new(),
         data_field_by_name: DeclarationNames::new(),
         data_field_by_position: DeclarationTable::default(),
@@ -476,16 +480,16 @@ fn empty_typer<'input>(
         type_argument_depth: 0,
         type_lowering_depth: 0,
         type_argument_owner: None,
-        conformance_owners: DeclarationTable::default(),
+        conformance_owners: DeclarationSlice::default(),
         attached_methods: DeclarationTable::default(),
         active_machine_states: Vec::new(),
         local_bindings: Vec::new(),
         local_borrow_bindings: Vec::new(),
         local_carried_lifetimes: Vec::new(),
-        trait_schemas: DeclarationTable::default(),
+        trait_schemas: DeclarationSlice::default(),
         trait_schema_by_symbol: DeclarationTable::default(),
-        conformance_keys: DeclarationTable::default(),
-        conformance_member_types: DeclarationTable::default(),
+        conformance_keys: DeclarationSlice::default(),
+        conformance_member_types: DeclarationSlice::default(),
         conformance_identities: DeclarationTable::default(),
         pending_operational_refinement_checks: Vec::new(),
         pending_selection_checks: Vec::new(),
@@ -500,7 +504,7 @@ fn empty_typer<'input>(
         state_return_lifetime: None,
         state_return_type_ref: TypeReferenceHandle::invalid(),
         state_return_has_declared_lifetime: false,
-        const_values_by_symbol: DeclarationTable::default(),
+        const_values_by_symbol: DeclarationSlice::default(),
         const_symbols: Vec::new(),
         inferred_constants: Vec::new(),
         constant_depth: 0,
@@ -1009,9 +1013,9 @@ struct SideTableTyper<'input> {
     // Frozen frontend inputs and output side-table.
     root_by_symbol: Vec<ItemHandle>,
     deferred_body_symbol_set: DeclarationTable<'input, FlatFnvMap<u32, ()>>,
-    domains_by_source: DeclarationTable<'input, FlatFnvMap<usize, Vec<SymbolId>>>,
-    all_domain_items: DeclarationTable<'input, Vec<ItemHandle>>,
-    type_alias_items: DeclarationTable<'input, Vec<ItemHandle>>,
+    domains_by_source: DeclarationTable<'input, FlatFnvMap<usize, std::sync::Arc<[SymbolId]>>>,
+    all_domain_items: DeclarationSlice<'input, ItemHandle>,
+    type_alias_items: DeclarationSlice<'input, ItemHandle>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
@@ -1022,27 +1026,28 @@ struct SideTableTyper<'input> {
     data_symbols_by_name: DeclarationNames<'input, Option<u32>>, // `None` value is a collision sentinel meaning multiple data types share this name.
     data_symbols_by_source_name: DeclarationNames<'input, Option<u32>>, // Same collision-sentinel convention, scoped per `SourceId`.
     /// Nominal declarations whose default domain directly requires false.
-    empty_data: DeclarationTable<'input, Vec<TypeId>>,
+    empty_data: DeclarationSlice<'input, TypeId>,
     data_sources: DeclarationTable<'input, FlatFnvMap<u32, SourceId>>,
-    machine_satisfies: DeclarationTable<
+    machine_satisfies: DeclarationSlice<
         'input,
-        Vec<(
+        (
             SymbolId,
             SymbolId,
             std::sync::Arc<str>,
-            Vec<TypeId>,
+            std::sync::Arc<[TypeId]>,
             CallbackLifetimes,
-        )>,
+        ),
     >,
-    callback_applications: DeclarationTable<'input, Vec<(TypeReferenceHandle, Vec<TypeId>)>>,
-    const_param_callable_requirements: DeclarationTable<
+    callback_applications:
+        DeclarationSlice<'input, (TypeReferenceHandle, std::sync::Arc<[TypeId]>)>,
+    const_param_callable_requirements: DeclarationSlice<
         'input,
-        Vec<(
+        (
             u32,
             u32,
             typed_trees::side_table::TraitMethodId,
-            Vec<TypeId>,
-        )>,
+            std::sync::Arc<[TypeId]>,
+        ),
     >,
     data_fields: Vec<DataFieldEntry<'input>>,
     data_field_by_name: DeclarationNames<'input, NamedField>,
@@ -1066,23 +1071,24 @@ struct SideTableTyper<'input> {
     type_argument_owner: Option<u32>,
 
     // Traits, conformances, domains, and methods.
-    conformance_owners: DeclarationTable<'input, Vec<u32>>,
+    conformance_owners: DeclarationSlice<'input, u32>,
     attached_methods: DeclarationTable<'input, AttachedMethods>,
     active_machine_states: Vec<(&'input str, TypeId)>,
     local_bindings: Vec<LocalBindingEntry<'input>>,
     local_borrow_bindings: Vec<(usize, std::sync::Arc<str>)>,
     local_carried_lifetimes: Vec<(usize, Vec<LifetimeBinding>)>,
-    trait_schemas: DeclarationTable<'input, Vec<TraitSchemaEntry>>,
+    trait_schemas: DeclarationSlice<'input, TraitSchemaEntry>,
     trait_schema_by_symbol: DeclarationTable<'input, FlatFnvMap<u32, usize>>,
-    conformance_keys: DeclarationTable<'input, Vec<ConformanceKeyEntry>>,
-    conformance_member_types: DeclarationTable<'input, Vec<ConformanceMethod>>,
+    conformance_keys: DeclarationSlice<'input, ConformanceKeyEntry>,
+    conformance_member_types: DeclarationSlice<'input, ConformanceMethod>,
     conformance_identities: DeclarationTable<'input, FlatFnvMap<u32, ConformanceValueIdentity>>,
     pending_operational_refinement_checks: Vec<(SymbolId, SymbolId, SourceSpan)>,
-    pending_selection_checks: Vec<(SymbolId, SymbolId, Vec<TypeId>, SourceSpan)>,
+    pending_selection_checks: Vec<(SymbolId, SymbolId, std::sync::Arc<[TypeId]>, SourceSpan)>,
     // Drain after registering all conformances, then check body references immediately.
     pending_data_implementations: Option<Vec<(TypeId, TypeId, SourceSpan)>>,
     domain_carrier_types: DeclarationTable<'input, FlatFnvMap<u32, TypeId>>,
-    domain_index_param_symbols: DeclarationTable<'input, FlatFnvMap<u32, Vec<Option<u32>>>>,
+    domain_index_param_symbols:
+        DeclarationTable<'input, FlatFnvMap<u32, std::sync::Arc<[Option<u32>]>>>,
 
     // Active state lifetime and return-type tracking.
     owner_lifetime_counts: FlatFnvMap<u32, u32>,
@@ -1095,7 +1101,7 @@ struct SideTableTyper<'input> {
     state_return_has_declared_lifetime: bool,
 
     // Constant evaluation and type-equation narrowing state.
-    const_values_by_symbol: DeclarationTable<'input, Vec<Option<u64>>>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
+    const_values_by_symbol: DeclarationSlice<'input, Option<u64>>, // Dense slice sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
     const_symbols: Vec<bool>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
     inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
     constant_depth: usize,
@@ -1104,7 +1110,7 @@ struct SideTableTyper<'input> {
     active_const_equations: Vec<AffineLinearExpr>,
     active_carrier_families: Vec<(u32, CarrierIntegerFamily)>,
     active_match_variants: Vec<(u32, std::sync::Arc<str>)>,
-    state_domain_constraints: Vec<(u32, u32, Vec<TypeId>)>,
+    state_domain_constraints: Vec<(u32, u32, std::sync::Arc<[TypeId]>)>,
 
     // Top-level machine lookup tables and contract-mode flag.
     top_level_machines: Vec<RegisteredMachine<'input>>,

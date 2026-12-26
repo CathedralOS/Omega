@@ -1434,7 +1434,7 @@ impl<'input> SideTableTyper<'input> {
                                 .iter()
                                 .copied()
                                 .map(TypeId::new)
-                                .collect::<Option<Vec<_>>>()?;
+                                .collect::<Option<std::sync::Arc<[_]>>>()?;
                             self.callback_applications.push((handle, arguments));
                             Some(substitute_type(
                                 &mut self.typed.type_pool,

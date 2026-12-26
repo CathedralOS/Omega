@@ -1361,7 +1361,7 @@ impl<'input> SideTableTyper<'input> {
                             self.state_domain_constraints.push((
                                 base_owner,
                                 domain_sym,
-                                lowered_args,
+                                std::sync::Arc::from(lowered_args),
                             ));
                         }
                     }

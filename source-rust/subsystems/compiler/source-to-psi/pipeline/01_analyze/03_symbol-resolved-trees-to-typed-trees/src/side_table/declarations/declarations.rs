@@ -98,8 +98,9 @@ impl<'input> SideTableTyper<'input> {
                         if !constant.type_reference.is_valid() {
                             self.inferred_constants.push((symbol, item_handle, false));
                         }
-                        self.const_values_by_symbol[symbol.zero_based_index()] =
-                            self.eval_const_u64(constant.value(), 0);
+                        let evaluated = self.eval_const_u64(constant.value(), 0);
+                        self.const_values_by_symbol
+                            .set(symbol.zero_based_index(), evaluated);
                     }
                 }
                 Item::Const(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {}
@@ -167,7 +168,8 @@ impl<'input> SideTableTyper<'input> {
                 if let Item::Const(constant) = self.ast.items.item(item_handle)
                     && let Some(value) = self.eval_const_u64(constant.value(), 0)
                 {
-                    self.const_values_by_symbol[symbol.zero_based_index()] = Some(value);
+                    self.const_values_by_symbol
+                        .set(symbol.zero_based_index(), Some(value));
                     made_progress = true;
                     return false;
                 }
