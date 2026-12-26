@@ -8,13 +8,13 @@ use capabilities/live_directory.omg as live;
 public Linux satisfies |live|::DirectoryHost {
     machine anchor(path: @[u8]) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
         blocks? anchor_root(path)
     }
     machine open(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
-        blocks? open_relative(root, relative, flags, mode)
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        blocks? open_file(root, relative, flags, mode)
     }
     machine read(fd: i32, bytes: @mutable [u8]) -> i64
         blocks?
@@ -34,7 +34,7 @@ public Linux satisfies |live|::DirectoryHost {
 
 machine anchor_root(path: @[u8]) -> i32
     blocks?
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
     transition {
         path.length == 0 || !|bytes|::no_nul(path) -> (-22),
         path.length >= 4096 -> (-36),
@@ -55,7 +55,7 @@ machine anchor_root(path: @[u8]) -> i32
 
     machine verified(path: @[u8]) -> i32
         requires |bytes|::no_nul(path)
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
         // O_PATH | O_DIRECTORY | O_CLOEXEC. Pin the root named by the caller.
         |posix|::PosixFilesystemHost::open(path as + |paths|::Path, 2686976)
     }
@@ -63,7 +63,7 @@ machine anchor_root(path: @[u8]) -> i32
 
 machine open_relative(root: i32, path: @[u8], flags: u32, mode: u32) -> i32
     blocks?
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
     transition {
         root < 0 || path.length == 0 || path[0] == 47 || !|bytes|::no_nul(path) -> (-22),
         path.length >= 4096 -> (-36),
@@ -76,6 +76,51 @@ machine open_relative(root: i32, path: @[u8], flags: u32, mode: u32) -> i32
                 true -> blocks? |linux|::OpenBeneath::open(root, @terminated, flags, mode),
                 false -> (-36)
             }
+        }
+    }
+}
+
+// Keep the live Linux provider aligned with the mapped worker. Only a
+// successful exclusive create may return an uninspected descriptor.
+machine open_file(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+    let supported: u32 = 3u32 | 64u32 | 128u32 | 512u32 | 1024u32 | 2048u32 | 4096u32 | 32768u32 | 65536u32 | 131072u32 | 524288u32 | 1048576u32;
+    let creating: bool8 = (flags & 64u32) != 0;
+    transition {
+        (flags & supported) != flags -> (-95),
+        (flags & 3u32) == 3u32 -> (-22),
+        _ -> {
+            let pinned: i32 = blocks? open_relative(root, relative, 2097152, 0);
+            transition {
+                pinned == -2 && creating -> {
+                    let created: i32 = blocks? open_relative(root, relative, flags | 128u32, mode & 4095u32);
+                    transition created == -17 && (flags & 128u32) == 0 {
+                        false -> created,
+                        true -> {
+                            let raced: i32 = blocks? open_relative(root, relative, 2097152, 0);
+                            reopen(raced, flags)
+                        }
+                    }
+                },
+                _ -> reopen(pinned, flags)
+            }
+        }
+    }
+}
+
+machine reopen(pinned: i32, flags: u32) -> i32
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+    transition pinned < 0 {
+        true -> pinned,
+        false -> {
+            // Drop O_NOFOLLOW, O_CREAT and O_EXCL on the checked procfs path.
+            let result: i32 = match (flags & 192u32) == 192u32 {
+                true -> (-17),
+                false -> |linux|::reopen_checked(pinned, (flags & 0xfffdff3fu32) | 524288u32)
+            };
+            _ = |posix|::PosixFilesystemHost::close(pinned);
+            result
         }
     }
 }
