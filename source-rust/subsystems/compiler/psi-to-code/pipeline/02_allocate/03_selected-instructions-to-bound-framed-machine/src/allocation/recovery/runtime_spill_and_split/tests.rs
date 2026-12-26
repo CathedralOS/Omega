@@ -10949,14 +10949,7 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
     .expect("derive spill 1");
     // Force spill 0 to assign its store and reload to the clobbered shared slot.
     d0.assignment.stores.fill(shared_slot);
-    for block_loads in &mut d0.assignment.loads {
-        for (_, slot) in &mut block_loads.instructions {
-            *slot = shared_slot;
-        }
-        if let Some(slot) = &mut block_loads.end_of_block {
-            *slot = shared_slot;
-        }
-    }
+    d0.assignment.fill_load_slots(shared_slot);
     let result = crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
         selected.selected_plan().clone(),
         0,

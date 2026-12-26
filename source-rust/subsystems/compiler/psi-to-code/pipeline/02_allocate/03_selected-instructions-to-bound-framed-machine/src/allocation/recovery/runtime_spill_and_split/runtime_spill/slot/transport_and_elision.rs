@@ -895,19 +895,17 @@ pub(super) struct SameSlotElisionContext<'a> {
     pub(super) dominance: &'a super::super::BlockDominance,
     pub(super) victim_dead_after_spill: bool,
     pub(super) effect_bits: &'a [InstEffectWord],
+    pub(super) blocks: &'a [ReuseBlockSlot],
+    pub(super) has_settlements: bool,
     pub(super) origin_index_table:
         Option<selected_instructions::compaction::OriginInstructionIndex>,
-    pub(super) settlement_blocks_table: Option<Vec<bool>>,
 }
 
 pub(super) fn plan_same_slot_elisions(
     context: SameSlotElisionContext<'_>,
     classified: &mut RawCandidateSlots,
     assignment: &mut Assignment,
-) -> (
-    Option<selected_instructions::compaction::OriginInstructionIndex>,
-    Option<Vec<bool>>,
-) {
+) -> Option<selected_instructions::compaction::OriginInstructionIndex> {
     let SameSlotElisionContext {
         function,
         victim,
@@ -919,27 +917,12 @@ pub(super) fn plan_same_slot_elisions(
         dominance,
         victim_dead_after_spill,
         effect_bits,
+        blocks,
+        has_settlements,
         mut origin_index_table,
-        mut settlement_blocks_table,
     } = context;
-    let settlement_blocks = if function.boundary_settlements.is_empty() {
-        None
-    } else {
-        Some(settlement_blocks_table.get_or_insert_with(|| {
-            let mut flags = vec![false; function.blocks.len()];
-            for settlement in &function.boundary_settlements {
-                if let Some(block_index) = function.block_index(settlement.block) {
-                    flags[block_index] = true;
-                }
-            }
-            flags
-        }))
-    };
-    let block_has_settlements = |block_index: usize| {
-        settlement_blocks
-            .as_ref()
-            .is_some_and(|flags| flags[block_index])
-    };
+    let block_has_settlements =
+        |block_index: usize| has_settlements && blocks[block_index].has_settlement;
     let mut elided_instruction_slots: Option<Vec<u32>> = None;
     let mut binding_rewrite_slots: Option<Vec<u32>> = None;
     let origin_index = &mut origin_index_table;
@@ -964,14 +947,14 @@ pub(super) fn plan_same_slot_elisions(
             let next_close = closes[closes.partition_point(|&c| c < use_pos)..]
                 .first()
                 .copied();
-            let load_insts = &assignment.loads[block_index].instructions;
+            let load_insts = assignment.block_load_instructions(block_index);
             let next_use = load_insts
                 .get(load_insts.partition_point(|&(idx, _)| idx <= use_pos))
                 .map(|&(idx, _)| idx);
             let starves_later_shared_use = if let Some(later) = next_use {
                 next_close.is_none_or(|c| c >= later)
             } else {
-                assignment.loads[block_index].end_of_block.is_some() && next_close.is_none()
+                assignment.has_end_of_block_load(block_index) && next_close.is_none()
             };
             if starves_later_shared_use {
                 continue;
@@ -1177,5 +1160,5 @@ pub(super) fn plan_same_slot_elisions(
             }
         }
     }
-    (origin_index_table, settlement_blocks_table)
+    origin_index_table
 }
