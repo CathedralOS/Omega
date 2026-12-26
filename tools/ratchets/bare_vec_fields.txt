@@ -121,7 +121,7 @@
 5 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/clause_identity.rs
 2 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/float_meaning_clauses/float_meaning_clauses.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/proof_terms.rs
-4 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/propositions/propositions.rs
+3 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/propositions/propositions.rs
 9 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/scalar_terms/scalar_terms.rs
 2 source-rust/subsystems/compiler/foundation/semantic-records/src/source/compiler_evaluation.rs
 16 source-rust/subsystems/compiler/foundation/semantic-records/src/source/declaration_descriptions.rs
