@@ -114,7 +114,7 @@ impl FlatBoundaryCallTraces {
 #[cfg(test)]
 enum CallableSlots {
     Dense { machines: usize, boundaries: usize },
-    Sparse(Box<[Callable]>),
+    Sparse(std::sync::Arc<[Callable]>),
 }
 
 #[cfg(test)]
@@ -156,7 +156,7 @@ impl CallableSlots {
         nodes.extend(callables);
         nodes.sort_unstable();
         nodes.dedup();
-        Self::Sparse(nodes.into_boxed_slice())
+        Self::Sparse(std::sync::Arc::from(nodes))
     }
 
     fn len(&self) -> usize {

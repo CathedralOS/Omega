@@ -462,7 +462,7 @@ pub fn evaluated_syscall_identity_digest(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvaluatedFunctionField {
     target: TargetProfile,
-    selector: Box<semantic_vocabulary::FunctionFieldBinding>,
+    selector: std::sync::Arc<semantic_vocabulary::FunctionFieldBinding>,
     receipt: EvaluatedBindingReceipt,
 }
 
@@ -480,9 +480,10 @@ impl EvaluatedFunctionField {
 
     pub fn from_retained_evidence(
         target: TargetProfile,
-        selector: Box<semantic_vocabulary::FunctionFieldBinding>,
+        selector: impl Into<std::sync::Arc<semantic_vocabulary::FunctionFieldBinding>>,
         receipt: EvaluatedBindingReceipt,
     ) -> Result<Self, String> {
+        let selector = selector.into();
         if receipt.locator_identity_digest() != Self::identity_for(target, &selector) {
             return Err("internal compiler error: function table selector or target does not match its Build record".into());
         }

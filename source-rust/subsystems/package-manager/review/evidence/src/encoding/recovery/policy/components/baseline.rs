@@ -288,7 +288,7 @@ pub(in crate::encoding::recovery) fn request(
         },
         0 => PackagePolicyRestrictedBuildOperation::ScopedFilesystemExecution,
         1 => PackagePolicyRestrictedBuildOperation::UnscopedFilesystemExecution,
-        2 => PackagePolicyRestrictedBuildOperation::ProgramLaunch(Box::new(
+        2 => PackagePolicyRestrictedBuildOperation::ProgramLaunch(std::sync::Arc::new(
             build_consent::RestrictedProgramLaunch {
                 logical_path: reader.string()?.into(),
                 image_sha256: reader.digest()?,

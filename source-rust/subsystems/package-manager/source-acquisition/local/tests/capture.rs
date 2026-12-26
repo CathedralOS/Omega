@@ -3,8 +3,9 @@
 
 #[cfg(unix)]
 use super::{
-    CapabilityDirectory, LocalSourceLimits, OsStr, ambient_authority, open_canonical_source_root_with_metadata,
-    open_captured_directory, read_capability_file_bounded, temp_root,
+    CapabilityDirectory, LocalSourceLimits, OsStr, ambient_authority,
+    open_canonical_source_root_with_metadata, open_captured_directory,
+    read_capability_file_bounded, temp_root,
 };
 #[cfg(unix)]
 #[test]

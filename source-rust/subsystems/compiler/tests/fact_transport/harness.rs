@@ -477,7 +477,7 @@ pub fn emit_retained_native_body_for_audit(
     .expect("publish fragment object");
 
     // 6. Build REAL non-empty RetainedStageInputs.
-    let retained = Box::new(published_object_verification::RetainedPhysicalInputs {
+    let retained = std::sync::Arc::new(published_object_verification::RetainedPhysicalInputs {
         target_operations: retained_target,
         selection: optimized.replay.expect("retained selection"),
         allocation: allocation.replay.expect("retained allocation"),
