@@ -1,3 +1,5 @@
+use arguments/build_inputs.omg as capture;
+use project_build/inputs/build_inputs.omg as inventory;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
@@ -247,6 +249,25 @@ machine grow_import_and_selection_rows(
     check(rows.selection.implementations.length > 4096 && rows.selection.namespaces.length > 4096 && rows.selection.flags.length > 4096);
     let roots: |selection|::RootView = |selection|::selected_roots(@rows.selection, |selection|::DeferredBodies::Imported, 0, 1);
     check(roots.private_count == 1 && roots.implementations.length > 4096 && roots.implementations[0] && !roots.implementations[4096]);
+}
+
+public machine test_selected_build_inputs_stop_at_component_boundaries()
+    satisfies CapturedSourceTests::run
+    crashes? Trap {
+    mutable inputs: |capture|::Inventory;
+    |capture|::add(@mutable inputs, "src", false);
+    |capture|::add(@mutable inputs, "build.omg", false);
+    |capture|::add(@mutable inputs, "optional", true);
+    check(|capture|::finish(@inputs) in |capture|::Issue::None);
+    check(|inventory|::admits_inventory_name(@inputs, "build.omg"));
+    check(|inventory|::admits_inventory_name(@inputs, "src/lib/helper.omg"));
+    check(|inventory|::admits_inventory_name(@inputs, "optional/main.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src-extra/other.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "other/src/helper.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src/../other.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src//helper.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src/./helper.omg"));
+    check(!|inventory|::admits_inventory_name(@inputs, "src/dir\\helper.omg"));
 }
 
 public machine test_hosted_build_and_product_keep_distinct_import_policies()
