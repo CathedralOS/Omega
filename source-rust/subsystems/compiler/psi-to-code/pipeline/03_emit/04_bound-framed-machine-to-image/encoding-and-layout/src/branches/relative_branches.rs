@@ -98,7 +98,7 @@ impl<'a, T> UniqueMachineLookup<'a, T> {
 pub(super) fn validate_all_published_relative_branches(
     fragments: &FunctionFragmentEmissionPlan,
     origins: &[FunctionFrameBranchOrigins],
-) -> Box<[InstalledFunctionBranches]> {
+) -> std::sync::Arc<[InstalledFunctionBranches]> {
     let fragment_lookup =
         UniqueMachineLookup::build(&fragments.functions, |function| function.machine);
     let origin_lookup = UniqueMachineLookup::build(origins, |origin| origin.machine);
@@ -135,7 +135,7 @@ pub(super) fn validate_all_published_relative_branches(
     if functions.len() > 1 && !functions.is_sorted_by_key(|row| row.machine) {
         functions.sort_unstable_by_key(|row| row.machine);
     }
-    functions.into_boxed_slice()
+    std::sync::Arc::from(functions)
 }
 
 /// Read each placed branch using the instruction form and target block that belong to it.

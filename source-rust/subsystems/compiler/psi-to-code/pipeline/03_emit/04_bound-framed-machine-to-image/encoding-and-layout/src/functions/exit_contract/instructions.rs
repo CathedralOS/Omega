@@ -222,7 +222,7 @@ pub(super) fn validate_normalized_foreign_call(
     };
     let control_matches = match &encoding.form {
         ExitInstructionForm::ForeignCall(fixup) => {
-            layout.normalized_foreign_call_fixup.as_ref() == Some(fixup)
+            layout.normalized_foreign_call_fixup.as_deref() == Some(fixup.as_ref())
                 && footprint.encoded.control == MachineEncodedControlEffect::DirectRelativeCallV1
         }
         ExitInstructionForm::Encoded => {

@@ -318,7 +318,7 @@ fn prepare(
                 completion_receipts,
             } => InternalUnitCallSource::InstalledProvider {
                 boundary: *boundary,
-                provider: Box::new(provider.clone()),
+                provider: std::sync::Arc::new(provider.clone()),
                 completion_claim_sources: completion_claim_sources.clone(),
                 completion_receipts: completion_receipts.clone(),
             },

@@ -12,17 +12,10 @@
 7 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 2 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
 1 source-rust/subsystems/compiler/psi-to-code/driver/inputs/published_application.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/layout/geometry.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/placed/src/lib.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/internal.rs
-4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/encoding.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/control_flow.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/functions.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/origins.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions.rs
-4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/layout.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/relaxation_record.rs
 1 source-rust/subsystems/compiler/psi/machines/operations/operation_result.rs
 4 source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/term.rs

@@ -857,6 +857,6 @@ pub(crate) fn check_exits(
         red_zone_bytes: convention.red_zone_bytes,
         result_view,
         callee_saved_units: convention.callee_saved.clone(),
-        functions: Box::new(functions),
+        functions: Arc::from(functions),
     })
 }

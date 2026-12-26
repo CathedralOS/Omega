@@ -1182,7 +1182,7 @@ fn retained_relaxation_record_rejects_changed_roots_trace_and_layout() {
         Err(OptimizedX86BranchRelaxationError::ArtifactMismatch)
     );
     let mut changed = record.clone();
-    changed.audit.as_mut().unwrap().actions[0].new_bytes[1] ^= 1;
+    std::sync::Arc::make_mut(changed.audit.as_mut().unwrap()).actions[0].new_bytes[1] ^= 1;
     assert_eq!(
         verify(&changed),
         Err(OptimizedX86BranchRelaxationError::ArtifactMismatch)

@@ -331,7 +331,7 @@ fn image_address(
     };
     encode_scalar(inputs, HostedChannel::None, scratch)?.retagged(
         SelectedFormEncodingState::UnresolvedImageAddress {
-            fixup: Box::new(SelectedFormImageAddressFixup {
+            fixup: std::sync::Arc::new(SelectedFormImageAddressFixup {
                 reference,
                 fields: image_address_fields(inputs.target.architecture)?,
             }),

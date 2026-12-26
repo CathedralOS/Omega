@@ -159,7 +159,7 @@ pub struct WholeFunctionExitContract {
     pub red_zone_bytes: u16,
     pub result_view: RegisterViewId,
     pub callee_saved_units: Vec<RegisterUnitId>,
-    pub functions: Box<Vec<WholeFunctionExitEvidence>>,
+    pub functions: Arc<[WholeFunctionExitEvidence]>,
 }
 
 impl WholeFunctionExitContract {

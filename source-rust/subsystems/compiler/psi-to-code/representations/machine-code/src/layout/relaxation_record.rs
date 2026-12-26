@@ -21,7 +21,7 @@ pub struct X86BranchRelaxationRecord {
     pub usage: OptimizationWorkUsage, // Actual work consumed across all sweeps.
     pub layout: Arc<ResolvedMachineLayout>,
     /// Only explicit replay needs the sweep history and its content digests.
-    pub audit: Option<Box<X86BranchRelaxationAudit>>,
+    pub audit: Option<Arc<X86BranchRelaxationAudit>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

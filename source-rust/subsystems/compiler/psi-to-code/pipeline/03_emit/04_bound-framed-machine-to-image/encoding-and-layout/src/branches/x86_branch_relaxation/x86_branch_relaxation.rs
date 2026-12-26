@@ -124,7 +124,7 @@ pub(crate) fn stage_optimized_x86_branch_relaxation(
             &history.actions,
             &functions,
         );
-        Box::new(X86BranchRelaxationAudit {
+        std::sync::Arc::new(X86BranchRelaxationAudit {
             output_revision,
             identity,
             attempts: history.attempts,
