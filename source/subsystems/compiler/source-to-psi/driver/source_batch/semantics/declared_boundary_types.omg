@@ -10,6 +10,8 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine retain(
     source: @[u8],
@@ -226,10 +228,64 @@ machine render(
         roots: @|parser|::ParsedRootItems,
         node: |rel|::PageHandle,
         pool: @mutable |types|::BoundaryTypes
-    ) -> bool8 {
-        mutable stack: [Frame; |refs|::TYPE_NODE_CAPACITY];
-        stack[0] = Frame { node: node, .. };
-        visit(source, roots, pool, @mutable stack[..], 1, 2 * |refs|::TYPE_NODE_CAPACITY) in RenderAttempt::Ok
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        let initial_cap: u64 = match roots.tables.type_references.count >= 256u64 {
+            true -> roots.tables.type_references.count,
+            false -> 256u64
+        };
+        let step_budget: u64 = match roots.tables.type_references.count > |refs|::TYPE_NODE_CAPACITY {
+            true -> roots.tables.type_references.count *| 2u64,
+            false -> 2u64 * |refs|::TYPE_NODE_CAPACITY
+        };
+        transition |dyn|::allocate_zeroed::<Frame>(initial_cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as owned_stack } -> {
+                mutable stack: |dyn|::DynamicBuffer<Frame> = move owned_stack;
+                let ok: bool8 = render_wide_grow(source, roots, node, pool, @mutable stack, initial_cap, step_budget, 16u64);
+                |dyn|::release::<Frame>(move stack);
+                ok
+            }
+        }
+    }
+
+    machine render_wide_grow(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        node: |rel|::PageHandle,
+        pool: @mutable |types|::BoundaryTypes,
+        stack: @mutable |dyn|::DynamicBuffer<Frame>,
+        cap: u64,
+        step_budget: u64,
+        attempts_left: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        terminates by attempts_left {
+        let saved_used: u64 = pool.used;
+        let stack_mut: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(stack);
+        transition stack_mut.length == 0u64 {
+            true -> false,
+            false -> {
+                stack_mut[0u64] = Frame { node: node, .. };
+                match visit(source, roots, pool, stack_mut, 1u64, step_budget) {
+                    RenderAttempt::Ok -> true,
+                    RenderAttempt::Failed -> false,
+                    RenderAttempt::Overflow -> {
+                        pool.used = saved_used;
+                        transition attempts_left == 0u64 {
+                            true -> false,
+                            false -> {
+                                let next_cap: u64 = cap +| cap;
+                                transition next_cap > cap && |dyn|::resize_zeroed_in_place::<Frame>(stack, next_cap) {
+                                    false -> false,
+                                    true -> render_wide_grow(source, roots, node, pool, stack, next_cap, step_budget, attempts_left - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine visit(

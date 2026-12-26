@@ -803,7 +803,7 @@
 52 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/lower_source_batch.omg
 56 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/prepare_source_batch.omg
 56 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/resolve_source_batch.omg
-84 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/stream_source_batch.omg
+72 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/stream_source_batch.omg
 52 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/type_source_batch.omg
 60 source/subsystems/compiler/source-to-psi/driver/source_batch/support/provider_members.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg

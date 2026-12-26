@@ -10,5 +10,5 @@
 1 source/application/project_build/entry/product/declarations/provider_declarations.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/prepare_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/resolve_source_batch.omg
-17 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/type_source_batch.omg
+12 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/type_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg

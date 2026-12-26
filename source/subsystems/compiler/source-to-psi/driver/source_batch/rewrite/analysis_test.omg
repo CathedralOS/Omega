@@ -47,11 +47,26 @@ public machine with_workspace<const Test: AnalysisTest>()
                     crash Trap;
                 },
                 |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
-                    mutable workspace: TestWorkspace = TestWorkspace { parsed: move parsed, resolved: move resolved, .. };
-                    Test(@mutable workspace);
-                    let { parsed as p_out, resolved as r_out, .. } = move workspace;
-                    |symbols|::resolved_syntax_side_table_release(move r_out);
-                    |syntax|::parsed_text_release(move p_out);
+                    match |lowered|::lowered_program_create() {
+                        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                            |symbols|::resolved_syntax_side_table_release(move resolved);
+                            |syntax|::parsed_text_release(move parsed);
+                            crash Trap;
+                        },
+                        |lowered|::LoweredProgramCreateOutcome::Ok { program } -> {
+                            mutable workspace: TestWorkspace = TestWorkspace {
+                                parsed: move parsed,
+                                resolved: move resolved,
+                                program: move program,
+                                ..
+                            };
+                            Test(@mutable workspace);
+                            let { parsed as p_out, resolved as r_out, program as prog_out, .. } = move workspace;
+                            |lowered|::lowered_program_release(move prog_out);
+                            |symbols|::resolved_syntax_side_table_release(move r_out);
+                            |syntax|::parsed_text_release(move p_out);
+                        }
+                    };
                 }
             };
         }
@@ -94,6 +109,7 @@ machine prepare_helper(
     workspace: @mutable TestWorkspace
 )
     reaches |vm|::OsPageMemory {
+    _ = |symbols|::ensure_symbol_len(@mutable workspace.resolved, 64u64);
     workspace.parsed.roots.count = 1;
     set_helper_declaration(workspace, |machines|::Machine { .. });
     mutable row_w_73: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
@@ -411,6 +427,7 @@ machine plan_marker(
     crashes? Trap {
     require_true(|syntax|::parse_text(program_text, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     let count: u64 = workspace.parsed.roots.tables.expressions.count;
+    _ = |symbols|::ensure_expr_len(@mutable workspace.resolved, count);
     match count > 0 && count <= workspace.resolved.expr_syms.length {
         true -> {
             |symbols|::expr_syms_set(@mutable workspace.resolved, count - 1, callee);

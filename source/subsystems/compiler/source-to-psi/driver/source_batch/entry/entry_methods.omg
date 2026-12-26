@@ -261,22 +261,15 @@ public machine collect(
         false -> {},
         true -> {
             let prefix: @[u8] = @path[..end];
+            let reqs: @[|projection|::Requirement] = |projection|::requirements_slice(surface);
+            let storage_reqs: @[|projection|::Requirement] = |projection|::requirements_slice(@storage.surface);
             let complete: bool8 = match {
-                surface.requirement_count < 1 || surface.requirement_count > 2 -> false,
-                !project(source, prefix, generation, roots, table, surface.requirements[0], @surface.types, @mutable entries.items[0]) -> false,
+                surface.requirement_count < 1 || surface.requirement_count > 2 || reqs.length < surface.requirement_count -> false,
+                !project(source, prefix, generation, roots, table, reqs[0], @surface.types, @mutable entries.items[0]) -> false,
                 surface.requirement_count == 2 && storage.generation == 0 ->
-                    project(source, prefix, generation, roots, table, surface.requirements[1], @surface.types, @mutable entries.items[1]),
-                surface.requirement_count == 1 && storage.generation == generation && storage.surface.requirement_count == 1 ->
-                    project(
-                        core,
-                        "",
-                        generation,
-                        @storage.parsed.roots,
-                        @storage.symbols,
-                        storage.surface.requirements[0],
-                        @storage.surface.types,
-                        @mutable entries.items[1]
-                    ),
+                    project(source, prefix, generation, roots, table, reqs[1], @surface.types, @mutable entries.items[1]),
+                surface.requirement_count == 1 && storage.generation == generation && storage.surface.requirement_count == 1 && storage_reqs.length > 0 ->
+                    project(core, "", generation, @storage.parsed.roots, @storage.symbols, storage_reqs[0], @storage.surface.types, @mutable entries.items[1]),
                 _ -> false
             };
             match complete {

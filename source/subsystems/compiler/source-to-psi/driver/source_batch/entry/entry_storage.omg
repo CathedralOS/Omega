@@ -31,7 +31,9 @@ public data PageCreateOutcome {
     case Failed;
 }
 
-public machine page_create() -> PageCreateOutcome reaches |vm|::OsPageMemory {
+public machine page_create(
+) -> PageCreateOutcome
+    reaches |vm|::OsPageMemory {
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> PageCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
@@ -49,7 +51,12 @@ public machine page_create() -> PageCreateOutcome reaches |vm|::OsPageMemory {
                         },
                         |projection|::LocalSurfaceCreateOutcome::Ok { surface } ->
                             PageCreateOutcome::Ok {
-                                page: Page { parsed: move parsed, symbols: move symbols, surface: move surface, .. }
+                                page: Page {
+                                    parsed: move parsed,
+                                    symbols: move symbols,
+                                    surface: move surface,
+                                    ..
+                                }
                             }
                     }
                 }
@@ -58,8 +65,20 @@ public machine page_create() -> PageCreateOutcome reaches |vm|::OsPageMemory {
     }
 }
 
-public machine page_release(page: Page) reaches |vm|::OsPageMemory {
-    let { bundled_file as _, source_id as _, generation as _, import_index as _, parent as _, parsed, symbols, surface } = move page;
+public machine page_release(
+    page: Page
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        bundled_file as _,
+        source_id as _,
+        generation as _,
+        import_index as _,
+        parent as _,
+        parsed,
+        symbols,
+        surface
+    } = move page;
     |projection|::local_surface_release(move surface);
     |rside|::resolved_syntax_side_table_release(move symbols);
     |syntax|::parsed_text_release(move parsed);
@@ -175,18 +194,24 @@ machine matches_arrival(
     roots: @|parser|::ParsedRootItems,
     surface: @|projection|::LocalSurface
 ) -> bool8 {
-    let index: u64 = surface.requirements[0].signature_index;
+    let reqs: @[|projection|::Requirement] = |projection|::requirements_slice(surface);
     transition {
-        surface.requirement_count != 1 || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
+        surface.requirement_count != 1 || reqs.length == 0 -> false,
         _ -> {
-            let signature: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, index);
-            let member: u64 = signature.path.start.arena_index as u64;
-            let name: |ids|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
-                true -> roots.members[member - 1],
-                false -> |ids|::ident_missing()
-            };
-            let method: @[u8] = |calling|::text(source, name);
-            signature.path.count == 1 && exact(arrival, "HostedProgramEntry", method)
+            let index: u64 = reqs[0].signature_index;
+            transition {
+                index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
+                _ -> {
+                    let signature: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, index);
+                    let member: u64 = signature.path.start.arena_index as u64;
+                    let name: |ids|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
+                        true -> roots.members[member - 1],
+                        false -> |ids|::ident_missing()
+                    };
+                    let method: @[u8] = |calling|::text(source, name);
+                    signature.path.count == 1 && exact(arrival, "HostedProgramEntry", method)
+                }
+            }
         }
     }
 

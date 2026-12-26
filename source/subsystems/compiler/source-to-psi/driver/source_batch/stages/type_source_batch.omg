@@ -214,41 +214,71 @@ public machine type_resolved_file(
     let item_count: u64 = roots.count;
     transition item_count <= roots.items.length {
         false -> {},
-        true -> {
-            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
-            collect_file_root_syms(resolved, @mutable root_syms[..]);
-            let summary: RootSummary = scan_root_summary(roots, item_count);
-            match summary.has_const {
-                true -> seed_file_constants(roots, resolved, @root_syms[..item_count], typed, item_count),
-                false -> {}
-            };
-            match summary.has_alias {
+        true ->
+            match item_count <= 64u64 {
                 true -> {
-                    match alias_work_create() {
-                        AliasWorkCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
-                        AliasWorkCreateOutcome::Ok { work as created_alias_work } -> {
-                            mutable alias_work: AliasWork = move created_alias_work;
-                            type_file_aliases(roots, resolved, @root_syms[..item_count], item_count, typed, @mutable alias_work, item_count);
-                            alias_work_release(move alias_work);
-                        }
-                    };
+                    mutable root_syms: [u32; 64];
+                    type_resolved_file_with_root_syms(source, roots, resolved, @mutable root_syms[..], item_count, typed);
                 },
-                false -> {}
-            };
-            match summary.has_member {
-                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Members, typed),
-                false -> {}
-            };
-            match summary.has_signature {
-                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Signatures, typed),
-                false -> {}
-            };
-            match summary.has_math {
-                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Mathematics, typed),
-                false -> {}
-            };
-            type_page_bodies_with_summary(source, roots, resolved, @root_syms[..item_count], item_count, false, summary.has_unannotated_const, typed);
-            |stage03_type|::complete_stored_fields(resolved, typed);
+                false ->
+                    match |dyn|::allocate_zeroed::<u32>(item_count) {
+                        |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                        |dyn|::CreateOutcome::Ok { buffer as owned_syms } -> {
+                            mutable root_syms_buf: |dyn|::DynamicBuffer<u32> = move owned_syms;
+                            type_resolved_file_with_root_syms(source, roots, resolved, |dyn|::as_mut_slice::<u32>(@mutable root_syms_buf), item_count, typed);
+                            |dyn|::release::<u32>(move root_syms_buf);
+                        }
+                    }
+            }
+    }
+
+    machine type_resolved_file_with_root_syms(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        root_syms: @mutable [u32],
+        item_count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires item_count <= roots.items.length {
+        transition item_count <= root_syms.length {
+            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+            true -> {
+                collect_file_root_syms(resolved, root_syms);
+                let syms_view: @[u32] = @root_syms[..item_count];
+                let summary: RootSummary = scan_root_summary(roots, item_count);
+                match summary.has_const {
+                    true -> seed_file_constants(roots, resolved, syms_view, typed, item_count),
+                    false -> {}
+                };
+                match summary.has_alias {
+                    true -> {
+                        match alias_work_create() {
+                            AliasWorkCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                            AliasWorkCreateOutcome::Ok { work as created_alias_work } -> {
+                                mutable alias_work: AliasWork = move created_alias_work;
+                                type_file_aliases(roots, resolved, syms_view, item_count, typed, @mutable alias_work, item_count);
+                                alias_work_release(move alias_work);
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                match summary.has_member {
+                    true -> type_signatures(source, roots, resolved, syms_view, 0u64, item_count, 0, false, Pass::Members, typed),
+                    false -> {}
+                };
+                match summary.has_signature {
+                    true -> type_signatures(source, roots, resolved, syms_view, 0u64, item_count, 0, false, Pass::Signatures, typed),
+                    false -> {}
+                };
+                match summary.has_math {
+                    true -> type_signatures(source, roots, resolved, syms_view, 0u64, item_count, 0, false, Pass::Mathematics, typed),
+                    false -> {}
+                };
+                type_page_bodies_with_summary(source, roots, resolved, syms_view, item_count, false, summary.has_unannotated_const, typed);
+                |stage03_type|::complete_stored_fields(resolved, typed);
+            }
         }
     }
 }
@@ -266,42 +296,72 @@ public machine type_file_headers(
     let item_count: u64 = roots.count;
     transition item_count <= roots.items.length {
         false -> {},
-        true -> {
-            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
-            collect_file_root_syms(resolved, @mutable root_syms[..]);
-            let summary: RootSummary = scan_root_summary(roots, item_count);
-            match summary.has_const {
-                true -> seed_file_constants(roots, resolved, @root_syms[..item_count], typed, item_count),
-                false -> {}
-            };
-            match summary.has_alias {
+        true ->
+            match item_count <= 64u64 {
                 true -> {
-                    match alias_work_create() {
-                        AliasWorkCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
-                        AliasWorkCreateOutcome::Ok { work as created_alias_work } -> {
-                            mutable alias_work: AliasWork = move created_alias_work;
-                            type_file_aliases(roots, resolved, @root_syms[..item_count], item_count, typed, @mutable alias_work, item_count);
-                            alias_work_release(move alias_work);
-                        }
-                    };
+                    mutable root_syms: [u32; 64];
+                    type_file_headers_with_root_syms(source, roots, resolved, @mutable root_syms[..], item_count, typed);
                 },
-                false -> {}
-            };
-            match summary.has_member {
-                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Members, typed),
-                false -> {}
-            };
-            match summary.has_signature {
-                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Signatures, typed),
-                false -> {}
-            };
-            match summary.has_math {
-                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Mathematics, typed),
-                false -> {}
-            };
-            mutable body_scratch: |stage03_type|::TypeScratch;
-            type_non_machine_bodies(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, @mutable body_scratch, typed);
-            |stage03_type|::complete_stored_fields(resolved, typed);
+                false ->
+                    match |dyn|::allocate_zeroed::<u32>(item_count) {
+                        |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                        |dyn|::CreateOutcome::Ok { buffer as owned_syms } -> {
+                            mutable root_syms_buf: |dyn|::DynamicBuffer<u32> = move owned_syms;
+                            type_file_headers_with_root_syms(source, roots, resolved, |dyn|::as_mut_slice::<u32>(@mutable root_syms_buf), item_count, typed);
+                            |dyn|::release::<u32>(move root_syms_buf);
+                        }
+                    }
+            }
+    }
+
+    machine type_file_headers_with_root_syms(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        root_syms: @mutable [u32],
+        item_count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires item_count <= roots.items.length {
+        transition item_count <= root_syms.length {
+            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+            true -> {
+                collect_file_root_syms(resolved, root_syms);
+                let syms_view: @[u32] = @root_syms[..item_count];
+                let summary: RootSummary = scan_root_summary(roots, item_count);
+                match summary.has_const {
+                    true -> seed_file_constants(roots, resolved, syms_view, typed, item_count),
+                    false -> {}
+                };
+                match summary.has_alias {
+                    true -> {
+                        match alias_work_create() {
+                            AliasWorkCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                            AliasWorkCreateOutcome::Ok { work as created_alias_work } -> {
+                                mutable alias_work: AliasWork = move created_alias_work;
+                                type_file_aliases(roots, resolved, syms_view, item_count, typed, @mutable alias_work, item_count);
+                                alias_work_release(move alias_work);
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                match summary.has_member {
+                    true -> type_signatures(source, roots, resolved, syms_view, 0u64, item_count, 0, false, Pass::Members, typed),
+                    false -> {}
+                };
+                match summary.has_signature {
+                    true -> type_signatures(source, roots, resolved, syms_view, 0u64, item_count, 0, false, Pass::Signatures, typed),
+                    false -> {}
+                };
+                match summary.has_math {
+                    true -> type_signatures(source, roots, resolved, syms_view, 0u64, item_count, 0, false, Pass::Mathematics, typed),
+                    false -> {}
+                };
+                mutable body_scratch: |stage03_type|::TypeScratch;
+                type_non_machine_bodies(source, roots, resolved, syms_view, 0u64, item_count, @mutable body_scratch, typed);
+                |stage03_type|::complete_stored_fields(resolved, typed);
+            }
         }
     }
 
@@ -1486,18 +1546,46 @@ machine type_page_bodies_with_summary(
                         false -> {}
                     };
                 },
-                false -> {
-                    mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
-                    match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
-                        true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
-                        false -> {}
-                    };
-                }
+                false ->
+                    match |dyn|::allocate_zeroed::<|stage03_type|::PendingConstant>(count) {
+                        |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                        |dyn|::CreateOutcome::Ok { buffer as owned_pending } -> {
+                            mutable pending_buf: |dyn|::DynamicBuffer<|stage03_type|::PendingConstant> = move owned_pending;
+                            run_pending_cohort(
+                                roots,
+                                resolved,
+                                root_symbols,
+                                count,
+                                |dyn|::as_mut_slice::<|stage03_type|::PendingConstant>(@mutable pending_buf),
+                                typed
+                            );
+                            |dyn|::release::<|stage03_type|::PendingConstant>(move pending_buf);
+                        }
+                    }
             },
         false -> {}
     };
     mutable body_scratch: |stage03_type|::TypeScratch;
     type_bodies(source, roots, resolved, root_symbols, 0, count, headers_only, @mutable body_scratch, typed)
+
+    machine run_pending_cohort(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        root_symbols: @[u32],
+        count: u64,
+        pending_mut: @mutable [|stage03_type|::PendingConstant],
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires count <= roots.items.length {
+        match count <= pending_mut.length {
+            true ->
+                match collect(roots, resolved, root_symbols, 0, count, pending_mut, false, typed) {
+                    true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending_mut[..count], typed),
+                    false -> {}
+                },
+            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
+        }
+    }
 
     machine collect(
         roots: @|parser|::ParsedRootItems,
@@ -1854,64 +1942,281 @@ data Pass [copy] {
 
 // Only the active page varies. Declaration identities, signatures and the
 // type pool stay in their original module throughout later passes.
-public data ActiveBinding {
+public data ActiveBinding [linear] {
     module_scope: u32;
-    static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
-    type_syms: [u32; |rside|::MAX_TYPE_SYMS];
-    local_syms: [u32; |rside|::MAX_LOCAL_SYMS];
-    result_owner: [u32; |rside|::MAX_EXPR_SYMS];
-    expr_syms: [u32; |rside|::MAX_EXPR_SYMS];
-    call_routes: [|rside|::CallRoute; |rside|::MAX_EXPR_SYMS];
-    scalar_guarantee_owner: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
-    fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
+    static_syms: |dyn|::DynamicBuffer<u32>;
+    type_syms: |dyn|::DynamicBuffer<u32>;
+    local_syms: |dyn|::DynamicBuffer<u32>;
+    result_owner: |dyn|::DynamicBuffer<u32>;
+    expr_syms: |dyn|::DynamicBuffer<u32>;
+    call_routes: |dyn|::DynamicBuffer<|rside|::CallRoute>;
+    scalar_guarantee_owner: |dyn|::DynamicBuffer<u32>;
+    fact_syms: |dyn|::DynamicBuffer<u32>;
+}
+
+public data ActiveBindingCreateOutcome {
+    case Ok(binding: ActiveBinding);
+    case Failed;
+}
+
+public machine active_binding_release(
+    binding: ActiveBinding
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        module_scope as _,
+        static_syms,
+        type_syms,
+        local_syms,
+        result_owner,
+        expr_syms,
+        call_routes,
+        scalar_guarantee_owner,
+        fact_syms
+    } = move binding;
+    |dyn|::release::<u32>(move fact_syms);
+    |dyn|::release::<u32>(move scalar_guarantee_owner);
+    |dyn|::release::<|rside|::CallRoute>(move call_routes);
+    |dyn|::release::<u32>(move expr_syms);
+    |dyn|::release::<u32>(move result_owner);
+    |dyn|::release::<u32>(move local_syms);
+    |dyn|::release::<u32>(move type_syms);
+    |dyn|::release::<u32>(move static_syms);
+}
+
+machine min_u64_len(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left <= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine clone_u32_prefix(
+    src: @[u32],
+    limit: u64
+) -> |dyn|::CreateOutcome<u32>
+    reaches |vm|::OsPageMemory {
+    let count: u64 = min_u64_len(src.length, limit);
+    transition |dyn|::allocate_zeroed::<u32>(count) {
+        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+            mutable buf: |dyn|::DynamicBuffer<u32> = move raw;
+            _ = |slice|::copy_range::<u32>(src, |dyn|::as_mut_slice::<u32>(@mutable buf), 0u64, 0u64, count);
+            |dyn|::CreateOutcome::Ok { buffer: move buf }
+        }
+    }
+}
+
+machine clone_call_routes_prefix(
+    src: @[|rside|::CallRoute],
+    limit: u64
+) -> |dyn|::CreateOutcome<|rside|::CallRoute>
+    reaches |vm|::OsPageMemory {
+    let count: u64 = min_u64_len(src.length, limit);
+    transition |dyn|::allocate_zeroed::<|rside|::CallRoute>(count) {
+        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+            mutable buf: |dyn|::DynamicBuffer<|rside|::CallRoute> = move raw;
+            _ = |slice|::copy_range::<|rside|::CallRoute>(src, |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable buf), 0u64, 0u64, count);
+            |dyn|::CreateOutcome::Ok { buffer: move buf }
+        }
+    }
+}
+
+machine capture_binding_tail(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    expr_limit: u64,
+    fact_limit: u64,
+    static_syms: |dyn|::DynamicBuffer<u32>,
+    type_syms: |dyn|::DynamicBuffer<u32>,
+    local_syms: |dyn|::DynamicBuffer<u32>,
+    result_owner: |dyn|::DynamicBuffer<u32>
+) -> ActiveBindingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition clone_u32_prefix(|rside|::expr_syms_slice(resolved), expr_limit) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move result_owner);
+            |dyn|::release::<u32>(move local_syms);
+            |dyn|::release::<u32>(move type_syms);
+            |dyn|::release::<u32>(move static_syms);
+            ActiveBindingCreateOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as expr_syms } ->
+            match clone_call_routes_prefix(|rside|::call_routes_slice(resolved), expr_limit) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move expr_syms);
+                    |dyn|::release::<u32>(move result_owner);
+                    |dyn|::release::<u32>(move local_syms);
+                    |dyn|::release::<u32>(move type_syms);
+                    |dyn|::release::<u32>(move static_syms);
+                    ActiveBindingCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as call_routes } ->
+                    match clone_u32_prefix(|rside|::scalar_guarantee_owner_slice(resolved), fact_limit) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|rside|::CallRoute>(move call_routes);
+                            |dyn|::release::<u32>(move expr_syms);
+                            |dyn|::release::<u32>(move result_owner);
+                            |dyn|::release::<u32>(move local_syms);
+                            |dyn|::release::<u32>(move type_syms);
+                            |dyn|::release::<u32>(move static_syms);
+                            ActiveBindingCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as scalar_guarantee_owner } ->
+                            match clone_u32_prefix(|rside|::fact_syms_slice(resolved), fact_limit) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u32>(move scalar_guarantee_owner);
+                                    |dyn|::release::<|rside|::CallRoute>(move call_routes);
+                                    |dyn|::release::<u32>(move expr_syms);
+                                    |dyn|::release::<u32>(move result_owner);
+                                    |dyn|::release::<u32>(move local_syms);
+                                    |dyn|::release::<u32>(move type_syms);
+                                    |dyn|::release::<u32>(move static_syms);
+                                    ActiveBindingCreateOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as fact_syms } ->
+                                    ActiveBindingCreateOutcome::Ok {
+                                        binding: ActiveBinding {
+                                            module_scope: resolved.active_module,
+                                            static_syms: move static_syms,
+                                            type_syms: move type_syms,
+                                            local_syms: move local_syms,
+                                            result_owner: move result_owner,
+                                            expr_syms: move expr_syms,
+                                            call_routes: move call_routes,
+                                            scalar_guarantee_owner: move scalar_guarantee_owner,
+                                            fact_syms: move fact_syms
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine active_binding_capture_prefix(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    expr_limit: u64,
+    rows: |rside|::SyntaxRows
+) -> ActiveBindingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition clone_u32_prefix(|rside|::static_syms_slice(resolved), rows.static_arguments) {
+        |dyn|::CreateOutcome::Failed -> ActiveBindingCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as static_syms } ->
+            match clone_u32_prefix(|rside|::type_syms_slice(resolved), rows.type_references) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move static_syms);
+                    ActiveBindingCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as type_syms } ->
+                    match clone_u32_prefix(|rside|::local_syms_slice(resolved), rows.statements) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move type_syms);
+                            |dyn|::release::<u32>(move static_syms);
+                            ActiveBindingCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as local_syms } ->
+                            match clone_u32_prefix(|rside|::result_owner_slice(resolved), expr_limit) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u32>(move local_syms);
+                                    |dyn|::release::<u32>(move type_syms);
+                                    |dyn|::release::<u32>(move static_syms);
+                                    ActiveBindingCreateOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as result_owner } ->
+                                    capture_binding_tail(resolved, expr_limit, rows.facts, move static_syms, move type_syms, move local_syms, move result_owner)
+                            }
+                    }
+            }
+    }
+}
+
+public machine active_binding_capture(
+    resolved: @|rside|::ResolvedSyntaxSideTable
+) -> ActiveBindingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    let rows: |rside|::SyntaxRows = |rside|::SyntaxRows {
+        static_arguments: |rside|::static_syms_slice(resolved).length,
+        type_references: |rside|::type_syms_slice(resolved).length,
+        statements: |rside|::local_syms_slice(resolved).length,
+        facts: |rside|::fact_syms_slice(resolved).length
+    };
+    active_binding_capture_prefix(resolved, |rside|::expr_syms_slice(resolved).length, rows)
 }
 
 public machine restore_binding(
     saved: @ActiveBinding,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) {
+    |rside|::clear_syntax(resolved);
+    |rside|::clear_expressions(resolved);
     resolved.active_module = saved.module_scope;
-    _ = |slice|::copy_range::<u32>(@saved.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, saved.static_syms.length);
-    _ = |slice|::copy_range::<u32>(@saved.type_syms[..], |rside|::type_syms_mut_slice(resolved), 0, 0, saved.type_syms.length);
-    _ = |slice|::copy_range::<u32>(@saved.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, saved.local_syms.length);
+    let s_static: @[u32] = |dyn|::as_slice::<u32>(@saved.static_syms);
+    let s_type: @[u32] = |dyn|::as_slice::<u32>(@saved.type_syms);
+    let s_local: @[u32] = |dyn|::as_slice::<u32>(@saved.local_syms);
+    let s_ro: @[u32] = |dyn|::as_slice::<u32>(@saved.result_owner);
+    let s_expr: @[u32] = |dyn|::as_slice::<u32>(@saved.expr_syms);
+    let s_cr: @[|rside|::CallRoute] = |dyn|::as_slice::<|rside|::CallRoute>(@saved.call_routes);
+    let s_sgo: @[u32] = |dyn|::as_slice::<u32>(@saved.scalar_guarantee_owner);
+    let s_fact: @[u32] = |dyn|::as_slice::<u32>(@saved.fact_syms);
+    _ = |rside|::ensure_static_sym_len(resolved, s_static.length);
+    _ = |rside|::ensure_type_sym_len(resolved, s_type.length);
+    _ = |rside|::ensure_local_sym_len(resolved, s_local.length);
+    _ = |rside|::ensure_expr_len(resolved, s_expr.length);
+    _ = |rside|::ensure_fact_len(resolved, s_fact.length);
+    _ = |slice|::copy_range::<u32>(s_static, |rside|::static_syms_mut_slice(resolved), 0, 0, s_static.length);
+    _ = |slice|::copy_range::<u32>(s_type, |rside|::type_syms_mut_slice(resolved), 0, 0, s_type.length);
+    _ = |slice|::copy_range::<u32>(s_local, |rside|::local_syms_mut_slice(resolved), 0, 0, s_local.length);
     // The snapshot does not say how many of its rows are in use.
     resolved.expression_extent = |rside|::ExpressionExtent::Unknown;
     resolved.syntax_extent = |rside|::SyntaxExtent::Unknown;
-    _ = |slice|::copy_range::<u32>(@saved.result_owner[..], |rside|::result_owner_mut_slice(resolved), 0, 0, saved.result_owner.length);
-    _ = |slice|::copy_range::<u32>(@saved.expr_syms[..], |rside|::expr_syms_mut_slice(resolved), 0, 0, saved.expr_syms.length);
-    _ = |slice|::copy_range::<|rside|::CallRoute>(@saved.call_routes[..], |rside|::call_routes_mut_slice(resolved), 0, 0, saved.call_routes.length);
-    _ = |slice|::copy_range::<u32>(
-        @saved.scalar_guarantee_owner[..],
-        |rside|::scalar_guarantee_owner_mut_slice(resolved),
-        0,
-        0,
-        saved.scalar_guarantee_owner.length
-    );
-    _ = |slice|::copy_range::<u32>(@saved.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, saved.fact_syms.length);
+    _ = |slice|::copy_range::<u32>(s_ro, |rside|::result_owner_mut_slice(resolved), 0, 0, s_ro.length);
+    _ = |slice|::copy_range::<u32>(s_expr, |rside|::expr_syms_mut_slice(resolved), 0, 0, s_expr.length);
+    _ = |slice|::copy_range::<|rside|::CallRoute>(s_cr, |rside|::call_routes_mut_slice(resolved), 0, 0, s_cr.length);
+    _ = |slice|::copy_range::<u32>(s_sgo, |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, s_sgo.length);
+    _ = |slice|::copy_range::<u32>(s_fact, |rside|::fact_syms_mut_slice(resolved), 0, 0, s_fact.length);
 }
 
-public machine current_binding(
-    resolved: @|rside|::ResolvedSyntaxSideTable
-) -> ActiveBinding {
-    mutable out: ActiveBinding;
-    out.module_scope = resolved.active_module;
-    let static_len: u64 = out.static_syms.length;
-    let type_len: u64 = out.type_syms.length;
-    let local_len: u64 = out.local_syms.length;
-    let ro_len: u64 = out.result_owner.length;
-    let expr_len: u64 = out.expr_syms.length;
-    let cr_len: u64 = out.call_routes.length;
-    let sgo_len: u64 = out.scalar_guarantee_owner.length;
-    let fact_len: u64 = out.fact_syms.length;
-    _ = |slice|::copy_range::<u32>(|rside|::static_syms_slice(resolved), @mutable out.static_syms[..], 0, 0, static_len);
-    _ = |slice|::copy_range::<u32>(|rside|::type_syms_slice(resolved), @mutable out.type_syms[..], 0, 0, type_len);
-    _ = |slice|::copy_range::<u32>(|rside|::local_syms_slice(resolved), @mutable out.local_syms[..], 0, 0, local_len);
-    _ = |slice|::copy_range::<u32>(|rside|::result_owner_slice(resolved), @mutable out.result_owner[..], 0, 0, ro_len);
-    _ = |slice|::copy_range::<u32>(|rside|::expr_syms_slice(resolved), @mutable out.expr_syms[..], 0, 0, expr_len);
-    _ = |slice|::copy_range::<|rside|::CallRoute>(|rside|::call_routes_slice(resolved), @mutable out.call_routes[..], 0, 0, cr_len);
-    _ = |slice|::copy_range::<u32>(|rside|::scalar_guarantee_owner_slice(resolved), @mutable out.scalar_guarantee_owner[..], 0, 0, sgo_len);
-    _ = |slice|::copy_range::<u32>(|rside|::fact_syms_slice(resolved), @mutable out.fact_syms[..], 0, 0, fact_len);
-    out
+public machine restore_binding_prefix(
+    saved: @ActiveBinding,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    exprs: u64,
+    rows: |rside|::SyntaxRows
+) {
+    |rside|::clear_syntax(resolved);
+    |rside|::clear_expressions(resolved);
+    resolved.active_module = saved.module_scope;
+    let s_static: @[u32] = |dyn|::as_slice::<u32>(@saved.static_syms);
+    let s_type: @[u32] = |dyn|::as_slice::<u32>(@saved.type_syms);
+    let s_local: @[u32] = |dyn|::as_slice::<u32>(@saved.local_syms);
+    let s_ro: @[u32] = |dyn|::as_slice::<u32>(@saved.result_owner);
+    let s_expr: @[u32] = |dyn|::as_slice::<u32>(@saved.expr_syms);
+    let s_cr: @[|rside|::CallRoute] = |dyn|::as_slice::<|rside|::CallRoute>(@saved.call_routes);
+    let s_sgo: @[u32] = |dyn|::as_slice::<u32>(@saved.scalar_guarantee_owner);
+    let s_fact: @[u32] = |dyn|::as_slice::<u32>(@saved.fact_syms);
+    let n_static: u64 = min_u64_len(s_static.length, rows.static_arguments);
+    let n_type: u64 = min_u64_len(s_type.length, rows.type_references);
+    let n_local: u64 = min_u64_len(s_local.length, rows.statements);
+    let n_expr: u64 = min_u64_len(s_expr.length, exprs);
+    let n_fact: u64 = min_u64_len(s_fact.length, rows.facts);
+    _ = |rside|::ensure_static_sym_len(resolved, n_static);
+    _ = |rside|::ensure_type_sym_len(resolved, n_type);
+    _ = |rside|::ensure_local_sym_len(resolved, n_local);
+    _ = |rside|::ensure_expr_len(resolved, n_expr);
+    _ = |rside|::ensure_fact_len(resolved, n_fact);
+    _ = |slice|::copy_range::<u32>(s_static, |rside|::static_syms_mut_slice(resolved), 0, 0, n_static);
+    _ = |slice|::copy_range::<u32>(s_type, |rside|::type_syms_mut_slice(resolved), 0, 0, n_type);
+    _ = |slice|::copy_range::<u32>(s_local, |rside|::local_syms_mut_slice(resolved), 0, 0, n_local);
+    _ = |slice|::copy_range::<u32>(s_ro, |rside|::result_owner_mut_slice(resolved), 0, 0, min_u64_len(s_ro.length, exprs));
+    _ = |slice|::copy_range::<u32>(s_expr, |rside|::expr_syms_mut_slice(resolved), 0, 0, n_expr);
+    _ = |slice|::copy_range::<|rside|::CallRoute>(s_cr, |rside|::call_routes_mut_slice(resolved), 0, 0, min_u64_len(s_cr.length, exprs));
+    _ = |slice|::copy_range::<u32>(s_sgo, |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, min_u64_len(s_sgo.length, rows.facts));
+    _ = |slice|::copy_range::<u32>(s_fact, |rside|::fact_syms_mut_slice(resolved), 0, 0, n_fact);
+    resolved.expression_extent = |rside|::ExpressionExtent::Rows { count: exprs };
+    resolved.syntax_extent = |rside|::SyntaxExtent::Rows { rows: rows };
 }
 
 public machine load_binding(
@@ -2949,9 +3254,9 @@ machine type_with_page_scratch(
                     mutable scratch: |syntax|::ParsedText = move created_scratch;
                     mutable scratch_buf: |vm_pages|::PageBuffer<TypedPage> = move owned_page;
                     let scratch_slice: @mutable [TypedPage] = |vm_pages|::as_mut_slice::<TypedPage>(@mutable scratch_buf);
-                    let result: ModuleResult = match scratch_slice.length > 0u64 {
-                        true ->
-                            type_imports(
+                    transition scratch_slice.length > 0u64 {
+                        true -> {
+                            let result: ModuleResult = type_imports(
                                 entry,
                                 roots,
                                 entry_binding,
@@ -2964,12 +3269,17 @@ machine type_with_page_scratch(
                                 headers_only,
                                 @mutable scratch,
                                 @mutable scratch_slice[0u64]
-                            ),
-                        false -> ModuleResult::Capacity
-                    };
-                    |vm_pages|::release_plain::<TypedPage>(move scratch_buf);
-                    |syntax|::parsed_text_release(move scratch);
-                    result
+                            );
+                            |vm_pages|::release_plain::<TypedPage>(move scratch_buf);
+                            |syntax|::parsed_text_release(move scratch);
+                            result
+                        },
+                        false -> {
+                            |vm_pages|::release_plain::<TypedPage>(move scratch_buf);
+                            |syntax|::parsed_text_release(move scratch);
+                            ModuleResult::Capacity
+                        }
+                    }
                 }
             }
         }
@@ -3031,30 +3341,11 @@ public machine type_imports(
         |packed|::length(additional) != bindings.length || output.length == 0 || (bindings.length > 0 && output.length == 1) -> ModuleResult::Capacity,
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
-            let saved: ActiveBinding = current_binding(resolved);
-            // A read restores one file's live syntax. Only the bindings and
-            // typed pages survive the next file or constant propagation round.
-            // Chains may cross the same page repeatedly. Each successful
-            // sweep closes at least one previously unknown symbol.
-            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, scratch, resolved.symbol_count as u64);
-            // Every visit leaves these rows empty for the next file.
-            clear_fixed_rows(typed, |rside|::SyntaxExtent::Unknown);
-            let phases: [Pass; 5] = [
-                Pass::Aliases,
-                Pass::Members,
-                Pass::Signatures,
-                Pass::Mathematics,
-                Pass::Bodies { headers_only: headers_only }
-            ];
-            match alias_work_create() {
-                AliasWorkCreateOutcome::Failed -> {
-                    restore_binding(@saved, resolved);
-                    clear_typed_page(typed);
-                    ModuleResult::Capacity
-                },
-                AliasWorkCreateOutcome::Ok { work as created_work } -> {
-                    mutable work: AliasWork = move created_work;
-                    let result: ModuleResult = run(
+            match active_binding_capture(resolved) {
+                ActiveBindingCreateOutcome::Failed -> ModuleResult::Capacity,
+                ActiveBindingCreateOutcome::Ok { binding as owned_saved } -> {
+                    mutable saved: ActiveBinding = move owned_saved;
+                    let result: ModuleResult = type_imports_with_saved(
                         entry,
                         roots,
                         entry_binding,
@@ -3064,18 +3355,71 @@ public machine type_imports(
                         resolved,
                         typed,
                         output,
+                        headers_only,
                         scratch,
-                        scratch_page,
-                        @phases[..],
-                        0,
-                        @mutable work,
-                        |rside|::MAX_SYMBOLS + 5
+                        scratch_page
                     );
-                    alias_work_release(move work);
                     restore_binding(@saved, resolved);
+                    active_binding_release(move saved);
                     clear_typed_page(typed);
                     result
                 }
+            }
+        }
+    }
+
+    machine type_imports_with_saved(
+        entry: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        entry_binding: @|resolve_batch|::ResolvedPage,
+        bytes: @[u8],
+        additional: |packed|::View,
+        bindings: @[|resolve_batch|::ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        output: @mutable [TypedPage],
+        headers_only: bool8,
+        scratch: @mutable |syntax|::ParsedText,
+        scratch_page: @mutable TypedPage
+    ) -> ModuleResult
+        requires output.length > 0 && |packed|::length(additional) == bindings.length {
+        // A read restores one file's live syntax. Only the bindings and
+        // typed pages survive the next file or constant propagation round.
+        // Chains may cross the same page repeatedly. Each successful
+        // sweep closes at least one previously unknown symbol.
+        seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, scratch, resolved.symbol_count as u64);
+        // Every visit leaves these rows empty for the next file.
+        clear_fixed_rows(typed, |rside|::SyntaxExtent::Unknown);
+        let phases: [Pass; 5] = [
+            Pass::Aliases,
+            Pass::Members,
+            Pass::Signatures,
+            Pass::Mathematics,
+            Pass::Bodies { headers_only: headers_only }
+        ];
+        match alias_work_create() {
+            AliasWorkCreateOutcome::Failed -> ModuleResult::Capacity,
+            AliasWorkCreateOutcome::Ok { work as created_work } -> {
+                mutable work: AliasWork = move created_work;
+                let result: ModuleResult = run(
+                    entry,
+                    roots,
+                    entry_binding,
+                    bytes,
+                    additional,
+                    bindings,
+                    resolved,
+                    typed,
+                    output,
+                    scratch,
+                    scratch_page,
+                    @phases[..],
+                    0,
+                    @mutable work,
+                    |rside|::MAX_SYMBOLS + 5
+                );
+                alias_work_release(move work);
+                result
             }
         }
     }
@@ -3235,43 +3579,14 @@ public machine type_imports(
                                     false -> {}
                                 };
                                 match phase in Pass::Signatures && scope != 0 && scope <= typed.numeric_policy_modules.length {
-                                    true -> {
-                                        let module: u32 = bindings[index].module_scope;
-                                        match (|installed|::is_content(bytes, |packed|::source_file(additional, index))) {
-                                            true -> {
-                                                typed.projection.content = |rside|::find_child_by_name_and_kind(
-                                                    resolved,
-                                                    module,
-                                                    |rside|::lookup_name_id(@resolved.names, "Measure"),
-                                                    |rside|::KIND_TRAIT
-                                                );
-                                                typed.projection.interval = |rside|::find_child_by_name_and_kind(
-                                                    resolved,
-                                                    module,
-                                                    |rside|::lookup_name_id(@resolved.names, "IntervalSet"),
-                                                    |rside|::KIND_DATA
-                                                );
-                                                typed.projection.quantity = |rside|::find_child_by_name_and_kind(
-                                                    resolved,
-                                                    module,
-                                                    |rside|::lookup_name_id(@resolved.names, "Quantity"),
-                                                    |rside|::KIND_DATA
-                                                );
-                                            },
-                                            false ->
-                                                match (|installed|::is_nat(bytes, |packed|::source_file(additional, index))) {
-                                                    true -> {
-                                                        typed.projection.natural = |rside|::find_child_by_name_and_kind(
-                                                            resolved,
-                                                            module,
-                                                            |rside|::lookup_name_id(@resolved.names, "Nat"),
-                                                            |rside|::KIND_DATA
-                                                        );
-                                                    },
-                                                    false -> {}
-                                                }
-                                        };
-                                    },
+                                    true ->
+                                        record_installed_projection(
+                                            bytes,
+                                            |packed|::source_file(additional, index),
+                                            bindings[index].module_scope,
+                                            resolved,
+                                            typed
+                                        ),
                                     false -> {}
                                 };
                                 let result: ModuleResult = visit_packed(
@@ -3643,5 +3958,48 @@ machine visit_packed(
                 }
             }
         }
+    }
+}
+
+machine record_installed_projection(
+    bytes: @[u8],
+    file: |custody|::SourceFile,
+    module: u32,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    match |installed|::is_content(bytes, file) {
+        true -> {
+            typed.projection.content = |rside|::find_child_by_name_and_kind(
+                resolved,
+                module,
+                |rside|::lookup_name_id(@resolved.names, "Measure"),
+                |rside|::KIND_TRAIT
+            );
+            typed.projection.interval = |rside|::find_child_by_name_and_kind(
+                resolved,
+                module,
+                |rside|::lookup_name_id(@resolved.names, "IntervalSet"),
+                |rside|::KIND_DATA
+            );
+            typed.projection.quantity = |rside|::find_child_by_name_and_kind(
+                resolved,
+                module,
+                |rside|::lookup_name_id(@resolved.names, "Quantity"),
+                |rside|::KIND_DATA
+            );
+        },
+        false ->
+            match |installed|::is_nat(bytes, file) {
+                true -> {
+                    typed.projection.natural = |rside|::find_child_by_name_and_kind(
+                        resolved,
+                        module,
+                        |rside|::lookup_name_id(@resolved.names, "Nat"),
+                        |rside|::KIND_DATA
+                    );
+                },
+                false -> {}
+            }
     }
 }

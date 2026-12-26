@@ -42,7 +42,7 @@ public data LocalSurface [linear] {
     policy: |calling|::Policy;
     imports: |dyn|::DynamicBuffer<ImportedParent>;
     import_count: u64;
-    requirements: [Requirement; 128];
+    requirements: |dyn|::DynamicBuffer<Requirement>;
     requirement_count: u64;
     types: |typed|::TypedSyntaxSideTable;
 }
@@ -50,6 +50,36 @@ public data LocalSurface [linear] {
 public data LocalSurfaceCreateOutcome {
     case Ok(surface: LocalSurface);
     case Failed;
+}
+
+machine allocate_requirements_for(
+    types: |typed|::TypedSyntaxSideTable,
+    scopes: |dyn|::DynamicBuffer<|scopes|::CollectedScopeEntry>,
+    imports: |dyn|::DynamicBuffer<ImportedParent>
+) -> LocalSurfaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<Requirement>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<ImportedParent>(move imports);
+            |dyn|::release::<|scopes|::CollectedScopeEntry>(move scopes);
+            |typed|::typed_syntax_side_table_release(move types);
+            LocalSurfaceCreateOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as requirements } ->
+            LocalSurfaceCreateOutcome::Ok {
+                surface: LocalSurface {
+                    selection: |candidates|::Selection::InvalidSource,
+                    scopes: move scopes,
+                    scope_count: 0u64,
+                    policy: |calling|::Policy::Absent,
+                    imports: move imports,
+                    import_count: 0u64,
+                    requirements: move requirements,
+                    requirement_count: 0u64,
+                    types: move types
+                }
+            }
+    }
 }
 
 machine allocate_imports_for(
@@ -63,20 +93,7 @@ machine allocate_imports_for(
             |typed|::typed_syntax_side_table_release(move types);
             LocalSurfaceCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as imports } ->
-            LocalSurfaceCreateOutcome::Ok {
-                surface: LocalSurface {
-                    selection: |candidates|::Selection::InvalidSource,
-                    scopes: move scopes,
-                    scope_count: 0u64,
-                    policy: |calling|::Policy::Absent,
-                    imports: move imports,
-                    import_count: 0u64,
-                    requirements: zero_value::<[Requirement; 128]>(),
-                    requirement_count: 0u64,
-                    types: move types
-                }
-            }
+        |dyn|::CreateOutcome::Ok { buffer as imports } -> allocate_requirements_for(move types, move scopes, move imports)
     }
 }
 
@@ -113,10 +130,11 @@ public machine local_surface_release(
         policy as _,
         imports,
         import_count as _,
-        requirements as _,
+        requirements,
         requirement_count as _,
         types
     } = move surface;
+    |dyn|::release::<Requirement>(move requirements);
     |dyn|::release::<ImportedParent>(move imports);
     |dyn|::release::<|scopes|::CollectedScopeEntry>(move scopes);
     |typed|::typed_syntax_side_table_release(move types);
@@ -127,6 +145,13 @@ public machine imports_slice(
 ) -> @[ImportedParent]
     reaches none {
     |dyn|::as_slice::<ImportedParent>(@surface.imports)
+}
+
+public machine requirements_slice(
+    surface: @LocalSurface
+) -> @[Requirement]
+    reaches none {
+    |dyn|::as_slice::<Requirement>(@surface.requirements)
 }
 
 public data Result [copy] {
@@ -144,6 +169,7 @@ public machine clear(
     surface.policy = |calling|::Policy::Absent;
     |dyn|::clear::<ImportedParent>(@mutable surface.imports);
     surface.import_count = 0;
+    |dyn|::clear::<Requirement>(@mutable surface.requirements);
     surface.requirement_count = 0;
 }
 
@@ -434,12 +460,13 @@ machine index_requirements(
     index: u32
 ) -> bool8
     requires index <= signatures.count
+    reaches |vm|::OsPageMemory
     terminates by signatures.count - index {
     let position: u64 = surface.requirement_count;
     let id: u64 = (signatures.start.arena_index as u64) + (index as u64);
     transition {
         index == signatures.count -> true,
-        id == 0 || id > roots.signatures.used as u64 || position >= surface.requirements.length -> false,
+        id == 0 || id > roots.signatures.used as u64 -> false,
         _ -> {
             let offset: u64 = id - 1;
             transition offset < roots.signatures.items.length {
@@ -465,16 +492,21 @@ machine index_requirements(
                                         symbol,
                                         table
                                     );
-                                    surface.requirements[position] = Requirement {
-                                        declaring_trait: owner,
-                                        symbol: symbol,
-                                        signature_index: offset,
-                                        ..
-                                    };
-                                    surface.requirement_count = position + 1;
-                                    transition |symbols|::is_ok(table) {
+                                    let pushed: bool8 = |dyn|::push_in_place::<Requirement>(
+                                        @mutable surface.requirements,
+                                        Requirement {
+                                            declaring_trait: owner,
+                                            symbol: symbol,
+                                            signature_index: offset,
+                                            ..
+                                        }
+                                    );
+                                    transition pushed && |symbols|::is_ok(table) {
                                         false -> false,
-                                        true -> index_requirements(source, roots, table, surface, owner, signatures, index + 1)
+                                        true -> {
+                                            surface.requirement_count = position +| 1u64;
+                                            index_requirements(source, roots, table, surface, owner, signatures, index + 1)
+                                        }
                                     }
                                 }
                             }
@@ -492,13 +524,14 @@ machine type_signatures(
     surface: @mutable LocalSurface,
     index: u64
 ) -> bool8
-    requires index <= surface.requirements.length
-    terminates by surface.requirements.length - index {
+    requires index <= surface.requirement_count
+    terminates by surface.requirement_count - index {
+    let reqs_ro: @[Requirement] = |dyn|::as_slice::<Requirement>(@surface.requirements);
     transition {
         index == surface.requirement_count -> |typed|::is_ok(@surface.types),
-        index >= surface.requirements.length -> false,
+        index >= reqs_ro.length -> false,
         _ -> {
-            let method: Requirement = surface.requirements[index];
+            let method: Requirement = reqs_ro[index];
             let id: u64 = method.symbol as u64;
             transition id > 0 && id <= surface.types.sym_types.length && method.signature_index < roots.signatures.items.length {
                 false -> false,
@@ -512,10 +545,16 @@ machine type_signatures(
                         @mutable surface.types
                     );
                     let value: u32 = |typed|::sym_types_get(@surface.types, id - 1);
-                    surface.requirements[index].machine_type = value;
-                    transition |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
-                        true -> type_signatures(roots, table, surface, index + 1),
-                        false -> false
+                    let reqs_mut: @mutable [Requirement] = |dyn|::as_mut_slice::<Requirement>(@mutable surface.requirements);
+                    transition index < reqs_mut.length {
+                        false -> false,
+                        true -> {
+                            reqs_mut[index].machine_type = value;
+                            transition |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
+                                true -> type_signatures(roots, table, surface, index + 1),
+                                false -> false
+                            }
+                        }
                     }
                 }
             }
@@ -533,8 +572,9 @@ public machine type_arrival_record(
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     surface: @mutable LocalSurface
 ) -> bool8 {
-    let owner: u32 = match surface.requirement_count == 1 {
-        true -> storage_owner(@surface.types.pool, surface.requirements[0].machine_type),
+    let reqs_ro: @[Requirement] = requirements_slice(surface);
+    let owner: u32 = match surface.requirement_count == 1 && reqs_ro.length > 0 {
+        true -> storage_owner(@surface.types.pool, reqs_ro[0].machine_type),
         false -> 0
     };
     let id: u64 = owner as u64;

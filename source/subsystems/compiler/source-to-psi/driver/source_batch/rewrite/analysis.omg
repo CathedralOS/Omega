@@ -18,15 +18,181 @@ use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
+// Legacy test fixture baseline; candidate collection sizes dynamically to
+// the caller's edit slice (`edits.length + 1`) with no fixed internal cap.
 public const MAX_REWRITE_CANDIDATES: u64 = 64u64;
 
-public data Workspace {
-    tokens: [|rw_tokens|::CodeToken; 256];
-    line_starts: [u64; 256];
-    call_edges: [|rw_analysis|::CallEdge; 2048];
-    rev_callers: [u64; 2048];
-    // One extra candidate distinguishes exact capacity from a truncated plan.
-    candidates: [|rw_plan|::RewriteCandidateRow; MAX_REWRITE_CANDIDATES + 1u64];
+// Retained as a zero-overhead marker for non-linear caller workspaces while
+// `plan` allocates growable `DynamicBuffer`s on demand.
+public data Workspace [copy] {
+    reserved: u8;
+}
+
+data RewriteDynamicState [linear] {
+    tokens: |dyn|::DynamicBuffer<|rw_tokens|::CodeToken>;
+    call_edges: |dyn|::DynamicBuffer<|rw_analysis|::CallEdge>;
+    rev_callers: |dyn|::DynamicBuffer<u64>;
+    headers: |dyn|::DynamicBuffer<|headers|::Header>;
+    candidates: |dyn|::DynamicBuffer<|rw_plan|::RewriteCandidateRow>;
+    line_starts: |dyn|::DynamicBuffer<u64>;
+}
+
+data RewriteDynamicOutcome {
+    case Ok(state: RewriteDynamicState);
+    case Failed;
+}
+
+machine release_dynamic_state(
+    state: RewriteDynamicState
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        tokens,
+        call_edges,
+        rev_callers,
+        headers,
+        candidates,
+        line_starts
+    } = move state;
+    |dyn|::release::<u64>(move line_starts);
+    |dyn|::release::<|rw_plan|::RewriteCandidateRow>(move candidates);
+    |dyn|::release::<|headers|::Header>(move headers);
+    |dyn|::release::<u64>(move rev_callers);
+    |dyn|::release::<|rw_analysis|::CallEdge>(move call_edges);
+    |dyn|::release::<|rw_tokens|::CodeToken>(move tokens);
+}
+
+machine allocate_dynamic_tail(
+    tokens: |dyn|::DynamicBuffer<|rw_tokens|::CodeToken>,
+    call_edges: |dyn|::DynamicBuffer<|rw_analysis|::CallEdge>,
+    rev_callers: |dyn|::DynamicBuffer<u64>,
+    headers: |dyn|::DynamicBuffer<|headers|::Header>,
+    candidate_cap: u64,
+    line_cap: u64
+) -> RewriteDynamicOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<|rw_plan|::RewriteCandidateRow>(candidate_cap) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|headers|::Header>(move headers);
+            |dyn|::release::<u64>(move rev_callers);
+            |dyn|::release::<|rw_analysis|::CallEdge>(move call_edges);
+            |dyn|::release::<|rw_tokens|::CodeToken>(move tokens);
+            RewriteDynamicOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as candidates } ->
+            match |dyn|::allocate_zeroed::<u64>(line_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|rw_plan|::RewriteCandidateRow>(move candidates);
+                    |dyn|::release::<|headers|::Header>(move headers);
+                    |dyn|::release::<u64>(move rev_callers);
+                    |dyn|::release::<|rw_analysis|::CallEdge>(move call_edges);
+                    |dyn|::release::<|rw_tokens|::CodeToken>(move tokens);
+                    RewriteDynamicOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as line_starts } ->
+                    RewriteDynamicOutcome::Ok {
+                        state: RewriteDynamicState {
+                            tokens: move tokens,
+                            call_edges: move call_edges,
+                            rev_callers: move rev_callers,
+                            headers: move headers,
+                            candidates: move candidates,
+                            line_starts: move line_starts
+                        }
+                    }
+            }
+    }
+}
+
+machine allocate_dynamic_state(
+    root_count: u64,
+    candidate_cap: u64,
+    line_cap: u64
+) -> RewriteDynamicOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<|rw_tokens|::CodeToken>(256u64) {
+        |dyn|::CreateOutcome::Failed -> RewriteDynamicOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as tokens } ->
+            match |dyn|::allocate::<|rw_analysis|::CallEdge>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|rw_tokens|::CodeToken>(move tokens);
+                    RewriteDynamicOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as call_edges } ->
+                    match |dyn|::allocate::<u64>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|rw_analysis|::CallEdge>(move call_edges);
+                            |dyn|::release::<|rw_tokens|::CodeToken>(move tokens);
+                            RewriteDynamicOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as rev_callers } ->
+                            match |dyn|::allocate_zeroed::<|headers|::Header>(root_count) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move rev_callers);
+                                    |dyn|::release::<|rw_analysis|::CallEdge>(move call_edges);
+                                    |dyn|::release::<|rw_tokens|::CodeToken>(move tokens);
+                                    RewriteDynamicOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as headers } ->
+                                    allocate_dynamic_tail(move tokens, move call_edges, move rev_callers, move headers, candidate_cap, line_cap)
+                            }
+                    }
+            }
+    }
+}
+
+machine count_lines_needed(
+    source: @[u8],
+    offset: u64,
+    lines: u64
+) -> u64
+    requires offset <= source.length
+    terminates by source.length - offset {
+    transition offset == source.length {
+        true -> lines +| 1u64,
+        false -> {
+            let next_lines: u64 = match source[offset] == 10u8 {
+                true -> lines +| 1u64,
+                false -> lines
+            };
+            count_lines_needed(source, offset + 1u64, next_lines)
+        }
+    }
+}
+
+data TokenScanOutcome [copy] {
+    ok: bool8;
+    token_count: u64;
+}
+
+machine scan_tokens_grow(
+    source: @[u8],
+    tokens: @mutable |dyn|::DynamicBuffer<|rw_tokens|::CodeToken>,
+    cap: u64,
+    attempts_left: u64
+) -> TokenScanOutcome
+    reaches |vm|::OsPageMemory
+    terminates by attempts_left {
+    let scanned: |rw_tokens|::CodeTokenScanResult = |rw_tokens|::scan_code_tokens_slice(source, |dyn|::as_mut_slice::<|rw_tokens|::CodeToken>(tokens));
+    let buf_len: u64 = |dyn|::len::<|rw_tokens|::CodeToken>(tokens);
+    transition {
+        !scanned.overflowed && scanned.token_count <= buf_len -> TokenScanOutcome { ok: true, token_count: scanned.token_count },
+        attempts_left == 0u64 -> TokenScanOutcome { ok: false, token_count: 0u64 },
+        _ -> {
+            let doubled: u64 = match cap <= 4611686018427387903u64 {
+                true -> cap * 2u64,
+                false -> cap +| 256u64
+            };
+            let next_cap: u64 = match doubled <= buf_len {
+                true -> buf_len +| 256u64,
+                false -> doubled
+            };
+            transition |dyn|::resize_zeroed_in_place::<|rw_tokens|::CodeToken>(tokens, next_cap) {
+                false -> TokenScanOutcome { ok: false, token_count: 0u64 },
+                true -> scan_tokens_grow(source, tokens, next_cap, attempts_left - 1u64)
+            }
+        }
+    }
 }
 
 data EffectBuffers [linear] {
@@ -179,6 +345,7 @@ public machine plan(
     replacement: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory {
+    let _workspace_marker: u8 = workspace.reserved;
     let machine_count: u64 = program.machine_count as u64;
     transition {
         machine_count > program.machines.length -> Outcome::Refused { reason: Refusal::MachineCapacity },
@@ -186,33 +353,68 @@ public machine plan(
             match |src|::validate_source_encoding(source) {
                 |src|::SourceEncoding::Invalid { diagnostic as _ } -> Outcome::Refused { reason: Refusal::Encoding },
                 |src|::SourceEncoding::Valid -> {
-                    let scanned: |rw_tokens|::CodeTokenScanResult = |rw_tokens|::scan_code_tokens_slice(source, @mutable workspace.tokens[..]);
-                    let token_count: u64 = scanned.token_count;
-                    transition scanned.overflowed || token_count > workspace.tokens.length {
-                        true -> Outcome::Refused { reason: Refusal::TokenCapacity },
-                        false ->
-                            match allocate_effect_buffers(machine_count) {
-                                EffectBuffersOutcome::Failed -> Outcome::Refused { reason: Refusal::MachineCapacity },
-                                EffectBuffersOutcome::Ok { buffers as owned_buffers } -> {
-                                    mutable effect_bufs: EffectBuffers = move owned_buffers;
-                                    let outcome: Outcome = plan_with_effect_buffers(
-                                        source,
-                                        rule_mask,
-                                        roots,
-                                        resolved,
-                                        program,
-                                        machine_count,
-                                        token_count,
-                                        workspace,
-                                        @mutable effect_bufs,
-                                        edits,
-                                        replacement
-                                    );
-                                    release_effect_buffers(move effect_bufs);
-                                    outcome
-                                }
-                            }
+                    let candidate_cap: u64 = edits.length +| 1u64;
+                    let line_cap: u64 = count_lines_needed(source, 0u64, 0u64);
+                    match allocate_dynamic_state(roots.count, candidate_cap, line_cap) {
+                        RewriteDynamicOutcome::Failed -> Outcome::Refused { reason: Refusal::TokenCapacity },
+                        RewriteDynamicOutcome::Ok { state as owned_state } -> {
+                            mutable dyn_state: RewriteDynamicState = move owned_state;
+                            let outcome: Outcome = plan_with_dynamic_state(
+                                source,
+                                rule_mask,
+                                roots,
+                                resolved,
+                                program,
+                                machine_count,
+                                @mutable dyn_state,
+                                edits,
+                                replacement
+                            );
+                            release_dynamic_state(move dyn_state);
+                            outcome
+                        }
                     }
+                }
+            }
+    }
+}
+
+machine plan_with_dynamic_state(
+    source: @[u8],
+    rule_mask: u8,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    machine_count: u64,
+    dyn_state: @mutable RewriteDynamicState,
+    edits: @mutable [|rw_plan|::PlannedEditRow],
+    replacement: @mutable [u8]
+) -> Outcome
+    requires machine_count <= program.machines.length
+    reaches |vm|::OsPageMemory {
+    let scanned: TokenScanOutcome = scan_tokens_grow(source, @mutable dyn_state.tokens, 256u64, 32u64);
+    transition scanned.ok {
+        false -> Outcome::Refused { reason: Refusal::TokenCapacity },
+        true ->
+            match allocate_effect_buffers(machine_count) {
+                EffectBuffersOutcome::Failed -> Outcome::Refused { reason: Refusal::MachineCapacity },
+                EffectBuffersOutcome::Ok { buffers as owned_buffers } -> {
+                    mutable effect_bufs: EffectBuffers = move owned_buffers;
+                    let inner: Outcome = plan_with_effect_buffers(
+                        source,
+                        rule_mask,
+                        roots,
+                        resolved,
+                        program,
+                        machine_count,
+                        scanned.token_count,
+                        dyn_state,
+                        @mutable effect_bufs,
+                        edits,
+                        replacement
+                    );
+                    release_effect_buffers(move effect_bufs);
+                    inner
                 }
             }
     }
@@ -226,50 +428,67 @@ machine plan_with_effect_buffers(
     program: @|lowered_ir|::LoweredProgram,
     machine_count: u64,
     token_count: u64,
-    workspace: @mutable Workspace,
+    dyn_state: @mutable RewriteDynamicState,
     effect_bufs: @mutable EffectBuffers,
     edits: @mutable [|rw_plan|::PlannedEditRow],
     replacement: @mutable [u8]
 ) -> Outcome
-    requires machine_count <= program.machines.length && token_count <= workspace.tokens.length {
+    requires machine_count <= program.machines.length
+    reaches |vm|::OsPageMemory {
     let nodes_mut: @mutable [|rw_analysis|::MachineEffectNode] = |dyn|::as_mut_slice::<|rw_analysis|::MachineEffectNode>(@mutable effect_bufs.effect_nodes);
     let rev_offsets_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable effect_bufs.rev_offsets);
     let worklist_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable effect_bufs.worklist);
     let in_queue_mut: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable effect_bufs.in_queue);
-    transition machine_count > nodes_mut.length {
+    let tokens_all: @[|rw_tokens|::CodeToken] = |dyn|::as_slice::<|rw_tokens|::CodeToken>(@dyn_state.tokens);
+    transition machine_count > nodes_mut.length || token_count > tokens_all.length {
         true -> Outcome::Refused { reason: Refusal::MachineCapacity },
         false -> {
-            let edge_count: u64 = build_effect_nodes(program, 0, machine_count, nodes_mut, @mutable workspace.call_edges[..], 0);
-            let tokens: @[|rw_tokens|::CodeToken] = @workspace.tokens[..token_count];
-            mutable table: |headers|::Table;
-            |headers|::index(
-                source,
-                roots,
-                resolved,
-                program,
-                tokens,
-                (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0,
-                @mutable nodes_mut[..machine_count],
-                @mutable table
-            );
-            let fixpoint: |rw_analysis|::EffectFixpointWorklistResult = |rw_analysis|::run_effect_fixpoint_worklist(
-                @mutable nodes_mut[..machine_count],
-                @workspace.call_edges[..edge_count],
-                rev_offsets_mut,
-                @mutable workspace.rev_callers[..],
-                worklist_mut,
-                in_queue_mut
-            );
-            transition fixpoint.ok && fixpoint.converged {
-                false -> Outcome::Refused { reason: Refusal::Planning },
+            let edge_count: u64 = build_effect_nodes(program, 0, machine_count, nodes_mut, @mutable dyn_state.call_edges, 0);
+            transition |dyn|::resize_zeroed_in_place::<u64>(@mutable dyn_state.rev_callers, edge_count) {
+                false -> Outcome::Refused { reason: Refusal::MachineCapacity },
                 true -> {
-                    let nodes: @[|rw_analysis|::MachineEffectNode] = @nodes_mut[..machine_count];
-                    let clause_count: u64 = collect_headers(roots, @table, nodes, 0, rule_mask, @mutable workspace.candidates[..], 0);
-                    let candidate_count: u64 = match (rule_mask & |src|::REWRITE_MASK_CALL_MARKERS) != 0 {
-                        true -> |call_markers|::collect(roots, resolved, @table, nodes, @mutable workspace.candidates[..], clause_count),
-                        false -> clause_count
-                    };
-                    plan_candidates(source, tokens, @workspace.candidates[..candidate_count], @mutable workspace.line_starts[..], edits, replacement)
+                    let tokens: @[|rw_tokens|::CodeToken] = @tokens_all[..token_count];
+                    let headers_mut: @mutable [|headers|::Header] = |dyn|::as_mut_slice::<|headers|::Header>(@mutable dyn_state.headers);
+                    |headers|::index(
+                        source,
+                        roots,
+                        resolved,
+                        program,
+                        tokens,
+                        (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0,
+                        @mutable nodes_mut[..machine_count],
+                        headers_mut
+                    );
+                    let edges_ro: @[|rw_analysis|::CallEdge] = |dyn|::as_slice::<|rw_analysis|::CallEdge>(@dyn_state.call_edges);
+                    let rev_callers_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable dyn_state.rev_callers);
+                    transition edge_count > edges_ro.length {
+                        true -> Outcome::Refused { reason: Refusal::Planning },
+                        false -> {
+                            let fixpoint: |rw_analysis|::EffectFixpointWorklistResult = |rw_analysis|::run_effect_fixpoint_worklist(
+                                @mutable nodes_mut[..machine_count],
+                                @edges_ro[..edge_count],
+                                rev_offsets_mut,
+                                rev_callers_mut,
+                                worklist_mut,
+                                in_queue_mut
+                            );
+                            transition fixpoint.ok && fixpoint.converged {
+                                false -> Outcome::Refused { reason: Refusal::Planning },
+                                true -> {
+                                    let nodes: @[|rw_analysis|::MachineEffectNode] = @nodes_mut[..machine_count];
+                                    let headers_ro: @[|headers|::Header] = @headers_mut[..];
+                                    let candidates_mut: @mutable [|rw_plan|::RewriteCandidateRow] = |dyn|::as_mut_slice::<|rw_plan|::RewriteCandidateRow>(@mutable dyn_state.candidates);
+                                    let clause_count: u64 = collect_headers(roots, headers_ro, nodes, 0, rule_mask, candidates_mut, 0);
+                                    let candidate_count: u64 = match (rule_mask & |src|::REWRITE_MASK_CALL_MARKERS) != 0 {
+                                        true -> |call_markers|::collect(roots, resolved, headers_ro, nodes, candidates_mut, clause_count),
+                                        false -> clause_count
+                                    };
+                                    let line_starts_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable dyn_state.line_starts);
+                                    plan_candidates(source, tokens, @candidates_mut[..candidate_count], line_starts_mut, edits, replacement)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -342,14 +561,13 @@ machine build_effect_nodes(
     machine_index: u64,
     machine_count: u64,
     nodes: @mutable [|rw_analysis|::MachineEffectNode],
-    edges: @mutable [|rw_analysis|::CallEdge],
+    edges: @mutable |dyn|::DynamicBuffer<|rw_analysis|::CallEdge>,
     edge_count: u64
 ) -> u64
     requires machine_index <= machine_count
     requires machine_count <= program.machines.length
     requires machine_count <= nodes.length
-    requires edge_count <= edges.length
-    ensures result <= edges.length
+    reaches |vm|::OsPageMemory
     terminates by machine_count - machine_index {
     transition machine_index == machine_count {
         true -> edge_count,
@@ -423,12 +641,11 @@ machine scan_block_instructions(
     inst_start: u64,
     inst_offset: u64,
     inst_count: u64,
-    edges: @mutable [|rw_analysis|::CallEdge],
+    edges: @mutable |dyn|::DynamicBuffer<|rw_analysis|::CallEdge>,
     state: EdgeScanResult
 ) -> EdgeScanResult
     requires inst_offset <= inst_count
-    requires state.edge_count <= edges.length
-    ensures result.edge_count <= edges.length
+    reaches |vm|::OsPageMemory
     terminates by inst_count - inst_offset {
     transition state.incomplete || inst_offset == inst_count {
         true -> state,
@@ -442,7 +659,6 @@ machine scan_block_instructions(
                         instruction.op == |lowered_ir|::OP_BOUNDARY_CALL || instruction.op == |lowered_ir|::OP_INDIRECT_CALL ->
                             incomplete_scan(state.edge_count),
                         instruction.op != |lowered_ir|::OP_CALL -> local_effects(instruction, state),
-                        state.edge_count >= edges.length -> incomplete_scan(state.edge_count),
                         _ -> {
                             // OP_CALL carries a specialization ID. Only the lowered
                             // program's index maps it to a one-based machine ID.
@@ -451,12 +667,18 @@ machine scan_block_instructions(
                                 true -> incomplete_scan(state.edge_count),
                                 false -> {
                                     let callee_slot: u64 = (callee as u64) - 1;
-                                    edges[state.edge_count] = |rw_analysis|::CallEdge { caller: caller_index, callee: callee_slot, unresolved: false };
-                                    EdgeScanResult {
-                                        edge_count: state.edge_count + 1,
-                                        incomplete: false,
-                                        may_invoke: state.may_invoke || direct_call_may_invoke(program, caller_index, callee_slot),
-                                        crash_mask: state.crash_mask
+                                    match |dyn|::push_in_place::<|rw_analysis|::CallEdge>(
+                                            edges,
+                                            |rw_analysis|::CallEdge { caller: caller_index, callee: callee_slot, unresolved: false }
+                                        ) {
+                                        false -> incomplete_scan(state.edge_count),
+                                        true ->
+                                            EdgeScanResult {
+                                                edge_count: state.edge_count +| 1u64,
+                                                incomplete: false,
+                                                may_invoke: state.may_invoke || direct_call_may_invoke(program, caller_index, callee_slot),
+                                                crash_mask: state.crash_mask
+                                            }
                                     }
                                 }
                             }
@@ -475,12 +697,11 @@ machine scan_machine_blocks(
     block_start: u64,
     block_offset: u64,
     block_count: u64,
-    edges: @mutable [|rw_analysis|::CallEdge],
+    edges: @mutable |dyn|::DynamicBuffer<|rw_analysis|::CallEdge>,
     state: EdgeScanResult
 ) -> EdgeScanResult
     requires block_offset <= block_count
-    requires state.edge_count <= edges.length
-    ensures result.edge_count <= edges.length
+    reaches |vm|::OsPageMemory
     terminates by block_count - block_offset {
     transition state.incomplete || block_offset == block_count {
         true -> state,
@@ -616,21 +837,21 @@ machine collect_clauses(
 
 machine collect_headers(
     roots: @|parser|::ParsedRootItems,
-    table: @|headers|::Table,
+    headers: @[|headers|::Header],
     nodes: @[|rw_analysis|::MachineEffectNode],
     root: u64,
     rule_mask: u8,
     candidates: @mutable [|rw_plan|::RewriteCandidateRow],
     candidate_count: u64
 ) -> u64
-    requires root <= table.items.length
+    requires root <= headers.length
     requires candidate_count <= candidates.length
     ensures result <= candidates.length
-    terminates by table.items.length - root {
-    transition root >= roots.count || root == table.items.length || candidate_count == candidates.length {
+    terminates by headers.length - root {
+    transition root >= roots.count || root == headers.length || candidate_count == candidates.length {
         true -> candidate_count,
         false -> {
-            let header: |headers|::Header = table.items[root];
+            let header: |headers|::Header = headers[root];
             let first: u64 = header.clauses.start.arena_index as u64;
             let start: u64 = first -| 1;
             let end: u64 = start +| (header.clauses.count as u64);
@@ -648,7 +869,7 @@ machine collect_headers(
                         candidate_count
                     )
             };
-            collect_headers(roots, table, nodes, root + 1, rule_mask, candidates, next)
+            collect_headers(roots, headers, nodes, root + 1, rule_mask, candidates, next)
         }
     }
 }
