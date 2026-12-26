@@ -1,0 +1,4206 @@
+// Packed SIMD execution for tags 142 (PackedIntegerBinary), 143 (PackedIntegerUnary),
+// 148 (PackedFloatBinary), 149 (PackedFloatTernary), 153 (PackedFloatUnary), and
+// 156 (PackedIntegerTernary).
+// Mirrors `source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/`
+// (`packed_lanes.rs`, `packed_integer.rs`, `packed_integer_unary_ternary.rs`, `packed_float.rs`)
+// and `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_array.rs`.
+// Unknown, retired, or out-of-range selectors and non-plain arrays fail closed.
+
+use engine.omg as eng;
+use engine/indexing.omg as idx;
+use engine/paths_and_views.omg as paths;
+use engine/scalar_and_atomic_ops.omg as scalar_ops;
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
+use {interpreter_scalar_array_init_loans}/ieee_binary16.omg as f16;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use memory/storage.omg as st;
+use instructions/values.omg as vals;
+
+const MASK_U8: u64 = 0xffu64;
+const MASK_U16: u64 = 0xffffu64;
+const MASK_U32: u64 = 0xffffffffu64;
+const MASK_U64: u64 = 0xffffffffffffffffu64;
+const SIGN_BIT_F32: u32 = 0x8000_0000u32;
+const ABS_MASK_F32: u32 = 0x7fff_ffffu32;
+const SIGN_BIT_F64: u64 = 0x8000_0000_0000_0000u64;
+const ABS_MASK_F64: u64 = 0x7fff_ffff_ffff_ffffu64;
+
+// ============================================================================
+// Descriptor specs & plain-array validation
+// ============================================================================
+
+data PackedElemSpec [copy] {
+    valid: bool8;
+    tag: u8;
+    sign: u8;
+    width_bits: u16;
+    lanes: u64;
+}
+
+data PackedBinarySpecs [copy] {
+    ok: bool8;
+    left: PackedElemSpec;
+    right: PackedElemSpec;
+    out: PackedElemSpec;
+}
+
+data PackedUnarySpecs [copy] {
+    ok: bool8;
+    input: PackedElemSpec;
+    out: PackedElemSpec;
+    allow_short: bool8;
+}
+
+data PackedTernarySpecs [copy] {
+    ok: bool8;
+    first: PackedElemSpec;
+    second: PackedElemSpec;
+    third: PackedElemSpec;
+    out: PackedElemSpec;
+}
+
+machine invalid_spec(
+) -> PackedElemSpec {
+    PackedElemSpec {
+        valid: false,
+        tag: 0u8,
+        sign: 0u8,
+        width_bits: 0u16,
+        lanes: 0u64
+    }
+}
+
+machine int_spec(
+    sign: u8,
+    width_bits: u16,
+    lanes: u64
+) -> PackedElemSpec {
+    PackedElemSpec {
+        valid: true,
+        tag: |places|::SCALAR_INTEGER,
+        sign: sign,
+        width_bits: width_bits,
+        lanes: lanes
+    }
+}
+
+machine u8_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    int_spec(|places|::INT_WIRE_UNSIGNED, 8u16, lanes)
+}
+
+machine i8_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    int_spec(|places|::INT_WIRE_SIGNED, 8u16, lanes)
+}
+
+machine u16_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    int_spec(|places|::INT_WIRE_UNSIGNED, 16u16, lanes)
+}
+
+machine i16_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    int_spec(|places|::INT_WIRE_SIGNED, 16u16, lanes)
+}
+
+machine u32_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    int_spec(|places|::INT_WIRE_UNSIGNED, 32u16, lanes)
+}
+
+machine i32_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    int_spec(|places|::INT_WIRE_SIGNED, 32u16, lanes)
+}
+
+machine u64_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    int_spec(|places|::INT_WIRE_UNSIGNED, 64u16, lanes)
+}
+
+machine i64_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    int_spec(|places|::INT_WIRE_SIGNED, 64u16, lanes)
+}
+
+machine f32_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    PackedElemSpec {
+        valid: true,
+        tag: |places|::SCALAR_IEEE_FLOAT,
+        sign: |places|::FLOAT_BINARY32,
+        width_bits: 0u16,
+        lanes: lanes
+    }
+}
+
+machine f64_spec(
+    lanes: u64
+) -> PackedElemSpec {
+    PackedElemSpec {
+        valid: true,
+        tag: |places|::SCALAR_IEEE_FLOAT,
+        sign: |places|::FLOAT_BINARY64,
+        width_bits: 0u16,
+        lanes: lanes
+    }
+}
+
+machine spec_to_scalar_type(
+    spec: PackedElemSpec
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: spec.tag,
+        sub_tag: spec.sign,
+        width_bits: spec.width_bits,
+        contract_id: 0u64
+    }
+}
+
+machine bin_same(
+    spec: PackedElemSpec
+) -> PackedBinarySpecs {
+    PackedBinarySpecs { ok: spec.valid, left: spec, right: spec, out: spec }
+}
+
+machine bin_specs(
+    left: PackedElemSpec,
+    right: PackedElemSpec,
+    out: PackedElemSpec
+) -> PackedBinarySpecs {
+    PackedBinarySpecs {
+        ok: left.valid && right.valid && out.valid,
+        left: left,
+        right: right,
+        out: out
+    }
+}
+
+machine un_specs(
+    input: PackedElemSpec,
+    out: PackedElemSpec,
+    allow_short: bool8
+) -> PackedUnarySpecs {
+    PackedUnarySpecs {
+        ok: input.valid && out.valid,
+        input: input,
+        out: out,
+        allow_short: allow_short
+    }
+}
+
+machine tern_specs(
+    first: PackedElemSpec,
+    second: PackedElemSpec,
+    third: PackedElemSpec,
+    out: PackedElemSpec
+) -> PackedTernarySpecs {
+    PackedTernarySpecs {
+        ok: first.valid && second.valid && third.valid && out.valid,
+        first: first,
+        second: second,
+        third: third,
+        out: out
+    }
+}
+
+machine is_plain_packed_row(
+    row: |structural|::StructuralRow
+) -> bool8 {
+    row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && !row.header.owns_linear_claim && !row.header.shape.declares_requires && row.clause_count == 0u64
+        && row.header.quotient_carrier == 0u64 && !row.header.has_nominal_cleanup && !row.header.has_erased_lifetimes
+}
+
+machine validate_plain_packed_array(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    type_id: u64,
+    spec: PackedElemSpec
+) -> bool8 {
+    let arr_lu: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, type_id, 0u64);
+    transition spec.valid && type_id != 0u64 && arr_lu.found && arr_lu.index < stypes.length {
+        false -> false,
+        true -> {
+            let arr_row: |structural|::StructuralRow = stypes[arr_lu.index];
+            let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, type_id);
+            let arr_ok: bool8 = is_plain_packed_row(arr_row) && arr_row.header.shape.shape_tag == |stype|::TAG_FIXED_ARRAY && shape.type_id == type_id
+                && shape.extent == spec.lanes && shape.element != 0u64;
+            let leaf_lu: |st|::IndexLookupResult = match arr_ok {
+                true -> |idx|::find_structural_row_loop(stypes, shape.element, 0u64),
+                false -> |st|::IndexLookupResult { found: false, index: 0u64 }
+            };
+            transition arr_ok && leaf_lu.found && leaf_lu.index < stypes.length {
+                false -> false,
+                true -> {
+                    let leaf_row: |structural|::StructuralRow = stypes[leaf_lu.index];
+                    let leaf_ok: bool8 = is_plain_packed_row(leaf_row) && leaf_row.header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR;
+                    mutable ty_reader: |wire|::WireReader = |wire|::WireReader { offset: leaf_row.header.shape.offset };
+                    let decoded: |places|::ReadScalarTypeResult = match leaf_ok {
+                        true -> |places|::decode_scalar_type_wire(@mutable ty_reader, semantic),
+                        false ->
+                            |places|::ReadScalarTypeResult {
+                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                value: |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 }
+                            }
+                    };
+                    decoded.status == |codec|::CODEC_OK && decoded.value.tag == spec.tag && decoded.value.sub_tag == spec.sign && decoded.value.width_bits == spec.width_bits
+                        && decoded.value.contract_id == 0u64
+                }
+            }
+        }
+    }
+}
+
+machine validate_packed_result(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    site: @|operations|::Operation,
+    out_spec: PackedElemSpec
+) -> bool8 {
+    site.scalar.identity == 0u64 && site.place != 0u64 && site.structural_type != 0u64 && site.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+        && site.claims.count == 0u64 && !|st|::frame_get_place(vm, site.place).found && validate_plain_packed_array(
+        semantic,
+        stypes,
+        vm,
+        site.structural_type,
+        out_spec
+    )
+}
+
+machine publish_packed_binding(
+    vm: @mutable |st|::InterpreterState,
+    pres_id: u64,
+    pres_ty: u64,
+    dst_root: u64,
+    lane_count: u64
+) -> |eng|::OpOutcome {
+    let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+        owned_multiplicity: 0u8,
+        access: |tags|::ACCESS_OWNED,
+        kind: |st|::PLACE_HOME,
+        layout: |st|::plain_layout(),
+        root_id: dst_root,
+        type_id: pres_ty,
+        offset: 0u64,
+        len: lane_count,
+        cap: lane_count,
+        path: |st|::empty_path()
+    };
+    match |st|::frame_set_place(vm, pres_id, binding) {
+        true -> |eng|::cont_op(),
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 220u8 })
+    }
+}
+
+// ============================================================================
+// Lane reading / writing (validated element-by-element against storage cells)
+// ============================================================================
+
+machine read_int_lanes_loop(
+    vm: @|st|::InterpreterState,
+    binding: |st|::PlaceBinding,
+    spec: PackedElemSpec,
+    dst: @mutable [u64],
+    cursor: u64,
+    count: u64
+) -> bool8
+    requires cursor <= count && count <= dst.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> true,
+        false -> {
+            transition binding.offset <= MASK_U64 - cursor {
+                false -> false,
+                true -> {
+                    let elem_path: |st|::PathKey = |st|::path_append(binding.path, |st|::SEG_KIND_INDEX, binding.offset + cursor);
+                    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, binding.root_id, elem_path);
+                    let ok: bool8 = cell.found && cell.val.tag == |vals|::VAL_INT && cell.val.sign == spec.sign && cell.val.width_bits == spec.width_bits;
+                    transition ok {
+                        false -> false,
+                        true -> {
+                            dst[cursor] = cell.val.lo;
+                            read_int_lanes_loop(vm, binding, spec, dst, cursor + 1u64, count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_u64_tail_loop(
+    dst: @mutable [u64],
+    cursor: u64,
+    count: u64
+)
+    requires cursor <= count && count <= dst.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> {},
+        false -> {
+            dst[cursor] = 0u64;
+            zero_u64_tail_loop(dst, cursor + 1u64, count)
+        }
+    }
+}
+
+machine read_int_lanes(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    binding: |st|::PlaceBinding,
+    spec: PackedElemSpec,
+    dst: @mutable [u64],
+    allow_short: bool8
+) -> bool8 {
+    let type_ok: bool8 = binding.kind != |st|::PLACE_BYTES_SEMANTIC && binding.type_id != 0u64 && spec.lanes <= dst.length && validate_plain_packed_array(
+        semantic,
+        stypes,
+        vm,
+        binding.type_id,
+        spec
+    );
+    let len_ok: bool8 = match allow_short {
+        true -> binding.len <= spec.lanes,
+        false -> binding.len == spec.lanes
+    };
+    transition type_ok && len_ok {
+        false -> false,
+        true -> {
+            let count: u64 = binding.len;
+            transition read_int_lanes_loop(vm, binding, spec, dst, 0u64, count) {
+                false -> false,
+                true -> {
+                    zero_u64_tail_loop(dst, count, spec.lanes);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine read_float_lanes_loop(
+    vm: @|st|::InterpreterState,
+    binding: |st|::PlaceBinding,
+    expected_val_tag: u8,
+    dst: @mutable [u64],
+    cursor: u64,
+    count: u64
+) -> bool8
+    requires cursor <= count && count <= dst.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> true,
+        false -> {
+            transition binding.offset <= MASK_U64 - cursor {
+                false -> false,
+                true -> {
+                    let elem_path: |st|::PathKey = |st|::path_append(binding.path, |st|::SEG_KIND_INDEX, binding.offset + cursor);
+                    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, binding.root_id, elem_path);
+                    transition cell.found && cell.val.tag == expected_val_tag {
+                        false -> false,
+                        true -> {
+                            dst[cursor] = cell.val.lo;
+                            read_float_lanes_loop(vm, binding, expected_val_tag, dst, cursor + 1u64, count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_float_lanes(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    binding: |st|::PlaceBinding,
+    spec: PackedElemSpec,
+    dst: @mutable [u64]
+) -> bool8 {
+    let val_tag: u8 = match spec.sign == |places|::FLOAT_BINARY32 {
+        true -> |vals|::VAL_FLOAT32,
+        false -> |vals|::VAL_FLOAT64
+    };
+    let ok: bool8 = binding.kind != |st|::PLACE_BYTES_SEMANTIC && binding.len == spec.lanes && spec.lanes <= dst.length && validate_plain_packed_array(
+        semantic,
+        stypes,
+        vm,
+        binding.type_id,
+        spec
+    );
+    transition ok {
+        false -> false,
+        true -> read_float_lanes_loop(vm, binding, val_tag, dst, 0u64, spec.lanes)
+    }
+}
+
+machine write_int_lanes_loop(
+    vm: @mutable |st|::InterpreterState,
+    dst_root: u64,
+    out_ty: |places|::ScalarTypeWire,
+    src: @[u64],
+    cursor: u64,
+    count: u64
+) -> bool8
+    requires cursor <= count && count <= src.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> true,
+        false -> {
+            let raw_lo: u64 = src[cursor];
+            let hi: u64 = match out_ty.sub_tag == |places|::INT_WIRE_SIGNED && (raw_lo >> 63u64) != 0u64 {
+                true -> MASK_U64,
+                false -> 0u64
+            };
+            let normalized: |vals|::ScalarVal = |vals|::int_val_from_type(out_ty, raw_lo, hi);
+            let elem_path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, cursor);
+            match normalized.tag == |vals|::VAL_INT && |st|::cell_set(vm, dst_root, elem_path, normalized) {
+                true -> write_int_lanes_loop(vm, dst_root, out_ty, src, cursor + 1u64, count),
+                false -> false
+            }
+        }
+    }
+}
+
+machine write_float_lanes_loop(
+    vm: @mutable |st|::InterpreterState,
+    dst_root: u64,
+    is_f32: bool8,
+    src: @[u64],
+    cursor: u64,
+    count: u64
+) -> bool8
+    requires cursor <= count && count <= src.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> true,
+        false -> {
+            let scalar: |vals|::ScalarVal = match is_f32 {
+                true -> |vals|::float32_val((src[cursor] & MASK_U32) as u32),
+                false -> |vals|::float64_val(src[cursor])
+            };
+            let elem_path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, cursor);
+            match |st|::cell_set(vm, dst_root, elem_path, scalar) {
+                true -> write_float_lanes_loop(vm, dst_root, is_f32, src, cursor + 1u64, count),
+                false -> false
+            }
+        }
+    }
+}
+
+machine commit_int_lanes(
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation,
+    out_spec: PackedElemSpec,
+    out_buf: @[u64]
+) -> |eng|::OpOutcome {
+    let dst_root: u64 = |st|::fresh_root_id(vm);
+    let out_ty: |places|::ScalarTypeWire = spec_to_scalar_type(out_spec);
+    transition dst_root != 0u64 && out_spec.lanes <= out_buf.length && write_int_lanes_loop(vm, dst_root, out_ty, out_buf, 0u64, out_spec.lanes) {
+        true -> publish_packed_binding(vm, site.place, site.structural_type, dst_root, out_spec.lanes),
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 221u8 })
+    }
+}
+
+machine commit_float_lanes(
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation,
+    out_spec: PackedElemSpec,
+    out_buf: @[u64]
+) -> |eng|::OpOutcome {
+    let dst_root: u64 = |st|::fresh_root_id(vm);
+    let is_f32: bool8 = out_spec.sign == |places|::FLOAT_BINARY32;
+    transition dst_root != 0u64 && out_spec.lanes <= out_buf.length && write_float_lanes_loop(vm, dst_root, is_f32, out_buf, 0u64, out_spec.lanes) {
+        true -> publish_packed_binding(vm, site.place, site.structural_type, dst_root, out_spec.lanes),
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 222u8 })
+    }
+}
+
+// ============================================================================
+// Pure two's-complement bit arithmetic helpers (no signed-overflow traps)
+// ============================================================================
+
+machine sext8(
+    bits: u64
+) -> u64 {
+    let low: u64 = bits & MASK_U8;
+    match (low & 0x80u64) != 0u64 {
+        true -> low | 0xffffffffffffff00u64,
+        false -> low
+    }
+}
+
+machine sext16(
+    bits: u64
+) -> u64 {
+    let low: u64 = bits & MASK_U16;
+    match (low & 0x8000u64) != 0u64 {
+        true -> low | 0xffffffffffff0000u64,
+        false -> low
+    }
+}
+
+machine sext32(
+    bits: u64
+) -> u64 {
+    let low: u64 = bits & MASK_U32;
+    match (low & 0x80000000u64) != 0u64 {
+        true -> low | 0xffffffff00000000u64,
+        false -> low
+    }
+}
+
+machine sgt64(
+    left: u64,
+    right: u64
+) -> bool8 {
+    (left ^ SIGN_BIT_F64) >(right ^ SIGN_BIT_F64)
+}
+
+machine slt64(
+    left: u64,
+    right: u64
+) -> bool8 {
+    (left ^ SIGN_BIT_F64) < (right ^ SIGN_BIT_F64)
+}
+
+machine sar64(
+    bits: u64,
+    shift: u64
+) -> u64 {
+    match shift == 0u64 {
+        true -> bits,
+        false ->
+            match shift >= 64u64 {
+                true ->
+                    match (bits >> 63u64) != 0u64 {
+                        true -> MASK_U64,
+                        false -> 0u64
+                    },
+                false -> {
+                    let logical: u64 = bits >> shift;
+                    match (bits >> 63u64) != 0u64 {
+                        true -> logical | |vals|::wshl64(MASK_U64, (64u64 - shift) as u8),
+                        false -> logical
+                    }
+                }
+            }
+    }
+}
+
+machine sat_add_u8(
+    left: u64,
+    right: u64
+) -> u64 {
+    let sum: u64 = (left & MASK_U8) + (right & MASK_U8);
+    match sum > 255u64 {
+        true -> 255u64,
+        false -> sum
+    }
+}
+
+machine sat_sub_u8(
+    left: u64,
+    right: u64
+) -> u64 {
+    let left_masked: u64 = left & MASK_U8;
+    let right_masked: u64 = right & MASK_U8;
+    match left_masked > right_masked {
+        true -> left_masked - right_masked,
+        false -> 0u64
+    }
+}
+
+machine clamp_signed(
+    bits: u64,
+    min_bits: u64,
+    max_bits: u64
+) -> u64 {
+    match {
+        slt64(bits, min_bits) -> min_bits,
+        sgt64(bits, max_bits) -> max_bits,
+        _ -> bits
+    }
+}
+
+machine sat_add_i8(
+    left: u64,
+    right: u64
+) -> u64 {
+    clamp_signed(|vals|::wadd64(sext8(left), sext8(right)), 0xffffffffffffff80u64, 127u64) & MASK_U8
+}
+
+machine sat_sub_i8(
+    left: u64,
+    right: u64
+) -> u64 {
+    clamp_signed(|vals|::wsub64(sext8(left), sext8(right)), 0xffffffffffffff80u64, 127u64) & MASK_U8
+}
+
+machine sat_add_i16(
+    left: u64,
+    right: u64
+) -> u64 {
+    clamp_signed(|vals|::wadd64(sext16(left), sext16(right)), 0xffffffffffff8000u64, 32767u64) & MASK_U16
+}
+
+machine sat_sub_i16(
+    left: u64,
+    right: u64
+) -> u64 {
+    clamp_signed(|vals|::wsub64(sext16(left), sext16(right)), 0xffffffffffff8000u64, 32767u64) & MASK_U16
+}
+
+machine sat_add_u16(
+    left: u64,
+    right: u64
+) -> u64 {
+    let sum: u64 = (left & MASK_U16) + (right & MASK_U16);
+    match sum > MASK_U16 {
+        true -> MASK_U16,
+        false -> sum
+    }
+}
+
+machine sat_sub_u16(
+    left: u64,
+    right: u64
+) -> u64 {
+    let left_masked: u64 = left & MASK_U16;
+    let right_masked: u64 = right & MASK_U16;
+    match left_masked > right_masked {
+        true -> left_masked - right_masked,
+        false -> 0u64
+    }
+}
+
+machine avg_u(
+    left: u64,
+    right: u64,
+    mask: u64
+) -> u64 {
+    let sum: u64 = |vals|::wadd64(|vals|::wadd64(left & mask, right & mask), 1u64);
+    (sum >> 1u64) & mask
+}
+
+machine mul_high_i16_bits(
+    left: u64,
+    right: u64
+) -> u64 {
+    let prod: u64 = |vals|::wmul64(sext16(left), sext16(right));
+    (prod >> 16u64) & MASK_U16
+}
+
+machine mul_high_u16_bits(
+    left: u64,
+    right: u64
+) -> u64 {
+    (((left & MASK_U16) * (right & MASK_U16)) >> 16u64) & MASK_U16
+}
+
+machine mul_high_round_scale_i16_bits(
+    left: u64,
+    right: u64
+) -> u64 {
+    let prod: u64 = |vals|::wmul64(sext16(left), sext16(right));
+    let scaled: u64 = sar64(|vals|::wadd64(sar64(prod, 14u64), 1u64), 1u64);
+    clamp_signed(scaled, 0xffffffffffff8000u64, 32767u64) & MASK_U16
+}
+
+machine abs_diff_i16_bits(
+    left: u64,
+    right: u64
+) -> u64 {
+    let diff: u64 = |vals|::wsub64(sext16(left), sext16(right));
+    match (diff >> 63u64) != 0u64 {
+        true -> |vals|::wsub64(0u64, diff) & MASK_U16,
+        false -> diff & MASK_U16
+    }
+}
+
+machine shift_lanes_i16_bits(
+    left: u64,
+    right: u64
+) -> u64 {
+    let sh_byte: u64 = right & MASK_U8;
+    match (sh_byte & 0x80u64) == 0u64 {
+        true ->
+            match sh_byte >= 16u64 {
+                true -> 0u64,
+                false -> |vals|::wshl64(left & MASK_U16, sh_byte as u8) & MASK_U16
+            },
+        false -> {
+            let rsh: u64 = 256u64 - sh_byte;
+            let eff: u64 = match rsh >= 16u64 {
+                true -> 15u64,
+                false -> rsh
+            };
+            sar64(sext16(left), eff) & MASK_U16
+        }
+    }
+}
+
+machine shift_lanes_u16_bits(
+    left: u64,
+    right: u64
+) -> u64 {
+    let sh_byte: u64 = right & MASK_U8;
+    match (sh_byte & 0x80u64) == 0u64 {
+        true ->
+            match sh_byte >= 16u64 {
+                true -> 0u64,
+                false -> |vals|::wshl64(left & MASK_U16, sh_byte as u8) & MASK_U16
+            },
+        false -> {
+            let rsh: u64 = 256u64 - sh_byte;
+            match rsh >= 16u64 {
+                true -> 0u64,
+                false -> |vals|::wshr64(left & MASK_U16, rsh as u8) & MASK_U16
+            }
+        }
+    }
+}
+
+machine clmul64_loop(
+    left: u64,
+    right: u64,
+    bit_index: u64,
+    acc_lo: u64,
+    acc_hi: u64
+) -> |vals|::U128Pair
+    requires bit_index <= 64u64
+    terminates by 64u64 - bit_index {
+    transition bit_index >= 64u64 {
+        true -> |vals|::U128Pair { lo: acc_lo, hi: acc_hi },
+        false -> {
+            let active: bool8 = ((right >> bit_index) & 1u64) != 0u64;
+            let term_lo: u64 = match active {
+                true -> |vals|::wshl64(left, bit_index as u8),
+                false -> 0u64
+            };
+            let term_hi: u64 = match active && bit_index > 0u64 {
+                true -> left >>(64u64 - bit_index),
+                false -> 0u64
+            };
+            clmul64_loop(left, right, bit_index + 1u64, acc_lo ^ term_lo, acc_hi ^ term_hi)
+        }
+    }
+}
+
+machine load_u64_le_from_bytes(
+    lanes: @[u64],
+    base: u64,
+    width: u64,
+    byte_offset: u64,
+    acc: u64
+) -> u64
+    requires byte_offset <= width && width <= 8u64 && base <= lanes.length && width <= lanes.length - base
+    terminates by width - byte_offset {
+    transition byte_offset >= width {
+        true -> acc,
+        false -> {
+            let shifted: u64 = (lanes[base + byte_offset] & MASK_U8) << (byte_offset * 8u64);
+            load_u64_le_from_bytes(lanes, base, width, byte_offset + 1u64, acc | shifted)
+        }
+    }
+}
+
+// ============================================================================
+// Pure IEEE-754 float64 minNum/maxNum and numeric_imports adapters
+// ============================================================================
+
+machine binary64_is_nan(
+    bits: u64
+) -> bool8 {
+    (bits & ABS_MASK_F64) > 0x7ff0_0000_0000_0000u64
+}
+
+machine binary64_less_with_signed_zero(
+    left_bits: u64,
+    right_bits: u64
+) -> bool8 {
+    let left_neg: bool8 = (left_bits & SIGN_BIT_F64) != 0u64;
+    let right_neg: bool8 = (right_bits & SIGN_BIT_F64) != 0u64;
+    match left_neg {
+        true ->
+            match right_neg {
+                false -> true,
+                true -> left_bits > right_bits
+            },
+        false ->
+            match right_neg {
+                true -> false,
+                false -> left_bits < right_bits
+            }
+    }
+}
+
+machine ieee_min_num_f64_bits(
+    left_bits: u64,
+    right_bits: u64
+) -> u64 {
+    match {
+        binary64_is_nan(left_bits) -> right_bits,
+        binary64_is_nan(right_bits) -> left_bits,
+        binary64_less_with_signed_zero(left_bits, right_bits) -> left_bits,
+        _ -> right_bits
+    }
+}
+
+machine ieee_max_num_f64_bits(
+    left_bits: u64,
+    right_bits: u64
+) -> u64 {
+    match {
+        binary64_is_nan(left_bits) -> right_bits,
+        binary64_is_nan(right_bits) -> left_bits,
+        binary64_less_with_signed_zero(right_bits, left_bits) -> left_bits,
+        _ -> right_bits
+    }
+}
+
+machine make_numeric_realization(
+    operation: u8,
+    format: u8,
+    carrier: u8
+) -> |num_imp|::NumericRealization {
+    |num_imp|::NumericRealization {
+        operation: operation,
+        format: format,
+        comparison: 0u8,
+        int_carrier: carrier,
+        int_domain: 0u8,
+        rounding: 0u8,
+        binary_op: 0u8
+    }
+}
+
+machine eval_float_binary_bits(
+    is_f32: bool8,
+    operation: u8,
+    left_bits: u64,
+    right_bits: u64
+) -> u64 {
+    let format: u8 = match is_f32 {
+        true -> |ni|::FLOAT_FORMAT_F32,
+        false -> |ni|::FLOAT_FORMAT_F64
+    };
+    let args: [|num_imp|::NumericScalar; 2] = match is_f32 {
+        true -> [
+                |num_imp|::scalar_f32((left_bits & MASK_U32) as u32),
+                |num_imp|::scalar_f32((right_bits & MASK_U32) as u32)
+            ],
+        false -> [
+                |num_imp|::scalar_f64(left_bits),
+                |num_imp|::scalar_f64(right_bits)
+            ]
+    };
+    let res: |num_imp|::NumericImportResult = |num_imp|::evaluate_numeric_import(
+        |num_imp|::FLOAT_EVAL_RUNTIME,
+        make_numeric_realization(operation, format, 0u8),
+        @args[..]
+    );
+    match is_f32 {
+        true -> res.scalar.f32_bits as u64,
+        false -> res.scalar.f64_bits
+    }
+}
+
+machine eval_float_sqrt_bits(
+    is_f32: bool8,
+    operand_bits: u64
+) -> u64 {
+    let format: u8 = match is_f32 {
+        true -> |ni|::FLOAT_FORMAT_F32,
+        false -> |ni|::FLOAT_FORMAT_F64
+    };
+    let args: [|num_imp|::NumericScalar; 1] = match is_f32 {
+        true -> [|num_imp|::scalar_f32((operand_bits & MASK_U32) as u32)],
+        false -> [|num_imp|::scalar_f64(operand_bits)]
+    };
+    let res: |num_imp|::NumericImportResult = |num_imp|::evaluate_numeric_import(
+        |num_imp|::FLOAT_EVAL_RUNTIME,
+        make_numeric_realization(|num_imp|::OP_SQUARE_ROOT, format, 0u8),
+        @args[..]
+    );
+    match is_f32 {
+        true -> res.scalar.f32_bits as u64,
+        false -> res.scalar.f64_bits
+    }
+}
+
+machine eval_float_fma_bits(
+    is_f32: bool8,
+    first_bits: u64,
+    second_bits: u64,
+    addend_bits: u64
+) -> u64 {
+    let format: u8 = match is_f32 {
+        true -> |ni|::FLOAT_FORMAT_F32,
+        false -> |ni|::FLOAT_FORMAT_F64
+    };
+    let args: [|num_imp|::NumericScalar; 3] = match is_f32 {
+        true ->
+            [
+                |num_imp|::scalar_f32((first_bits & MASK_U32) as u32),
+                |num_imp|::scalar_f32((second_bits & MASK_U32) as u32),
+                |num_imp|::scalar_f32((addend_bits & MASK_U32) as u32)
+            ],
+        false -> [
+                |num_imp|::scalar_f64(first_bits),
+                |num_imp|::scalar_f64(second_bits),
+                |num_imp|::scalar_f64(addend_bits)
+            ]
+    };
+    let res: |num_imp|::NumericImportResult = |num_imp|::evaluate_numeric_import(
+        |num_imp|::FLOAT_EVAL_RUNTIME,
+        make_numeric_realization(|num_imp|::OP_FUSED_MULTIPLY_ADD, format, 0u8),
+        @args[..]
+    );
+    match is_f32 {
+        true -> res.scalar.f32_bits as u64,
+        false -> res.scalar.f64_bits
+    }
+}
+
+machine eval_float_cmp_mask(
+    is_f32: bool8,
+    cmp_tag: u8,
+    left_bits: u64,
+    right_bits: u64
+) -> u64 {
+    let format: u8 = match is_f32 {
+        true -> |ni|::FLOAT_FORMAT_F32,
+        false -> |ni|::FLOAT_FORMAT_F64
+    };
+    let left_s: |num_imp|::NumericScalar = match is_f32 {
+        true -> |num_imp|::scalar_f32((left_bits & MASK_U32) as u32),
+        false -> |num_imp|::scalar_f64(left_bits)
+    };
+    let right_s: |num_imp|::NumericScalar = match is_f32 {
+        true -> |num_imp|::scalar_f32((right_bits & MASK_U32) as u32),
+        false -> |num_imp|::scalar_f64(right_bits)
+    };
+    match |num_imp|::compare_floats(left_s, right_s, format, cmp_tag) {
+        false -> 0u64,
+        true ->
+            match is_f32 {
+                true -> MASK_U32,
+                false -> MASK_U64
+            }
+    }
+}
+
+machine eval_i32_to_f32_bits(
+    raw_lo: u64
+) -> u64 {
+    let signed_i64: i64 = |vals|::scalar_to_i64(|vals|::u64_val(sext32(raw_lo)));
+    let args: [|num_imp|::NumericScalar; 1] = [|num_imp|::scalar_signed(|num_imp|::INT_CARRIER_I32, signed_i64)];
+    let res: |num_imp|::NumericImportResult = |num_imp|::evaluate_numeric_import(
+        |num_imp|::FLOAT_EVAL_RUNTIME,
+        make_numeric_realization(|num_imp|::OP_FROM_INTEGER, |ni|::FLOAT_FORMAT_F32, |num_imp|::INT_CARRIER_I32),
+        @args[..]
+    );
+    res.scalar.f32_bits as u64
+}
+
+machine eval_f32_to_i32_sat_bits(
+    f32_bits: u64
+) -> u64 {
+    let res: |num_imp|::NumericImportResult = |num_imp|::truncate_float_to_integer(
+        |num_imp|::scalar_f32((f32_bits & MASK_U32) as u32),
+        |ni|::FLOAT_FORMAT_F32,
+        |num_imp|::INT_CARRIER_I32,
+        |num_imp|::TO_INT_SATURATING
+    );
+    let signed_val: i64 = res.scalar.int_signed;
+    match {
+        signed_val >= 0i64 && signed_val <= 2147483647i64 -> signed_val as u64,
+        signed_val >= -2147483648i64 && signed_val < 0i64 -> ((signed_val + 4294967296i64) as u64) & MASK_U32,
+        _ -> 0u64
+    }
+}
+
+// ============================================================================
+// Tag 142: PackedIntegerBinary (selectors 0..=208)
+// ============================================================================
+
+machine int_bin_specs(
+    selector: u8
+) -> PackedBinarySpecs {
+    match selector {
+        0u8 -> bin_same(i16_spec(8u64)),
+        1u8 -> bin_same(i16_spec(8u64)),
+        2u8 -> bin_same(i16_spec(8u64)),
+        3u8 -> bin_same(u8_spec(16u64)),
+        4u8 -> bin_same(i16_spec(8u64)),
+        5u8 -> bin_same(i16_spec(8u64)),
+        6u8 -> bin_same(i16_spec(8u64)),
+        7u8 -> bin_same(i16_spec(8u64)),
+        8u8 -> bin_same(u32_spec(4u64)),
+        9u8 -> bin_specs(u8_spec(16u64), u8_spec(16u64), u32_spec(4u64)),
+        10u8 -> bin_same(u8_spec(16u64)),
+        11u8 -> bin_same(u8_spec(16u64)),
+        12u8 -> bin_same(i16_spec(8u64)),
+        13u8 -> bin_same(i16_spec(8u64)),
+        14u8 -> bin_same(u8_spec(16u64)),
+        15u8 -> bin_same(u8_spec(16u64)),
+        16u8 -> bin_same(i32_spec(4u64)),
+        17u8 -> bin_same(i32_spec(4u64)),
+        18u8 -> bin_same(i32_spec(4u64)),
+        19u8 -> bin_specs(i32_spec(4u64), i32_spec(4u64), i16_spec(8u64)),
+        20u8 -> bin_specs(u8_spec(8u64), u8_spec(8u64), u8_spec(16u64)),
+        21u8 -> bin_specs(i16_spec(8u64), i16_spec(8u64), u8_spec(16u64)),
+        22u8 -> bin_same(u8_spec(16u64)),
+        23u8 -> bin_same(u8_spec(16u64)),
+        24u8 -> bin_same(u8_spec(16u64)),
+        25u8 -> bin_same(u32_spec(4u64)),
+        26u8 -> bin_same(u32_spec(4u64)),
+        27u8 -> bin_same(u32_spec(4u64)),
+        28u8 -> bin_same(u32_spec(4u64)),
+        29u8 -> bin_same(u32_spec(4u64)),
+        30u8 -> bin_same(u32_spec(4u64)),
+        31u8 -> bin_same(u32_spec(4u64)),
+        32u8 -> bin_same(u32_spec(4u64)),
+        33u8 -> bin_same(u8_spec(16u64)),
+        34u8 -> bin_same(u8_spec(16u64)),
+        35u8 -> bin_same(u8_spec(16u64)),
+        36u8 -> bin_same(u32_spec(4u64)),
+        37u8 -> bin_same(i32_spec(4u64)),
+        38u8 -> bin_same(i16_spec(8u64)),
+        39u8 -> bin_same(i16_spec(8u64)),
+        40u8 -> bin_same(u64_spec(2u64)),
+        41u8 -> bin_same(u64_spec(2u64)),
+        42u8 -> bin_same(i16_spec(8u64)),
+        43u8 -> bin_same(i16_spec(8u64)),
+        44u8 -> bin_same(u32_spec(4u64)),
+        45u8 -> bin_same(u8_spec(16u64)),
+        46u8 -> bin_same(u8_spec(16u64)),
+        47u8 -> bin_same(u8_spec(16u64)),
+        48u8 -> bin_same(u8_spec(16u64)),
+        49u8 -> bin_same(i16_spec(8u64)),
+        50u8 -> bin_same(i16_spec(8u64)),
+        51u8 -> bin_same(i16_spec(8u64)),
+        52u8 -> bin_same(i16_spec(8u64)),
+        53u8 -> bin_same(u8_spec(16u64)),
+        54u8 -> bin_same(u8_spec(16u64)),
+        55u8 -> bin_same(i16_spec(8u64)),
+        56u8 -> bin_same(i16_spec(8u64)),
+        57u8 -> bin_same(i32_spec(4u64)),
+        58u8 -> bin_same(i32_spec(4u64)),
+        59u8 -> bin_same(u32_spec(4u64)),
+        60u8 -> bin_same(u32_spec(4u64)),
+        61u8 -> bin_same(u8_spec(16u64)),
+        62u8 -> bin_same(i16_spec(8u64)),
+        63u8 -> bin_same(i16_spec(8u64)),
+        64u8 -> bin_specs(i16_spec(8u64), i16_spec(8u64), i32_spec(4u64)),
+        65u8 -> bin_same(u64_spec(2u64)),
+        66u8 -> bin_same(u64_spec(2u64)),
+        67u8 -> bin_same(u8_spec(16u64)),
+        68u8 -> bin_same(i32_spec(4u64)),
+        69u8 -> bin_same(i32_spec(4u64)),
+        70u8 -> bin_same(i32_spec(4u64)),
+        71u8 -> bin_same(i32_spec(4u64)),
+        72u8 -> bin_same(i32_spec(4u64)),
+        73u8 -> bin_same(i32_spec(4u64)),
+        74u8 -> bin_same(i32_spec(4u64)),
+        75u8 -> bin_same(i32_spec(4u64)),
+        76u8 -> bin_same(i16_spec(8u64)),
+        77u8 -> bin_same(i16_spec(8u64)),
+        78u8 -> bin_same(u16_spec(8u64)),
+        79u8 -> bin_same(u16_spec(8u64)),
+        80u8 -> bin_same(u16_spec(8u64)),
+        81u8 -> bin_same(u16_spec(8u64)),
+        82u8 -> bin_same(i8_spec(16u64)),
+        83u8 -> bin_same(i8_spec(16u64)),
+        84u8 -> bin_same(i8_spec(16u64)),
+        85u8 -> bin_same(i8_spec(16u64)),
+        86u8 -> bin_same(u8_spec(16u64)),
+        87u8 -> bin_same(u8_spec(8u64)),
+        88u8 -> bin_specs(u8_spec(8u64), u8_spec(8u64), i16_spec(8u64)),
+        89u8 -> bin_specs(u8_spec(16u64), u8_spec(16u64), i16_spec(8u64)),
+        90u8 -> bin_specs(u8_spec(16u64), u8_spec(16u64), i16_spec(8u64)),
+        91u8 -> bin_specs(u8_spec(8u64), u8_spec(8u64), u16_spec(8u64)),
+        92u8 -> bin_same(i16_spec(16u64)),
+        93u8 -> bin_same(i16_spec(16u64)),
+        94u8 -> bin_specs(i16_spec(16u64), i16_spec(16u64), i32_spec(8u64)),
+        95u8 -> bin_same(i32_spec(8u64)),
+        96u8 -> bin_same(i32_spec(8u64)),
+        97u8 -> bin_same(i32_spec(8u64)),
+        98u8 -> bin_specs(i32_spec(8u64), i32_spec(8u64), i16_spec(16u64)),
+        99u8 -> bin_specs(i16_spec(16u64), i16_spec(16u64), u8_spec(32u64)),
+        100u8 -> bin_same(u8_spec(32u64)),
+        101u8 -> bin_same(u8_spec(32u64)),
+        102u8 -> bin_same(u8_spec(32u64)),
+        103u8 -> bin_same(u8_spec(32u64)),
+        104u8 -> bin_same(u8_spec(32u64)),
+        105u8 -> bin_same(u8_spec(32u64)),
+        106u8 -> bin_same(u8_spec(32u64)),
+        107u8 -> bin_same(u8_spec(32u64)),
+        108u8 -> bin_same(i16_spec(16u64)),
+        109u8 -> bin_same(i16_spec(16u64)),
+        110u8 -> bin_specs(i32_spec(8u64), i32_spec(8u64), i16_spec(16u64)),
+        111u8 -> bin_same(i16_spec(16u64)),
+        112u8 -> bin_same(i16_spec(16u64)),
+        113u8 -> bin_same(i16_spec(16u64)),
+        114u8 -> bin_same(i16_spec(16u64)),
+        115u8 -> bin_specs(i16_spec(16u64), i16_spec(16u64), u8_spec(32u64)),
+        116u8 -> bin_same(u16_spec(8u64)),
+        117u8 -> bin_same(u16_spec(8u64)),
+        118u8 -> bin_same(u16_spec(8u64)),
+        119u8 -> bin_same(i16_spec(8u64)),
+        120u8 -> bin_specs(u16_spec(8u64), i16_spec(8u64), u16_spec(8u64)),
+        121u8 -> bin_specs(i16_spec(4u64), i16_spec(4u64), i16_spec(16u64)),
+        122u8 -> bin_specs(u8_spec(16u64), u8_spec(16u64), u8_spec(32u64)),
+        123u8 -> bin_same(i16_spec(16u64)),
+        124u8 -> bin_same(i16_spec(16u64)),
+        125u8 -> bin_same(i32_spec(8u64)),
+        126u8 -> bin_same(i32_spec(8u64)),
+        127u8 -> bin_same(u8_spec(32u64)),
+        128u8 -> bin_same(u8_spec(32u64)),
+        129u8 -> bin_same(u8_spec(32u64)),
+        130u8 -> bin_same(u8_spec(32u64)),
+        131u8 -> bin_same(u8_spec(32u64)),
+        132u8 -> bin_same(i32_spec(8u64)),
+        133u8 -> bin_same(i32_spec(8u64)),
+        134u8 -> bin_same(i32_spec(8u64)),
+        135u8 -> bin_same(i32_spec(8u64)),
+        136u8 -> bin_same(i16_spec(16u64)),
+        137u8 -> bin_same(i16_spec(16u64)),
+        138u8 -> bin_same(i16_spec(16u64)),
+        139u8 -> bin_same(i32_spec(8u64)),
+        140u8 -> bin_same(i16_spec(16u64)),
+        141u8 -> bin_same(i16_spec(16u64)),
+        142u8 -> bin_same(i16_spec(16u64)),
+        143u8 -> bin_same(i16_spec(16u64)),
+        144u8 -> bin_specs(i16_spec(8u64), i16_spec(8u64), i16_spec(16u64)),
+        145u8 -> bin_same(i16_spec(16u64)),
+        146u8 -> bin_specs(u8_spec(16u64), i8_spec(16u64), i16_spec(8u64)),
+        147u8 -> bin_specs(u8_spec(32u64), i8_spec(32u64), i16_spec(16u64)),
+        148u8 -> bin_same(u8_spec(32u64)),
+        149u8 -> bin_same(i16_spec(16u64)),
+        150u8 -> bin_same(u8_spec(16u64)),
+        151u8 -> bin_same(u8_spec(16u64)),
+        152u8 -> bin_same(u8_spec(16u64)),
+        153u8 -> bin_same(u8_spec(16u64)),
+        154u8 -> bin_same(u8_spec(16u64)),
+        155u8 -> bin_same(u8_spec(16u64)),
+        156u8 -> bin_same(u8_spec(16u64)),
+        157u8 -> bin_same(u8_spec(16u64)),
+        158u8 -> bin_same(u8_spec(32u64)),
+        159u8 -> bin_same(u8_spec(32u64)),
+        160u8 -> bin_specs(i32_spec(4u64), i32_spec(4u64), i32_spec(8u64)),
+        161u8 -> bin_same(u8_spec(32u64)),
+        162u8 -> bin_same(u8_spec(32u64)),
+        163u8 -> bin_same(u8_spec(32u64)),
+        164u8 -> bin_same(u8_spec(32u64)),
+        165u8 -> bin_same(u8_spec(32u64)),
+        166u8 -> bin_same(u8_spec(32u64)),
+        167u8 -> bin_same(u16_spec(16u64)),
+        168u8 -> bin_same(u16_spec(16u64)),
+        169u8 -> bin_same(u16_spec(16u64)),
+        170u8 -> bin_same(u16_spec(16u64)),
+        171u8 -> bin_same(u16_spec(16u64)),
+        172u8 -> bin_same(u16_spec(16u64)),
+        173u8 -> bin_same(u16_spec(16u64)),
+        174u8 -> bin_same(u16_spec(16u64)),
+        175u8 -> bin_same(u16_spec(16u64)),
+        176u8 -> bin_same(u16_spec(16u64)),
+        177u8 -> bin_same(u16_spec(16u64)),
+        178u8 -> bin_same(i64_spec(4u64)),
+        179u8 -> bin_same(i64_spec(4u64)),
+        180u8 -> bin_specs(i64_spec(4u64), i64_spec(4u64), u64_spec(4u64)),
+        181u8 -> bin_specs(i64_spec(4u64), i64_spec(4u64), u64_spec(4u64)),
+        182u8 -> bin_same(i64_spec(4u64)),
+        183u8 -> bin_same(i64_spec(4u64)),
+        184u8 -> bin_same(i64_spec(4u64)),
+        185u8 -> bin_same(u16_spec(32u64)),
+        186u8 -> bin_same(u16_spec(32u64)),
+        187u8 -> bin_same(u16_spec(32u64)),
+        188u8 -> bin_same(u16_spec(32u64)),
+        189u8 -> bin_same(u16_spec(32u64)),
+        190u8 -> bin_same(u16_spec(32u64)),
+        191u8 -> bin_same(u16_spec(32u64)),
+        192u8 -> bin_same(u16_spec(32u64)),
+        193u8 -> bin_same(u16_spec(32u64)),
+        194u8 -> bin_same(u16_spec(32u64)),
+        195u8 -> bin_same(i64_spec(8u64)),
+        196u8 -> bin_same(i64_spec(8u64)),
+        197u8 -> bin_same(i64_spec(8u64)),
+        198u8 -> bin_same(i64_spec(8u64)),
+        199u8 -> bin_same(i64_spec(8u64)),
+        200u8 -> bin_same(i8_spec(64u64)),
+        201u8 -> bin_same(i8_spec(64u64)),
+        202u8 -> bin_same(i8_spec(64u64)),
+        203u8 -> bin_same(i8_spec(64u64)),
+        204u8 -> bin_same(i8_spec(64u64)),
+        205u8 -> bin_same(i8_spec(64u64)),
+        206u8 -> bin_same(i8_spec(64u64)),
+        207u8 -> bin_same(i8_spec(64u64)),
+        208u8 -> bin_same(i8_spec(64u64)),
+        _ -> PackedBinarySpecs {
+                ok: false,
+                left: invalid_spec(),
+                right: invalid_spec(),
+                out: invalid_spec()
+            }
+    }
+}
+
+machine eval_int_bin_elementwise(
+    selector: u8,
+    left: u64,
+    right: u64
+) -> u64 {
+    match selector {
+        // u8 (masked)
+        3u8 -> |vals|::wadd64(left, right) & MASK_U8,
+        10u8 -> (left ^ right) & MASK_U8,
+        15u8 -> (left | right) & MASK_U8,
+        22u8 ->
+            match (left & MASK_U8) == (right & MASK_U8) {
+                true -> 0xffu64,
+                false -> 0u64
+            },
+        23u8 ->
+            match sgt64(sext8(left), sext8(right)) {
+                true -> 0xffu64,
+                false -> 0u64
+            },
+        24u8 -> (left & right) & MASK_U8,
+        33u8 -> |vals|::wsub64(left, right) & MASK_U8,
+        34u8 ->
+            match (left & MASK_U8) < (right & MASK_U8) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        35u8 ->
+            match (left & MASK_U8) >(right & MASK_U8) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        45u8 -> sat_add_u8(left, right),
+        46u8 -> sat_sub_u8(left, right),
+        47u8 -> sat_add_i8(left, right),
+        48u8 -> sat_sub_i8(left, right),
+        53u8 ->
+            match slt64(sext8(left), sext8(right)) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        54u8 ->
+            match sgt64(sext8(left), sext8(right)) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        61u8 -> avg_u(left, right, MASK_U8),
+        82u8 -> (left & right) & MASK_U8,
+        83u8 -> (~left & right) & MASK_U8,
+        84u8 -> (left | right) & MASK_U8,
+        85u8 -> (left ^ right) & MASK_U8,
+        86u8 -> (~left & right) & MASK_U8,
+        87u8 -> avg_u(left, right, MASK_U8),
+        91u8 -> ((left & MASK_U8) * (right & MASK_U8)) & MASK_U16,
+        100u8 -> |vals|::wadd64(left, right) & MASK_U8,
+        101u8 -> |vals|::wsub64(left, right) & MASK_U8,
+        102u8 -> (left ^ right) & MASK_U8,
+        103u8 -> (left & right) & MASK_U8,
+        104u8 -> (left | right) & MASK_U8,
+        105u8 ->
+            match (left & MASK_U8) < (right & MASK_U8) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        106u8 ->
+            match (left & MASK_U8) >(right & MASK_U8) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        107u8 ->
+            match (left & MASK_U8) == (right & MASK_U8) {
+                true -> 0xffu64,
+                false -> 0u64
+            },
+        158u8 -> sat_add_u8(left, right),
+        159u8 -> sat_sub_u8(left, right),
+        161u8 -> sat_add_i8(left, right),
+        162u8 -> sat_sub_i8(left, right),
+        163u8 ->
+            match slt64(sext8(left), sext8(right)) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        164u8 ->
+            match sgt64(sext8(left), sext8(right)) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        165u8 ->
+            match sgt64(sext8(left), sext8(right)) {
+                true -> 0xffu64,
+                false -> 0u64
+            },
+        166u8 -> (~left & right) & MASK_U8,
+        200u8 -> |vals|::wadd64(left, right) & MASK_U8,
+        201u8 -> |vals|::wsub64(left, right) & MASK_U8,
+        202u8 -> sat_add_i8(left, right),
+        203u8 -> sat_sub_i8(left, right),
+        204u8 ->
+            match slt64(sext8(left), sext8(right)) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        205u8 ->
+            match sgt64(sext8(left), sext8(right)) {
+                true -> left & MASK_U8,
+                false -> right & MASK_U8
+            },
+        206u8 -> (left & right) & MASK_U8,
+        207u8 -> (left | right) & MASK_U8,
+        208u8 -> (left ^ right) & MASK_U8,
+        // i16/u16
+        0u8 -> |vals|::wadd64(left, right) & MASK_U16,
+        1u8 -> |vals|::wsub64(left, right) & MASK_U16,
+        4u8 ->
+            match slt64(sext16(left), sext16(right)) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        5u8 ->
+            match sgt64(sext16(left), sext16(right)) {
+                true -> MASK_U16,
+                false -> 0u64
+            },
+        6u8 -> (left & right) & MASK_U16,
+        7u8 -> (~left & right) & MASK_U16,
+        12u8 -> abs_diff_i16_bits(left, right),
+        13u8 -> |vals|::wmul64(left, right) & MASK_U16,
+        38u8 -> mul_high_i16_bits(left, right),
+        39u8 -> mul_high_round_scale_i16_bits(left, right),
+        42u8 ->
+            match sgt64(sext16(left), sext16(right)) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        43u8 ->
+            match (left & MASK_U16) == (right & MASK_U16) {
+                true -> MASK_U16,
+                false -> 0u64
+            },
+        49u8 -> sat_add_i16(left, right),
+        50u8 -> sat_sub_i16(left, right),
+        51u8 -> sat_add_u16(left, right),
+        52u8 -> sat_sub_u16(left, right),
+        55u8 ->
+            match (left & MASK_U16) < (right & MASK_U16) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        56u8 ->
+            match (left & MASK_U16) >(right & MASK_U16) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        62u8 -> avg_u(left, right, MASK_U16),
+        63u8 -> mul_high_u16_bits(left, right),
+        76u8 -> (left | right) & MASK_U16,
+        77u8 -> (left ^ right) & MASK_U16,
+        78u8 -> (left & right) & MASK_U16,
+        79u8 -> (~left & right) & MASK_U16,
+        80u8 -> (left | right) & MASK_U16,
+        81u8 -> (left ^ right) & MASK_U16,
+        92u8 -> |vals|::wadd64(left, right) & MASK_U16,
+        93u8 -> |vals|::wsub64(left, right) & MASK_U16,
+        116u8 ->
+            match (left & MASK_U16) >= (right & MASK_U16) {
+                true -> MASK_U16,
+                false -> 0u64
+            },
+        117u8 ->
+            match (left & MASK_U16) >(right & MASK_U16) {
+                true -> MASK_U16,
+                false -> 0u64
+            },
+        118u8 -> sar64(|vals|::wsub64(left & MASK_U16, right & MASK_U16), 1u64) & MASK_U16,
+        119u8 -> shift_lanes_i16_bits(left, right),
+        120u8 -> shift_lanes_u16_bits(left, right),
+        123u8 -> |vals|::wmul64(left, right) & MASK_U16,
+        124u8 -> mul_high_round_scale_i16_bits(left, right),
+        136u8 ->
+            match slt64(sext16(left), sext16(right)) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        137u8 ->
+            match sgt64(sext16(left), sext16(right)) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        138u8 -> (left | right) & MASK_U16,
+        140u8 ->
+            match sgt64(sext16(left), sext16(right)) {
+                true -> MASK_U16,
+                false -> 0u64
+            },
+        141u8 -> (left & right) & MASK_U16,
+        142u8 -> (~left & right) & MASK_U16,
+        143u8 -> abs_diff_i16_bits(left, right),
+        145u8 -> mul_high_i16_bits(left, right),
+        167u8 -> |vals|::wadd64(left, right) & MASK_U16,
+        168u8 -> |vals|::wsub64(left, right) & MASK_U16,
+        169u8 -> |vals|::wmul64(left, right) & MASK_U16,
+        170u8 -> sat_add_u16(left, right),
+        171u8 -> sat_sub_u16(left, right),
+        172u8 ->
+            match (left & MASK_U16) < (right & MASK_U16) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        173u8 ->
+            match (left & MASK_U16) >(right & MASK_U16) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        174u8 ->
+            match (left & MASK_U16) == (right & MASK_U16) {
+                true -> MASK_U16,
+                false -> 0u64
+            },
+        175u8 -> (left & right) & MASK_U16,
+        176u8 -> (left | right) & MASK_U16,
+        177u8 -> (left ^ right) & MASK_U16,
+        185u8 -> |vals|::wadd64(left, right) & MASK_U16,
+        186u8 -> |vals|::wsub64(left, right) & MASK_U16,
+        187u8 -> |vals|::wmul64(left, right) & MASK_U16,
+        188u8 -> sat_add_u16(left, right),
+        189u8 -> sat_sub_u16(left, right),
+        190u8 ->
+            match (left & MASK_U16) < (right & MASK_U16) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        191u8 ->
+            match (left & MASK_U16) >(right & MASK_U16) {
+                true -> left & MASK_U16,
+                false -> right & MASK_U16
+            },
+        192u8 -> (left & right) & MASK_U16,
+        193u8 -> (left | right) & MASK_U16,
+        194u8 -> (left ^ right) & MASK_U16,
+        // i32/u32
+        8u8 -> |vals|::wadd64(left, right) & MASK_U32,
+        16u8 -> |vals|::wadd64(left, right) & MASK_U32,
+        17u8 -> |vals|::wmul64(left, right) & MASK_U32,
+        18u8 -> |vals|::wsub64(left, right) & MASK_U32,
+        25u8 -> (left & right) & MASK_U32,
+        26u8 -> (~left & right) & MASK_U32,
+        27u8 -> (left ^ right) & MASK_U32,
+        28u8 -> (left | right) & MASK_U32,
+        36u8 ->
+            match (left & MASK_U32) == (right & MASK_U32) {
+                true -> MASK_U32,
+                false -> 0u64
+            },
+        37u8 ->
+            match sgt64(sext32(left), sext32(right)) {
+                true -> MASK_U32,
+                false -> 0u64
+            },
+        44u8 -> |vals|::wsub64(left, right) & MASK_U32,
+        57u8 ->
+            match slt64(sext32(left), sext32(right)) {
+                true -> left & MASK_U32,
+                false -> right & MASK_U32
+            },
+        58u8 ->
+            match sgt64(sext32(left), sext32(right)) {
+                true -> left & MASK_U32,
+                false -> right & MASK_U32
+            },
+        59u8 ->
+            match (left & MASK_U32) < (right & MASK_U32) {
+                true -> left & MASK_U32,
+                false -> right & MASK_U32
+            },
+        60u8 ->
+            match (left & MASK_U32) >(right & MASK_U32) {
+                true -> left & MASK_U32,
+                false -> right & MASK_U32
+            },
+        72u8 -> (left & right) & MASK_U32,
+        73u8 -> (~left & right) & MASK_U32,
+        74u8 -> (left | right) & MASK_U32,
+        75u8 -> (left ^ right) & MASK_U32,
+        95u8 -> |vals|::wadd64(left, right) & MASK_U32,
+        96u8 -> |vals|::wsub64(left, right) & MASK_U32,
+        97u8 -> |vals|::wmul64(left, right) & MASK_U32,
+        132u8 ->
+            match sgt64(sext32(left), sext32(right)) {
+                true -> left & MASK_U32,
+                false -> right & MASK_U32
+            },
+        133u8 -> (left & right) & MASK_U32,
+        134u8 -> (left | right) & MASK_U32,
+        139u8 ->
+            match slt64(sext32(left), sext32(right)) {
+                true -> left & MASK_U32,
+                false -> right & MASK_U32
+            },
+        // i64/u64
+        40u8 -> |vals|::wadd64(left, right),
+        41u8 -> |vals|::wsub64(left, right),
+        65u8 ->
+            match left == right {
+                true -> MASK_U64,
+                false -> 0u64
+            },
+        66u8 ->
+            match sgt64(left, right) {
+                true -> MASK_U64,
+                false -> 0u64
+            },
+        178u8 -> |vals|::wadd64(left, right),
+        179u8 -> |vals|::wsub64(left, right),
+        180u8 ->
+            match left == right {
+                true -> MASK_U64,
+                false -> 0u64
+            },
+        181u8 ->
+            match sgt64(left, right) {
+                true -> MASK_U64,
+                false -> 0u64
+            },
+        182u8 -> left & right,
+        183u8 -> left | right,
+        184u8 -> left ^ right,
+        195u8 -> |vals|::wadd64(left, right),
+        196u8 -> |vals|::wsub64(left, right),
+        197u8 -> left & right,
+        198u8 -> left | right,
+        199u8 -> left ^ right,
+        _ -> 0u64
+    }
+}
+
+machine fill_int_bin_elementwise_loop(
+    selector: u8,
+    left: @[u64],
+    right: @[u64],
+    out: @mutable [u64],
+    cursor: u64,
+    count: u64
+)
+    requires cursor <= count && count <= left.length && count <= right.length && count <= out.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> {},
+        false -> {
+            out[cursor] = eval_int_bin_elementwise(selector, left[cursor], right[cursor]);
+            fill_int_bin_elementwise_loop(selector, left, right, out, cursor + 1u64, count)
+        }
+    }
+}
+
+machine fill_unpack_interleave_loop(
+    left: @[u64],
+    right: @[u64],
+    out: @mutable [u64],
+    lane_count: u64,
+    half_len: u64,
+    group_len: u64,
+    high_half: bool8,
+    mask: u64,
+    cursor: u64
+)
+    requires cursor <= lane_count
+        && lane_count <= 64u64
+        && lane_count <= left.length
+        && lane_count <= right.length
+        && lane_count <= out.length
+        && half_len > 0u64
+        && half_len <= 32u64
+        && group_len > 0u64
+        && group_len <= 16u64
+    terminates by lane_count - cursor {
+    transition cursor >= lane_count {
+        true -> {},
+        false -> {
+            let lane_base: u64 = |vals|::wmul64(cursor / half_len, half_len);
+            let in_half: u64 = cursor % half_len;
+            let pair_span: u64 = group_len * 2u64;
+            let pair_idx: u64 = in_half / pair_span;
+            let within_pair: u64 = in_half % pair_span;
+            let from_right: bool8 = within_pair >= group_len;
+            let elem_off: u64 = within_pair % group_len;
+            let start_off: u64 = match high_half {
+                true -> half_len / 2u64,
+                false -> 0u64
+            };
+            let src_idx: u64 = |vals|::wadd64(|vals|::wadd64(lane_base, start_off), |vals|::wadd64(|vals|::wmul64(pair_idx, group_len), elem_off));
+            let raw: u64 = match src_idx < lane_count {
+                false -> 0u64,
+                true ->
+                    match from_right {
+                        true -> right[src_idx],
+                        false -> left[src_idx]
+                    }
+            };
+            out[cursor] = raw & mask;
+            fill_unpack_interleave_loop(left, right, out, lane_count, half_len, group_len, high_half, mask, cursor + 1u64)
+        }
+    }
+}
+
+machine fill_int_bin_special(
+    selector: u8,
+    left: @[u64],
+    right: @[u64],
+    out: @mutable [u64],
+    imm_bytes: @[u8],
+    imm_byte: u8,
+    out_lanes: u64
+) -> bool8
+    requires left.length >= 64u64 && right.length >= 64u64 && out.length >= 64u64 && imm_bytes.length >= 8u64 {
+    match selector {
+        2u8 -> fill_shuffle_i16x8(left, right, imm_bytes, out, 0u64),
+        9u8 -> fill_udot_u8x16(left, right, out, 0u64),
+        11u8 -> fill_clmul_u64x2(left, right, out),
+        14u8 -> fill_shuffle_bytes_16(left, right, out, 0u64),
+        19u8 -> fill_pack_i32_to_i16(left, right, out, 4u64, false, 0u64),
+        20u8 -> fill_concat(left, right, out, 8u64, 16u64, MASK_U8, 0u64),
+        21u8 -> fill_narrow_i16_to_u8(left, right, out, 8u64, false, 0u64),
+        29u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 4u64, 4u64, 1u64, false, MASK_U32, 0u64);
+            true
+        },
+        30u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 4u64, 4u64, 1u64, true, MASK_U32, 0u64);
+            true
+        },
+        31u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 4u64, 4u64, 2u64, false, MASK_U32, 0u64);
+            true
+        },
+        32u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 4u64, 4u64, 2u64, true, MASK_U32, 0u64);
+            true
+        },
+        64u8 -> fill_mul_add_words(left, right, out, 4u64, 0u64),
+        67u8 ->
+            match imm_byte < 16u8 {
+                true -> fill_align_right_16(left, right, imm_byte as u64, out, 0u64),
+                false -> false
+            },
+        68u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 4u64, 4u64, 1u64, false, MASK_U32, 0u64);
+            true
+        },
+        69u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 4u64, 4u64, 1u64, true, MASK_U32, 0u64);
+            true
+        },
+        70u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 4u64, 4u64, 2u64, false, MASK_U32, 0u64);
+            true
+        },
+        71u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 4u64, 4u64, 2u64, true, MASK_U32, 0u64);
+            true
+        },
+        88u8 -> fill_widen_add_u8(left, right, 0u64, out, 0u64),
+        89u8 -> fill_widen_add_u8(left, right, 0u64, out, 0u64),
+        90u8 -> fill_widen_add_u8(left, right, 8u64, out, 0u64),
+        94u8 -> fill_mul_add_words(left, right, out, 8u64, 0u64),
+        98u8 -> fill_pack_i32_to_i16(left, right, out, 8u64, false, 0u64),
+        99u8 -> fill_narrow_i16_to_u8(left, right, out, 16u64, false, 0u64),
+        108u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 8u64, 1u64, false, MASK_U16, 0u64);
+            true
+        },
+        109u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 8u64, 1u64, true, MASK_U16, 0u64);
+            true
+        },
+        110u8 -> fill_pack_i32_to_i16(left, right, out, 8u64, true, 0u64),
+        111u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 8u64, 2u64, false, MASK_U16, 0u64);
+            true
+        },
+        112u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 8u64, 2u64, true, MASK_U16, 0u64);
+            true
+        },
+        113u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 8u64, 4u64, false, MASK_U16, 0u64);
+            true
+        },
+        114u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 8u64, 4u64, true, MASK_U16, 0u64);
+            true
+        },
+        115u8 -> fill_narrow_i16_to_u8(left, right, out, 16u64, true, 0u64),
+        121u8 -> fill_broadcast_pair_i16x4(left, right, out, 0u64),
+        122u8 -> fill_concat(left, right, out, 16u64, 32u64, MASK_U8, 0u64),
+        125u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 8u64, 4u64, 1u64, false, MASK_U32, 0u64);
+            true
+        },
+        126u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 8u64, 4u64, 1u64, true, MASK_U32, 0u64);
+            true
+        },
+        127u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 32u64, 16u64, 1u64, false, MASK_U8, 0u64);
+            true
+        },
+        128u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 32u64, 16u64, 1u64, true, MASK_U8, 0u64);
+            true
+        },
+        129u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 32u64, 16u64, 2u64, false, MASK_U8, 0u64);
+            true
+        },
+        130u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 32u64, 16u64, 2u64, true, MASK_U8, 0u64);
+            true
+        },
+        131u8 -> fill_shuffle_bytes_32(left, right, out, 0u64),
+        135u8 -> fill_permute_var_i32x8(left, right, out, 0u64),
+        144u8 -> fill_concat(left, right, out, 8u64, 16u64, MASK_U16, 0u64),
+        146u8 -> fill_mul_add_bytes(left, right, out, 8u64, 0u64),
+        147u8 -> fill_mul_add_bytes(left, right, out, 16u64, 0u64),
+        148u8 ->
+            match imm_byte < 16u8 {
+                true -> fill_align_right_32(left, right, imm_byte as u64, out, 0u64),
+                false -> false
+            },
+        149u8 -> fill_permute_2x128(left, right, imm_byte, out, 0u64),
+        150u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 16u64, 1u64, false, MASK_U8, 0u64);
+            true
+        },
+        151u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 16u64, 1u64, true, MASK_U8, 0u64);
+            true
+        },
+        152u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 16u64, 2u64, false, MASK_U8, 0u64);
+            true
+        },
+        153u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 16u64, 2u64, true, MASK_U8, 0u64);
+            true
+        },
+        154u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 16u64, 4u64, false, MASK_U8, 0u64);
+            true
+        },
+        155u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 16u64, 4u64, true, MASK_U8, 0u64);
+            true
+        },
+        156u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 16u64, 8u64, false, MASK_U8, 0u64);
+            true
+        },
+        157u8 -> {
+            fill_unpack_interleave_loop(left, right, out, 16u64, 16u64, 8u64, true, MASK_U8, 0u64);
+            true
+        },
+        160u8 -> fill_concat(left, right, out, 4u64, 8u64, MASK_U32, 0u64),
+        _ -> {
+            transition out_lanes <= left.length && out_lanes <= right.length && out_lanes <= out.length {
+                false -> false,
+                true -> {
+                    fill_int_bin_elementwise_loop(selector, left, right, out, 0u64, out_lanes);
+                    true
+                }
+            }
+        }
+    }
+
+    machine fill_shuffle_i16x8(
+        left: @[u64],
+        right: @[u64],
+        imm: @[u8],
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 8u64 && left.length >= 8u64 && right.length >= 8u64 && imm.length >= 8u64 && out.length >= 8u64
+        terminates by 8u64 - idx {
+        transition idx >= 8u64 {
+            true -> true,
+            false -> {
+                let sel: u64 = imm[idx] as u64;
+                transition sel < 16u64 {
+                    false -> false,
+                    true -> {
+                        out[idx] = match sel < 8u64 {
+                            true -> left[sel],
+                            false -> right[sel - 8u64]
+                        } & MASK_U16;
+                        fill_shuffle_i16x8(left, right, imm, out, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_shuffle_bytes_16(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 16u64 && left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64
+        terminates by 16u64 - idx {
+        transition idx >= 16u64 {
+            true -> true,
+            false -> {
+                let ctrl: u64 = right[idx] & MASK_U8;
+                out[idx] = match ctrl < 16u64 {
+                    true -> left[ctrl] & MASK_U8,
+                    false -> 0u64
+                };
+                fill_shuffle_bytes_16(left, right, out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_shuffle_bytes_32(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 32u64 && left.length >= 32u64 && right.length >= 32u64 && out.length >= 32u64
+        terminates by 32u64 - idx {
+        transition idx >= 32u64 {
+            true -> true,
+            false -> {
+                let ctrl: u64 = right[idx] % 256u64;
+                let lane_base: u64 = match idx < 16u64 {
+                    true -> 0u64,
+                    false -> 16u64
+                };
+                out[idx] = match ctrl < 128u64 {
+                    true -> left[lane_base + (ctrl % 16u64)] & MASK_U8,
+                    false -> 0u64
+                };
+                fill_shuffle_bytes_32(left, right, out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_align_right_16(
+        left: @[u64],
+        right: @[u64],
+        shift: u64,
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 16u64 && shift < 16u64 && left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64
+        terminates by 16u64 - idx {
+        transition idx >= 16u64 {
+            true -> true,
+            false -> {
+                let src: u64 = idx + shift;
+                out[idx] = match src < 16u64 {
+                    true -> right[src],
+                    false -> left[src - 16u64]
+                } & MASK_U8;
+                fill_align_right_16(left, right, shift, out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_align_right_32(
+        left: @[u64],
+        right: @[u64],
+        shift: u64,
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 32u64 && shift < 16u64 && left.length >= 32u64 && right.length >= 32u64 && out.length >= 32u64
+        terminates by 32u64 - idx {
+        transition idx >= 32u64 {
+            true -> true,
+            false -> {
+                let base: u64 = match idx < 16u64 {
+                    true -> 0u64,
+                    false -> 16u64
+                };
+                let src: u64 = (idx - base) + shift;
+                out[idx] = match src < 16u64 {
+                    true -> right[base + src],
+                    false -> left[base + src - 16u64]
+                } & MASK_U8;
+                fill_align_right_32(left, right, shift, out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_permute_2x128(
+        left: @[u64],
+        right: @[u64],
+        imm: u8,
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 16u64 && left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64
+        terminates by 16u64 - idx {
+        transition idx >= 16u64 {
+            true -> true,
+            false -> {
+                let nibble: u8 = match idx < 8u64 {
+                    true -> imm & 0x0fu8,
+                    false -> (imm >> 4u8) & 0x0fu8
+                };
+                let off: u64 = match idx < 8u64 {
+                    true -> idx,
+                    false -> idx - 8u64
+                };
+                out[idx] = match (nibble & 8u8) != 0u8 {
+                    true -> 0u64,
+                    false ->
+                        match nibble & 3u8 {
+                            0u8 -> left[off],
+                            1u8 -> left[8u64 + off],
+                            2u8 -> right[off],
+                            _ -> right[8u64 + off]
+                        } & MASK_U16
+                };
+                fill_permute_2x128(left, right, imm, out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_permute_var_i32x8(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 8u64 && left.length >= 8u64 && right.length >= 8u64 && out.length >= 8u64
+        terminates by 8u64 - idx {
+        transition idx >= 8u64 {
+            true -> true,
+            false -> {
+                out[idx] = left[right[idx] % 8u64] & MASK_U32;
+                fill_permute_var_i32x8(left, right, out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_clmul_u64x2(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64]
+    ) -> bool8 {
+        transition left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64 {
+            false -> false,
+            true -> {
+                let p0: |vals|::U128Pair = clmul64_loop(
+                    load_u64_le_from_bytes(left, 0u64, 8u64, 0u64, 0u64),
+                    load_u64_le_from_bytes(right, 0u64, 8u64, 0u64, 0u64),
+                    0u64,
+                    0u64,
+                    0u64
+                );
+                let p1: |vals|::U128Pair = clmul64_loop(
+                    load_u64_le_from_bytes(left, 8u64, 8u64, 0u64, 0u64),
+                    load_u64_le_from_bytes(right, 8u64, 8u64, 0u64, 0u64),
+                    0u64,
+                    0u64,
+                    0u64
+                );
+                let lo: u64 = p0.lo ^ p1.lo;
+                let hi: u64 = p0.hi ^ p1.hi;
+                write_u128_le(lo, hi, out, 0u64);
+                true
+            }
+        }
+    }
+
+    machine write_u128_le(
+        lo: u64,
+        hi: u64,
+        out: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= 16u64 && out.length >= 16u64
+        terminates by 16u64 - idx {
+        transition idx >= 16u64 {
+            true -> {},
+            false -> {
+                out[idx] = match idx < 8u64 {
+                    true -> (lo >>(idx * 8u64)) & MASK_U8,
+                    false -> (hi >>((idx - 8u64) * 8u64)) & MASK_U8
+                };
+                write_u128_le(lo, hi, out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_udot_u8x16(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        group: u64
+    ) -> bool8
+        requires group <= 4u64 && left.length >= 16u64 && right.length >= 16u64 && out.length >= 4u64
+        terminates by 4u64 - group {
+        transition group >= 4u64 {
+            true -> true,
+            false -> {
+                let base: u64 = group + group + group + group;
+                let t0: u64 = (left[base] & MASK_U8) * (right[base] & MASK_U8);
+                let t1: u64 = (left[base + 1u64] & MASK_U8) * (right[base + 1u64] & MASK_U8);
+                let t2: u64 = (left[base + 2u64] & MASK_U8) * (right[base + 2u64] & MASK_U8);
+                let t3: u64 = (left[base + 3u64] & MASK_U8) * (right[base + 3u64] & MASK_U8);
+                out[group] = |vals|::wadd64(|vals|::wadd64(t0, t1), |vals|::wadd64(t2, t3)) & MASK_U32;
+                fill_udot_u8x16(left, right, out, group + 1u64)
+            }
+        }
+    }
+
+    machine fill_mul_add_words(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        out_count: u64,
+        pair: u64
+    ) -> bool8
+        requires pair <= out_count && out_count <= 8u64 && out.length >= out_count
+        terminates by out_count - pair {
+        transition pair >= out_count {
+            true -> true,
+            false -> {
+                let base: u64 = pair + pair;
+                let next: u64 = base + 1u64;
+                transition base < left.length && next < left.length && base < right.length && next < right.length {
+                    false -> false,
+                    true -> {
+                        let p0: u64 = |vals|::wmul64(sext16(left[base]), sext16(right[base]));
+                        let p1: u64 = |vals|::wmul64(sext16(left[next]), sext16(right[next]));
+                        out[pair] = |vals|::wadd64(p0, p1) & MASK_U32;
+                        fill_mul_add_words(left, right, out, out_count, pair + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_mul_add_bytes(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        out_count: u64,
+        pair: u64
+    ) -> bool8
+        requires pair <= out_count && out_count <= 16u64 && out.length >= out_count
+        terminates by out_count - pair {
+        transition pair >= out_count {
+            true -> true,
+            false -> {
+                let base: u64 = pair + pair;
+                let next: u64 = base + 1u64;
+                transition base < left.length && next < left.length && base < right.length && next < right.length {
+                    false -> false,
+                    true -> {
+                        let p0: u64 = |vals|::wmul64(left[base] & MASK_U8, sext8(right[base]));
+                        let p1: u64 = |vals|::wmul64(left[next] & MASK_U8, sext8(right[next]));
+                        out[pair] = clamp_signed(|vals|::wadd64(p0, p1), 0xffffffffffff8000u64, 32767u64) & MASK_U16;
+                        fill_mul_add_bytes(left, right, out, out_count, pair + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_widen_add_u8(
+        left: @[u64],
+        right: @[u64],
+        offset: u64,
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 8u64 && offset <= 8u64 && left.length >= offset + 8u64 && right.length >= offset + 8u64 && out.length >= 8u64
+        terminates by 8u64 - idx {
+        transition idx >= 8u64 {
+            true -> true,
+            false -> {
+                out[idx] = ((left[idx + offset] & MASK_U8) + (right[idx + offset] & MASK_U8)) & MASK_U16;
+                fill_widen_add_u8(left, right, offset, out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_pack_i32_to_i16(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        in_count: u64,
+        in_lanes: bool8,
+        idx: u64
+    ) -> bool8
+        requires idx <= in_count + in_count
+            && (in_count == 4u64 || in_count == 8u64)
+            && left.length >= in_count
+            && right.length >= in_count
+            && out.length >= in_count + in_count
+        terminates by in_count + in_count - idx {
+        transition idx >= in_count + in_count {
+            true -> true,
+            false -> {
+                let half: u64 = match in_count == 4u64 {
+                    true -> 2u64,
+                    false -> 4u64
+                };
+                let raw: u64 = match in_lanes {
+                    false ->
+                        match idx < in_count {
+                            true -> left[idx],
+                            false -> right[idx - in_count]
+                        },
+                    true ->
+                        match {
+                            idx < half -> left[idx],
+                            idx < in_count -> right[idx - half],
+                            idx < in_count + half -> left[idx - half],
+                            _ -> right[idx - in_count]
+                        }
+                };
+                out[idx] = clamp_signed(sext32(raw), 0xffffffffffff8000u64, 32767u64) & MASK_U16;
+                fill_pack_i32_to_i16(left, right, out, in_count, in_lanes, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_narrow_i16_to_u8(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        in_count: u64,
+        in_lanes: bool8,
+        idx: u64
+    ) -> bool8
+        requires idx <= in_count + in_count
+            && (in_count == 8u64 || in_count == 16u64)
+            && left.length >= in_count
+            && right.length >= in_count
+            && out.length >= in_count + in_count
+        terminates by in_count + in_count - idx {
+        transition idx >= in_count + in_count {
+            true -> true,
+            false -> {
+                let half: u64 = match in_count == 8u64 {
+                    true -> 4u64,
+                    false -> 8u64
+                };
+                let raw: u64 = match in_lanes {
+                    false ->
+                        match idx < in_count {
+                            true -> left[idx],
+                            false -> right[idx - in_count]
+                        },
+                    true ->
+                        match {
+                            idx < half -> left[idx],
+                            idx < in_count -> right[idx - half],
+                            idx < in_count + half -> left[idx - half],
+                            _ -> right[idx - in_count]
+                        }
+                };
+                out[idx] = clamp_signed(sext16(raw), 0u64, 255u64) & MASK_U8;
+                fill_narrow_i16_to_u8(left, right, out, in_count, in_lanes, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_concat(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        in_count: u64,
+        total: u64,
+        mask: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= total && total <= out.length && in_count <= left.length
+        terminates by total - idx {
+        transition idx >= total {
+            true -> true,
+            false -> {
+                transition idx < in_count {
+                    true -> {
+                        out[idx] = left[idx] & mask;
+                        fill_concat(left, right, out, in_count, total, mask, idx + 1u64)
+                    },
+                    false -> {
+                        let right_idx: u64 = idx - in_count;
+                        transition right_idx < right.length {
+                            false -> false,
+                            true -> {
+                                out[idx] = right[right_idx] & mask;
+                                fill_concat(left, right, out, in_count, total, mask, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_broadcast_pair_i16x4(
+        left: @[u64],
+        right: @[u64],
+        out: @mutable [u64],
+        idx: u64
+    ) -> bool8
+        requires idx <= 16u64 && left.length >= 4u64 && right.length >= 4u64 && out.length >= 16u64
+        terminates by 16u64 - idx {
+        transition idx >= 16u64 {
+            true -> true,
+            false -> {
+                out[idx] = match idx < 8u64 {
+                    true -> left[idx % 4u64],
+                    false -> right[idx % 4u64]
+                } & MASK_U16;
+                fill_broadcast_pair_i16x4(left, right, out, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine read_shuffle_i16x8_imm(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    dst: @mutable [u8],
+    idx: u64
+) -> bool8
+    requires idx <= 8u64 && dst.length >= 8u64
+    terminates by 8u64 - idx {
+    transition idx >= 8u64 {
+        true -> true,
+        false -> {
+            let byte_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+            transition byte_res.status == |codec|::CODEC_OK && byte_res.value < 16u8 {
+                false -> false,
+                true -> {
+                    dst[idx] = byte_res.value;
+                    read_shuffle_i16x8_imm(reader, semantic, dst, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+data ImmRead [copy] {
+    ok: bool8;
+    value: u8;
+}
+
+machine read_checked_imm(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    exclusive_limit: u8
+) -> ImmRead {
+    let byte_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    let in_range: bool8 = exclusive_limit == 0u8 || byte_res.value < exclusive_limit;
+    transition byte_res.status == |codec|::CODEC_OK && in_range {
+        false -> ImmRead { ok: false, value: 0u8 },
+        true -> ImmRead { ok: true, value: byte_res.value }
+    }
+}
+
+machine exec_packed_int_binary(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition sel_res.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
+        true -> {
+            let specs: PackedBinarySpecs = int_bin_specs(sel_res.value);
+            transition specs.ok {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
+                true -> exec_int_bin_imm(reader, semantic, stypes, vm, site, sel_res.value, specs)
+            }
+        }
+    }
+}
+
+machine exec_int_bin_imm(
+    imm_reader: @mutable |wire|::WireReader,
+    imm_semantic: @[u8],
+    imm_stypes: @[|structural|::StructuralRow],
+    imm_vm: @mutable |st|::InterpreterState,
+    imm_site: @|operations|::Operation,
+    selector: u8,
+    specs: PackedBinarySpecs
+) -> |eng|::OpOutcome {
+    mutable imm_bytes: [u8; 8];
+    transition selector == 2u8 {
+        true ->
+            match read_shuffle_i16x8_imm(imm_reader, imm_semantic, @mutable imm_bytes[..], 0u64) {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
+                true -> exec_int_bin_body(imm_reader, imm_semantic, imm_stypes, imm_vm, imm_site, selector, specs, @imm_bytes[..], 0u8)
+            },
+        false -> {
+            let imm_res: ImmRead = match selector == 67u8 || selector == 148u8 {
+                true -> read_checked_imm(imm_reader, imm_semantic, 16u8),
+                false ->
+                    match selector == 149u8 {
+                        true -> read_checked_imm(imm_reader, imm_semantic, 0u8),
+                        false -> ImmRead { ok: true, value: 0u8 }
+                    }
+            };
+            transition imm_res.ok {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
+                true -> exec_int_bin_body(imm_reader, imm_semantic, imm_stypes, imm_vm, imm_site, selector, specs, @imm_bytes[..], imm_res.value)
+            }
+        }
+    }
+}
+
+machine exec_int_bin_body(
+    body_reader: @mutable |wire|::WireReader,
+    body_semantic: @[u8],
+    body_stypes: @[|structural|::StructuralRow],
+    body_vm: @mutable |st|::InterpreterState,
+    body_site: @|operations|::Operation,
+    selector: u8,
+    specs: PackedBinarySpecs,
+    imm_bytes: @[u8],
+    imm_byte: u8
+) -> |eng|::OpOutcome {
+    let left_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+        body_reader,
+        body_semantic,
+        body_stypes,
+        body_vm,
+        |tags|::ACCESS_SHARED_BORROW,
+        false
+    );
+    transition left_arg.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
+        true -> {
+            let right_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+                body_reader,
+                body_semantic,
+                body_stypes,
+                body_vm,
+                |tags|::ACCESS_SHARED_BORROW,
+                false
+            );
+            transition right_arg.status == |codec|::CODEC_OK && imm_bytes.length >= 8u64 && validate_packed_result(
+                    body_semantic,
+                    body_stypes,
+                    body_vm,
+                    body_site,
+                    specs.out
+                ) {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
+                true -> {
+                    mutable left_buf: [u64; 64];
+                    mutable right_buf: [u64; 64];
+                    mutable out_buf: [u64; 64];
+                    let inputs_ok: bool8 = read_int_lanes(body_semantic, body_stypes, body_vm, left_arg.binding, specs.left, @mutable left_buf[..], false)
+                        && read_int_lanes(body_semantic, body_stypes, body_vm, right_arg.binding, specs.right, @mutable right_buf[..], false);
+                    transition inputs_ok && fill_int_bin_special(
+                            selector,
+                            @left_buf[..],
+                            @right_buf[..],
+                            @mutable out_buf[..],
+                            imm_bytes,
+                            imm_byte,
+                            specs.out.lanes
+                        ) {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 224u8 }),
+                        true -> commit_int_lanes(body_vm, body_site, specs.out, @out_buf[..])
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Tag 143: PackedIntegerUnary (selectors 0..=87)
+// ============================================================================
+
+machine int_un_specs(
+    selector: u8
+) -> PackedUnarySpecs {
+    match selector {
+        0u8 -> un_specs(i16_spec(8u64), i16_spec(8u64), false),
+        1u8 -> un_specs(u8_spec(8u64), i16_spec(8u64), false),
+        2u8 -> un_specs(i16_spec(8u64), u8_spec(8u64), false),
+        3u8 -> un_specs(i16_spec(4u64), i16_spec(8u64), true),
+        4u8 -> un_specs(u8_spec(4u64), i16_spec(8u64), true),
+        5u8 -> un_specs(i16_spec(8u64), u8_spec(4u64), false),
+        6u8 -> un_specs(i16_spec(8u64), i16_spec(8u64), false),
+        7u8 -> un_specs(i32_spec(4u64), i32_spec(4u64), false),
+        8u8 -> un_specs(i16_spec(4u64), i32_spec(4u64), false),
+        9u8 -> un_specs(i32_spec(4u64), i16_spec(4u64), false),
+        10u8 -> un_specs(u8_spec(48u64), u8_spec(48u64), false),
+        11u8 -> un_specs(u8_spec(48u64), u8_spec(48u64), false),
+        12u8 -> un_specs(u8_spec(64u64), u8_spec(64u64), false),
+        13u8 -> un_specs(u8_spec(64u64), u8_spec(64u64), false),
+        14u8 -> un_specs(u8_spec(4u64), i16_spec(8u64), true),
+        15u8 -> un_specs(i32_spec(4u64), i32_spec(4u64), false),
+        16u8 -> un_specs(i16_spec(8u64), i32_spec(4u64), false),
+        17u8 -> un_specs(i16_spec(8u64), i32_spec(4u64), false),
+        18u8 -> un_specs(u8_spec(32u64), u8_spec(32u64), false),
+        19u8 -> un_specs(u8_spec(16u64), u32_spec(1u64), false),
+        20u8 -> un_specs(u32_spec(4u64), u32_spec(4u64), false),
+        21u8 -> un_specs(u32_spec(4u64), u32_spec(4u64), false),
+        22u8 -> un_specs(u8_spec(16u64), u32_spec(4u64), false),
+        23u8 -> un_specs(i16_spec(8u64), i16_spec(8u64), false),
+        24u8 -> un_specs(i16_spec(8u64), i16_spec(8u64), false),
+        25u8 -> un_specs(u64_spec(2u64), u64_spec(2u64), false),
+        26u8 -> un_specs(u64_spec(2u64), u64_spec(2u64), false),
+        27u8 -> un_specs(u8_spec(16u64), u8_spec(16u64), false),
+        28u8 -> un_specs(i32_spec(4u64), i32_spec(4u64), false),
+        29u8 -> un_specs(u8_spec(16u64), u8_spec(16u64), false),
+        30u8 -> un_specs(u8_spec(16u64), u8_spec(16u64), false),
+        31u8 -> un_specs(u32_spec(4u64), u32_spec(4u64), false),
+        32u8 -> un_specs(i32_spec(4u64), i32_spec(4u64), false),
+        33u8 -> un_specs(i32_spec(4u64), i32_spec(4u64), false),
+        34u8 -> un_specs(u32_spec(4u64), u32_spec(1u64), false),
+        35u8 -> un_specs(u64_spec(2u64), u32_spec(1u64), false),
+        36u8 -> un_specs(u16_spec(8u64), u8_spec(8u64), false),
+        37u8 -> un_specs(i16_spec(16u64), i16_spec(16u64), false),
+        38u8 -> un_specs(i32_spec(8u64), i32_spec(8u64), false),
+        39u8 -> un_specs(u8_spec(16u64), i16_spec(16u64), false),
+        40u8 -> un_specs(i16_spec(8u64), i32_spec(8u64), false),
+        41u8 -> un_specs(i16_spec(8u64), u8_spec(8u64), false),
+        42u8 -> un_specs(u8_spec(16u64), u32_spec(1u64), false),
+        43u8 -> un_specs(u8_spec(16u64), u32_spec(1u64), false),
+        44u8 -> un_specs(u8_spec(16u64), u32_spec(1u64), false),
+        45u8 -> un_specs(i16_spec(8u64), u32_spec(1u64), false),
+        46u8 -> un_specs(i16_spec(8u64), u32_spec(1u64), false),
+        47u8 -> un_specs(i16_spec(8u64), u32_spec(1u64), false),
+        48u8 -> un_specs(u16_spec(8u64), u32_spec(1u64), false),
+        49u8 -> un_specs(u16_spec(8u64), u32_spec(1u64), false),
+        50u8 -> un_specs(i32_spec(4u64), u32_spec(1u64), false),
+        51u8 -> un_specs(i32_spec(4u64), u32_spec(1u64), false),
+        52u8 -> un_specs(i32_spec(4u64), u32_spec(1u64), false),
+        53u8 -> un_specs(u32_spec(4u64), u32_spec(1u64), false),
+        54u8 -> un_specs(u32_spec(4u64), u32_spec(1u64), false),
+        55u8 -> un_specs(u8_spec(16u64), i16_spec(8u64), false),
+        56u8 -> un_specs(i16_spec(8u64), u8_spec(16u64), false),
+        57u8 -> un_specs(u8_spec(16u64), u16_spec(8u64), false),
+        58u8 -> un_specs(u16_spec(8u64), u8_spec(16u64), false),
+        59u8 -> un_specs(u8_spec(16u64), i32_spec(4u64), false),
+        60u8 -> un_specs(i32_spec(4u64), u8_spec(16u64), false),
+        61u8 -> un_specs(u32_spec(4u64), u8_spec(16u64), false),
+        62u8 -> un_specs(u16_spec(8u64), i16_spec(8u64), false),
+        63u8 -> un_specs(i16_spec(8u64), u16_spec(8u64), false),
+        64u8 -> un_specs(u32_spec(4u64), i32_spec(4u64), false),
+        65u8 -> un_specs(i32_spec(4u64), u32_spec(4u64), false),
+        66u8 -> un_specs(u8_spec(32u64), i16_spec(16u64), false),
+        67u8 -> un_specs(u8_spec(32u64), i16_spec(16u64), false),
+        68u8 -> un_specs(u8_spec(32u64), u8_spec(16u64), false),
+        69u8 -> un_specs(u8_spec(32u64), u8_spec(16u64), false),
+        70u8 -> un_specs(u8_spec(8u64), i32_spec(8u64), false),
+        71u8 -> un_specs(i32_spec(8u64), i32_spec(8u64), false),
+        72u8 -> un_specs(i32_spec(8u64), u8_spec(32u64), false),
+        73u8 -> un_specs(i16_spec(16u64), i16_spec(16u64), false),
+        74u8 -> un_specs(i16_spec(16u64), u8_spec(32u64), false),
+        75u8 -> un_specs(u8_spec(32u64), i32_spec(8u64), false),
+        76u8 -> un_specs(u64_spec(2u64), u8_spec(16u64), false),
+        77u8 -> un_specs(u8_spec(16u64), u64_spec(2u64), false),
+        78u8 -> un_specs(i16_spec(16u64), i16_spec(8u64), false),
+        79u8 -> un_specs(i16_spec(16u64), i16_spec(8u64), false),
+        80u8 -> un_specs(i32_spec(8u64), i32_spec(4u64), false),
+        81u8 -> un_specs(i32_spec(8u64), i32_spec(4u64), false),
+        82u8 -> un_specs(u8_spec(32u64), u8_spec(32u64), false),
+        83u8 -> un_specs(i8_spec(32u64), u8_spec(32u64), false),
+        84u8 -> un_specs(u8_spec(32u64), i8_spec(32u64), false),
+        85u8 -> un_specs(u8_spec(32u64), u32_spec(1u64), false),
+        86u8 -> un_specs(i16_spec(16u64), i16_spec(16u64), false),
+        87u8 -> un_specs(u8_spec(32u64), i16_spec(16u64), false),
+        _ -> PackedUnarySpecs {
+                ok: false,
+                input: invalid_spec(),
+                out: invalid_spec(),
+                allow_short: false
+            }
+    }
+}
+
+data IntUnImm [copy] {
+    case None;
+    case Unbounded;
+    case Exclusive(limit: u8);
+}
+
+machine int_un_imm_limit(
+    selector: u8
+) -> IntUnImm {
+    match selector {
+        0u8 -> IntUnImm::Exclusive { limit: 16u8 },
+        7u8 -> IntUnImm::Exclusive { limit: 32u8 },
+        15u8 -> IntUnImm::Exclusive { limit: 32u8 },
+        20u8 -> IntUnImm::Exclusive { limit: 32u8 },
+        21u8 -> IntUnImm::Exclusive { limit: 32u8 },
+        23u8 -> IntUnImm::Exclusive { limit: 16u8 },
+        24u8 -> IntUnImm::Exclusive { limit: 16u8 },
+        25u8 -> IntUnImm::Exclusive { limit: 64u8 },
+        26u8 -> IntUnImm::Exclusive { limit: 64u8 },
+        29u8 -> IntUnImm::Exclusive { limit: 16u8 },
+        30u8 -> IntUnImm::Exclusive { limit: 16u8 },
+        31u8 -> IntUnImm::Unbounded,
+        32u8 -> IntUnImm::Exclusive { limit: 32u8 },
+        33u8 -> IntUnImm::Exclusive { limit: 32u8 },
+        36u8 -> IntUnImm::Exclusive { limit: 9u8 },
+        37u8 -> IntUnImm::Exclusive { limit: 16u8 },
+        38u8 -> IntUnImm::Exclusive { limit: 32u8 },
+        41u8 -> IntUnImm::Exclusive { limit: 9u8 },
+        71u8 -> IntUnImm::Exclusive { limit: 32u8 },
+        73u8 -> IntUnImm::Exclusive { limit: 16u8 },
+        86u8 -> IntUnImm::Exclusive { limit: 16u8 },
+        _ -> IntUnImm::None
+    }
+}
+
+machine fill_int_un(
+    selector: u8,
+    input: @[u64],
+    imm: u8,
+    out: @mutable [u64],
+    out_lanes: u64
+) -> bool8
+    requires input.length >= 64u64 && out.length >= 64u64 && out_lanes <= 64u64 {
+    let shift: u64 = imm as u64;
+    match selector {
+        10u8 -> fill_deinterleave(input, out, 3u64, 16u64, 48u64, 0u64),
+        11u8 -> fill_interleave(input, out, 3u64, 16u64, 48u64, 0u64),
+        12u8 -> fill_deinterleave(input, out, 4u64, 16u64, 64u64, 0u64),
+        13u8 -> fill_interleave(input, out, 4u64, 16u64, 64u64, 0u64),
+        14u8 -> fill_widen_dup_u8x4(input, out),
+        18u8 -> fill_interleave(input, out, 4u64, 8u64, 32u64, 0u64),
+        19u8 -> fill_movemask(input, out, 16u64, 0x80u64),
+        22u8 -> fill_load_le(input, out, 4u64, 4u64, 0u64),
+        29u8 ->
+            match shift < 16u64 {
+                true -> fill_shift_left_bytes(input, out, shift, 0u64),
+                false -> false
+            },
+        30u8 ->
+            match shift < 16u64 {
+                true -> fill_shift_right_bytes(input, out, shift, 0u64),
+                false -> false
+            },
+        31u8 -> fill_shuffle_u32x4(input, out, imm, 0u64),
+        34u8 -> fill_movemask(input, out, 4u64, 0x80000000u64),
+        35u8 -> fill_movemask(input, out, 2u64, SIGN_BIT_F64),
+        42u8 -> fill_reduce(input, out, 16u64, 0u8, MASK_U8),
+        43u8 -> fill_reduce(input, out, 16u64, 1u8, MASK_U8),
+        44u8 -> fill_reduce(input, out, 16u64, 2u8, MASK_U8),
+        45u8 -> fill_reduce(input, out, 8u64, 0u8, MASK_U16),
+        46u8 -> fill_reduce(input, out, 8u64, 3u8, MASK_U16),
+        47u8 -> fill_reduce(input, out, 8u64, 4u8, MASK_U16),
+        48u8 -> fill_reduce(input, out, 8u64, 1u8, MASK_U16),
+        49u8 -> fill_reduce(input, out, 8u64, 2u8, MASK_U16),
+        50u8 -> fill_reduce(input, out, 4u64, 0u8, MASK_U32),
+        51u8 -> fill_reduce(input, out, 4u64, 5u8, MASK_U32),
+        52u8 -> fill_reduce(input, out, 4u64, 6u8, MASK_U32),
+        53u8 -> fill_reduce(input, out, 4u64, 1u8, MASK_U32),
+        54u8 -> fill_reduce(input, out, 4u64, 2u8, MASK_U32),
+        55u8 -> fill_load_le(input, out, 8u64, 2u64, 0u64),
+        56u8 -> fill_store_le(input, out, 16u64, 2u64, 0u64),
+        57u8 -> fill_load_le(input, out, 8u64, 2u64, 0u64),
+        58u8 -> fill_store_le(input, out, 16u64, 2u64, 0u64),
+        59u8 -> fill_load_le(input, out, 4u64, 4u64, 0u64),
+        60u8 -> fill_store_le(input, out, 16u64, 4u64, 0u64),
+        61u8 -> fill_store_le(input, out, 16u64, 4u64, 0u64),
+        66u8 -> fill_widen_in_lanes_u8x32(input, out, 0u64, 0u64),
+        67u8 -> fill_widen_in_lanes_u8x32(input, out, 8u64, 0u64),
+        72u8 -> fill_store_le(input, out, 32u64, 4u64, 0u64),
+        74u8 -> fill_store_le(input, out, 32u64, 2u64, 0u64),
+        75u8 -> fill_load_le(input, out, 8u64, 4u64, 0u64),
+        76u8 -> fill_store_le(input, out, 16u64, 8u64, 0u64),
+        77u8 -> fill_load_le(input, out, 2u64, 8u64, 0u64),
+        85u8 -> fill_movemask(input, out, 32u64, 0x80u64),
+        87u8 -> fill_load_le(input, out, 16u64, 2u64, 0u64),
+        _ ->
+            match shift < 64u64 {
+                true -> fill_int_un_simple_loop(selector, input, shift, out, 0u64, out_lanes),
+                false -> false
+            }
+    }
+
+    machine fill_int_un_simple_loop(
+        sel: u8,
+        src: @[u64],
+        sh: u64,
+        dst: @mutable [u64],
+        idx: u64,
+        count: u64
+    ) -> bool8
+        requires idx <= count && count <= 64u64 && count <= dst.length && sh < 64u64
+        terminates by count - idx {
+        transition idx >= count {
+            true -> true,
+            false -> {
+                let offset: u64 = match sel {
+                    17u8 -> 4u64,
+                    69u8 -> 16u64,
+                    79u8 -> 8u64,
+                    81u8 -> 4u64,
+                    _ -> 0u64
+                };
+                transition offset <= src.length && idx < src.length - offset {
+                    false -> false,
+                    true -> {
+                        dst[idx] = eval_int_un_lane(sel, src[idx + offset], sh);
+                        fill_int_un_simple_loop(sel, src, sh, dst, idx + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine eval_int_un_lane(
+        sel: u8,
+        raw: u64,
+        sh: u64
+    ) -> u64
+        requires sh < 64u64 {
+        match sel {
+            0u8 -> sar64(sext16(raw), sh) & MASK_U16,
+            1u8 -> raw & MASK_U8,
+            2u8 -> clamp_signed(sext16(raw), 0u64, 255u64) & MASK_U8,
+            3u8 -> raw & MASK_U16,
+            4u8 -> raw & MASK_U8,
+            5u8 -> clamp_signed(sext16(raw), 0u64, 255u64) & MASK_U8,
+            6u8 -> {
+                let signed_lane: u64 = sext16(raw);
+                match (signed_lane >> 63u64) != 0u64 {
+                    true -> |vals|::wsub64(0u64, signed_lane) & MASK_U16,
+                    false -> signed_lane & MASK_U16
+                }
+            },
+            7u8 -> sar64(sext32(raw), sh) & MASK_U32,
+            8u8 -> sext16(raw) & MASK_U32,
+            9u8 -> clamp_signed(sext32(raw), 0xffffffffffff8000u64, 32767u64) & MASK_U16,
+            15u8 ->
+                match sh == 0u64 {
+                    true -> raw & MASK_U32,
+                    false -> sar64(|vals|::wadd64(sext32(raw), |vals|::wshl64(1u64, (sh - 1u64) as u8)), sh) & MASK_U32
+                },
+            16u8 -> sext16(raw) & MASK_U32,
+            17u8 -> sext16(raw) & MASK_U32,
+            20u8 -> |vals|::wshl64(raw & MASK_U32, sh as u8) & MASK_U32,
+            21u8 -> (raw & MASK_U32) >> sh,
+            23u8 -> |vals|::wshl64(raw & MASK_U16, sh as u8) & MASK_U16,
+            24u8 -> (raw & MASK_U16) >> sh,
+            25u8 -> |vals|::wshl64(raw, sh as u8),
+            26u8 -> raw >> sh,
+            27u8 -> {
+                let signed_lane: u64 = sext8(raw);
+                match (signed_lane >> 63u64) != 0u64 {
+                    true -> |vals|::wsub64(0u64, signed_lane) & MASK_U8,
+                    false -> signed_lane & MASK_U8
+                }
+            },
+            28u8 -> {
+                let signed_lane: u64 = sext32(raw);
+                match (signed_lane >> 63u64) != 0u64 {
+                    true -> |vals|::wsub64(0u64, signed_lane) & MASK_U32,
+                    false -> signed_lane & MASK_U32
+                }
+            },
+            32u8 -> |vals|::wshl64(raw & MASK_U32, sh as u8) & MASK_U32,
+            33u8 -> (raw & MASK_U32) >> sh,
+            36u8 -> {
+                let lane: u64 = raw & MASK_U16;
+                let shifted: u64 = match sh == 0u64 {
+                    true -> lane,
+                    false -> |vals|::wadd64(lane, |vals|::wshl64(1u64, (sh - 1u64) as u8)) >> sh
+                };
+                match shifted > 255u64 {
+                    true -> 255u64,
+                    false -> shifted
+                }
+            },
+            37u8 -> sar64(sext16(raw), sh) & MASK_U16,
+            38u8 -> sar64(sext32(raw), sh) & MASK_U32,
+            39u8 -> raw & MASK_U8,
+            40u8 -> sext16(raw) & MASK_U32,
+            41u8 -> {
+                let round: u64 = match sh == 0u64 {
+                    true -> 0u64,
+                    false -> |vals|::wshl64(1u64, (sh - 1u64) as u8)
+                };
+                clamp_signed(sar64(|vals|::wadd64(sext16(raw), round), sh), 0u64, 255u64) & MASK_U8
+            },
+            62u8 -> raw & MASK_U16,
+            63u8 -> raw & MASK_U16,
+            64u8 -> raw & MASK_U32,
+            65u8 -> raw & MASK_U32,
+            68u8 -> raw & MASK_U8,
+            69u8 -> raw & MASK_U8,
+            70u8 -> raw & MASK_U8,
+            71u8 -> (raw & MASK_U32) >> sh,
+            73u8 -> |vals|::wshl64(raw & MASK_U16, sh as u8) & MASK_U16,
+            78u8 -> raw & MASK_U16,
+            79u8 -> raw & MASK_U16,
+            80u8 -> raw & MASK_U32,
+            81u8 -> raw & MASK_U32,
+            82u8 -> {
+                let signed_lane: u64 = sext8(raw);
+                match (signed_lane >> 63u64) != 0u64 {
+                    true -> |vals|::wsub64(0u64, signed_lane) & MASK_U8,
+                    false -> signed_lane & MASK_U8
+                }
+            },
+            83u8 -> raw & MASK_U8,
+            84u8 -> raw & MASK_U8,
+            86u8 -> (raw & MASK_U16) >> sh,
+            _ -> 0u64
+        }
+    }
+
+    machine fill_widen_dup_u8x4(
+        src: @[u64],
+        dst: @mutable [u64]
+    ) -> bool8 {
+        transition src.length >= 4u64 && dst.length >= 8u64 {
+            false -> false,
+            true -> {
+                dst[0u64] = src[0u64] & MASK_U8;
+                dst[1u64] = src[0u64] & MASK_U8;
+                dst[2u64] = src[1u64] & MASK_U8;
+                dst[3u64] = src[1u64] & MASK_U8;
+                dst[4u64] = src[2u64] & MASK_U8;
+                dst[5u64] = src[2u64] & MASK_U8;
+                dst[6u64] = src[3u64] & MASK_U8;
+                dst[7u64] = src[3u64] & MASK_U8;
+                true
+            }
+        }
+    }
+
+    machine fill_widen_in_lanes_u8x32(
+        src: @[u64],
+        dst: @mutable [u64],
+        offset: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= 16u64 && offset <= 8u64 && src.length >= 32u64 && dst.length >= 16u64
+        terminates by 16u64 - idx {
+        transition idx >= 16u64 {
+            true -> true,
+            false -> {
+                let src_idx: u64 = match idx < 8u64 {
+                    true -> offset + idx,
+                    false -> 16u64 + offset + (idx - 8u64)
+                };
+                dst[idx] = src[src_idx] & MASK_U8;
+                fill_widen_in_lanes_u8x32(src, dst, offset, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_deinterleave(
+        src: @[u64],
+        dst: @mutable [u64],
+        channels: u64,
+        samples: u64,
+        total: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= total && channels > 0u64 && samples > 0u64 && src.length >= total && dst.length >= total
+        terminates by total - idx {
+        transition idx >= total {
+            true -> true,
+            false -> {
+                let s_idx: u64 = |vals|::wadd64(|vals|::wmul64(idx % samples, channels), idx / samples);
+                transition s_idx < src.length {
+                    false -> false,
+                    true -> {
+                        dst[idx] = src[s_idx] & MASK_U8;
+                        fill_deinterleave(src, dst, channels, samples, total, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_interleave(
+        src: @[u64],
+        dst: @mutable [u64],
+        channels: u64,
+        samples: u64,
+        total: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= total && channels > 0u64 && samples > 0u64 && src.length >= total && dst.length >= total
+        terminates by total - idx {
+        transition idx >= total {
+            true -> true,
+            false -> {
+                let s_idx: u64 = |vals|::wadd64(|vals|::wmul64(idx % channels, samples), idx / channels);
+                transition s_idx < src.length {
+                    false -> false,
+                    true -> {
+                        dst[idx] = src[s_idx] & MASK_U8;
+                        fill_interleave(src, dst, channels, samples, total, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_movemask(
+        src: @[u64],
+        dst: @mutable [u64],
+        count: u64,
+        sign_bit: u64
+    ) -> bool8 {
+        transition count <= src.length && count <= 32u64 && dst.length >= 1u64 {
+            false -> false,
+            true -> {
+                dst[0u64] = movemask_loop(src, count, sign_bit, 0u64, 0u64);
+                true
+            }
+        }
+    }
+
+    machine movemask_loop(
+        src: @[u64],
+        count: u64,
+        sign_bit: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= count && count <= src.length && count <= 32u64
+        terminates by count - idx {
+        transition idx >= count {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = match (src[idx] & sign_bit) != 0u64 {
+                    true -> acc | |vals|::wshl64(1u64, idx as u8),
+                    false -> acc
+                };
+                movemask_loop(src, count, sign_bit, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine fill_shift_left_bytes(
+        src: @[u64],
+        dst: @mutable [u64],
+        sh: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= 16u64 && sh < 16u64 && src.length >= 16u64 && dst.length >= 16u64
+        terminates by 16u64 - idx {
+        transition idx >= 16u64 {
+            true -> true,
+            false -> {
+                dst[idx] = match idx >= sh {
+                    true -> src[idx - sh] & MASK_U8,
+                    false -> 0u64
+                };
+                fill_shift_left_bytes(src, dst, sh, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_shift_right_bytes(
+        src: @[u64],
+        dst: @mutable [u64],
+        sh: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= 16u64 && sh < 16u64 && src.length >= 16u64 && dst.length >= 16u64
+        terminates by 16u64 - idx {
+        transition idx >= 16u64 {
+            true -> true,
+            false -> {
+                dst[idx] = match idx + sh < 16u64 {
+                    true -> src[idx + sh] & MASK_U8,
+                    false -> 0u64
+                };
+                fill_shift_right_bytes(src, dst, sh, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_shuffle_u32x4(
+        src: @[u64],
+        dst: @mutable [u64],
+        control: u8,
+        idx: u64
+    ) -> bool8
+        requires idx <= 4u64 && src.length >= 4u64 && dst.length >= 4u64
+        terminates by 4u64 - idx {
+        transition idx >= 4u64 {
+            true -> true,
+            false -> {
+                let pick: u64 = ((control >>((idx * 2u64) as u8)) % 4u8) as u64;
+                dst[idx] = src[pick] & MASK_U32;
+                fill_shuffle_u32x4(src, dst, control, idx + 1u64)
+            }
+        }
+    }
+
+    // mode: 0=add, 1=min_u, 2=max_u, 3=min_i16, 4=max_i16, 5=min_i32, 6=max_i32
+    machine fill_reduce(
+        src: @[u64],
+        dst: @mutable [u64],
+        count: u64,
+        mode: u8,
+        mask: u64
+    ) -> bool8 {
+        transition count > 0u64 && count <= src.length && dst.length >= 1u64 {
+            false -> false,
+            true -> {
+                let init_acc: u64 = match mode == 0u8 {
+                    true -> 0u64,
+                    false -> src[0u64] & mask
+                };
+                dst[0u64] = reduce_loop(src, count, mode, mask, 0u64, init_acc) & mask;
+                true
+            }
+        }
+    }
+
+    machine reduce_loop(
+        src: @[u64],
+        count: u64,
+        mode: u8,
+        mask: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= count && count <= src.length
+        terminates by count - idx {
+        transition idx >= count {
+            true -> acc,
+            false -> {
+                let lane: u64 = src[idx] & mask;
+                let next: u64 = match mode {
+                    0u8 -> |vals|::wadd64(acc, lane) & mask,
+                    1u8 ->
+                        match lane < acc {
+                            true -> lane,
+                            false -> acc
+                        },
+                    2u8 ->
+                        match lane > acc {
+                            true -> lane,
+                            false -> acc
+                        },
+                    3u8 ->
+                        match slt64(sext16(lane), sext16(acc)) {
+                            true -> lane,
+                            false -> acc
+                        },
+                    4u8 ->
+                        match sgt64(sext16(lane), sext16(acc)) {
+                            true -> lane,
+                            false -> acc
+                        },
+                    5u8 ->
+                        match slt64(sext32(lane), sext32(acc)) {
+                            true -> lane,
+                            false -> acc
+                        },
+                    _ ->
+                        match sgt64(sext32(lane), sext32(acc)) {
+                            true -> lane,
+                            false -> acc
+                        }
+                };
+                reduce_loop(src, count, mode, mask, idx + 1u64, next)
+            }
+        }
+    }
+
+    machine fill_load_le(
+        src: @[u64],
+        dst: @mutable [u64],
+        lane_count: u64,
+        width: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= lane_count && width <= 8u64 && lane_count <= dst.length && lane_count *% width <= src.length
+        terminates by lane_count - idx {
+        transition idx >= lane_count {
+            true -> true,
+            false -> {
+                let base: u64 = |vals|::wmul64(idx, width);
+                transition base <= src.length && width <= src.length - base {
+                    false -> false,
+                    true -> {
+                        dst[idx] = load_u64_le_from_bytes(src, base, width, 0u64, 0u64);
+                        fill_load_le(src, dst, lane_count, width, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_store_le(
+        src: @[u64],
+        dst: @mutable [u64],
+        byte_count: u64,
+        width: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= byte_count && width > 0u64 && width <= 8u64 && byte_count <= dst.length && byte_count / width <= src.length
+        terminates by byte_count - idx {
+        transition idx >= byte_count {
+            true -> true,
+            false -> {
+                let lane_idx: u64 = idx / width;
+                let byte_off: u64 = idx % width;
+                transition lane_idx < src.length {
+                    false -> false,
+                    true -> {
+                        dst[idx] = (src[lane_idx] >>(byte_off * 8u64)) & MASK_U8;
+                        fill_store_le(src, dst, byte_count, width, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_packed_int_unary(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition sel_res.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 225u8 }),
+        true -> {
+            let specs: PackedUnarySpecs = int_un_specs(sel_res.value);
+            transition specs.ok {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 225u8 }),
+                true -> {
+                    let imm_limit: IntUnImm = int_un_imm_limit(sel_res.value);
+                    let imm_res: ImmRead = match imm_limit {
+                        IntUnImm::None -> ImmRead { ok: true, value: 0u8 },
+                        IntUnImm::Unbounded -> read_checked_imm(reader, semantic, 0u8),
+                        IntUnImm::Exclusive { limit } -> read_checked_imm(reader, semantic, limit)
+                    };
+                    transition imm_res.ok {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 225u8 }),
+                        true -> run_int_un(reader, semantic, stypes, vm, site, sel_res.value, specs, imm_res.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_int_un(
+    run_reader: @mutable |wire|::WireReader,
+    run_semantic: @[u8],
+    run_stypes: @[|structural|::StructuralRow],
+    run_vm: @mutable |st|::InterpreterState,
+    run_site: @|operations|::Operation,
+    selector: u8,
+    specs: PackedUnarySpecs,
+    imm_byte: u8
+) -> |eng|::OpOutcome {
+    let src_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+        run_reader,
+        run_semantic,
+        run_stypes,
+        run_vm,
+        |tags|::ACCESS_SHARED_BORROW,
+        false
+    );
+    transition src_arg.status == |codec|::CODEC_OK && validate_packed_result(run_semantic, run_stypes, run_vm, run_site, specs.out) {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 225u8 }),
+        true -> {
+            mutable in_buf: [u64; 64];
+            mutable out_buf: [u64; 64];
+            transition specs.out.lanes <= out_buf.length && read_int_lanes(
+                    run_semantic,
+                    run_stypes,
+                    run_vm,
+                    src_arg.binding,
+                    specs.input,
+                    @mutable in_buf[..],
+                    specs.allow_short
+                ) && fill_int_un(selector, @in_buf[..], imm_byte, @mutable out_buf[..], specs.out.lanes) {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 226u8 }),
+                true -> commit_int_lanes(run_vm, run_site, specs.out, @out_buf[..])
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Tag 156: PackedIntegerTernary (selectors 0..=9)
+// ============================================================================
+
+machine int_tern_specs(
+    selector: u8
+) -> PackedTernarySpecs {
+    match selector {
+        0u8 -> tern_specs(u8_spec(16u64), u8_spec(16u64), u8_spec(16u64), u8_spec(16u64)),
+        1u8 -> tern_specs(i16_spec(8u64), i16_spec(8u64), i16_spec(8u64), i16_spec(8u64)),
+        2u8 -> tern_specs(i16_spec(8u64), i16_spec(8u64), i16_spec(8u64), i16_spec(8u64)),
+        3u8 -> tern_specs(u8_spec(8u64), u8_spec(8u64), u16_spec(8u64), u16_spec(8u64)),
+        4u8 -> tern_specs(u8_spec(16u64), u8_spec(16u64), u32_spec(4u64), u32_spec(4u64)),
+        5u8 -> tern_specs(i8_spec(16u64), i8_spec(16u64), i32_spec(4u64), i32_spec(4u64)),
+        6u8 -> tern_specs(u8_spec(16u64), i8_spec(16u64), i32_spec(4u64), i32_spec(4u64)),
+        7u8 -> tern_specs(i8_spec(32u64), i8_spec(32u64), i32_spec(8u64), i32_spec(8u64)),
+        8u8 -> tern_specs(u8_spec(32u64), i8_spec(32u64), i32_spec(8u64), i32_spec(8u64)),
+        9u8 -> tern_specs(u8_spec(64u64), i8_spec(64u64), i32_spec(16u64), i32_spec(16u64)),
+        _ -> PackedTernarySpecs {
+                ok: false,
+                first: invalid_spec(),
+                second: invalid_spec(),
+                third: invalid_spec(),
+                out: invalid_spec()
+            }
+    }
+}
+
+machine fill_dot_add_loop(
+    first: @[u64],
+    second: @[u64],
+    third: @[u64],
+    out: @mutable [u64],
+    groups: u64,
+    first_signed: bool8,
+    second_signed: bool8,
+    group: u64
+) -> bool8
+    requires group <= groups && groups <= 16u64 && third.length >= groups && out.length >= groups
+    terminates by groups - group {
+    transition group >= groups {
+        true -> true,
+        false -> {
+            let base: u64 = group + group + group + group;
+            let idx1: u64 = base + 1u64;
+            let idx2: u64 = base + 2u64;
+            let idx3: u64 = base + 3u64;
+            transition base < first.length && idx1 < first.length && idx2 < first.length && idx3 < first.length && base < second.length && idx1 < second.length
+                    && idx2 < second.length && idx3 < second.length {
+                false -> false,
+                true -> {
+                    let p0: u64 = dot_prod_lane(first[base], second[base], first_signed, second_signed);
+                    let p1: u64 = dot_prod_lane(first[idx1], second[idx1], first_signed, second_signed);
+                    let p2: u64 = dot_prod_lane(first[idx2], second[idx2], first_signed, second_signed);
+                    let p3: u64 = dot_prod_lane(first[idx3], second[idx3], first_signed, second_signed);
+                    let s01: u64 = |vals|::wadd64(p0, p1);
+                    let s23: u64 = |vals|::wadd64(p2, p3);
+                    out[group] = |vals|::wadd64(third[group] & MASK_U32, |vals|::wadd64(s01, s23)) & MASK_U32;
+                    fill_dot_add_loop(first, second, third, out, groups, first_signed, second_signed, group + 1u64)
+                }
+            }
+        }
+    }
+
+    machine dot_prod_lane(
+        first_byte: u64,
+        second_byte: u64,
+        first_signed: bool8,
+        second_signed: bool8
+    ) -> u64 {
+        let first_val: u64 = match first_signed {
+            true -> sext8(first_byte),
+            false -> first_byte & MASK_U8
+        };
+        let second_val: u64 = match second_signed {
+            true -> sext8(second_byte),
+            false -> second_byte & MASK_U8
+        };
+        |vals|::wmul64(first_val, second_val)
+    }
+}
+
+machine exec_packed_int_ternary(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition sel_res.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
+        true -> {
+            let specs: PackedTernarySpecs = int_tern_specs(sel_res.value);
+            transition specs.ok {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
+                true -> exec_int_tern_body(reader, semantic, stypes, vm, site, sel_res.value, specs)
+            }
+        }
+    }
+}
+
+machine exec_int_tern_body(
+    body_reader: @mutable |wire|::WireReader,
+    body_semantic: @[u8],
+    body_stypes: @[|structural|::StructuralRow],
+    body_vm: @mutable |st|::InterpreterState,
+    body_site: @|operations|::Operation,
+    selector: u8,
+    specs: PackedTernarySpecs
+) -> |eng|::OpOutcome {
+    let first_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+        body_reader,
+        body_semantic,
+        body_stypes,
+        body_vm,
+        |tags|::ACCESS_SHARED_BORROW,
+        false
+    );
+    transition first_arg.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
+        true -> {
+            let second_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+                body_reader,
+                body_semantic,
+                body_stypes,
+                body_vm,
+                |tags|::ACCESS_SHARED_BORROW,
+                false
+            );
+            transition second_arg.status == |codec|::CODEC_OK {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
+                true -> {
+                    let third_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+                        body_reader,
+                        body_semantic,
+                        body_stypes,
+                        body_vm,
+                        |tags|::ACCESS_SHARED_BORROW,
+                        false
+                    );
+                    transition third_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
+                        true ->
+                            run_int_tern(
+                                body_semantic,
+                                body_stypes,
+                                body_vm,
+                                body_site,
+                                selector,
+                                specs,
+                                first_arg.binding,
+                                second_arg.binding,
+                                third_arg.binding
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_int_tern(
+    run_semantic: @[u8],
+    run_stypes: @[|structural|::StructuralRow],
+    run_vm: @mutable |st|::InterpreterState,
+    run_site: @|operations|::Operation,
+    selector: u8,
+    specs: PackedTernarySpecs,
+    first_binding: |st|::PlaceBinding,
+    second_binding: |st|::PlaceBinding,
+    third_binding: |st|::PlaceBinding
+) -> |eng|::OpOutcome {
+    mutable first_buf: [u64; 64];
+    mutable second_buf: [u64; 64];
+    mutable third_buf: [u64; 64];
+    mutable out_buf: [u64; 64];
+    let inputs_ok: bool8 = read_int_lanes(run_semantic, run_stypes, run_vm, first_binding, specs.first, @mutable first_buf[..], false) && read_int_lanes(
+        run_semantic,
+        run_stypes,
+        run_vm,
+        second_binding,
+        specs.second,
+        @mutable second_buf[..],
+        false
+    ) && read_int_lanes(run_semantic, run_stypes, run_vm, third_binding, specs.third, @mutable third_buf[..], false);
+    let filled: bool8 = inputs_ok && fill_int_tern(selector, @first_buf[..], @second_buf[..], @third_buf[..], @mutable out_buf[..]);
+    transition filled {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 228u8 }),
+        true -> commit_int_lanes(run_vm, run_site, specs.out, @out_buf[..])
+    }
+}
+
+machine fill_int_tern(
+    sel: u8,
+    first_lanes: @[u64],
+    second_lanes: @[u64],
+    third_lanes: @[u64],
+    out: @mutable [u64]
+) -> bool8
+    requires first_lanes.length >= 64u64 && second_lanes.length >= 64u64 && third_lanes.length >= 64u64 && out.length >= 64u64 {
+    match sel {
+        0u8 -> fill_tbl2(first_lanes, second_lanes, third_lanes, out, 0u64),
+        1u8 -> fill_madd_i16(first_lanes, second_lanes, third_lanes, out, false, 0u64),
+        2u8 -> fill_madd_i16(first_lanes, second_lanes, third_lanes, out, true, 0u64),
+        3u8 -> fill_wmadd_u8(first_lanes, second_lanes, third_lanes, out, 0u64),
+        4u8 -> fill_dot_add_loop(first_lanes, second_lanes, third_lanes, out, 4u64, false, false, 0u64),
+        5u8 -> fill_dot_add_loop(first_lanes, second_lanes, third_lanes, out, 4u64, true, true, 0u64),
+        6u8 -> fill_dot_add_loop(first_lanes, second_lanes, third_lanes, out, 4u64, false, true, 0u64),
+        7u8 -> fill_dot_add_loop(first_lanes, second_lanes, third_lanes, out, 8u64, true, true, 0u64),
+        8u8 -> fill_dot_add_loop(first_lanes, second_lanes, third_lanes, out, 8u64, false, true, 0u64),
+        9u8 -> fill_dot_add_loop(first_lanes, second_lanes, third_lanes, out, 16u64, false, true, 0u64),
+        _ -> false
+    }
+}
+
+machine fill_tbl2(
+    first_lanes: @[u64],
+    second_lanes: @[u64],
+    third_lanes: @[u64],
+    out: @mutable [u64],
+    idx: u64
+) -> bool8
+    requires idx <= 16u64 && first_lanes.length >= 16u64 && second_lanes.length >= 16u64 && third_lanes.length >= 16u64 && out.length >= 16u64
+    terminates by 16u64 - idx {
+    transition idx >= 16u64 {
+        true -> true,
+        false -> {
+            let pick: u64 = third_lanes[idx] & MASK_U8;
+            out[idx] = match {
+                pick < 16u64 -> first_lanes[pick] & MASK_U8,
+                pick < 32u64 -> second_lanes[pick - 16u64] & MASK_U8,
+                _ -> 0u64
+            };
+            fill_tbl2(first_lanes, second_lanes, third_lanes, out, idx + 1u64)
+        }
+    }
+}
+
+machine fill_madd_i16(
+    first_lanes: @[u64],
+    second_lanes: @[u64],
+    third_lanes: @[u64],
+    out: @mutable [u64],
+    is_sub: bool8,
+    idx: u64
+) -> bool8
+    requires idx <= 8u64 && first_lanes.length >= 8u64 && second_lanes.length >= 8u64 && third_lanes.length >= 8u64 && out.length >= 8u64
+    terminates by 8u64 - idx {
+    transition idx >= 8u64 {
+        true -> true,
+        false -> {
+            let prod: u64 = |vals|::wmul64(sext16(first_lanes[idx]), sext16(second_lanes[idx])) & MASK_U16;
+            out[idx] = match is_sub {
+                true -> |vals|::wsub64(third_lanes[idx], prod) & MASK_U16,
+                false -> |vals|::wadd64(third_lanes[idx], prod) & MASK_U16
+            };
+            fill_madd_i16(first_lanes, second_lanes, third_lanes, out, is_sub, idx + 1u64)
+        }
+    }
+}
+
+machine fill_wmadd_u8(
+    first_lanes: @[u64],
+    second_lanes: @[u64],
+    third_lanes: @[u64],
+    out: @mutable [u64],
+    idx: u64
+) -> bool8
+    requires idx <= 8u64 && first_lanes.length >= 8u64 && second_lanes.length >= 8u64 && third_lanes.length >= 8u64 && out.length >= 8u64
+    terminates by 8u64 - idx {
+    transition idx >= 8u64 {
+        true -> true,
+        false -> {
+            let prod: u64 = (first_lanes[idx] & MASK_U8) * (second_lanes[idx] & MASK_U8);
+            out[idx] = |vals|::wadd64(third_lanes[idx] & MASK_U16, prod) & MASK_U16;
+            fill_wmadd_u8(first_lanes, second_lanes, third_lanes, out, idx + 1u64)
+        }
+    }
+}
+
+// ============================================================================
+// Tag 148: PackedFloatBinary (29 valid selectors; retired 3, 7 rejected)
+// ============================================================================
+
+machine flt_bin_specs(
+    selector: u8
+) -> PackedBinarySpecs {
+    match selector {
+        0u8 -> bin_same(f32_spec(4u64)),
+        1u8 -> bin_same(f32_spec(4u64)),
+        2u8 -> bin_same(f32_spec(4u64)),
+        4u8 -> bin_same(f32_spec(8u64)),
+        5u8 -> bin_same(f32_spec(8u64)),
+        6u8 -> bin_same(f32_spec(8u64)),
+        8u8 -> bin_same(f32_spec(4u64)),
+        9u8 -> bin_same(f64_spec(2u64)),
+        10u8 -> bin_same(f64_spec(2u64)),
+        11u8 -> bin_same(f64_spec(2u64)),
+        12u8 -> bin_same(f64_spec(2u64)),
+        13u8 -> bin_specs(f32_spec(4u64), f32_spec(4u64), u32_spec(4u64)),
+        14u8 -> bin_specs(f32_spec(4u64), f32_spec(4u64), u32_spec(4u64)),
+        15u8 -> bin_specs(f32_spec(4u64), f32_spec(4u64), u32_spec(4u64)),
+        16u8 -> bin_specs(f64_spec(2u64), f64_spec(2u64), u64_spec(2u64)),
+        17u8 -> bin_specs(f64_spec(2u64), f64_spec(2u64), u64_spec(2u64)),
+        18u8 -> bin_specs(f64_spec(2u64), f64_spec(2u64), u64_spec(2u64)),
+        19u8 -> bin_same(f32_spec(4u64)),
+        20u8 -> bin_same(f32_spec(4u64)),
+        21u8 -> bin_same(f64_spec(2u64)),
+        22u8 -> bin_same(f64_spec(2u64)),
+        23u8 -> bin_same(f32_spec(8u64)),
+        24u8 -> bin_same(f32_spec(8u64)),
+        25u8 -> bin_same(f32_spec(16u64)),
+        26u8 -> bin_same(f32_spec(16u64)),
+        27u8 -> bin_specs(f32_spec(4u64), f32_spec(4u64), f32_spec(8u64)),
+        28u8 -> bin_specs(f32_spec(8u64), f32_spec(8u64), u32_spec(8u64)),
+        29u8 -> bin_specs(f32_spec(8u64), f32_spec(8u64), u32_spec(8u64)),
+        30u8 -> bin_specs(f32_spec(8u64), f32_spec(8u64), u32_spec(8u64)),
+        _ -> PackedBinarySpecs {
+                ok: false,
+                left: invalid_spec(),
+                right: invalid_spec(),
+                out: invalid_spec()
+            }
+    }
+}
+
+machine exec_packed_float_binary(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition sel_res.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 229u8 }),
+        true -> {
+            let specs: PackedBinarySpecs = flt_bin_specs(sel_res.value);
+            transition specs.ok {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 229u8 }),
+                true -> exec_flt_bin_body(reader, semantic, stypes, vm, site, sel_res.value, specs)
+            }
+        }
+    }
+}
+
+machine exec_flt_bin_body(
+    body_reader: @mutable |wire|::WireReader,
+    body_semantic: @[u8],
+    body_stypes: @[|structural|::StructuralRow],
+    body_vm: @mutable |st|::InterpreterState,
+    body_site: @|operations|::Operation,
+    selector: u8,
+    specs: PackedBinarySpecs
+) -> |eng|::OpOutcome {
+    let left_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+        body_reader,
+        body_semantic,
+        body_stypes,
+        body_vm,
+        |tags|::ACCESS_SHARED_BORROW,
+        false
+    );
+    transition left_arg.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 229u8 }),
+        true -> {
+            let right_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+                body_reader,
+                body_semantic,
+                body_stypes,
+                body_vm,
+                |tags|::ACCESS_SHARED_BORROW,
+                false
+            );
+            transition right_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 229u8 }),
+                true -> {
+                    mutable left_buf: [u64; 16];
+                    mutable right_buf: [u64; 16];
+                    mutable out_buf: [u64; 16];
+                    let inputs_ok: bool8 = read_float_lanes(body_semantic, body_stypes, body_vm, left_arg.binding, specs.left, @mutable left_buf[..])
+                        && read_float_lanes(body_semantic, body_stypes, body_vm, right_arg.binding, specs.right, @mutable right_buf[..]);
+                    transition inputs_ok && fill_flt_bin(selector, @left_buf[..], @right_buf[..], @mutable out_buf[..], specs.out.lanes) {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 230u8 }),
+                        true ->
+                            match specs.out.tag == |places|::SCALAR_INTEGER {
+                                true -> commit_int_lanes(body_vm, body_site, specs.out, @out_buf[..]),
+                                false -> commit_float_lanes(body_vm, body_site, specs.out, @out_buf[..])
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_flt_bin(
+    sel: u8,
+    left: @[u64],
+    right: @[u64],
+    out: @mutable [u64],
+    count: u64
+) -> bool8
+    requires left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64 {
+    match sel == 27u8 {
+        true -> fill_concat_f32x4(left, right, out, 0u64),
+        false ->
+            match count <= left.length && count <= right.length && count <= out.length {
+                false -> false,
+                true -> {
+                    fill_flt_bin_loop(sel, left, right, out, 0u64, count);
+                    true
+                }
+            }
+    }
+}
+
+machine fill_concat_f32x4(
+    left: @[u64],
+    right: @[u64],
+    out: @mutable [u64],
+    idx: u64
+) -> bool8
+    requires idx <= 8u64 && left.length >= 4u64 && right.length >= 4u64 && out.length >= 8u64
+    terminates by 8u64 - idx {
+    transition idx >= 8u64 {
+        true -> true,
+        false -> {
+            out[idx] = match idx < 4u64 {
+                true -> left[idx],
+                false -> right[idx - 4u64]
+            } & MASK_U32;
+            fill_concat_f32x4(left, right, out, idx + 1u64)
+        }
+    }
+}
+
+machine fill_flt_bin_loop(
+    sel: u8,
+    left: @[u64],
+    right: @[u64],
+    out: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= left.length && count <= right.length && count <= out.length
+    terminates by count - idx {
+    transition idx >= count {
+        true -> {},
+        false -> {
+            out[idx] = eval_flt_bin_lane(sel, left[idx], right[idx]);
+            fill_flt_bin_loop(sel, left, right, out, idx + 1u64, count)
+        }
+    }
+}
+
+machine eval_flt_bin_lane(
+    sel: u8,
+    left_bits: u64,
+    right_bits: u64
+) -> u64 {
+    match sel {
+        0u8 -> eval_float_binary_bits(true, |num_imp|::OP_ADD, left_bits, right_bits),
+        1u8 -> eval_float_binary_bits(true, |num_imp|::OP_SUBTRACT, left_bits, right_bits),
+        2u8 -> eval_float_binary_bits(true, |num_imp|::OP_MULTIPLY, left_bits, right_bits),
+        4u8 -> eval_float_binary_bits(true, |num_imp|::OP_ADD, left_bits, right_bits),
+        5u8 -> eval_float_binary_bits(true, |num_imp|::OP_SUBTRACT, left_bits, right_bits),
+        6u8 -> eval_float_binary_bits(true, |num_imp|::OP_MULTIPLY, left_bits, right_bits),
+        8u8 -> eval_float_binary_bits(true, |num_imp|::OP_DIVIDE, left_bits, right_bits),
+        9u8 -> eval_float_binary_bits(false, |num_imp|::OP_ADD, left_bits, right_bits),
+        10u8 -> eval_float_binary_bits(false, |num_imp|::OP_SUBTRACT, left_bits, right_bits),
+        11u8 -> eval_float_binary_bits(false, |num_imp|::OP_MULTIPLY, left_bits, right_bits),
+        12u8 -> eval_float_binary_bits(false, |num_imp|::OP_DIVIDE, left_bits, right_bits),
+        13u8 -> eval_float_cmp_mask(true, |num_imp|::CMP_EQUAL, left_bits, right_bits),
+        14u8 -> eval_float_cmp_mask(true, |num_imp|::CMP_LESS, left_bits, right_bits),
+        15u8 -> eval_float_cmp_mask(true, |num_imp|::CMP_LESS_OR_EQUAL, left_bits, right_bits),
+        16u8 -> eval_float_cmp_mask(false, |num_imp|::CMP_EQUAL, left_bits, right_bits),
+        17u8 -> eval_float_cmp_mask(false, |num_imp|::CMP_LESS, left_bits, right_bits),
+        18u8 -> eval_float_cmp_mask(false, |num_imp|::CMP_LESS_OR_EQUAL, left_bits, right_bits),
+        19u8 -> |f16|::ieee_min_num_f32_bits((left_bits & MASK_U32) as u32, (right_bits & MASK_U32) as u32) as u64,
+        20u8 -> |f16|::ieee_max_num_f32_bits((left_bits & MASK_U32) as u32, (right_bits & MASK_U32) as u32) as u64,
+        21u8 -> ieee_min_num_f64_bits(left_bits, right_bits),
+        22u8 -> ieee_max_num_f64_bits(left_bits, right_bits),
+        23u8 -> |f16|::ieee_min_num_f32_bits((left_bits & MASK_U32) as u32, (right_bits & MASK_U32) as u32) as u64,
+        24u8 -> |f16|::ieee_max_num_f32_bits((left_bits & MASK_U32) as u32, (right_bits & MASK_U32) as u32) as u64,
+        25u8 -> eval_float_binary_bits(true, |num_imp|::OP_ADD, left_bits, right_bits),
+        26u8 -> eval_float_binary_bits(true, |num_imp|::OP_MULTIPLY, left_bits, right_bits),
+        28u8 -> eval_float_cmp_mask(true, |num_imp|::CMP_EQUAL, left_bits, right_bits),
+        29u8 -> eval_float_cmp_mask(true, |num_imp|::CMP_LESS, left_bits, right_bits),
+        30u8 -> eval_float_cmp_mask(true, |num_imp|::CMP_LESS_OR_EQUAL, left_bits, right_bits),
+        _ -> 0u64
+    }
+}
+
+// ============================================================================
+// Tag 153: PackedFloatUnary (all 30 selectors 0..=29)
+// Legacy selectors (12, 13, 21, 22, 23, 24) keep delegating to scalar_ops so
+// the synthetic zero-stype test in `engine_test.omg` remains valid.
+// ============================================================================
+
+machine flt_un_specs(
+    selector: u8
+) -> PackedUnarySpecs {
+    match selector {
+        0u8 -> un_specs(f32_spec(1u64), f32_spec(8u64), false),
+        1u8 -> un_specs(f32_spec(8u64), f32_spec(1u64), false),
+        2u8 -> un_specs(f32_spec(4u64), f32_spec(4u64), false),
+        3u8 -> un_specs(f64_spec(2u64), f64_spec(2u64), false),
+        4u8 -> un_specs(i32_spec(4u64), f32_spec(4u64), false),
+        5u8 -> un_specs(f32_spec(4u64), i32_spec(4u64), false),
+        6u8 -> un_specs(f32_spec(4u64), f32_spec(4u64), false),
+        7u8 -> un_specs(f32_spec(4u64), f32_spec(4u64), false),
+        8u8 -> un_specs(f32_spec(4u64), f32_spec(4u64), false),
+        9u8 -> un_specs(f64_spec(2u64), f64_spec(2u64), false),
+        10u8 -> un_specs(f64_spec(2u64), f64_spec(2u64), false),
+        11u8 -> un_specs(f32_spec(4u64), f32_spec(1u64), false),
+        14u8 -> un_specs(f64_spec(2u64), f64_spec(1u64), false),
+        15u8 -> un_specs(f64_spec(2u64), f64_spec(1u64), false),
+        16u8 -> un_specs(f64_spec(2u64), f64_spec(1u64), false),
+        17u8 -> un_specs(u8_spec(16u64), f32_spec(4u64), false),
+        18u8 -> un_specs(f32_spec(4u64), u8_spec(16u64), false),
+        19u8 -> un_specs(u8_spec(16u64), f64_spec(2u64), false),
+        20u8 -> un_specs(f64_spec(2u64), u8_spec(16u64), false),
+        25u8 -> un_specs(f32_spec(8u64), i32_spec(8u64), false),
+        26u8 -> un_specs(i32_spec(8u64), f32_spec(8u64), false),
+        27u8 -> un_specs(f32_spec(8u64), f32_spec(4u64), false),
+        28u8 -> un_specs(f32_spec(8u64), f32_spec(4u64), false),
+        29u8 -> un_specs(f32_spec(8u64), f32_spec(8u64), false),
+        _ -> PackedUnarySpecs {
+                ok: false,
+                input: invalid_spec(),
+                out: invalid_spec(),
+                allow_short: false
+            }
+    }
+}
+
+machine exec_packed_float_unary(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition sel_res.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 211u8 }),
+        true -> {
+            let selector: u8 = sel_res.value;
+            let is_legacy: bool8 = selector == 12u8 || selector == 13u8 || selector == 21u8 || selector == 22u8 || selector == 23u8 || selector == 24u8;
+            transition is_legacy {
+                true ->
+                    |scalar_ops|::exec_packed_float_unary_legacy(reader, semantic, stypes, vm, selector, site.place != 0u64, site.place, site.structural_type),
+                false -> exec_packed_float_unary_strict(reader, semantic, stypes, vm, site, selector)
+            }
+        }
+    }
+}
+
+machine exec_packed_float_unary_strict(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation,
+    selector: u8
+) -> |eng|::OpOutcome {
+    let specs: PackedUnarySpecs = flt_un_specs(selector);
+    transition specs.ok {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 231u8 }),
+        true -> {
+            let ctrl_res: ImmRead = match selector == 7u8 {
+                true -> read_checked_imm(reader, semantic, 0u8),
+                false -> ImmRead { ok: true, value: 0u8 }
+            };
+            transition ctrl_res.ok {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 231u8 }),
+                true -> run_flt_un_strict(reader, semantic, stypes, vm, site, selector, specs, ctrl_res.value)
+            }
+        }
+    }
+}
+
+machine run_flt_un_strict(
+    run_reader: @mutable |wire|::WireReader,
+    run_semantic: @[u8],
+    run_stypes: @[|structural|::StructuralRow],
+    run_vm: @mutable |st|::InterpreterState,
+    run_site: @|operations|::Operation,
+    run_selector: u8,
+    specs: PackedUnarySpecs,
+    control: u8
+) -> |eng|::OpOutcome {
+    let src_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+        run_reader,
+        run_semantic,
+        run_stypes,
+        run_vm,
+        |tags|::ACCESS_SHARED_BORROW,
+        false
+    );
+    transition src_arg.status == |codec|::CODEC_OK && validate_packed_result(run_semantic, run_stypes, run_vm, run_site, specs.out) {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 231u8 }),
+        true -> {
+            mutable in_buf: [u64; 16];
+            mutable out_buf: [u64; 16];
+            let read_ok: bool8 = match specs.input.tag == |places|::SCALAR_INTEGER {
+                true -> read_int_lanes(run_semantic, run_stypes, run_vm, src_arg.binding, specs.input, @mutable in_buf[..], false),
+                false -> read_float_lanes(run_semantic, run_stypes, run_vm, src_arg.binding, specs.input, @mutable in_buf[..])
+            };
+            transition read_ok && fill_flt_un(run_selector, @in_buf[..], control, @mutable out_buf[..]) {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 232u8 }),
+                true ->
+                    match specs.out.tag == |places|::SCALAR_INTEGER {
+                        true -> commit_int_lanes(run_vm, run_site, specs.out, @out_buf[..]),
+                        false -> commit_float_lanes(run_vm, run_site, specs.out, @out_buf[..])
+                    }
+            }
+        }
+    }
+}
+
+machine fill_flt_un(
+    sel: u8,
+    src: @[u64],
+    ctrl: u8,
+    out: @mutable [u64]
+) -> bool8
+    requires src.length >= 16u64 && out.length >= 16u64 {
+    match sel {
+        0u8 -> {
+            fill_splat_f32x8(src[0u64], out, 0u64);
+            true
+        },
+        1u8 -> {
+            let p0: u64 = eval_float_binary_bits(true, |num_imp|::OP_ADD, src[0u64], src[4u64]);
+            let p1: u64 = eval_float_binary_bits(true, |num_imp|::OP_ADD, src[1u64], src[5u64]);
+            let p2: u64 = eval_float_binary_bits(true, |num_imp|::OP_ADD, src[2u64], src[6u64]);
+            let p3: u64 = eval_float_binary_bits(true, |num_imp|::OP_ADD, src[3u64], src[7u64]);
+            let s01: u64 = eval_float_binary_bits(true, |num_imp|::OP_ADD, p0, p1);
+            let s23: u64 = eval_float_binary_bits(true, |num_imp|::OP_ADD, p2, p3);
+            out[0u64] = eval_float_binary_bits(true, |num_imp|::OP_ADD, s01, s23);
+            true
+        },
+        2u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 4u64);
+            true
+        },
+        3u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 2u64);
+            true
+        },
+        4u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 4u64);
+            true
+        },
+        5u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 4u64);
+            true
+        },
+        6u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 4u64);
+            true
+        },
+        7u8 -> {
+            fill_shuffle_f32x4(src, out, ctrl, 0u64);
+            true
+        },
+        8u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 4u64);
+            true
+        },
+        9u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 2u64);
+            true
+        },
+        10u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 2u64);
+            true
+        },
+        11u8 -> {
+            let s01: u64 = eval_float_binary_bits(true, |num_imp|::OP_ADD, src[0u64], src[1u64]);
+            let s23: u64 = eval_float_binary_bits(true, |num_imp|::OP_ADD, src[2u64], src[3u64]);
+            out[0u64] = eval_float_binary_bits(true, |num_imp|::OP_ADD, s01, s23);
+            true
+        },
+        14u8 -> {
+            out[0u64] = eval_float_binary_bits(false, |num_imp|::OP_ADD, src[0u64], src[1u64]);
+            true
+        },
+        15u8 -> {
+            out[0u64] = ieee_min_num_f64_bits(src[0u64], src[1u64]);
+            true
+        },
+        16u8 -> {
+            out[0u64] = ieee_max_num_f64_bits(src[0u64], src[1u64]);
+            true
+        },
+        17u8 -> {
+            fill_load_le_flt(src, out, 4u64, 4u64, 0u64);
+            true
+        },
+        18u8 -> {
+            fill_store_le_flt(src, out, 4u64, 0u64);
+            true
+        },
+        19u8 -> {
+            fill_load_le_flt(src, out, 2u64, 8u64, 0u64);
+            true
+        },
+        20u8 -> {
+            fill_store_le_flt(src, out, 8u64, 0u64);
+            true
+        },
+        25u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 8u64);
+            true
+        },
+        26u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 8u64);
+            true
+        },
+        27u8 -> {
+            fill_copy_f32_half(src, out, 0u64, 0u64);
+            true
+        },
+        28u8 -> {
+            fill_copy_f32_half(src, out, 4u64, 0u64);
+            true
+        },
+        29u8 -> {
+            fill_flt_un_map(sel, src, out, 0u64, 8u64);
+            true
+        },
+        _ -> false
+    }
+}
+
+machine fill_splat_f32x8(
+    val_bits: u64,
+    out: @mutable [u64],
+    idx: u64
+)
+    requires idx <= 8u64 && out.length >= 8u64
+    terminates by 8u64 - idx {
+    transition idx >= 8u64 {
+        true -> {},
+        false -> {
+            out[idx] = val_bits & MASK_U32;
+            fill_splat_f32x8(val_bits, out, idx + 1u64)
+        }
+    }
+}
+
+machine fill_shuffle_f32x4(
+    src: @[u64],
+    dst_out: @mutable [u64],
+    ctrl: u8,
+    idx: u64
+)
+    requires idx <= 4u64 && src.length >= 4u64 && dst_out.length >= 4u64
+    terminates by 4u64 - idx {
+    transition idx >= 4u64 {
+        true -> {},
+        false -> {
+            let pick: u64 = ((ctrl >>((idx * 2u64) as u8)) % 4u8) as u64;
+            dst_out[idx] = src[pick] & MASK_U32;
+            fill_shuffle_f32x4(src, dst_out, ctrl, idx + 1u64)
+        }
+    }
+}
+
+machine fill_copy_f32_half(
+    src: @[u64],
+    out: @mutable [u64],
+    offset: u64,
+    idx: u64
+)
+    requires idx <= 4u64 && offset <= 4u64 && src.length >= offset + 4u64 && out.length >= 4u64
+    terminates by 4u64 - idx {
+    transition idx >= 4u64 {
+        true -> {},
+        false -> {
+            out[idx] = src[offset + idx] & MASK_U32;
+            fill_copy_f32_half(src, out, offset, idx + 1u64)
+        }
+    }
+}
+
+machine fill_load_le_flt(
+    src: @[u64],
+    out: @mutable [u64],
+    lanes: u64,
+    width: u64,
+    idx: u64
+)
+    requires idx <= lanes && width <= 8u64 && lanes <= out.length && lanes *% width <= src.length
+    terminates by lanes - idx {
+    transition idx >= lanes {
+        true -> {},
+        false -> {
+            let base: u64 = |vals|::wmul64(idx, width);
+            transition base <= src.length && width <= src.length - base {
+                false -> {},
+                true -> {
+                    out[idx] = load_u64_le_from_bytes(src, base, width, 0u64, 0u64);
+                    fill_load_le_flt(src, out, lanes, width, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine fill_store_le_flt(
+    src: @[u64],
+    out: @mutable [u64],
+    width: u64,
+    idx: u64
+)
+    requires idx <= 16u64 && width > 0u64 && width <= 8u64 && out.length >= 16u64 && 16u64 / width <= src.length
+    terminates by 16u64 - idx {
+    transition idx >= 16u64 {
+        true -> {},
+        false -> {
+            let lane_idx: u64 = idx / width;
+            let byte_off: u64 = idx % width;
+            transition lane_idx < src.length {
+                false -> {},
+                true -> {
+                    out[idx] = (src[lane_idx] >>(byte_off * 8u64)) & MASK_U8;
+                    fill_store_le_flt(src, out, width, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine fill_flt_un_map(
+    sel: u8,
+    src: @[u64],
+    out: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= src.length && count <= out.length
+    terminates by count - idx {
+    transition idx >= count {
+        true -> {},
+        false -> {
+            let lane_bits: u64 = src[idx];
+            out[idx] = match sel {
+                2u8 -> eval_float_sqrt_bits(true, lane_bits),
+                3u8 -> eval_float_sqrt_bits(false, lane_bits),
+                4u8 -> eval_i32_to_f32_bits(lane_bits),
+                5u8 -> eval_f32_to_i32_sat_bits(lane_bits),
+                6u8 -> (lane_bits ^ (SIGN_BIT_F32 as u64)) & MASK_U32,
+                8u8 -> (lane_bits & (ABS_MASK_F32 as u64)) & MASK_U32,
+                9u8 -> lane_bits & ABS_MASK_F64,
+                10u8 -> lane_bits ^ SIGN_BIT_F64,
+                25u8 -> eval_f32_to_i32_sat_bits(lane_bits),
+                26u8 -> eval_i32_to_f32_bits(lane_bits),
+                29u8 -> (lane_bits ^ (SIGN_BIT_F32 as u64)) & MASK_U32,
+                _ -> 0u64
+            };
+            fill_flt_un_map(sel, src, out, idx + 1u64, count)
+        }
+    }
+}
+
+// ============================================================================
+// Tag 149: PackedFloatTernary (6 valid selectors; retired 1, 2, 4 rejected)
+// Note: FmaF32x4 (0) and FmaF64x2 (5) compute `a * b + c`.
+//       FmaF32x8 (3) and FmaF32x16 (7) keep the accumulator in `a`: `b * c + a`.
+// ============================================================================
+
+machine flt_tern_specs(
+    selector: u8
+) -> PackedTernarySpecs {
+    match selector {
+        0u8 -> tern_specs(f32_spec(4u64), f32_spec(4u64), f32_spec(4u64), f32_spec(4u64)),
+        3u8 -> tern_specs(f32_spec(8u64), f32_spec(8u64), f32_spec(8u64), f32_spec(8u64)),
+        5u8 -> tern_specs(f64_spec(2u64), f64_spec(2u64), f64_spec(2u64), f64_spec(2u64)),
+        6u8 -> tern_specs(u32_spec(4u64), f32_spec(4u64), f32_spec(4u64), f32_spec(4u64)),
+        7u8 -> tern_specs(f32_spec(16u64), f32_spec(16u64), f32_spec(16u64), f32_spec(16u64)),
+        8u8 -> tern_specs(u32_spec(8u64), f32_spec(8u64), f32_spec(8u64), f32_spec(8u64)),
+        _ -> PackedTernarySpecs {
+                ok: false,
+                first: invalid_spec(),
+                second: invalid_spec(),
+                third: invalid_spec(),
+                out: invalid_spec()
+            }
+    }
+}
+
+machine exec_packed_float_ternary(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition sel_res.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
+        true -> {
+            let specs: PackedTernarySpecs = flt_tern_specs(sel_res.value);
+            transition specs.ok {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
+                true -> exec_flt_tern_body(reader, semantic, stypes, vm, site, sel_res.value, specs)
+            }
+        }
+    }
+}
+
+machine exec_flt_tern_body(
+    body_reader: @mutable |wire|::WireReader,
+    body_semantic: @[u8],
+    body_stypes: @[|structural|::StructuralRow],
+    body_vm: @mutable |st|::InterpreterState,
+    body_site: @|operations|::Operation,
+    selector: u8,
+    specs: PackedTernarySpecs
+) -> |eng|::OpOutcome {
+    let first_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+        body_reader,
+        body_semantic,
+        body_stypes,
+        body_vm,
+        |tags|::ACCESS_SHARED_BORROW,
+        false
+    );
+    transition first_arg.status == |codec|::CODEC_OK {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
+        true -> {
+            let second_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+                body_reader,
+                body_semantic,
+                body_stypes,
+                body_vm,
+                |tags|::ACCESS_SHARED_BORROW,
+                false
+            );
+            transition second_arg.status == |codec|::CODEC_OK {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
+                true -> {
+                    let third_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+                        body_reader,
+                        body_semantic,
+                        body_stypes,
+                        body_vm,
+                        |tags|::ACCESS_SHARED_BORROW,
+                        false
+                    );
+                    transition third_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
+                        true ->
+                            run_flt_tern(
+                                body_semantic,
+                                body_stypes,
+                                body_vm,
+                                body_site,
+                                selector,
+                                specs,
+                                first_arg.binding,
+                                second_arg.binding,
+                                third_arg.binding
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_flt_tern(
+    run_semantic: @[u8],
+    run_stypes: @[|structural|::StructuralRow],
+    run_vm: @mutable |st|::InterpreterState,
+    run_site: @|operations|::Operation,
+    selector: u8,
+    specs: PackedTernarySpecs,
+    first_binding: |st|::PlaceBinding,
+    second_binding: |st|::PlaceBinding,
+    third_binding: |st|::PlaceBinding
+) -> |eng|::OpOutcome {
+    mutable first_buf: [u64; 16];
+    mutable second_buf: [u64; 16];
+    mutable third_buf: [u64; 16];
+    mutable out_buf: [u64; 16];
+    let first_ok: bool8 = match specs.first.tag == |places|::SCALAR_INTEGER {
+        true -> read_int_lanes(run_semantic, run_stypes, run_vm, first_binding, specs.first, @mutable first_buf[..], false),
+        false -> read_float_lanes(run_semantic, run_stypes, run_vm, first_binding, specs.first, @mutable first_buf[..])
+    };
+    let inputs_ok: bool8 = first_ok && read_float_lanes(run_semantic, run_stypes, run_vm, second_binding, specs.second, @mutable second_buf[..])
+        && read_float_lanes(run_semantic, run_stypes, run_vm, third_binding, specs.third, @mutable third_buf[..]);
+    transition inputs_ok && specs.out.lanes <= out_buf.length {
+        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 234u8 }),
+        true -> {
+            fill_flt_tern_loop(selector, @first_buf[..], @second_buf[..], @third_buf[..], @mutable out_buf[..], 0u64, specs.out.lanes);
+            commit_float_lanes(run_vm, run_site, specs.out, @out_buf[..])
+        }
+    }
+}
+
+machine fill_flt_tern_loop(
+    sel: u8,
+    first_lanes: @[u64],
+    second_lanes: @[u64],
+    third_lanes: @[u64],
+    out: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= first_lanes.length && count <= second_lanes.length && count <= third_lanes.length && count <= out.length
+    terminates by count - idx {
+    transition idx >= count {
+        true -> {},
+        false -> {
+            let first_val: u64 = first_lanes[idx];
+            let second_val: u64 = second_lanes[idx];
+            let third_val: u64 = third_lanes[idx];
+            out[idx] = match sel {
+                0u8 -> eval_float_fma_bits(true, first_val, second_val, third_val),
+                3u8 -> eval_float_fma_bits(true, second_val, third_val, first_val),
+                5u8 -> eval_float_fma_bits(false, first_val, second_val, third_val),
+                6u8 -> ((second_val & first_val) | (third_val & ~first_val)) & MASK_U32,
+                7u8 -> eval_float_fma_bits(true, second_val, third_val, first_val),
+                8u8 -> ((second_val & first_val) | (third_val & ~first_val)) & MASK_U32,
+                _ -> 0u64
+            };
+            fill_flt_tern_loop(sel, first_lanes, second_lanes, third_lanes, out, idx + 1u64, count)
+        }
+    }
+}

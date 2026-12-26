@@ -648,8 +648,12 @@ machine decode_once_outcome_case(
     };
     transition {
         field_count.status != |codec|::CODEC_OK -> invalid,
-        !expect_field && field_count.value == 0u32 ->
-            AtomicOnceCaseSpec { ok: true, case_id: case_id.value, field_identity: 0u32, has_field: false },
+        !expect_field && field_count.value == 0u32 -> AtomicOnceCaseSpec {
+                ok: true,
+                case_id: case_id.value,
+                field_identity: 0u32,
+                has_field: false
+            },
         !expect_field || field_count.value != 1u32 -> invalid,
         _ -> {
             mutable field: |sfield|::FieldDeclaration;
@@ -661,7 +665,12 @@ machine decode_once_outcome_case(
                     match field.field_type {
                         |sfield|::FieldType::Scalar { value as field_ty } ->
                             match scalar_types_equal(field_ty, cell_ty) {
-                                true -> AtomicOnceCaseSpec { ok: true, case_id: case_id.value, field_identity: field.header.identity, has_field: true },
+                                true -> AtomicOnceCaseSpec {
+                                        ok: true,
+                                        case_id: case_id.value,
+                                        field_identity: field.header.identity,
+                                        has_field: true
+                                    },
                                 false -> invalid
                             },
                         _ -> invalid
@@ -1195,32 +1204,21 @@ machine convert_f16_lanes_loop(
     }
 }
 
-machine exec_packed_float_unary(
+machine exec_packed_float_unary_legacy(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
+    selector: u8,
     has_pres: bool8,
     pres_id: u64,
     pres_ty: u64
 ) -> |eng|::OpOutcome {
-    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    let mask_status: u8 = match selector.status == |codec|::CODEC_OK {
-        false -> selector.status,
-        true ->
-            match selector.value == 7u8 {
-                true -> |wire|::read_u8(reader, semantic).status,
-                false -> |codec|::CODEC_OK
-            }
-    };
-    let source_arg: |paths|::StructArgRead = match mask_status == |codec|::CODEC_OK {
-        true -> |paths|::eval_structural_argument(reader, semantic, stypes, vm),
-        false -> |paths|::StructArgRead { status: mask_status, binding: |st|::empty_place() }
-    };
+    let source_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
     transition source_arg.status == |codec|::CODEC_OK && has_pres {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 211u8 }),
         true ->
-            match selector.value {
+            match selector {
                 21u8 -> {
                     let dst_root: u64 = |st|::fresh_root_id(vm);
                     let ok_lanes: bool8 = convert_f16_lanes_loop(

@@ -82,7 +82,7 @@ machine local_operation(
         tag == 83u8 || tag == 84u8 || tag == 85u8 || tag == 89u8 || tag == 90u8 || tag == 91u8 || tag == 93u8 || tag == 94u8 || tag == 98u8 -> true,
         tag == 101u8 || tag == 102u8 || tag == 103u8 || tag == 105u8 || tag == 108u8 || tag == 111u8 -> true,
         tag >= 112u8 && tag <= 119u8 -> true,
-        tag == 124u8 || tag == 131u8 || tag == 132u8 || tag == 138u8 || tag == 140u8 || tag == 146u8 || tag == 151u8 || tag == 152u8 || tag == 155u8 || tag == 157u8 || tag == 159u8 ->
+        tag == 124u8 || tag == 131u8 || tag == 132u8 || tag == 138u8 || tag == 140u8 || tag == 142u8 || tag == 143u8 || tag == 146u8 || tag == 148u8 || tag == 149u8 || tag == 151u8 || tag == 152u8 || tag == 155u8 || tag == 156u8 || tag == 157u8 || tag == 159u8 ->
             true,
         _ -> false
     }
@@ -903,7 +903,10 @@ machine decode_projection(
             let part: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(@mutable reader, semantic, tag.value);
             let field: bool8 = tag.value == |places|::SEG_FIELD;
             let fixed: bool8 = tag.value == |places|::SEG_FIXED_INDEX;
-            let key: u64 = match field { true -> part.value.field_index as u64, false -> part.value.u64_a };
+            let key: u64 = match field {
+                true -> part.value.field_index as u64,
+                false -> part.value.u64_a
+            };
             transition {
                 tag.status != |codec|::CODEC_OK || part.status != |codec|::CODEC_OK -> none,
                 !field && !fixed && tag.value != |places|::SEG_RUNTIME_INDEX -> none,
@@ -911,25 +914,49 @@ machine decode_projection(
                     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
                     match value.status == |codec|::CODEC_OK && reader.offset == site.payload_end {
                         false -> none,
-                        true -> |st|::FastOp {
-                            kind: match field { true -> |st|::FAST_OP_PROJ_SCALAR_WRITE, false -> |st|::FAST_OP_ARRAY_ELEM_WRITE },
-                            op_tag: site.tag, site_id: site.identity,
-                            aux_a: match fixed { true -> 1u8, false -> 0u8 },
-                            a: place.value, b: key, c: value.value, ..
-                        }
+                        true ->
+                            |st|::FastOp {
+                                kind: match field {
+                                    true -> |st|::FAST_OP_PROJ_SCALAR_WRITE,
+                                    false -> |st|::FAST_OP_ARRAY_ELEM_WRITE
+                                },
+                                op_tag: site.tag,
+                                site_id: site.identity,
+                                aux_a: match fixed {
+                                    true -> 1u8,
+                                    false -> 0u8
+                                },
+                                a: place.value,
+                                b: key,
+                                c: value.value,
+                                ..
+                            }
                     }
                 },
                 _ -> {
                     let zero: |vals|::ScalarVal = zero_scalar_for_type(site.scalar.scalar_type);
                     match zero.tag != |vals|::VAL_UNIT && reader.offset == site.payload_end {
                         false -> none,
-                        true -> |st|::FastOp {
-                            kind: match field { true -> |st|::FAST_OP_PROJ_SCALAR_READ, false -> |st|::FAST_OP_ARRAY_ELEM_READ },
-                            op_tag: site.tag, site_id: site.identity,
-                            aux_a: match fixed { true -> 1u8, false -> 0u8 },
-                            aux_c: zero.tag, aux_d: zero.sign, aux_u16: zero.width_bits,
-                            a: site.scalar.identity, b: place.value, c: key, ..
-                        }
+                        true ->
+                            |st|::FastOp {
+                                kind: match field {
+                                    true -> |st|::FAST_OP_PROJ_SCALAR_READ,
+                                    false -> |st|::FAST_OP_ARRAY_ELEM_READ
+                                },
+                                op_tag: site.tag,
+                                site_id: site.identity,
+                                aux_a: match fixed {
+                                    true -> 1u8,
+                                    false -> 0u8
+                                },
+                                aux_c: zero.tag,
+                                aux_d: zero.sign,
+                                aux_u16: zero.width_bits,
+                                a: site.scalar.identity,
+                                b: place.value,
+                                c: key,
+                                ..
+                            }
                     }
                 }
             }
@@ -3110,9 +3137,8 @@ machine index_one_structural_type(
                             transition slot < shapes_mut.length {
                                 false -> |eng|::INIT_ERR_CAPACITY,
                                 true -> {
-                                    shapes_mut[slot].plain_byte_view = view.offset == row.payload_end && !row.header.shape.declares_requires
-                                            && !row.header.owns_linear_claim && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup
-                                            && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW;
+                                    shapes_mut[slot].plain_byte_view = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
+                                        && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW;
                                     shapes_mut[slot].readable_byte_home = view.offset == row.payload_end && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW
                                         && (view.value.access == |sfield|::TAG_ACCESS_NONE || view.value.access == |sfield|::TAG_ACCESS_SHARED_BORROW);
                                     shapes_mut[slot].is_bounded_owned_bytes = view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED;
