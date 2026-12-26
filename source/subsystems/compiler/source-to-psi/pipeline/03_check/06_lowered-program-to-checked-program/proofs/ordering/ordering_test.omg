@@ -1239,3 +1239,449 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     assert_true(summary_sorted.key_count == 3u64 && summary_sorted.edge_count == 7u64);
     assert_true(edges[1u64].fact_index == 102u64 && edges[4u64].fact_index == 101u64);
 }
+
+public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    let carriers: [u64; 4] = [
+        |po|::CARRIER_NONE,
+        |po|::CARRIER_U8,
+        |po|::CARRIER_U8,
+        |po|::CARRIER_U8
+    ];
+    // Graph: x <= 500 (1 -> 0, weight -500), y < z (2 -> 3, weight +1), z < y (3 -> 2, weight +1).
+    let raw_edges: [|po|::OrderEdge; 3] = [
+        |po|::OrderEdge {
+            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 500i64 },
+            relation: |po|::REL_LESS_OR_EQUAL,
+            fact_index: 1u64
+        },
+        |po|::OrderEdge {
+            left: |po|::Endpoint { subject: 2u64, offset: 0i64 },
+            right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
+            relation: |po|::REL_LESS_THAN,
+            fact_index: 2u64
+        },
+        |po|::OrderEdge {
+            left: |po|::Endpoint { subject: 3u64, offset: 0i64 },
+            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |po|::REL_LESS_THAN,
+            fact_index: 3u64
+        }
+    ];
+    mutable out_counts: [u64; 4];
+    mutable in_counts: [u64; 4];
+    mutable out_offsets: [u64; 5];
+    mutable in_offsets: [u64; 5];
+    mutable out_edges: [|po|::DirEdge; 8];
+    mutable in_edges: [|po|::DirEdge; 8];
+    mutable pos_starts: [u64; 8];
+    mutable active_subjects: [u64; 4];
+    _ = |po|::build_order_graph(
+        @raw_edges[..],
+        3u64,
+        @carriers[..],
+        4u64,
+        @mutable out_counts[..],
+        @mutable in_counts[..],
+        @mutable out_offsets[..],
+        @mutable out_edges[..],
+        @mutable in_offsets[..],
+        @mutable in_edges[..],
+        @mutable pos_starts[..],
+        @mutable active_subjects[..]
+    );
+
+    mutable frontier: [|po|::FrontierEntry; 8];
+    mutable next_frontier: [|po|::FrontierEntry; 8];
+    mutable next_slot: [u64; 4];
+    mutable has_best: [bool8; 4];
+    mutable best_dist: [i64; 4];
+    mutable steps: [|po|::Step; 16];
+    mutable small_steps: [|po|::Step; 1];
+    mutable out_steps: [|po|::Step; 8];
+    mutable short_out_steps: [|po|::Step; 1];
+    mutable back_steps: [|po|::Step; 8];
+    mutable cycle_scratch: [u64; 4];
+
+    // Forward carrier relaxation overflow: x <= 500 uses step 0 (-500), then u8 carrier (-255) needs step 1.
+    let goal_x_upper: |po|::OrderEdge = |po|::OrderEdge {
+        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 255i64 },
+        relation: |po|::REL_LESS_OR_EQUAL,
+        fact_index: 0u64
+    };
+    let fwd_carrier_ok: |po|::SearchResult = |po|::meet_at_zero_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @in_offsets[..],
+        @in_edges[..],
+        @carriers[..],
+        4u64,
+        goal_x_upper,
+        true,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable steps[..],
+        @mutable out_steps[..],
+        @mutable back_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(fwd_carrier_ok.kind == |po|::SEARCH_PATH);
+    let fwd_carrier_overflow: |po|::SearchResult = |po|::meet_at_zero_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @in_offsets[..],
+        @in_edges[..],
+        @carriers[..],
+        4u64,
+        goal_x_upper,
+        true,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable small_steps[..],
+        @mutable out_steps[..],
+        @mutable back_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(fwd_carrier_overflow.kind == |po|::SEARCH_OVERFLOW);
+
+    // Backward carrier relaxation overflow: 0 <= x fits with steps, overflows with 0 steps.
+    let goal_x_lower: |po|::OrderEdge = |po|::OrderEdge {
+        left: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
+        right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+        relation: |po|::REL_LESS_OR_EQUAL,
+        fact_index: 0u64
+    };
+    let bwd_carrier_ok: |po|::SearchResult = |po|::meet_at_zero_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @in_offsets[..],
+        @in_edges[..],
+        @carriers[..],
+        4u64,
+        goal_x_lower,
+        true,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable steps[..],
+        @mutable out_steps[..],
+        @mutable back_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(bwd_carrier_ok.kind == |po|::SEARCH_PATH);
+    let bwd_carrier_overflow: |po|::SearchResult = |po|::meet_at_zero_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @in_offsets[..],
+        @in_edges[..],
+        @carriers[..],
+        4u64,
+        goal_x_lower,
+        true,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable steps[..0u64],
+        @mutable out_steps[..],
+        @mutable back_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(bwd_carrier_overflow.kind == |po|::SEARCH_OVERFLOW);
+
+    // Cycle copy truncation in meet_at_zero_search: x <= y hits bwd cycle (y, z) of length 2.
+    let goal_xy: |po|::OrderEdge = |po|::OrderEdge {
+        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
+        relation: |po|::REL_LESS_OR_EQUAL,
+        fact_index: 0u64
+    };
+    let cycle_ok: |po|::SearchResult = |po|::meet_at_zero_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @in_offsets[..],
+        @in_edges[..],
+        @carriers[..],
+        4u64,
+        goal_xy,
+        false,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable steps[..],
+        @mutable out_steps[..],
+        @mutable back_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(cycle_ok.kind == |po|::SEARCH_CYCLE && cycle_ok.step_count == 2u64);
+    let cycle_truncated: |po|::SearchResult = |po|::meet_at_zero_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @in_offsets[..],
+        @in_edges[..],
+        @carriers[..],
+        4u64,
+        goal_xy,
+        false,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable steps[..],
+        @mutable short_out_steps[..],
+        @mutable back_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(cycle_truncated.kind == |po|::SEARCH_OVERFLOW);
+
+    // Insufficient Zero path with later step overflow preserves SEARCH_OVERFLOW (never masks as UNREACHABLE).
+    let partial_edges: [|po|::OrderEdge; 2] = [
+        |po|::OrderEdge {
+            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
+            relation: |po|::REL_LESS_OR_EQUAL,
+            fact_index: 10u64
+        },
+        |po|::OrderEdge {
+            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |po|::REL_LESS_OR_EQUAL,
+            fact_index: 11u64
+        }
+    ];
+    _ = |po|::build_order_graph(
+        @partial_edges[..],
+        2u64,
+        @carriers[..],
+        4u64,
+        @mutable out_counts[..],
+        @mutable in_counts[..],
+        @mutable out_offsets[..],
+        @mutable out_edges[..],
+        @mutable in_offsets[..],
+        @mutable in_edges[..],
+        @mutable pos_starts[..],
+        @mutable active_subjects[..]
+    );
+    let goal_insufficient: |po|::OrderEdge = |po|::OrderEdge {
+        left: |po|::Endpoint { subject: 1u64, offset: 1i64 },
+        right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
+        relation: |po|::REL_LESS_OR_EQUAL,
+        fact_index: 0u64
+    };
+    let partial_overflow: |po|::SearchResult = |po|::meet_at_zero_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @in_offsets[..],
+        @in_edges[..],
+        @carriers[..],
+        4u64,
+        goal_insufficient,
+        false,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable small_steps[..],
+        @mutable out_steps[..],
+        @mutable back_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(partial_overflow.kind == |po|::SEARCH_OVERFLOW);
+    let goal_exact_zero: |po|::OrderEdge = |po|::OrderEdge {
+        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 0i64 },
+        relation: |po|::REL_LESS_OR_EQUAL,
+        fact_index: 0u64
+    };
+    let partial_proved: |po|::SearchResult = |po|::meet_at_zero_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @in_offsets[..],
+        @in_edges[..],
+        @carriers[..],
+        4u64,
+        goal_exact_zero,
+        false,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable small_steps[..],
+        @mutable out_steps[..],
+        @mutable back_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(partial_proved.kind == |po|::SEARCH_PATH);
+}
+
+public machine test_contradiction_overflow_fails_closed()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    let carriers: [u64; 4] = [
+        |po|::CARRIER_NONE,
+        |po|::CARRIER_U8,
+        |po|::CARRIER_U8,
+        |po|::CARRIER_U8
+    ];
+    // 300 <= x (u8 max 255): step 0 records Zero -> x, step 1 needs upper carrier x -> Zero.
+    let carrier_edges: [|po|::OrderEdge; 1] = [|po|::OrderEdge { left: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 300i64 }, right: |po|::Endpoint { subject: 1u64, offset: 0i64 }, relation: |po|::REL_LESS_OR_EQUAL, fact_index: 42u64 }];
+    mutable out_counts: [u64; 4];
+    mutable in_counts: [u64; 4];
+    mutable out_offsets: [u64; 5];
+    mutable in_offsets: [u64; 5];
+    mutable out_edges: [|po|::DirEdge; 8];
+    mutable in_edges: [|po|::DirEdge; 8];
+    mutable pos_starts: [u64; 8];
+    mutable active_subjects: [u64; 4];
+    let meta_carrier: |po|::OrderGraphMeta = |po|::build_order_graph(
+        @carrier_edges[..],
+        1u64,
+        @carriers[..],
+        4u64,
+        @mutable out_counts[..],
+        @mutable in_counts[..],
+        @mutable out_offsets[..],
+        @mutable out_edges[..],
+        @mutable in_offsets[..],
+        @mutable in_edges[..],
+        @mutable pos_starts[..],
+        @mutable active_subjects[..]
+    );
+    mutable frontier: [|po|::FrontierEntry; 8];
+    mutable next_frontier: [|po|::FrontierEntry; 8];
+    mutable tiny_frontier: [|po|::FrontierEntry; 1];
+    mutable tiny_next_frontier: [|po|::FrontierEntry; 1];
+    mutable next_slot: [u64; 4];
+    mutable has_best: [bool8; 4];
+    mutable best_dist: [i64; 4];
+    mutable steps: [|po|::Step; 16];
+    mutable one_step: [|po|::Step; 1];
+    mutable out_steps: [|po|::Step; 8];
+    mutable cycle_scratch: [u64; 4];
+
+    let upper_ok: |po|::SearchResult = |po|::contradiction_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @carriers[..],
+        @pos_starts[..],
+        meta_carrier.positive_start_count,
+        @active_subjects[..],
+        meta_carrier.active_subject_count,
+        4u64,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable steps[..],
+        @mutable out_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(upper_ok.kind == |po|::SEARCH_CYCLE);
+    let upper_overflow: |po|::SearchResult = |po|::contradiction_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @carriers[..],
+        @pos_starts[..],
+        meta_carrier.positive_start_count,
+        @active_subjects[..],
+        meta_carrier.active_subject_count,
+        4u64,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable one_step[..],
+        @mutable out_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(upper_overflow.kind == |po|::SEARCH_OVERFLOW);
+
+    // Two distinct positive-start subjects with frontier length 1 must overflow instead of dropping one.
+    let two_starts: [|po|::OrderEdge; 2] = [
+        |po|::OrderEdge {
+            left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+            right: |po|::Endpoint { subject: 2u64, offset: 0i64 },
+            relation: |po|::REL_LESS_THAN,
+            fact_index: 50u64
+        },
+        |po|::OrderEdge {
+            left: |po|::Endpoint { subject: 2u64, offset: 0i64 },
+            right: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+            relation: |po|::REL_LESS_THAN,
+            fact_index: 51u64
+        }
+    ];
+    let meta_two: |po|::OrderGraphMeta = |po|::build_order_graph(
+        @two_starts[..],
+        2u64,
+        @carriers[..],
+        4u64,
+        @mutable out_counts[..],
+        @mutable in_counts[..],
+        @mutable out_offsets[..],
+        @mutable out_edges[..],
+        @mutable in_offsets[..],
+        @mutable in_edges[..],
+        @mutable pos_starts[..],
+        @mutable active_subjects[..]
+    );
+    assert_true(meta_two.positive_start_count == 2u64);
+    let seed_ok: |po|::SearchResult = |po|::contradiction_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @carriers[..],
+        @pos_starts[..],
+        meta_two.positive_start_count,
+        @active_subjects[..],
+        meta_two.active_subject_count,
+        4u64,
+        @mutable frontier[..],
+        @mutable next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable steps[..],
+        @mutable out_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(seed_ok.kind == |po|::SEARCH_CYCLE);
+    let seed_overflow: |po|::SearchResult = |po|::contradiction_search(
+        @out_offsets[..],
+        @out_edges[..],
+        @carriers[..],
+        @pos_starts[..],
+        meta_two.positive_start_count,
+        @active_subjects[..],
+        meta_two.active_subject_count,
+        4u64,
+        @mutable tiny_frontier[..],
+        @mutable tiny_next_frontier[..],
+        @mutable next_slot[..],
+        @mutable has_best[..],
+        @mutable best_dist[..],
+        @mutable steps[..],
+        @mutable out_steps[..],
+        @mutable cycle_scratch[..]
+    );
+    assert_true(seed_overflow.kind == |po|::SEARCH_OVERFLOW);
+}

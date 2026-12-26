@@ -1064,9 +1064,22 @@ machine relax_forward_carrier_to_zero(
                 true -> csum.value > best_dist[SUBJECT_ZERO]
             }
     };
-    match z_improved && st.step_count < steps.length {
-        false -> st,
-        true -> {
+    match {
+        !z_improved -> st,
+        st.step_count >= steps.length ->
+            RelaxState {
+                status: SEARCH_OVERFLOW,
+                hit_or_cycle_index: INVALID_INDEX,
+                hit_or_cycle_end: INVALID_INDEX,
+                hit_distance: 0i64,
+                reached: st.reached,
+                step_count: st.step_count,
+                next_len: st.next_len,
+                zero_present: st.zero_present,
+                zero_distance: st.zero_distance,
+                zero_index: st.zero_index
+            },
+        _ -> {
             let next_reached: u64 = match z_prior {
                 true -> st.reached,
                 false ->
@@ -1323,6 +1336,15 @@ machine forward_rounds(
     }
 }
 
+machine zero_path_status(
+    status: u64
+) -> u64 {
+    match status == SEARCH_OVERFLOW {
+        true -> SEARCH_OVERFLOW,
+        false -> SEARCH_UNREACHABLE
+    }
+}
+
 public machine forward_search(
     out_offsets: @[u64],
     out_edges: @[DirEdge],
@@ -1434,7 +1456,7 @@ public machine forward_search(
                 outcome.zero_present -> {
                     let zero_len: u64 = extract_forward_path(steps, outcome.step_count, outcome.zero_index, out_steps);
                     SearchResult {
-                        kind: SEARCH_UNREACHABLE,
+                        kind: zero_path_status(outcome.status),
                         step_count: 0u64,
                         distance: 0i64,
                         zero_present: true,
@@ -1664,9 +1686,22 @@ machine relax_backward_carrier_to_zero(
                 true -> csum.value > best_dist[SUBJECT_ZERO]
             }
     };
-    match z_improved && st.step_count < steps.length {
-        false -> st,
-        true -> {
+    match {
+        !z_improved -> st,
+        st.step_count >= steps.length ->
+            RelaxState {
+                status: SEARCH_OVERFLOW,
+                hit_or_cycle_index: INVALID_INDEX,
+                hit_or_cycle_end: INVALID_INDEX,
+                hit_distance: 0i64,
+                reached: st.reached,
+                step_count: st.step_count,
+                next_len: st.next_len,
+                zero_present: st.zero_present,
+                zero_distance: st.zero_distance,
+                zero_index: st.zero_index
+            },
+        _ -> {
             let next_reached: u64 = match z_prior {
                 true -> st.reached,
                 false ->
@@ -2019,7 +2054,7 @@ public machine backward_search(
                                         true -> {
                                             let zn: u64 = extract_backward_path(steps, outcome.step_count, outcome.zero_index, out_steps);
                                             SearchResult {
-                                                kind: SEARCH_UNREACHABLE,
+                                                kind: zero_path_status(outcome.status),
                                                 step_count: 0u64,
                                                 distance: 0i64,
                                                 zero_present: true,
@@ -2084,8 +2119,8 @@ machine zero_path_or_unreachable(
     outcome: SearchResult,
     required: i64
 ) -> SearchResult {
-    match outcome.zero_present && outcome.zero_distance >= required {
-        true ->
+    match {
+        outcome.zero_present && outcome.zero_distance >= required ->
             SearchResult {
                 kind: SEARCH_PATH,
                 step_count: outcome.zero_step_count,
@@ -2094,7 +2129,8 @@ machine zero_path_or_unreachable(
                 zero_distance: outcome.zero_distance,
                 zero_step_count: outcome.zero_step_count
             },
-        false -> empty_search_result(SEARCH_UNREACHABLE)
+        outcome.kind == SEARCH_OVERFLOW -> empty_search_result(SEARCH_OVERFLOW),
+        _ -> empty_search_result(SEARCH_UNREACHABLE)
     }
 }
 
@@ -2106,21 +2142,28 @@ machine combine_meet_at_zero_paths(
     back_steps: @[Step]
 ) -> SearchResult {
     match {
-        bwd.kind == SEARCH_CYCLE -> {
+        bwd.kind == SEARCH_CYCLE ->
             match bwd.step_count <= back_steps.length && bwd.step_count <= out_steps.length {
                 true -> {
                     append_steps(out_steps, 0u64, back_steps, 0u64, bwd.step_count);
+                    bwd
                 },
-                false -> {}
-            };
-            bwd
-        },
-        !bwd.zero_present -> empty_search_result(SEARCH_UNREACHABLE),
+                false -> empty_search_result(SEARCH_OVERFLOW)
+            },
+        !bwd.zero_present ->
+            match bwd.kind == SEARCH_OVERFLOW || fwd.kind == SEARCH_OVERFLOW {
+                true -> empty_search_result(SEARCH_OVERFLOW),
+                false -> empty_search_result(SEARCH_UNREACHABLE)
+            },
         _ -> {
             let combined: OptI64 = checked_add_i64(fwd.zero_distance, bwd.zero_distance);
             match {
                 !combined.present -> empty_search_result(SEARCH_OVERFLOW),
-                combined.value < required -> empty_search_result(SEARCH_UNREACHABLE),
+                combined.value < required ->
+                    match fwd.kind == SEARCH_OVERFLOW || bwd.kind == SEARCH_OVERFLOW {
+                        true -> empty_search_result(SEARCH_OVERFLOW),
+                        false -> empty_search_result(SEARCH_UNREACHABLE)
+                    },
                 fwd.zero_step_count <= out_steps.length && bwd.zero_step_count <= back_steps.length && bwd.zero_step_count <= out_steps.length - fwd.zero_step_count -> {
                     append_steps(out_steps, fwd.zero_step_count, back_steps, 0u64, bwd.zero_step_count);
                     let total_steps: u64 = fwd.zero_step_count + bwd.zero_step_count;
@@ -2273,6 +2316,7 @@ public machine meet_at_zero_search(
             };
             match {
                 fwd.kind == SEARCH_PATH || fwd.kind == SEARCH_CYCLE -> fwd,
+                !fwd.zero_present && fwd.kind == SEARCH_OVERFLOW -> empty_search_result(SEARCH_OVERFLOW),
                 !fwd.zero_present -> empty_search_result(SEARCH_UNREACHABLE),
                 _ -> {
                     let bwd: SearchResult = backward_search(
@@ -2318,24 +2362,22 @@ machine seed_positive_starts(
         false -> frontier_len,
         true -> {
             let state: u64 = pos_starts[position];
-            let next_len: u64 = match
-            state < node_count {
-                true -> match has_best[state] {
-                    false ->
-                        match frontier_len < frontier.length {
-                            true -> {
-                                has_best[state] = true;
-                                best_dist[state] = 0i64;
-                                frontier[frontier_len] = FrontierEntry { subject: state, distance: 0i64, parent: INVALID_INDEX };
-                                frontier_len + 1u64
-                            },
-                            false -> frontier_len
-                        },
-                    true -> frontier_len
-                }, false -> frontier_len
+            let needs_seed: bool8 = state < node_count && !has_best[state];
+            match needs_seed && frontier_len >= frontier.length {
+                true -> INVALID_INDEX,
+                false -> {
+                    let next_len: u64 = match needs_seed {
+                        false -> frontier_len,
+                        true -> {
+                            has_best[state] = true;
+                            best_dist[state] = 0i64;
+                            frontier[frontier_len] = FrontierEntry { subject: state, distance: 0i64, parent: INVALID_INDEX };
+                            frontier_len + 1u64
+                        }
+                    };
+                    seed_positive_starts(pos_starts, pos_start_count, position + 1u64, node_count, has_best, best_dist, frontier, next_len)
+                }
             }
-            ;
-            seed_positive_starts(pos_starts, pos_start_count, position + 1u64, node_count, has_best, best_dist, frontier, next_len)
         }
     }
 }
@@ -2619,9 +2661,22 @@ machine relax_contradiction_upper_carrier(
                 true -> sum.value > best_dist[SUBJECT_ZERO]
             }
     };
-    match z_improved && st.step_count < steps.length {
-        false -> st,
-        true -> {
+    match {
+        !z_improved -> st,
+        st.step_count >= steps.length || st.next_len > next_frontier.length ->
+            RelaxState {
+                status: SEARCH_OVERFLOW,
+                hit_or_cycle_index: INVALID_INDEX,
+                hit_or_cycle_end: INVALID_INDEX,
+                hit_distance: 0i64,
+                reached: st.reached,
+                step_count: st.step_count,
+                next_len: st.next_len,
+                zero_present: false,
+                zero_distance: 0i64,
+                zero_index: INVALID_INDEX
+            },
+        _ -> {
             let next_reached: u64 = match z_prior {
                 true -> st.reached,
                 false ->
@@ -2641,8 +2696,8 @@ machine relax_contradiction_upper_carrier(
                 parent: entry.parent
             };
             let next_step_count: u64 = zero_idx + 1u64;
-            match {
-                depth >= next_reached ->
+            match depth >= next_reached {
+                true ->
                     RelaxState {
                         status: SEARCH_CYCLE,
                         hit_or_cycle_index: zero_idx,
@@ -2655,7 +2710,7 @@ machine relax_contradiction_upper_carrier(
                         zero_distance: 0i64,
                         zero_index: INVALID_INDEX
                     },
-                st.next_len <= next_frontier.length -> {
+                false -> {
                     let next_len: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, SUBJECT_ZERO, sum.value, zero_idx);
                     RelaxState {
                         status: SEARCH_UNREACHABLE,
@@ -2669,8 +2724,7 @@ machine relax_contradiction_upper_carrier(
                         zero_distance: 0i64,
                         zero_index: INVALID_INDEX
                     }
-                },
-                _ -> st
+                }
             }
         }
     }
@@ -2950,16 +3004,8 @@ public machine contradiction_search(
                 true -> node_count + 2u64,
                 false -> node_count
             };
-            match seeded <= frontier.length {
-                false ->
-                    SearchResult {
-                        kind: SEARCH_OVERFLOW,
-                        step_count: 0u64,
-                        distance: 0i64,
-                        zero_present: false,
-                        zero_distance: 0i64,
-                        zero_step_count: 0u64
-                    },
+            match seeded != INVALID_INDEX && seeded <= frontier.length {
+                false -> empty_search_result(SEARCH_OVERFLOW),
                 true -> {
                     let outcome: RelaxState = contradiction_rounds(
                         out_offsets,
@@ -2979,48 +3025,30 @@ public machine contradiction_search(
                         init,
                         max_rounds
                     );
-                    match outcome.step_count <= steps.length {
-                        false ->
+                    match {
+                        outcome.step_count > steps.length -> empty_search_result(SEARCH_OVERFLOW),
+                        outcome.status == SEARCH_CYCLE -> {
+                            let count: u64 = extract_cycle(
+                                steps,
+                                outcome.step_count,
+                                outcome.hit_or_cycle_index,
+                                outcome.hit_or_cycle_end,
+                                false,
+                                out_steps,
+                                cycle_scratch,
+                                node_count
+                            );
                             SearchResult {
-                                kind: SEARCH_OVERFLOW,
-                                step_count: 0u64,
-                                distance: 0i64,
+                                kind: SEARCH_CYCLE,
+                                step_count: count,
+                                distance: outcome.hit_distance,
                                 zero_present: false,
                                 zero_distance: 0i64,
                                 zero_step_count: 0u64
-                            },
-                        true ->
-                            match outcome.status == SEARCH_CYCLE {
-                                true -> {
-                                    let count: u64 = extract_cycle(
-                                        steps,
-                                        outcome.step_count,
-                                        outcome.hit_or_cycle_index,
-                                        outcome.hit_or_cycle_end,
-                                        false,
-                                        out_steps,
-                                        cycle_scratch,
-                                        node_count
-                                    );
-                                    SearchResult {
-                                        kind: SEARCH_CYCLE,
-                                        step_count: count,
-                                        distance: outcome.hit_distance,
-                                        zero_present: false,
-                                        zero_distance: 0i64,
-                                        zero_step_count: 0u64
-                                    }
-                                },
-                                false ->
-                                    SearchResult {
-                                        kind: SEARCH_UNREACHABLE,
-                                        step_count: 0u64,
-                                        distance: 0i64,
-                                        zero_present: false,
-                                        zero_distance: 0i64,
-                                        zero_step_count: 0u64
-                                    }
                             }
+                        },
+                        outcome.status == SEARCH_OVERFLOW -> empty_search_result(SEARCH_OVERFLOW),
+                        _ -> empty_search_result(SEARCH_UNREACHABLE)
                     }
                 }
             }
