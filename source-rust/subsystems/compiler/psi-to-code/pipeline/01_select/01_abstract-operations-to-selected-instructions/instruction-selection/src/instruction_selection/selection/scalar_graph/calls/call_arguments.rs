@@ -206,10 +206,12 @@ pub(crate) fn marshal_validated(
                 structural_argument(
                     source,
                     operation,
-                    argument_index,
-                    semantic,
-                    target,
-                    indices,
+                    StructuralCallArgument {
+                        argument_index,
+                        semantic,
+                        target,
+                        indices,
+                    },
                     builder,
                     |register| operands.push((argument_index, register)),
                 )?;
@@ -467,17 +469,27 @@ fn scalar_argument_for_call(
     Ok(Some(output))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(crate) struct StructuralCallArgument<'a> {
+    pub(crate) argument_index: usize,
+    pub(crate) semantic: &'a terminal_psi::StructuralArgument,
+    pub(crate) target: &'a target_vocabulary::TargetStructuralArgument,
+    pub(crate) indices: &'a [legalized_operations::LegalizedRuntimeIndexOperand],
+}
+
 pub(crate) fn structural_argument(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     operation: &impl InvocationArgumentSource,
-    argument_index: usize,
-    semantic: &terminal_psi::StructuralArgument,
-    target: &target_vocabulary::TargetStructuralArgument,
-    indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
+    argument: StructuralCallArgument<'_>,
     builder: &mut Builder<'_>,
     mut emit: impl FnMut(VirtualRegisterId),
 ) -> Result<(), SelectedInstructionError> {
+    let StructuralCallArgument {
+        argument_index,
+        semantic,
+        target,
+        indices,
+    } = argument;
     if semantic.place != target.place
         || semantic.path != target.path
         || semantic.access != target.access

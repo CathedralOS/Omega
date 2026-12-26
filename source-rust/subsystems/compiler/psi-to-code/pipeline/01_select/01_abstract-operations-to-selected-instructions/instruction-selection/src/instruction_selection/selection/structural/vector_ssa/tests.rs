@@ -393,16 +393,18 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
     let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
     let plan = VectorSsaPlan::analyze(
         &source,
-        &place_facts,
-        &[0],
-        None,
-        X86FeatureSet::EMPTY,
-        target,
-        &constraints,
-        true,
-        &aliasing,
-        None,
-        &byte_slice_aliases,
+        super::VectorSsaAnalysisInputs {
+            place_facts: &place_facts,
+            selected_positions: &[0],
+            wide_features: None,
+            deployment_features: X86FeatureSet::EMPTY,
+            target_env: target,
+            constraints: &constraints,
+            allow_vector128_copy: true,
+            place_aliasing: &aliasing,
+            publication: None,
+            byte_slice_aliases: &byte_slice_aliases,
+        },
     );
     assert_eq!(
         plan.decision(simd_place),
@@ -619,16 +621,18 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
         let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
         VectorSsaPlan::analyze(
             &source,
-            &place_facts,
-            &[0],
-            None,
-            X86FeatureSet::EMPTY,
-            target,
-            &constraints,
-            true,
-            &aliasing,
-            None,
-            &byte_slice_aliases,
+            super::VectorSsaAnalysisInputs {
+                place_facts: &place_facts,
+                selected_positions: &[0],
+                wide_features: None,
+                deployment_features: X86FeatureSet::EMPTY,
+                target_env: target,
+                constraints: &constraints,
+                allow_vector128_copy: true,
+                place_aliasing: &aliasing,
+                publication: None,
+                byte_slice_aliases: &byte_slice_aliases,
+            },
         )
         .decision(simd_place)
     };

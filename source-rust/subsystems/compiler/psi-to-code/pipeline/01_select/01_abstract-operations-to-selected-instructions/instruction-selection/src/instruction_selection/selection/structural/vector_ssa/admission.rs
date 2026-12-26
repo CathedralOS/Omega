@@ -717,17 +717,28 @@ pub(super) fn terminator_structural_successors(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct VectorPlaceTarget<'a> {
+    pub(super) source: &'a NativeFunction<'a>,
+    pub(super) target_env: NativeTarget,
+    pub(super) place: PlaceId,
+    pub(super) spec: VectorSsaSpec,
+    pub(super) constraints: &'a SelectedConstraintKeys,
+}
+
 pub(super) fn terminator_admits_vector_place(
-    source: &NativeFunction<'_>,
-    target_env: NativeTarget,
+    target: VectorPlaceTarget<'_>,
     terminator: &LegalizedScalarTerminator,
-    place: PlaceId,
-    spec: VectorSsaSpec,
     block_features: X86FeatureSet,
-    constraints: &SelectedConstraintKeys,
     lookup: impl Fn(PlaceId) -> Option<(VectorSsaSpec, CandidateKind)>,
 ) -> Result<(), VectorMemoryReason> {
+    let VectorPlaceTarget {
+        source,
+        target_env,
+        place,
+        spec,
+        constraints,
+    } = target;
     let admitted = match terminator {
         LegalizedScalarTerminator::Jump { successor, .. } => {
             if !successor.cleanup_calls.is_empty() {
@@ -858,19 +869,21 @@ pub(super) struct BlockVectorFeatures {
     pub(super) proved: X86FeatureSet,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn instruction_admits_vector_place(
-    source: &NativeFunction<'_>,
-    target_env: NativeTarget,
+    target: VectorPlaceTarget<'_>,
     inst: &LegalizedScalarInstruction,
-    place: PlaceId,
-    spec: VectorSsaSpec,
     block_features: BlockVectorFeatures,
-    constraints: &SelectedConstraintKeys,
     place_aliasing: &PlaceAliasingFacts,
     has_view_length: &impl Fn(PlaceId) -> bool,
     lookup: impl Fn(PlaceId) -> Option<(VectorSsaSpec, CandidateKind)>,
 ) -> Result<(), VectorMemoryReason> {
+    let VectorPlaceTarget {
+        source,
+        target_env,
+        place,
+        spec,
+        constraints,
+    } = target;
     let check = |condition: bool, reason: VectorMemoryReason| {
         if condition { Ok(()) } else { Err(reason) }
     };
