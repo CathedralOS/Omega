@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/machines/structural_cases.omg as cases;
 use codecs/layout/native_record_places.omg as local_records;
 use codecs/machines/records/record_requirements.omg as record_rules;
@@ -629,6 +630,100 @@ machine same_value_or_field(
     }
 }
 
+// A branch can establish a bound on a computed IEEE value. Only use the
+// actual SSA operands, including same-format literal bits. In particular,
+// !(a < b) also holds for NaN and does not imply b <= a.
+machine ieee_guard(
+    goal: |conditions|::Comparison,
+    ops: @[|scalar|::ScalarOperation],
+    at: u64,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    expected: bool8
+) -> bool8 {
+    transition {
+        at >= ops.length || !|scalar|::is_boolean(ops[at].result.scalar_type) -> false,
+        _ -> {
+            let op: |scalar|::ScalarOperation = ops[at];
+            let next: u64 = op.argument_start +| 1;
+            transition {
+                op.kind == |structural|::OP_IEEE_FLOAT_COMPARE && op.constant <= (|structural|::FLOAT_CMP_GREATER_OR_EQUAL as u64) ->
+                    matches(goal, ops, at, params, op.constant as u8, op.left, op.right, expected),
+                op.kind != |scalar|::SCALAR_CALL || op.argument_count != 2 -> false,
+                op.argument_start >= arguments.length || next >= arguments.length -> false,
+                _ ->
+                    match op.external {
+                        |scalar|::ExternalCall::NumericFloat { sub_op } -> {
+                            // Binary numeric providers pair f32 and f64 for
+                            // each of Eq, Ne, Lt, Le, Gt and Ge, starting at 8.
+                            let wide: bool8 = goal.ty.width == 64;
+                            match sub_op >= 8 && sub_op <= 19 && ((sub_op & 1) == 1) == wide {
+                                false -> false,
+                                true -> matches(goal, ops, at, params, (sub_op - 8) / 2, arguments[op.argument_start], arguments[next], expected)
+                            }
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    }
+
+    machine matches(
+        goal: |conditions|::Comparison,
+        ops: @[|scalar|::ScalarOperation],
+        at: u64,
+        params: @[|scalar|::ScalarValue],
+        kind: u8,
+        left: u64,
+        right: u64,
+        expected: bool8
+    ) -> bool8 {
+        let reversed: bool8 = kind == |structural|::FLOAT_CMP_GREATER || kind == |structural|::FLOAT_CMP_GREATER_OR_EQUAL;
+        let first: u64 = match reversed {
+            true -> right,
+            false -> left
+        };
+        let second: u64 = match reversed {
+            true -> left,
+            false -> right
+        };
+        // Undo the IEEE_BASE offset used by scalar_requirements.
+        let relation: u8 = goal.relation -| 16u8;
+        let equal: bool8 = kind == |structural|::FLOAT_CMP_EQUAL || kind == |structural|::FLOAT_CMP_NOT_EQUAL;
+        let strict: bool8 = kind == |structural|::FLOAT_CMP_LESS || kind == |structural|::FLOAT_CMP_GREATER;
+        let proved: u8 = match {
+            equal && expected == (kind == |structural|::FLOAT_CMP_EQUAL) -> |paths|::IEEE_CMP_EQUAL,
+            equal -> |paths|::IEEE_CMP_NOT_EQUAL,
+            expected && strict -> |paths|::IEEE_CMP_LESS_THAN,
+            expected -> |paths|::IEEE_CMP_LESS_OR_EQUAL,
+            strict -> |paths|::IEEE_CMP_NOT_LESS_THAN,
+            _ -> |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL
+        };
+        relation == proved && operand(goal.left, goal.ty, ops, at, params, first) && operand(goal.right, goal.ty, ops, at, params, second)
+    }
+
+    machine operand(
+        term: |conditions|::Term,
+        ty: |scalar|::ScalarType,
+        ops: @[|scalar|::ScalarOperation],
+        at: u64,
+        params: @[|scalar|::ScalarValue],
+        id: u64
+    ) -> bool8 {
+        let index: u64 = |crash_guards|::producer(ops, at, id);
+        let source: |scalar|::ScalarType = match index < at && index < ops.length {
+            true -> ops[index].result.scalar_type,
+            false -> |value_checks|::parameter_type(params, params.length, id)
+        };
+        id != 0 && |scalar|::same_type(ty, source) && match term {
+            |conditions|::Term::Value { id as wanted } -> wanted == id,
+            |conditions|::Term::Constant { bits } ->
+                index < at && index < ops.length && ops[index].kind == |structural|::OP_IEEE_FLOAT_CONSTANT && bits == ops[index].constant,
+            _ -> false
+        }
+    }
+}
+
 public machine guarded_comparison(
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
@@ -643,8 +738,9 @@ public machine guarded_comparison(
     let goal_left: u64 = |conditions|::value_id(goal.left);
     let goal_right: u64 = |conditions|::value_id(goal.right);
     transition {
-        goal.relation == 0 || goal_left == 0 || goal_right == 0 -> false,
-        !(goal.left in |conditions|::Term::Value) || !(goal.right in |conditions|::Term::Value) -> false,
+        goal.relation == 0 -> false,
+        !|scalar|::is_float(goal.ty) && (goal_left == 0 || goal_right == 0) -> false,
+        !|scalar|::is_float(goal.ty) && (!(goal.left in |conditions|::Term::Value) || !(goal.right in |conditions|::Term::Value)) -> false,
         _ ->
             walk(
                 table,
@@ -729,6 +825,7 @@ public machine guarded_comparison(
         let index: u64 = |crash_guards|::producer(ops, ops.length, fact.value);
         transition {
             fact.value == 0 || index >= ops.length -> false,
+            |scalar|::is_float(goal.ty) -> ieee_guard(goal, ops, index, arguments, params, fact.expected),
             _ -> {
                 let operation: |scalar|::ScalarOperation = ops[index];
                 let relation: u8 = edge_relation(operation.kind, fact.expected);

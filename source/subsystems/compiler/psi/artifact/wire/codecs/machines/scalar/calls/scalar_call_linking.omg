@@ -755,27 +755,25 @@ machine proves_call(
             goal.right = actual(goal.right, table, block_rows, record_rows, rt_rows, rr_rows, caller, block, arguments, span, params, args, prior);
             // A syntactically identical expression can still overflow.
             let arithmetic: bool8 = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
-            transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || (!|scalar|::is_float(goal.ty) && (prove_scaled_sum_goal(
-                    table,
-                    block_rows,
-                    block_params,
-                    caller,
-                    block,
-                    arguments,
-                    caller_params,
-                    prior,
-                    goal
-                ) || satisfies_range(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal) || prove_upper_from_scaled_sum(
-                    table,
-                    block_rows,
-                    block_params,
-                    caller,
-                    block,
-                    arguments,
-                    caller_params,
-                    prior,
-                    goal
-                ))) {
+            let direct: bool8 = !arithmetic && |conditions|::proved(@caller.requirements, goal);
+            let established: bool8 = match {
+                direct -> true,
+                |scalar|::is_float(goal.ty) ->
+                    |range_evidence|::guarded_comparison(table, block_rows, block_params, caller, prior, arguments, caller_params, block, goal),
+                _ ->
+                    prove_scaled_sum_goal(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal) || satisfies_range(
+                        table,
+                        block_rows,
+                        block_params,
+                        caller,
+                        block,
+                        arguments,
+                        caller_params,
+                        prior,
+                        goal
+                    ) || prove_upper_from_scaled_sum(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal)
+            };
+            transition established {
                 false -> false,
                 true ->
                     proves_call(
