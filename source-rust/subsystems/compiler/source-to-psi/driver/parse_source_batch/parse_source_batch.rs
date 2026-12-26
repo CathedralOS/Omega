@@ -289,7 +289,7 @@ impl SourceInput {
         units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
     ) -> Result<ParsedSources, Vec<Diagnostic>> {
         enum EagerSlot {
-            Owned(Box<ParsedUnit>),
+            Owned(std::sync::Arc<ParsedUnit>),
             SharedIndex(usize),
             Fresh,
         }
@@ -301,7 +301,7 @@ impl SourceInput {
                 Some(arc) if same_source(arc.source(), &file.source) => {
                     match std::sync::Arc::try_unwrap(arc) {
                         Ok(owned) => match owned.into_parsed_unit() {
-                            Ok(unit) => EagerSlot::Owned(Box::new(unit)),
+                            Ok(unit) => EagerSlot::Owned(std::sync::Arc::new(unit)),
                             Err(_) => EagerSlot::Fresh,
                         },
                         Err(shared) => {

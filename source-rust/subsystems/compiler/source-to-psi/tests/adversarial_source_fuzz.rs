@@ -65,7 +65,7 @@ fn compile_source_no_panic(label: &str, text: &str) {
             };
 
         let stage = StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: ProductSourceInputs {
                 reach_policy: Default::default(),
                 build_accounting: None,

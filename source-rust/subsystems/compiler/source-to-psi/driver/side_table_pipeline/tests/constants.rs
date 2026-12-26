@@ -24,7 +24,7 @@ fn product_lookups_publish_the_table_without_its_initializer() {
         let parsed = crate::ParsedStageSources::parse(files.into(), vec![root], Vec::new())
             .expect("parse a table lookup");
         let stage = crate::StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: super::standalone_product_inputs(),
         };
         crate::compile_product::compile_product_via_side_tables_with_entry(

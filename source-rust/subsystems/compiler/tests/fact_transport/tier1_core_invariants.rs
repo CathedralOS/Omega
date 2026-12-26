@@ -529,7 +529,7 @@ fn tier1_explicit_validator_on_psi_request_returns_unavailable() {
     let parsed =
         source_compiler::ParsedStageSources::parse(Arc::new(files), vec![root_id], vec![]).unwrap();
     let stage_source = source_compiler::StageSource {
-        parsed: Box::new(parsed),
+        parsed: Arc::new(parsed),
         product: source_compiler::compile_product::ProductSourceInputs {
             reach_policy: Default::default(),
             build_accounting: None,

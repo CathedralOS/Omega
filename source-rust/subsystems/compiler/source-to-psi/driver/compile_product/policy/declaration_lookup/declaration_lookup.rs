@@ -50,7 +50,7 @@ fn member_owner_key_hash(owner_key: MemberOwnerKey) -> u64 {
 #[derive(Clone)]
 struct MemberOwnerTable<V> {
     entries: Vec<(MemberOwnerKey, Vec<V>)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 #[cfg(test)]
@@ -88,7 +88,7 @@ impl<V> MemberOwnerTable<V> {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_MEMBER_OWNER_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_MEMBER_OWNER_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, (owner_key, _)) in self.entries.iter().enumerate() {
             let entry_slot = u32::try_from(entry_index).expect("member owner table index fits u32");
@@ -102,7 +102,7 @@ impl<V> MemberOwnerTable<V> {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn get_bucket(&self, owner_key: MemberOwnerKey) -> Option<&[V]> {
@@ -117,11 +117,11 @@ impl<V> MemberOwnerTable<V> {
         }
         let entry_index = self.entries.len();
         self.entries.push((owner_key, vec![value]));
-        if let Some(slots) = self.slots.as_deref_mut() {
-            if self.entries.len() * 2 >= slots.len() {
-                let next_slot_count = (slots.len() * 2).max(32);
+        if let Some(slot_count) = self.slots.as_ref().map(|slots| slots.len()) {
+            if self.entries.len() * 2 >= slot_count {
+                let next_slot_count = (slot_count * 2).max(32);
                 self.rebuild_slots(next_slot_count);
-            } else {
+            } else if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
                 let entry_slot =
                     u32::try_from(entry_index).expect("member owner table index fits u32");
                 assert!(
@@ -134,6 +134,8 @@ impl<V> MemberOwnerTable<V> {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
                 slots[slot_position] = entry_slot;
+            } else {
+                self.rebuild_slots(slot_count);
             }
         } else if self.entries.len() > MEMBER_OWNER_INLINE_LIMIT {
             self.rebuild_slots(64);

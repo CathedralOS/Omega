@@ -48,7 +48,7 @@ fn product_raw<'a>(
     selections: &'a [ProductEntryBinding],
 ) -> Result<StageSource<'a>, Vec<diagnostics::Diagnostic>> {
     Ok(StageSource {
-        parsed: Box::new(source_compiler::ParsedStageSources::parse(
+        parsed: std::sync::Arc::new(source_compiler::ParsedStageSources::parse(
             Arc::new(files),
             vec![root],
             vec![],
@@ -101,7 +101,7 @@ fn product<'a>(
         roots.push(id);
     }
     Ok(StageSource {
-        parsed: Box::new(source_compiler::ParsedStageSources::parse(
+        parsed: std::sync::Arc::new(source_compiler::ParsedStageSources::parse(
             Arc::new(files),
             roots,
             vec![],
@@ -216,9 +216,9 @@ fn importing_a_constrained_trait_only_needs_the_clients_dependency_edge() {
     );
     for direct in [true, false] {
         let mut stage = product(files.clone(), root, client, &[]).unwrap();
-        stage.parsed.roots.push(policy);
-        stage
-            .parsed
+        let parsed = Arc::make_mut(&mut stage.parsed);
+        parsed.roots.push(policy);
+        parsed
             .imports
             .push(SourceScopedTopLevelBinding::file_import(
                 root, policy, "policy",
@@ -1074,8 +1074,9 @@ fn the_callback_contract_owns_its_dependency_on_an_unsubstituted_type() {
         "public data Token { value: i32; }",
     );
     let mut stage = product(files, root, client, &[]).unwrap();
-    stage.parsed.roots.extend([api, token]);
-    stage.parsed.imports.extend([
+    let parsed = Arc::make_mut(&mut stage.parsed);
+    parsed.roots.extend([api, token]);
+    parsed.imports.extend([
         SourceScopedTopLevelBinding::file_import(root, api, "api"),
         SourceScopedTopLevelBinding::file_import(api, token, "types"),
     ]);

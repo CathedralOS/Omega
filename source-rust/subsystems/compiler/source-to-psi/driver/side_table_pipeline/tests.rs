@@ -616,7 +616,7 @@ machine main() -> u64 {
         .expect("parse standalone stage source");
 
     let stage_source = crate::StageSource {
-        parsed: Box::new(parsed.clone()),
+        parsed: std::sync::Arc::new(parsed.clone()),
         product: crate::compile_product::ProductSourceInputs {
             reach_policy: Arc::new(
                 semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
@@ -662,7 +662,7 @@ machine main() -> u64 {
 
     // Named inspection entry (`ProductEntry::Inspection`) also routes through side tables.
     let inspect_stage = crate::StageSource {
-        parsed: Box::new(parsed),
+        parsed: std::sync::Arc::new(parsed),
         product: crate::compile_product::ProductSourceInputs {
             reach_policy: Arc::new(
                 semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
@@ -853,7 +853,7 @@ fn publish_sample_files_via_side_tables(
     let parsed = crate::ParsedStageSources::parse(Arc::new(sources), roots, Vec::new())?;
     crate::driver::publish_stage(
         crate::StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: product_inputs.clone(),
         },
         crate::compile_product::ProductEntry::BuildBindings,
@@ -1610,7 +1610,7 @@ machine main() -> u64 {
         .expect("parse standalone source for usage advisories");
 
     let stage_source = crate::StageSource {
-        parsed: Box::new(parsed.clone()),
+        parsed: std::sync::Arc::new(parsed.clone()),
         product: standalone_product_inputs(),
     };
     let mut usage = crate::DeclarationUsageAdvisories::default();
@@ -1704,7 +1704,7 @@ machine main() -> u64 {
     let mut ungranted_usage = crate::DeclarationUsageAdvisories::default();
     let _ = crate::driver::publish_stage(
         crate::StageSource {
-            parsed: Box::new(parsed.clone()),
+            parsed: std::sync::Arc::new(parsed.clone()),
             product: standalone_product_inputs(),
         },
         crate::compile_product::ProductEntry::BuildBindings,
@@ -1768,7 +1768,7 @@ machine main() -> u64 {
     let mut granted_usage = crate::DeclarationUsageAdvisories::default();
     let _ = crate::driver::publish_stage(
         crate::StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: granted_product,
         },
         crate::compile_product::ProductEntry::BuildBindings,
@@ -9310,7 +9310,7 @@ fn package_review_delegates_only_the_named_boundary_input() {
         )
         .unwrap();
         let stage = crate::StageSource {
-            parsed: Box::new(parsed),
+            parsed: std::sync::Arc::new(parsed),
             product: crate::compile_product::ProductSourceInputs {
                 subject: Some(package),
                 ..standalone_product_inputs()
@@ -9789,7 +9789,7 @@ fn declaration_only_product_checks_as_inventory_and_stays_non_executable() {
         crate::ParsedStageSources::parse(Arc::new(sources), vec![build_id, main_id], Vec::new())
             .expect("declaration-only package source must parse");
     let stage = crate::StageSource {
-        parsed: Box::new(parsed),
+        parsed: std::sync::Arc::new(parsed),
         product: standalone_product_inputs(),
     };
     let mut timings = artifacts::compile_timings::CompileTimings::default();

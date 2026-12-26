@@ -100,7 +100,7 @@ impl Drop for InFlightClaimGuard<'_> {
 pub(super) struct ParsedUnitTable {
     entries: Vec<RetainedUnitEntry>, // Bounded to `MAX_RETAINED_UNITS`; cleared wholesale if a batch would exceed it.
     // One-based handles let a zeroed bucket directory represent an empty table.
-    buckets: Box<[Option<NonZeroU32>]>, // Power-of-two open-addressed directory kept at <= 50% load.
+    buckets: Arc<[Option<NonZeroU32>]>, // Power-of-two open-addressed directory kept at <= 50% load.
     in_flight: Arc<InFlightParses>, // Coordinates concurrent misses without holding the table lock.
 }
 
@@ -114,7 +114,7 @@ fn entry_handle(index: usize) -> NonZeroU32 {
 impl ParsedUnitTable {
     pub(super) fn clear(&mut self) {
         let entries = std::mem::take(&mut self.entries);
-        self.buckets = Box::new([]);
+        self.buckets = Arc::from([]);
         drop(entries);
     }
 
@@ -170,12 +170,14 @@ impl ParsedUnitTable {
         let required = (self.entries.len() + misses) * 2;
         if required <= self.buckets.len() {
             if reset {
-                self.buckets.fill(None);
+                Arc::get_mut(&mut self.buckets)
+                    .expect("unique ParsedUnitTable buckets")
+                    .fill(None);
             }
             return;
         }
         let capacity = required.next_power_of_two().max(INITIAL_UNIT_BUCKETS);
-        let mut buckets = vec![None; capacity].into_boxed_slice();
+        let mut buckets = vec![None; capacity];
         let mask = capacity - 1;
         for (index, entry) in self.entries.iter().enumerate() {
             let mut bucket = (entry.key.hash as usize) & mask;
@@ -184,7 +186,7 @@ impl ParsedUnitTable {
             }
             buckets[bucket] = Some(entry_handle(index));
         }
-        self.buckets = buckets;
+        self.buckets = Arc::from(buckets);
     }
 
     fn insert_retained(
@@ -203,7 +205,8 @@ impl ParsedUnitTable {
                 key,
                 unit: Arc::clone(&unit),
             });
-            self.buckets[bucket] = Some(handle);
+            Arc::get_mut(&mut self.buckets).expect("unique ParsedUnitTable buckets")[bucket] =
+                Some(handle);
             unit
         }
     }

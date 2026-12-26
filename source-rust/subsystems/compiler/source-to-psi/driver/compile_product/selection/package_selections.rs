@@ -392,7 +392,7 @@ impl PackageHandoffDeclarations {
                         application: application.as_ref().map(|(_, id)| Box::from(id.as_str())),
                         application_graph: application
                             .as_ref()
-                            .map(|(graph, _)| Box::new(graph.clone())),
+                            .map(|(graph, _)| std::sync::Arc::new(graph.clone())),
                     },
                     application,
                 ))
@@ -2572,7 +2572,7 @@ impl crate::InterpretedProviderSelections {
                     application: application.as_ref().map(|(_, id)| Box::from(id.as_str())),
                     application_graph: application
                         .as_ref()
-                        .map(|(graph, _)| Box::new(graph.clone())),
+                        .map(|(graph, _)| std::sync::Arc::new(graph.clone())),
                 },
                 application,
                 scope,

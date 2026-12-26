@@ -89,7 +89,7 @@ pub fn analyze_source_rewrites(
     let compiled = crate::compile_product::compile_product_via_side_tables(&source, None, timings)?;
     let checked = compiled.summary.closure().elaboration();
     let module = compiled.summary.module();
-    let mut parsed = source.parsed;
+    let mut parsed = Arc::unwrap_or_clone(source.parsed);
     let mut source_items = parsed.syntax.take_selected_items(&parsed.files)?;
     parsed
         .syntax
@@ -477,7 +477,7 @@ pub fn recheck_staged_source_rewrites(
         source.parsed.imports.clone(),
     )?;
     let mut staged = source;
-    staged.parsed = Box::new(reparsed);
+    staged.parsed = Arc::new(reparsed);
     staged.product.root_binding_requests = &remapped_entries;
     staged.product.native_bindings.formations = &remapped_formations;
     staged.product.policy = ProductPolicyInputs {
@@ -1279,7 +1279,7 @@ mod tests {
                 .expect("parse rewrite fixture");
         analyze_source_rewrites(
             StageSource {
-                parsed: Box::new(parsed),
+                parsed: Arc::new(parsed),
                 product: crate::driver::tests::standalone_product_inputs(),
             },
             query,
