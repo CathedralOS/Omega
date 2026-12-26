@@ -551,16 +551,18 @@ pub(crate) fn derive_runtime_spill<'env>(
         && scanned.structural_uses.is_empty()
         && scanned.resident_bindings.is_empty()
     {
-        call_boundary::plan_call_boundary_and_loop_hoists_with_snapshot(
-            function,
-            register,
-            scanned.victim,
-            &scanned.definitions,
-            &scanned.dedicated_tie_uses,
-            dominance,
+        call_boundary::plan_call_boundary_and_loop_hoists(
+            &call_boundary::CallBoundaryInputs {
+                function,
+                register,
+                victim: scanned.victim,
+                definitions: &scanned.definitions,
+                dedicated_tie_uses: &scanned.dedicated_tie_uses,
+                dominance,
+                pressure_block,
+            },
             &mut scanned.use_positions,
             &mut scanned.retained_uses,
-            pressure_block,
             slot_scratch
                 .as_deref_mut()
                 .map(|reuse| &mut reuse.call_boundary_snapshot),
@@ -571,12 +573,14 @@ pub(crate) fn derive_runtime_spill<'env>(
     unit_effects::preserve_or_defer_live_units(
         function_index,
         function,
-        register,
         &mut scanned.definitions,
-        &scanned.self_pass_edges,
         &scanned.use_positions,
         &checked.reload_clobbers,
         &checked.store_clobbers,
+        unit_effects::StoreDeferral {
+            victim: register,
+            self_pass_edges: &scanned.self_pass_edges,
+        },
     )?;
     // Shared slots hold 8 bytes, so a packed vector keeps a private slot.
     let reuse_slots = !packed

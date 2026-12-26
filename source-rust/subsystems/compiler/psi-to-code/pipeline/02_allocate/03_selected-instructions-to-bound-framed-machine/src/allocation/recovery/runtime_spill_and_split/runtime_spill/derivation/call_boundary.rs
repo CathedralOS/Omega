@@ -365,46 +365,31 @@ impl CallBoundarySnapshot {
     }
 }
 
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
+pub(super) struct CallBoundaryInputs<'a> {
+    pub(super) function: &'a SelectedFunction,
+    pub(super) register: VirtualRegisterId,
+    pub(super) victim: &'a VirtualRegister,
+    pub(super) definitions: &'a [StorageDefinition],
+    pub(super) dedicated_tie_uses: &'a super::SparseBlockLists<(usize, u16)>,
+    pub(super) dominance: &'a BlockDominance,
+    pub(super) pressure_block: Option<SelectedBlockId>,
+}
+
 pub(super) fn plan_call_boundary_and_loop_hoists(
-    function: &SelectedFunction,
-    register: VirtualRegisterId,
-    victim: &VirtualRegister,
-    definitions: &[StorageDefinition],
-    dedicated_tie_uses: &super::SparseBlockLists<(usize, u16)>,
-    dominance: &BlockDominance,
+    inputs: &CallBoundaryInputs<'_>,
     use_positions: &mut [slot::BlockUsePositions],
     retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
-    pressure_block: Option<SelectedBlockId>,
+    snapshot_slot: Option<&mut Option<CallBoundarySnapshot>>,
 ) -> CallBoundaryPlan {
-    plan_call_boundary_and_loop_hoists_with_snapshot(
+    let CallBoundaryInputs {
         function,
         register,
         victim,
         definitions,
         dedicated_tie_uses,
         dominance,
-        use_positions,
-        retained_uses,
         pressure_block,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn plan_call_boundary_and_loop_hoists_with_snapshot(
-    function: &SelectedFunction,
-    register: VirtualRegisterId,
-    victim: &VirtualRegister,
-    definitions: &[StorageDefinition],
-    dedicated_tie_uses: &super::SparseBlockLists<(usize, u16)>,
-    dominance: &BlockDominance,
-    use_positions: &mut [slot::BlockUsePositions],
-    retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
-    pressure_block: Option<SelectedBlockId>,
-    snapshot_slot: Option<&mut Option<CallBoundarySnapshot>>,
-) -> CallBoundaryPlan {
+    } = *inputs;
     let block_count = function.blocks.len();
     if block_count == 0 || definitions.len() != 1 || is_spill_slot_reload_def(function, victim) {
         return CallBoundaryPlan::empty();
@@ -1043,12 +1028,15 @@ mod tests {
         ];
         let mut retained_uses = Vec::new();
         let plan = plan_call_boundary_and_loop_hoists(
-            &clobbering_preheader_fn,
-            victim_reg,
-            &victim,
-            &definitions,
-            &dedicated_tie_uses,
-            &dominance,
+            &CallBoundaryInputs {
+                function: &clobbering_preheader_fn,
+                register: victim_reg,
+                victim: &victim,
+                definitions: &definitions,
+                dedicated_tie_uses: &dedicated_tie_uses,
+                dominance: &dominance,
+                pressure_block: None,
+            },
             &mut use_positions,
             &mut retained_uses,
             None,
@@ -1070,27 +1058,33 @@ mod tests {
         clean_fn.blocks = SelectedBlocks::from(clean_blocks);
         // Pressure inside the loop must leave the reload at its use.
         let pressured = plan_call_boundary_and_loop_hoists(
-            &clean_fn,
-            victim_reg,
-            &victim,
-            &definitions,
-            &dedicated_tie_uses,
-            &dominance,
+            &CallBoundaryInputs {
+                function: &clean_fn,
+                register: victim_reg,
+                victim: &victim,
+                definitions: &definitions,
+                dedicated_tie_uses: &dedicated_tie_uses,
+                dominance: &dominance,
+                pressure_block: Some(SelectedBlockId(2)),
+            },
             &mut use_positions,
             &mut retained_uses,
-            Some(SelectedBlockId(2)),
+            None,
         );
         assert!(pressured.hoisted_loop_reloads.is_empty());
         assert_eq!(use_positions[2].unpinned, vec![0]);
         assert!(!use_positions[1].end_of_block);
 
         let clean_plan = plan_call_boundary_and_loop_hoists(
-            &clean_fn,
-            victim_reg,
-            &victim,
-            &definitions,
-            &dedicated_tie_uses,
-            &dominance,
+            &CallBoundaryInputs {
+                function: &clean_fn,
+                register: victim_reg,
+                victim: &victim,
+                definitions: &definitions,
+                dedicated_tie_uses: &dedicated_tie_uses,
+                dominance: &dominance,
+                pressure_block: None,
+            },
             &mut use_positions,
             &mut retained_uses,
             None,

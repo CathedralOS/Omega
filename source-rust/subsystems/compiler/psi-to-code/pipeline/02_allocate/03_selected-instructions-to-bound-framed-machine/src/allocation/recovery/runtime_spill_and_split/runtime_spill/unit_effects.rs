@@ -11,6 +11,23 @@ use super::{
     slot::BlockUsePositions,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) struct StoreDeferral<'a> {
+    pub(crate) victim: VirtualRegisterId,
+    pub(crate) self_pass_edges: &'a [SelfPassBackEdge],
+}
+
+#[derive(Clone, Copy)]
+struct UnitClobbers<'a> {
+    reload: &'a [RegisterUnitId],
+    store: &'a [RegisterUnitId],
+}
+
+struct DeferredStoreTarget<'a> {
+    deferral: StoreDeferral<'a>,
+    updates: &'a mut Vec<(usize, selected_instructions::SelectedInstructionId, usize)>,
+}
+
 /// Refuse a rewrite whose inserted code would overwrite a live unit:
 /// `reload_clobbers` are the units written by what goes before each use,
 /// `store_clobbers` by what goes after each definition.
@@ -25,13 +42,13 @@ pub(crate) fn preserve_live_units(
     preserve_live_units_inner(
         function_index,
         function,
-        None,
         definitions,
-        &[],
-        None,
         uses,
-        reload_clobbers,
-        store_clobbers,
+        UnitClobbers {
+            reload: reload_clobbers,
+            store: store_clobbers,
+        },
+        None,
     )
 }
 
@@ -42,29 +59,30 @@ pub(crate) fn preserve_live_units(
 /// spilled register is not read or redefined in the intervening instructions
 /// and the chosen anchor is neither removed by a self-pass elision nor owned
 /// by another spill definition.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn preserve_or_defer_live_units(
     function_index: usize,
     function: &SelectedFunction,
-    victim: VirtualRegisterId,
     definitions: &mut [StorageDefinition],
-    self_pass_edges: &[SelfPassBackEdge],
     uses: &[BlockUsePositions],
     reload_clobbers: &[RegisterUnitId],
     store_clobbers: &[RegisterUnitId],
+    deferral: StoreDeferral<'_>,
 ) -> Result<(), RuntimeSpillError> {
     let mut deferred_updates: Vec<(usize, selected_instructions::SelectedInstructionId, usize)> =
         Vec::new();
     preserve_live_units_inner(
         function_index,
         function,
-        Some(victim),
         definitions,
-        self_pass_edges,
-        Some(&mut deferred_updates),
         uses,
-        reload_clobbers,
-        store_clobbers,
+        UnitClobbers {
+            reload: reload_clobbers,
+            store: store_clobbers,
+        },
+        Some(DeferredStoreTarget {
+            deferral,
+            updates: &mut deferred_updates,
+        }),
     )?;
     for (def_ordinal, inst_id, anchor_idx) in deferred_updates {
         definitions[def_ordinal].position = StoragePosition::AfterInstruction(inst_id);
@@ -74,20 +92,18 @@ pub(crate) fn preserve_or_defer_live_units(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn preserve_live_units_inner(
     function_index: usize,
     function: &SelectedFunction,
-    victim: Option<VirtualRegisterId>,
     definitions: &[StorageDefinition],
-    self_pass_edges: &[SelfPassBackEdge],
-    mut deferred_updates: Option<
-        &mut Vec<(usize, selected_instructions::SelectedInstructionId, usize)>,
-    >,
     uses: &[BlockUsePositions],
-    reload_clobbers: &[RegisterUnitId],
-    store_clobbers: &[RegisterUnitId],
+    unit_clobbers: UnitClobbers<'_>,
+    mut deferred_store: Option<DeferredStoreTarget<'_>>,
 ) -> Result<(), RuntimeSpillError> {
+    let UnitClobbers {
+        reload: reload_clobbers,
+        store: store_clobbers,
+    } = unit_clobbers;
     if reload_clobbers.is_empty() && store_clobbers.is_empty() {
         return Ok(());
     }
@@ -200,7 +216,7 @@ fn preserve_live_units_inner(
         };
         if store_clobbers.iter().any(|unit| live.contains(unit)) {
             let mut deferred = false;
-            if let Some(updates) = deferred_updates.as_deref_mut()
+            if let Some(target) = deferred_store.as_mut()
                 && let StoragePosition::AfterInstruction(def_inst) = definition.position
                 && let Some(def_idx) = function
                     .blocks
@@ -219,9 +235,7 @@ fn preserve_live_units_inner(
                     if inst.kind.is_call_or_barrier()
                         || inst.operands.iter().any(|operand| {
                             operand.virtual_register == definition.register
-                                || victim.is_some_and(|victim_reg| {
-                                    operand.virtual_register == victim_reg
-                                })
+                                || operand.virtual_register == target.deferral.victim
                         })
                     {
                         break;
@@ -245,7 +259,7 @@ fn preserve_live_units_inner(
                     if anchors_other_definition {
                         break;
                     }
-                    let removed_by_self_pass = self_pass_edges.iter().any(|edge| {
+                    let removed_by_self_pass = target.deferral.self_pass_edges.iter().any(|edge| {
                         edge.block_index == definition.block_index
                             && edge.removed_instructions.contains(&inst.id)
                     });
@@ -258,7 +272,7 @@ fn preserve_live_units_inner(
                             .iter()
                             .any(|unit| row.unit_live_out.contains(unit))
                     {
-                        updates.push((def_ordinal, inst.id, inst_index));
+                        target.updates.push((def_ordinal, inst.id, inst_index));
                         deferred = true;
                         break;
                     }
@@ -464,12 +478,14 @@ mod tests {
         preserve_or_defer_live_units(
             0,
             &function,
-            VirtualRegisterId(0),
             &mut defs,
-            &self_pass,
             &uses,
             &[],
             &[flags],
+            StoreDeferral {
+                victim: VirtualRegisterId(0),
+                self_pass_edges: &self_pass,
+            },
         )
         .expect("should defer past removed inst 2 to surviving inst 3");
         assert_eq!(
@@ -495,12 +511,14 @@ mod tests {
         let error = preserve_or_defer_live_units(
             0,
             &function,
-            VirtualRegisterId(0),
             &mut two_defs,
-            &[],
             &uses,
             &[],
             &[flags],
+            StoreDeferral {
+                victim: VirtualRegisterId(0),
+                self_pass_edges: &[],
+            },
         )
         .expect_err("must not defer one spill store across another spill definition anchor");
         assert_eq!(error, RuntimeSpillError::UnsupportedUse);
@@ -515,12 +533,14 @@ mod tests {
         let error = preserve_or_defer_live_units(
             0,
             &function,
-            VirtualRegisterId(3),
             &mut victim_defs,
-            &[],
             &uses,
             &[],
             &[flags],
+            StoreDeferral {
+                victim: VirtualRegisterId(3),
+                self_pass_edges: &[],
+            },
         )
         .expect_err("must not defer a parameter store across a victim reference");
         assert_eq!(error, RuntimeSpillError::UnsupportedUse);
@@ -542,12 +562,14 @@ mod tests {
         let error = preserve_or_defer_live_units(
             0,
             &barrier_function,
-            VirtualRegisterId(0),
             &mut barrier_defs,
-            &[],
             &uses,
             &[],
             &[flags],
+            StoreDeferral {
+                victim: VirtualRegisterId(0),
+                self_pass_edges: &[],
+            },
         )
         .expect_err("must not defer a spill store across a barrier");
         assert_eq!(error, RuntimeSpillError::UnsupportedUse);
