@@ -1,0 +1,150 @@
+// Alternative family classification, external-effect barrier predicate, and
+// conversion from `SemanticKindDesc`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/effects/catalog/alternative_family.rs` 1:1.
+
+use {native_machine_forms}/instruction_forms.omg as forms;
+use semantic_kind.omg as sk;
+
+// MachineAlternativeFamily tags aligned 1:1 with `semantic_kind.omg`.
+public const MAF_UNKNOWN: u16 = 0u16;
+public const MAF_GLOBAL_DESCRIPTOR_TABLE_LOAD: u16 = 1u16;
+public const MAF_GLOBAL_DESCRIPTOR_TABLE_STORE: u16 = 2u16;
+public const MAF_FX_STATE_SAVE: u16 = 3u16;
+public const MAF_FX_STATE_RESTORE: u16 = 4u16;
+public const MAF_PRIVILEGE_INTERRUPT_RETURN: u16 = 5u16;
+public const MAF_PRIVILEGE_INTERRUPT_RETURN_FULL_CONTEXT: u16 = 6u16;
+public const MAF_PRIVILEGE_SYSTEM_RETURN: u16 = 7u16;
+public const MAF_PRIVILEGE_SYSTEM_RETURN_FULL_CONTEXT: u16 = 8u16;
+public const MAF_TASK_REGISTER_ACTIVATE: u16 = 9u16;
+public const MAF_TASK_REGISTER_READ: u16 = 10u16;
+public const MAF_INSTALLED_INTERRUPT_CPU_CHECK: u16 = 11u16;
+public const MAF_INSTALLED_INTERRUPT_TASK_COMMIT: u16 = 12u16;
+public const MAF_INSTALLED_INTERRUPT_TABLE_PUBLICATION: u16 = 13u16;
+public const MAF_CODE_SEGMENT_RELOAD: u16 = 14u16;
+public const MAF_DATA_SEGMENT_RELOAD: u16 = 15u16;
+public const MAF_SEGMENT_SELECTOR_READ: u16 = 16u16;
+public const MAF_CONTROL_REGISTER_READ: u16 = 17u16;
+public const MAF_CONTROL_REGISTER_WRITE: u16 = 18u16;
+public const MAF_PORT_WRITE: u16 = 19u16;
+public const MAF_SYSTEM_REGISTER_READ: u16 = 20u16;
+public const MAF_SYSTEM_REGISTER_WRITE: u16 = 21u16;
+public const MAF_PORT_REGISTER_READ: u16 = 22u16;
+public const MAF_PORT_REGISTER_WRITE: u16 = 23u16;
+public const MAF_MODEL_SPECIFIC_READ: u16 = 24u16;
+public const MAF_MODEL_SPECIFIC_WRITE: u16 = 25u16;
+public const MAF_PROCESSOR_HALT: u16 = 26u16;
+public const MAF_SWAP_GS_BASE: u16 = 27u16;
+public const MAF_CPU_FEATURE_PROBE: u16 = 28u16;
+public const MAF_TIME_STAMP_COUNTER_READ: u16 = 29u16;
+public const MAF_SOFTWARE_INTERRUPT: u16 = 30u16;
+public const MAF_INTERRUPT_CONTROL: u16 = 31u16;
+public const MAF_MEMORY_FENCE: u16 = 32u16;
+public const MAF_CPU_PAUSE: u16 = 33u16;
+public const MAF_PREFETCH_READ: u16 = 34u16;
+public const MAF_ATOMIC_FENCE: u16 = 35u16;
+public const MAF_CRASH: u16 = 36u16;
+public const MAF_PRIVILEGED_CRASH: u16 = 37u16;
+public const MAF_HOSTED_WRITE_BYTE_I32: u16 = 38u16;
+public const MAF_HOSTED_EXIT_PROCESS_I32: u16 = 39u16;
+public const MAF_SAVE_FLOATING_CONTROL: u16 = 40u16;
+public const MAF_RESTORE_FLOATING_CONTROL: u16 = 41u16;
+public const MAF_CALL_UNIT: u16 = 42u16;
+public const MAF_CALL_SCALAR: u16 = 43u16;
+public const MAF_CALL_AGGREGATE: u16 = 44u16;
+public const MAF_NORMALIZED_FOREIGN_CALL: u16 = 45u16;
+public const MAF_INVOKE_NO_NORMAL: u16 = 46u16;
+public const MAF_TAIL_CALL: u16 = 47u16;
+public const MAF_LOAD8_INDEXED: u16 = 48u16;
+public const MAF_LOAD_INDEXED8: u16 = 49u16;
+public const MAF_LOAD16_INDEXED: u16 = 50u16;
+public const MAF_LOAD_INDEXED16: u16 = 51u16;
+public const MAF_LOAD32_INDEXED: u16 = 52u16;
+public const MAF_LOAD_INDEXED32: u16 = 53u16;
+public const MAF_LOAD64_INDEXED: u16 = 54u16;
+public const MAF_LOAD_INDEXED64: u16 = 55u16;
+public const MAF_ORDINARY_SCALAR_OR_BRANCH: u16 = 56u16;
+public const MAF_BULK_MEMORY: u16 = 57u16;
+public const MAF_PACKED_FIXED: u16 = 58u16;
+public const MAF_SATURATING_ADD: u16 = 59u16;
+public const MAF_SATURATING_SUBTRACT: u16 = 60u16;
+public const MAF_SATURATING_DIVIDE: u16 = 61u16;
+public const MAF_SATURATING_REMAINDER: u16 = 62u16;
+public const MAF_SATURATING_MULTIPLY: u16 = 63u16;
+public const MAF_TRAPPING_INTEGER: u16 = 64u16;
+public const MAF_ATOMIC_ACCESS: u16 = 65u16;
+public const MAF_NEAREST_IEEE_FLOAT_ARITHMETIC: u16 = 66u16;
+public const MAF_FLOAT_RESULT_POLICY: u16 = 67u16;
+public const MAF_ACCESSOR_SCALAR_ACCESS: u16 = 68u16;
+
+public data AlternativeFamilyDesc [copy] {
+    tag: u16;
+    payload: u16;
+    carrier: u8;
+    accessor_form: |forms|::AccessorScalarForm;
+    float_policy_form: |forms|::FloatResultPolicyForm;
+}
+
+public data OptAlternativeFamily [copy] {
+    some: bool8;
+    family: AlternativeFamilyDesc;
+}
+
+public machine alternative_family_is_valid(
+    family: AlternativeFamilyDesc
+) -> bool8 {
+    transition family.tag == MAF_UNKNOWN || family.tag > MAF_ACCESSOR_SCALAR_ACCESS {
+        true -> false,
+        false ->
+            match family.tag == MAF_ACCESSOR_SCALAR_ACCESS {
+                true -> |forms|::accessor_scalar_ordinal(family.accessor_form) != 255u8,
+                false ->
+                    match family.tag == MAF_FLOAT_RESULT_POLICY {
+                        true -> |forms|::float_policy_from_payload(|forms|::float_policy_ordinal(family.float_policy_form)).present,
+                        false -> true
+                    }
+            }
+    }
+}
+
+// Whether this instruction family carries an external hardware, MMIO, PortIo,
+// atomic, fence, privileged, hosted-I/O, floating-control, crash, or call barrier
+// that peepholes, pairing, reload-forwarding, and schedulers must never reorder across.
+// Fails closed to `true` for unknown/invalid family tags.
+public machine is_external_effect_barrier(
+    family: AlternativeFamilyDesc
+) -> bool8 {
+    transition !alternative_family_is_valid(family) {
+        true -> true,
+        false ->
+            (family.tag >= MAF_GLOBAL_DESCRIPTOR_TABLE_LOAD && family.tag <= MAF_TAIL_CALL) || family.tag == MAF_ATOMIC_ACCESS || family.tag == MAF_ACCESSOR_SCALAR_ACCESS
+    }
+}
+
+public machine alternative_family_from_semantic(
+    semantic: |sk|::SemanticKindDesc
+) -> OptAlternativeFamily {
+    transition !|sk|::semantic_kind_is_valid(semantic) {
+        true ->
+            OptAlternativeFamily {
+                some: false,
+                family: AlternativeFamilyDesc {
+                    tag: MAF_UNKNOWN,
+                    payload: 0u16,
+                    carrier: 0u8,
+                    accessor_form: |forms|::AccessorScalarForm { write: false, bytes: 0u8 },
+                    float_policy_form: |forms|::FloatResultPolicyForm { policy: 0u8, format: 0u8 }
+                }
+            },
+        false ->
+            OptAlternativeFamily {
+                some: true,
+                family: AlternativeFamilyDesc {
+                    tag: semantic.tag,
+                    payload: semantic.payload,
+                    carrier: semantic.carrier,
+                    accessor_form: semantic.accessor_form,
+                    float_policy_form: semantic.float_policy_form
+                }
+            }
+    }
+}

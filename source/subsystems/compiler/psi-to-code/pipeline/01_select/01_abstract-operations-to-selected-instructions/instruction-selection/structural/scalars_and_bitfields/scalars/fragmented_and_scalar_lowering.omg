@@ -42,6 +42,7 @@ public const IK_COMPARE_I64: u8 = 22u8;
 public const IK_MATERIALIZE_BOOL_EQ: u8 = 23u8;
 public const IK_NEAREST_IEEE_FLOAT_CLASSIFY: u8 = 24u8;
 public const IK_FRAME_ADDRESS: u8 = 25u8;
+public const IK_STORE_DIRECT_FLOAT: u8 = 26u8;
 
 // StorageAccess tags (mirrors `fragmented_scalar.rs::StorageAccess`).
 public const STORAGE_PLACE: u8 = 0u8;
@@ -1171,6 +1172,8 @@ public data ScalarStoreSpec [copy] {
     codec_byte_size: u64;
     codec_matches_canonical: bool8;
     encoded_codec_bits: u64;
+    has_direct_float_store: bool8;
+    non_escaping_local_slot: bool8;
 }
 
 machine emit_scalar_store_fragmented(
@@ -1255,6 +1258,45 @@ machine emit_scalar_store_encoded_or_direct(
     }
 }
 
+machine emit_scalar_store_direct_float(
+    st: @mutable EmitState,
+    insts: @mutable [EmittedInst],
+    fps: @mutable [EmittedFootprint],
+    spec: ScalarStoreSpec,
+    keys: ConstraintKeys
+) -> u8 {
+    let target: StorageTarget = StorageTarget {
+        place: spec.place,
+        pointer_vreg: spec.pointer_vreg,
+        storage_kind: STORAGE_PLACE,
+        place_base_offset: 0u32,
+        local_slot_id: 0u32
+    };
+    let footprint_status: u8 = emit_storage_footprint(st, fps, target, spec.byte_offset, spec.byte_size, true, true);
+    match footprint_status != SEL_OK || spec.byte_size > 255u32 {
+        true -> SEL_ERR_INVALID,
+        false ->
+            push_inst(
+                st,
+                insts,
+                EmittedInst {
+                    kind: IK_STORE_DIRECT_FLOAT,
+                    constraint_key: keys.store,
+                    imm_u64: 0u64,
+                    imm_u32: spec.byte_offset,
+                    imm_u8: spec.byte_size as u8,
+                    op_count: 2u8,
+                    op0: spec.pointer_vreg,
+                    op1: spec.value_vreg,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32,
+                    op5: 0u32
+                }
+            )
+    }
+}
+
 public machine emit_scalar_store(
     st: @mutable EmitState,
     insts: @mutable [EmittedInst],
@@ -1316,6 +1358,9 @@ public machine emit_scalar_store(
             ),
         // Path 4: Fragmented bitfield write (must NOT be WriteOnlyBorrow, and referent must have MutableBorrow).
         spec.store_kind == STORE_KIND_FIELD && spec.has_fragments -> emit_scalar_store_fragmented(st, insts, fps, spec, frags),
+        // Non-escaping unindexed local aggregate slots stay on scalar `IK_STORE` so Stage 01
+        // `local_slot_forwarding` + dead-store elimination can remove local float wrapper slots (#28516).
+        !spec.non_escaping_local_slot && spec.has_direct_float_store -> emit_scalar_store_direct_float(st, insts, fps, spec, keys),
         // Path 5 vs Path 6: EncodedCodec (non-canonical or 3/5/6/7-byte) vs DirectMemory.
         _ -> emit_scalar_store_encoded_or_direct(st, insts, fps, spec, keys)
     }

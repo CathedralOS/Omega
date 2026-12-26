@@ -5,10 +5,14 @@
 // - `effects.omg` (this file) — package entry point
 // - `encoded_effects.omg` — stack and memory effect byte encoding
 // - `catalog_validation.omg` — effect catalog validation rules
-// - `catalog_validation_test.omg`, `encoded_effects_test.omg` — package tests
+// - `semantic_kind.omg` — machine semantic kind descriptors and validation
+// - `alternative_family.omg` — machine alternative families and barrier rules
+// - `catalog_validation_test.omg`, `encoded_effects_test.omg`, `semantic_and_family_test.omg` — package tests
 
-use encoded_effects.omg as eff_enc;
+use alternative_family.omg as eff_af;
 use catalog_validation.omg as eff_cv;
+use encoded_effects.omg as eff_enc;
+use semantic_kind.omg as eff_sk;
 
 public machine eff_encode_memory_effect_slice(
     out_bytes: @mutable [u8],
@@ -110,4 +114,28 @@ public machine eff_push_dedup_alias_key_slice(
     alias_key: u32
 ) -> |eff_cv|::KeyListSliceResult {
     |eff_cv|::push_dedup_alias_key_slice(out_keys, count, has_primary, primary_key, has_alias, alias_key)
+}
+
+public machine eff_semantic_kind_is_valid(
+    desc: |eff_sk|::SemanticKindDesc
+) -> bool8 {
+    |eff_sk|::semantic_kind_is_valid(desc)
+}
+
+public machine eff_semantic_kind_indexed_load_bytes(
+    tag: u16
+) -> |eff_sk|::OptU16 {
+    |eff_sk|::semantic_kind_indexed_load_bytes(tag)
+}
+
+public machine eff_alternative_family_from_semantic(
+    desc: |eff_sk|::SemanticKindDesc
+) -> |eff_af|::OptAlternativeFamily {
+    |eff_af|::alternative_family_from_semantic(desc)
+}
+
+public machine eff_is_external_effect_barrier(
+    family: |eff_af|::AlternativeFamilyDesc
+) -> bool8 {
+    |eff_af|::is_external_effect_barrier(family)
 }

@@ -268,7 +268,9 @@ public machine test_fragmented_scalar_and_encoded_lowering()
         has_fragments: true,
         codec_byte_size: 2u64,
         codec_matches_canonical: true,
-        encoded_codec_bits: 0u64
+        encoded_codec_bits: 0u64,
+        has_direct_float_store: false,
+        non_escaping_local_slot: false
     };
     // WriteOnlyBorrow parameter refused for fragmented RMW store!
     assert_true(|fsl|::emit_scalar_store(@mutable st, @mutable insts[..], @mutable fps[..], sspec, @frags[..]) == |fsl|::SEL_ERR_INVALID);
@@ -295,6 +297,19 @@ public machine test_fragmented_scalar_and_encoded_lowering()
     sspec.byte_offset = 16u32;
     sspec.byte_size = 8u32;
     sspec.codec_byte_size = 8u64;
+    assert_true(|fsl|::emit_scalar_store(@mutable st, @mutable insts[..], @mutable fps[..], sspec, @frags[..]) == |fsl|::SEL_OK);
+    assert_true(st.inst_len == 1u64 && st.fp_len == 1u64 && insts[0u64].kind == |fsl|::IK_STORE && insts[0u64].imm_u32 == 16u32 && insts[0u64].imm_u8 == 8u8);
+
+    // 4b. Direct float store emits IK_STORE_DIRECT_FLOAT for escaped/param/indexed destinations,
+    //     but stays on scalar IK_STORE for unindexed non-escaping local aggregate slots (#28516).
+    st = mk_test_state(|sc|::TargetArchKind::X86_64);
+    sspec.has_direct_float_store = true;
+    sspec.non_escaping_local_slot = false;
+    assert_true(|fsl|::emit_scalar_store(@mutable st, @mutable insts[..], @mutable fps[..], sspec, @frags[..]) == |fsl|::SEL_OK);
+    assert_true(st.inst_len == 1u64 && st.fp_len == 1u64 && insts[0u64].kind == |fsl|::IK_STORE_DIRECT_FLOAT && insts[0u64].imm_u32 == 16u32 && insts[0u64].imm_u8 == 8u8);
+
+    st = mk_test_state(|sc|::TargetArchKind::X86_64);
+    sspec.non_escaping_local_slot = true;
     assert_true(|fsl|::emit_scalar_store(@mutable st, @mutable insts[..], @mutable fps[..], sspec, @frags[..]) == |fsl|::SEL_OK);
     assert_true(st.inst_len == 1u64 && st.fp_len == 1u64 && insts[0u64].kind == |fsl|::IK_STORE && insts[0u64].imm_u32 == 16u32 && insts[0u64].imm_u8 == 8u8);
 

@@ -1,0 +1,436 @@
+// Exhaustive hardware execution/scheduling class for selected instructions.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/operations/instructions/scheduling_class.rs` 1:1.
+
+use instructions/instruction_introspection.omg as ii;
+use instructions/vector_metadata.omg as vm;
+
+// InstructionSchedulingClass ordinals (dense 0..=49, COUNT = 50).
+public const SCHED_ZERO_IDIOM: u8 = 0u8;
+public const SCHED_SCALAR_MOVE: u8 = 1u8;
+public const SCHED_SCALAR_ALU: u8 = 2u8;
+public const SCHED_SCALAR_LEA: u8 = 3u8;
+public const SCHED_SCALAR_SHIFT: u8 = 4u8;
+public const SCHED_SCALAR_SHIFTED_ALU: u8 = 5u8;
+public const SCHED_SCALAR_SELECT: u8 = 6u8;
+public const SCHED_SCALAR_MUL: u8 = 7u8;
+public const SCHED_SCALAR_MADD: u8 = 8u8;
+public const SCHED_SCALAR_DIV: u8 = 9u8;
+public const SCHED_SCALAR_LOAD: u8 = 10u8;
+public const SCHED_SCALAR_STORE: u8 = 11u8;
+public const SCHED_SCALAR_FP_MOVE: u8 = 12u8;
+public const SCHED_SCALAR_FP_ALU: u8 = 13u8;
+public const SCHED_SCALAR_FP_MUL: u8 = 14u8;
+public const SCHED_SCALAR_FP_FMA: u8 = 15u8;
+public const SCHED_SCALAR_FP_DIV: u8 = 16u8;
+public const SCHED_VEC_ZERO: u8 = 17u8;
+public const SCHED_VEC_COPY: u8 = 18u8;
+public const SCHED_VEC_INT_ALU: u8 = 19u8;
+public const SCHED_VEC_SAT_ALU: u8 = 20u8;
+public const SCHED_VEC_SHIFT: u8 = 21u8;
+public const SCHED_VEC_MUL_I16: u8 = 22u8;
+public const SCHED_VEC_MUL_I32: u8 = 23u8;
+public const SCHED_VEC_MLA_I16: u8 = 24u8;
+public const SCHED_VEC_MLA_I32: u8 = 25u8;
+public const SCHED_VEC_F32_ALU: u8 = 26u8;
+public const SCHED_VEC_F64_ALU: u8 = 27u8;
+public const SCHED_VEC_F32_MUL: u8 = 28u8;
+public const SCHED_VEC_F64_MUL: u8 = 29u8;
+public const SCHED_VEC_FP_FMA: u8 = 30u8;
+public const SCHED_VEC_FP_DIV: u8 = 31u8;
+public const SCHED_VEC_CONVERT: u8 = 32u8;
+public const SCHED_VEC_NARROW: u8 = 33u8;
+public const SCHED_VEC_WIDEN: u8 = 34u8;
+public const SCHED_VEC_WIDEN_HIGH: u8 = 35u8;
+public const SCHED_VEC_SHUFFLE_IN_LANE: u8 = 36u8;
+public const SCHED_VEC_PERMUTE_CROSS_LANE: u8 = 37u8;
+public const SCHED_VEC_LANE_INSERT_REG: u8 = 38u8;
+public const SCHED_VEC_LANE_INSERT_MEM: u8 = 39u8;
+public const SCHED_VEC_LANE_EXTRACT_REG: u8 = 40u8;
+public const SCHED_VEC_LANE_EXTRACT_MEM: u8 = 41u8;
+public const SCHED_VEC_TERNLOG: u8 = 42u8;
+public const SCHED_VEC_CRYPTO: u8 = 43u8;
+public const SCHED_VEC_GPR_TRANSFER: u8 = 44u8;
+public const SCHED_VEC_REDUCE: u8 = 45u8;
+public const SCHED_VEC_LOAD: u8 = 46u8;
+public const SCHED_VEC_STORE: u8 = 47u8;
+public const SCHED_BRANCH: u8 = 48u8;
+public const SCHED_CALL_OR_BARRIER: u8 = 49u8;
+public const SCHED_CLASS_COUNT: u8 = 50u8;
+public const SCHED_CLASS_INVALID: u8 = 255u8;
+
+// Sub-operation class tags for `NearestIeeeFloatArithmetic` / `ScalarFloat*Reg`.
+public const FP_SCHED_ALU: u8 = 0u8;
+public const FP_SCHED_MUL: u8 = 1u8;
+public const FP_SCHED_FMA: u8 = 2u8;
+public const FP_SCHED_DIV_OR_SQRT: u8 = 3u8;
+
+// Sub-operation class tags for `PackedIntegerBinary512`.
+public const BIN512_SCHED_INT_ALU: u8 = 0u8;
+public const BIN512_SCHED_SAT_ALU: u8 = 1u8;
+public const BIN512_SCHED_MUL_I16: u8 = 2u8;
+public const BIN512_SCHED_MUL_I32: u8 = 3u8;
+public const BIN512_SCHED_MLA_I16: u8 = 4u8;
+public const BIN512_SCHED_NARROW: u8 = 5u8;
+
+// Sub-operation class tags for `PackedIntegerUnary512`.
+public const UN512_SCHED_INT_ALU: u8 = 0u8;
+public const UN512_SCHED_SHIFT: u8 = 1u8;
+
+// Sub-operation class tags for `PackedSseBinary128Reg`.
+public const SSE_BIN_SCHED_SAT_ALU: u8 = 0u8;
+public const SSE_BIN_SCHED_INT_ALU: u8 = 1u8;
+public const SSE_BIN_SCHED_MUL_I16: u8 = 2u8;
+public const SSE_BIN_SCHED_MUL_I32: u8 = 3u8;
+public const SSE_BIN_SCHED_F32_ALU: u8 = 4u8;
+public const SSE_BIN_SCHED_F32_MUL: u8 = 5u8;
+public const SSE_BIN_SCHED_SHUFFLE_IN_LANE: u8 = 6u8;
+
+// Sub-operation class tags for `PackedSseUnary128Reg`.
+public const SSE_UN_SCHED_SHUFFLE_IN_LANE: u8 = 0u8;
+public const SSE_UN_SCHED_INT_ALU: u8 = 1u8;
+public const SSE_UN_SCHED_WIDEN: u8 = 2u8;
+
+// Pure packed-reg scheduling sub-categories for `SIK_PACKED_PURE_REG`.
+public const PACKED_PURE_INT_ALU: u8 = 0u8;
+public const PACKED_PURE_SAT_ALU: u8 = 1u8;
+public const PACKED_PURE_SHIFT: u8 = 2u8;
+public const PACKED_PURE_MUL_I16: u8 = 3u8;
+public const PACKED_PURE_MUL_I32: u8 = 4u8;
+public const PACKED_PURE_MLA_I16: u8 = 5u8;
+public const PACKED_PURE_MLA_I32: u8 = 6u8;
+public const PACKED_PURE_F32_ALU: u8 = 7u8;
+public const PACKED_PURE_F64_ALU: u8 = 8u8;
+public const PACKED_PURE_F32_MUL: u8 = 9u8;
+public const PACKED_PURE_F64_MUL: u8 = 10u8;
+public const PACKED_PURE_FP_FMA: u8 = 11u8;
+public const PACKED_PURE_FP_DIV: u8 = 12u8;
+public const PACKED_PURE_CONVERT: u8 = 13u8;
+public const PACKED_PURE_NARROW: u8 = 14u8;
+public const PACKED_PURE_WIDEN: u8 = 15u8;
+public const PACKED_PURE_WIDEN_HIGH: u8 = 16u8;
+public const PACKED_PURE_SHUFFLE_IN_LANE: u8 = 17u8;
+public const PACKED_PURE_PERMUTE_CROSS_LANE: u8 = 18u8;
+public const PACKED_PURE_LANE_INSERT_REG: u8 = 19u8;
+public const PACKED_PURE_LANE_EXTRACT_REG: u8 = 20u8;
+public const PACKED_PURE_TERNLOG: u8 = 21u8;
+public const PACKED_PURE_CRYPTO: u8 = 22u8;
+public const PACKED_PURE_REDUCE: u8 = 23u8;
+public const PACKED_PURE_COPY: u8 = 24u8;
+public const PACKED_PURE_ZERO: u8 = 25u8;
+
+public machine scheduling_class_is_valid(
+    sched_class: u8
+) -> bool8 {
+    sched_class < SCHED_CLASS_COUNT
+}
+
+public machine classify_ieee_float_operation(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == FP_SCHED_ALU -> SCHED_SCALAR_FP_ALU,
+        sub_kind == FP_SCHED_MUL -> SCHED_SCALAR_FP_MUL,
+        sub_kind == FP_SCHED_FMA -> SCHED_SCALAR_FP_FMA,
+        sub_kind == FP_SCHED_DIV_OR_SQRT -> SCHED_SCALAR_FP_DIV,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+public machine classify_integer_binary_512(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == BIN512_SCHED_INT_ALU -> SCHED_VEC_INT_ALU,
+        sub_kind == BIN512_SCHED_SAT_ALU -> SCHED_VEC_SAT_ALU,
+        sub_kind == BIN512_SCHED_MUL_I16 -> SCHED_VEC_MUL_I16,
+        sub_kind == BIN512_SCHED_MUL_I32 -> SCHED_VEC_MUL_I32,
+        sub_kind == BIN512_SCHED_MLA_I16 -> SCHED_VEC_MLA_I16,
+        sub_kind == BIN512_SCHED_NARROW -> SCHED_VEC_NARROW,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+public machine classify_integer_unary_512(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == UN512_SCHED_INT_ALU -> SCHED_VEC_INT_ALU,
+        sub_kind == UN512_SCHED_SHIFT -> SCHED_VEC_SHIFT,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+public machine classify_sse_integer_op(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == SSE_BIN_SCHED_SAT_ALU -> SCHED_VEC_SAT_ALU,
+        sub_kind == SSE_BIN_SCHED_INT_ALU -> SCHED_VEC_INT_ALU,
+        sub_kind == SSE_BIN_SCHED_MUL_I16 -> SCHED_VEC_MUL_I16,
+        sub_kind == SSE_BIN_SCHED_MUL_I32 -> SCHED_VEC_MUL_I32,
+        sub_kind == SSE_BIN_SCHED_F32_ALU -> SCHED_VEC_F32_ALU,
+        sub_kind == SSE_BIN_SCHED_F32_MUL -> SCHED_VEC_F32_MUL,
+        sub_kind == SSE_BIN_SCHED_SHUFFLE_IN_LANE -> SCHED_VEC_SHUFFLE_IN_LANE,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+public machine classify_sse_unary_op(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == SSE_UN_SCHED_SHUFFLE_IN_LANE -> SCHED_VEC_SHUFFLE_IN_LANE,
+        sub_kind == SSE_UN_SCHED_INT_ALU -> SCHED_VEC_INT_ALU,
+        sub_kind == SSE_UN_SCHED_WIDEN -> SCHED_VEC_WIDEN,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+machine classify_packed_pure_arithmetic(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == PACKED_PURE_INT_ALU -> SCHED_VEC_INT_ALU,
+        sub_kind == PACKED_PURE_SAT_ALU -> SCHED_VEC_SAT_ALU,
+        sub_kind == PACKED_PURE_SHIFT -> SCHED_VEC_SHIFT,
+        sub_kind == PACKED_PURE_MUL_I16 -> SCHED_VEC_MUL_I16,
+        sub_kind == PACKED_PURE_MUL_I32 -> SCHED_VEC_MUL_I32,
+        sub_kind == PACKED_PURE_MLA_I16 -> SCHED_VEC_MLA_I16,
+        sub_kind == PACKED_PURE_MLA_I32 -> SCHED_VEC_MLA_I32,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+machine classify_packed_pure_float(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == PACKED_PURE_F32_ALU -> SCHED_VEC_F32_ALU,
+        sub_kind == PACKED_PURE_F64_ALU -> SCHED_VEC_F64_ALU,
+        sub_kind == PACKED_PURE_F32_MUL -> SCHED_VEC_F32_MUL,
+        sub_kind == PACKED_PURE_F64_MUL -> SCHED_VEC_F64_MUL,
+        sub_kind == PACKED_PURE_FP_FMA -> SCHED_VEC_FP_FMA,
+        sub_kind == PACKED_PURE_FP_DIV -> SCHED_VEC_FP_DIV,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+machine classify_packed_pure_shape(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == PACKED_PURE_CONVERT -> SCHED_VEC_CONVERT,
+        sub_kind == PACKED_PURE_NARROW -> SCHED_VEC_NARROW,
+        sub_kind == PACKED_PURE_WIDEN -> SCHED_VEC_WIDEN,
+        sub_kind == PACKED_PURE_WIDEN_HIGH -> SCHED_VEC_WIDEN_HIGH,
+        sub_kind == PACKED_PURE_SHUFFLE_IN_LANE -> SCHED_VEC_SHUFFLE_IN_LANE,
+        sub_kind == PACKED_PURE_PERMUTE_CROSS_LANE -> SCHED_VEC_PERMUTE_CROSS_LANE,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+machine classify_packed_pure_rest(
+    sub_kind: u8
+) -> u8 {
+    transition {
+        sub_kind == PACKED_PURE_LANE_INSERT_REG -> SCHED_VEC_LANE_INSERT_REG,
+        sub_kind == PACKED_PURE_LANE_EXTRACT_REG -> SCHED_VEC_LANE_EXTRACT_REG,
+        sub_kind == PACKED_PURE_TERNLOG -> SCHED_VEC_TERNLOG,
+        sub_kind == PACKED_PURE_CRYPTO -> SCHED_VEC_CRYPTO,
+        sub_kind == PACKED_PURE_REDUCE -> SCHED_VEC_REDUCE,
+        sub_kind == PACKED_PURE_COPY -> SCHED_VEC_COPY,
+        sub_kind == PACKED_PURE_ZERO -> SCHED_VEC_ZERO,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+public machine classify_packed_pure_op(
+    sub_kind: u8
+) -> u8 {
+    let arith: u8 = classify_packed_pure_arithmetic(sub_kind);
+    let flt: u8 = classify_packed_pure_float(sub_kind);
+    let shape: u8 = classify_packed_pure_shape(sub_kind);
+    transition {
+        arith != SCHED_CLASS_INVALID -> arith,
+        flt != SCHED_CLASS_INVALID -> flt,
+        shape != SCHED_CLASS_INVALID -> shape,
+        _ -> classify_packed_pure_rest(sub_kind)
+    }
+}
+
+machine is_barrier_sik(
+    tag: u16
+) -> bool8 {
+    (tag >= |ii|::SIK_INVOKE_NO_NORMAL && tag <= |ii|::SIK_PORT_WRITE) || tag == |ii|::SIK_ACCESSOR_SCALAR_ACCESS || tag == |ii|::SIK_COPY_BYTES
+        || tag == |ii|::SIK_VECTOR_COPY_BYTES || tag == |ii|::SIK_STREAMING_COPY || tag == |ii|::SIK_ZERO_BYTES || tag == |ii|::SIK_VECTOR_ZERO_BYTES
+        || tag == |ii|::SIK_SCAN_OR_COMPARE_MEM_READ || tag == |ii|::SIK_FLOAT_RESULT_POLICY || tag == |ii|::SIK_VZEROUPPER
+}
+
+machine is_branch_sik(
+    tag: u16
+) -> bool8 {
+    tag == |ii|::SIK_RETURN_SCALAR || tag == |ii|::SIK_RETURN_AGGREGATE || tag == |ii|::SIK_RETURN_UNIT || tag == |ii|::SIK_JUMP || tag == |ii|::SIK_CONDITIONAL_BRANCH
+        || tag == |ii|::SIK_BRANCH_IF_ZERO_OR_NONZERO_I64
+}
+
+machine is_scalar_load_sik(
+    tag: u16
+) -> bool8 {
+    (tag >= |ii|::SIK_LOAD8 && tag <= |ii|::SIK_LOAD64_PAIR) || (tag >= |ii|::SIK_LOAD8_FRAME && tag <= |ii|::SIK_LOAD64_FRAME) || tag == |ii|::SIK_LOAD_FLOAT64_FRAME
+        || tag == |ii|::SIK_LOAD_ENCODED_SCALAR || tag == |ii|::SIK_LOAD_PACKED || tag == |ii|::SIK_LOAD_INDEXED || tag == |ii|::SIK_ADD_MEM_I64
+        || (tag >= |ii|::SIK_LOAD8_INDEXED && tag <= |ii|::SIK_COMPARE_MEM_I64_IMMEDIATE)
+}
+
+machine is_scalar_store_sik(
+    tag: u16
+) -> bool8 {
+    tag == |ii|::SIK_STORE || tag == |ii|::SIK_STORE64_PAIR || (tag >= |ii|::SIK_STORE8_FRAME && tag <= |ii|::SIK_STORE64) || tag == |ii|::SIK_STORE_FLOAT64_FRAME
+        || tag == |ii|::SIK_STORE_ENCODED_SCALAR || tag == |ii|::SIK_STORE_PACKED || tag == |ii|::SIK_STORE_INDEXED
+}
+
+machine is_vec_load_sik(
+    tag: u16
+) -> bool8 {
+    (tag >= |ii|::SIK_PACKED_LOAD_512 && tag <= |ii|::SIK_PACKED_LOAD_32_ZERO_EXTEND) || tag == |ii|::SIK_PACKED_LOAD_128_FRAME || tag == |ii|::SIK_PACKED_LOAD_128_FRAME_PAIR
+        || tag == |ii|::SIK_PACKED_LOAD_NON_PTR || tag == |ii|::SIK_PACKED_LOAD_256_FRAME || tag == |ii|::SIK_PACKED_LOAD_512_FRAME
+}
+
+machine is_vec_store_sik(
+    tag: u16
+) -> bool8 {
+    (tag >= |ii|::SIK_PACKED_STORE_512 && tag <= |ii|::SIK_PACKED_STORE_32) || tag == |ii|::SIK_PACKED_STORE_128_FRAME || tag == |ii|::SIK_PACKED_STORE_128_FRAME_PAIR
+        || (tag >= |ii|::SIK_PACKED_MEM_WRITE_OP && tag <= |ii|::SIK_PACKED_INTERLEAVE_REGS_TO_MEM) || tag == |ii|::SIK_PACKED_STORE_256_FRAME
+        || tag == |ii|::SIK_PACKED_STORE_512_FRAME
+}
+
+machine classify_scalar_flags_and_bits(
+    tag: u16
+) -> u8 {
+    transition {
+        tag == |ii|::SIK_COMPARE_I64 || tag == |ii|::SIK_COMPARE_I64_ZERO || tag == |ii|::SIK_COMPARE_I64_IMMEDIATE || tag == |ii|::SIK_PURE_SCALAR_FLAG_ALU || tag == |ii|::SIK_EXTEND_SWAP_OR_BITWISE_NOT ->
+            SCHED_SCALAR_ALU,
+        tag == |ii|::SIK_SATURATING_SELECT_OR_MATERIALIZE_BOOL -> SCHED_SCALAR_SELECT,
+        tag == |ii|::SIK_BITWISE_OR_SHIFT_WRAP || tag == |ii|::SIK_EXACT_SHIFT_OR_MULTIPLY_NO_DCE -> SCHED_SCALAR_SHIFT,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+machine classify_scalar_alu_or_move(
+    tag: u16
+) -> u8 {
+    transition {
+        tag == |ii|::SIK_COPY_I64 || tag == |ii|::SIK_MATERIALIZE_I64 || tag == |ii|::SIK_IMAGE_ADDRESS || tag == |ii|::SIK_BYTE_VIEW_ADDRESS ->
+            SCHED_SCALAR_MOVE,
+        tag == |ii|::SIK_ADDRESS_OFFSET || tag == |ii|::SIK_FRAME_ADDRESS || tag == |ii|::SIK_ADD_SHIFTED_LEFT_I64 -> SCHED_SCALAR_LEA,
+        tag == |ii|::SIK_COMPARE_OR_TEST_SHIFTED -> SCHED_SCALAR_SHIFTED_ALU,
+        tag == |ii|::SIK_MULTIPLY_ADD_I64 -> SCHED_SCALAR_MADD,
+        tag == |ii|::SIK_MULTIPLY_HIGH_I64_U64 -> SCHED_SCALAR_MUL,
+        tag == |ii|::SIK_DIV_REM_OR_TRAPPING_INT -> SCHED_SCALAR_DIV,
+        _ -> classify_scalar_flags_and_bits(tag)
+    }
+}
+
+machine classify_float_or_scalar_sik(
+    tag: u16,
+    sub_kind: u8
+) -> u8 {
+    transition {
+        tag == |ii|::SIK_SCALAR_FLOAT_REG || tag == |ii|::SIK_NEAREST_IEEE_FLOAT_ARITHMETIC -> classify_ieee_float_operation(sub_kind),
+        tag == |ii|::SIK_SCALAR_FLOAT_COMPARE_FLAGS -> SCHED_SCALAR_FP_ALU,
+        tag == |ii|::SIK_COPY_FLOAT64 || tag == |ii|::SIK_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE || tag == |ii|::SIK_FLOAT_BITS_CONVERSION -> SCHED_SCALAR_FP_MOVE,
+        _ -> classify_scalar_alu_or_move(tag)
+    }
+}
+
+machine classify_compute_sik(
+    tag: u16,
+    sub_kind: u8
+) -> u8 {
+    transition {
+        tag == |ii|::SIK_PACKED_MATERIALIZE_ZERO || tag == |ii|::SIK_PACKED_MATERIALIZE_ZERO_256 -> SCHED_VEC_ZERO,
+        tag == |ii|::SIK_PACKED_GPR_TRANSFER_PURE -> SCHED_VEC_GPR_TRANSFER,
+        tag == |ii|::SIK_PACKED_PURE_REG -> classify_packed_pure_op(sub_kind),
+        _ -> classify_float_or_scalar_sik(tag, sub_kind)
+    }
+}
+
+machine classify_non_barrier_sik(
+    tag: u16,
+    sub_kind: u8
+) -> u8 {
+    transition {
+        is_vec_load_sik(tag) -> SCHED_VEC_LOAD,
+        is_vec_store_sik(tag) -> SCHED_VEC_STORE,
+        is_scalar_load_sik(tag) -> SCHED_SCALAR_LOAD,
+        is_scalar_store_sik(tag) -> SCHED_SCALAR_STORE,
+        _ -> classify_compute_sik(tag, sub_kind)
+    }
+}
+
+public machine instruction_scheduling_class(
+    tag: u16,
+    sub_kind: u8
+) -> u8 {
+    transition {
+        !|ii|::known_instruction_tag(tag) -> SCHED_CLASS_INVALID,
+        is_barrier_sik(tag) -> SCHED_CALL_OR_BARRIER,
+        is_branch_sik(tag) -> SCHED_BRANCH,
+        _ -> classify_non_barrier_sik(tag, sub_kind)
+    }
+}
+
+machine is_vector_load_op(
+    tag: u16
+) -> bool8 {
+    tag == |vm|::VOP_LOAD_64_EXT || tag == |vm|::VOP_VEC128_LOAD_BASE || tag == |vm|::VOP_VEC128_LOAD_VL || tag == |vm|::VOP_VEC128_FRAME_LOAD_VL
+        || tag == |vm|::VOP_VEC128_FRAME_LOAD_PAIR || tag == |vm|::VOP_VEC256_LOAD_BASE || tag == |vm|::VOP_VEC256_LOAD_VL || tag == |vm|::VOP_VEC256_FRAME_LOAD_VL
+        || tag == |vm|::VOP_VEC512_LOAD || tag == |vm|::VOP_VEC512_FRAME_LOAD
+}
+
+machine is_vector_store_op(
+    tag: u16
+) -> bool8 {
+    tag == |vm|::VOP_STORE_64 || tag == |vm|::VOP_INTERLEAVE4_U8X8_MEM || tag == |vm|::VOP_VEC128_STORE_BASE || tag == |vm|::VOP_VEC128_STORE_VL
+        || tag == |vm|::VOP_VEC128_FRAME_STORE_VL || tag == |vm|::VOP_VEC128_FRAME_STORE_PAIR || tag == |vm|::VOP_VEC256_STORE_BASE || tag == |vm|::VOP_VEC256_STORE_VL
+        || tag == |vm|::VOP_VEC256_FRAME_STORE_VL || tag == |vm|::VOP_VEC512_STORE || tag == |vm|::VOP_VEC512_FRAME_STORE
+}
+
+machine classify_vector_mem_or_widen(
+    tag: u16
+) -> u8 {
+    transition {
+        tag == |vm|::VOP_VEC512_WIDEN_U8X32_TO_I16X32 -> SCHED_VEC_WIDEN,
+        tag == |vm|::VOP_INTERLEAVE4_U8X8 -> SCHED_VEC_SHUFFLE_IN_LANE,
+        is_vector_load_op(tag) -> SCHED_VEC_LOAD,
+        is_vector_store_op(tag) -> SCHED_VEC_STORE,
+        _ -> SCHED_CLASS_INVALID
+    }
+}
+
+machine classify_vector_op_rest(
+    tag: u16,
+    sub_kind: u8
+) -> u8 {
+    transition {
+        tag == |vm|::VOP_VEC512_INTEGER_BINARY -> classify_integer_binary_512(sub_kind),
+        tag == |vm|::VOP_VEC512_INTEGER_UNARY -> classify_integer_unary_512(sub_kind),
+        tag == |vm|::VOP_VEC512_INSERT_HIGH_256 -> SCHED_VEC_LANE_INSERT_REG,
+        tag == |vm|::VOP_VEC512_EXTRACT_256 -> SCHED_VEC_LANE_EXTRACT_REG,
+        tag == |vm|::VOP_BROADCAST_GPR -> SCHED_VEC_GPR_TRANSFER,
+        tag == |vm|::VOP_SDOT_I8X32_REG || tag == |vm|::VOP_AVX_VNNI_DOT_U8I8X32_REG -> SCHED_VEC_MLA_I16,
+        _ -> classify_vector_mem_or_widen(tag)
+    }
+}
+
+public machine vector_op_scheduling_class(
+    op: |vm|::VectorOpDesc,
+    sub_kind: u8
+) -> u8 {
+    let tag: u16 = op.op_tag;
+    transition {
+        tag == |vm|::VOP_VPTERNLOGD_128 || tag == |vm|::VOP_VPTERNLOGD_256 || tag == |vm|::VOP_VPTERNLOGD_512 -> SCHED_VEC_TERNLOG,
+        tag == |vm|::VOP_VEC128_COPY_REG || tag == |vm|::VOP_VEC256_COPY_REG -> SCHED_VEC_COPY,
+        tag == |vm|::VOP_VEC128_MAT_ZERO || tag == |vm|::VOP_VEC256_MAT_ZERO -> SCHED_VEC_ZERO,
+        _ -> classify_vector_op_rest(tag, sub_kind)
+    }
+}

@@ -1,10 +1,14 @@
+use {omega}/build/dependency.omg;
 use encoded_effects_test.omg as etest;
 use catalog_validation_test.omg as cvtest;
+use semantic_and_family_test.omg as sftest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instruction_effects" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../machine-forms" }));
     _ = builder.tests.group::<|etest|::EncodedEffectsTests::run, |etest|::with_encoded_effects_bufs>();
     _ = builder.tests.group::<|cvtest|::CatalogValidationTests::run, |cvtest|::with_catalog_validation_bufs>();
+    _ = builder.tests.group::<|sftest|::SemanticAndFamilyTests::run, |sftest|::with_semantic_and_family_bufs>();
 }

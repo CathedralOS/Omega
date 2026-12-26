@@ -7,7 +7,7 @@
 // Sub-rooms (mirroring `selected-instructions/src/operations/`):
 //   - `calls/`        : call argument helpers and local call-slot bindings
 //   - `instructions/` : instruction forms, introspection, IEEE float forms,
-//                       and AArch64 logical immediate encoding
+//                       scheduling classes, and AArch64 logical immediate encoding
 
 use {native_machine_forms}/aarch64_logical_immediate.omg as op_a64;
 use atomic.omg as op_at;
@@ -17,6 +17,7 @@ use instructions/evex.omg as op_evex;
 use instructions/ieee_float_arithmetic.omg as op_fp;
 use {native_machine_forms}/instruction_forms.omg as op_forms;
 use instructions/instruction_introspection.omg as op_ii;
+use instructions/scheduling_class.omg as op_sc;
 use instructions/vector_metadata.omg as op_vm;
 use values.omg as op_vals;
 
@@ -133,4 +134,24 @@ public machine ops_evex_vl_requirement(
     op: |op_vm|::VectorOpDesc
 ) -> u8 {
     |op_evex|::evex_vl_requirement(op)
+}
+
+public machine ops_scheduling_class_is_valid(
+    sched_class: u8
+) -> bool8 {
+    |op_sc|::scheduling_class_is_valid(sched_class)
+}
+
+public machine ops_instruction_scheduling_class(
+    tag: u16,
+    sub_kind: u8
+) -> u8 {
+    |op_sc|::instruction_scheduling_class(tag, sub_kind)
+}
+
+public machine ops_vector_op_scheduling_class(
+    op: |op_vm|::VectorOpDesc,
+    sub_kind: u8
+) -> u8 {
+    |op_sc|::vector_op_scheduling_class(op, sub_kind)
 }
