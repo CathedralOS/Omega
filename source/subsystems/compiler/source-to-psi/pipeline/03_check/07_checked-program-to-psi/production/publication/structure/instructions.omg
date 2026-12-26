@@ -1420,7 +1420,7 @@ machine emit_machine_call(
         !emitted.ok || call_slot >= workspace.input.ops.length || inst_slot >= program.origins.length -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
-        borrowed && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(@typed.pool, program, instruction, |arenas_mod|::value_places_slice(arenas), @mutable workspace.changed_homes[..]) -> {
+        borrowed && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(@typed.pool, program, instruction, |dyn|::as_slice::<|projection|::Place>(@arenas.value_places), |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes)) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         !progress_ok -> {

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
@@ -120,8 +121,22 @@ machine emit_integer_site(
     let rhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let shift: bool8 = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
     let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-    let lhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, left, @workspace.input, @workspace.changed_homes[..], state.first_op);
-    mutable rhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_b, right, @workspace.input, @workspace.changed_homes[..], state.first_op);
+    let lhs_fact: |facts|::OperandFact = |evidence|::fact(
+        verdict,
+        instruction.arg_a,
+        left,
+        @workspace.input,
+        |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
+        state.first_op
+    );
+    mutable rhs_fact: |facts|::OperandFact = |evidence|::fact(
+        verdict,
+        instruction.arg_b,
+        right,
+        @workspace.input,
+        |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
+        state.first_op
+    );
     // Translate only the exact pair established at this use. An
     // independent operand range cannot authorize a correlated proof.
     match safety == |structural|::OP_EXACT_INTEGER_ADD && slot < verdict.value_rows.length {
@@ -286,7 +301,7 @@ machine emit_exact_cast(
                 instruction.arg_a,
                 source,
                 @workspace.input,
-                @workspace.changed_homes[..],
+                |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
                 state.first_op
             );
             transition {

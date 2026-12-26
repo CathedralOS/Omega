@@ -1,3 +1,5 @@
+use driver/source_batch/tests/page_rows.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/stages/lower_source_batch.omg as lower_batch;
@@ -184,7 +186,7 @@ public machine test_only_the_installed_foundation_supplies_kernel_names()
                             );
                             check(strict != 0);
                             check((strict as u64) == (symbols.first_fixed_core as u64) + (|builtin|::CORE_STRICT as u64));
-                            check(first.type_syms[0] == strict || first.type_syms[1] == strict);
+                            check(|resolve_batch|::symbol_at(@symbols, first.type_syms, 0) == strict || |resolve_batch|::symbol_at(@symbols, first.type_syms, 1) == strict);
                             mutable sf1: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
                             sf1.origin = |custody|::SOURCE_ORIGIN_USER;
                             |packed|::set_source_file(@mutable pages, 1, sf1);
@@ -338,7 +340,7 @@ machine identity_call(
                 check(carrier != 0);
                 |resolve_batch|::load_binding(first, symbols);
                 check(count_uses(|side|::expr_syms_slice(symbols), fixed, 0, 0) == 2);
-                check(count_uses(@first.static_syms[..], carrier, 0, 0) == 1);
+                check(count_uses(|resolve_batch|::symbols(symbols, first.static_syms), carrier, 0, 0) == 1);
             },
             _ -> {
                 crash Trap;
@@ -382,10 +384,16 @@ public machine test_content_projection_embedding_is_not_an_ordinary_call()
                 },
                 |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
-                    mutable output: [|type_batch|::TypedPage; 2];
-                    let outcome: |type_batch|::ModuleResult = type_foundation(bytes, 133, @mutable symbols, @mutable typed, @mutable output[..]);
+                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                        |type_batch|::BatchAllocation::Failed -> {
+                            crash Trap;
+                        },
+                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                    };
+                    let outcome: |type_batch|::ModuleResult = type_foundation(bytes, 133, @mutable symbols, @mutable typed, @mutable output);
                     check(outcome in |type_batch|::ModuleResult::Refused);
                     check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+                    |type_batch|::release_batch(move output);
                     |typed_side|::typed_syntax_side_table_release(move typed);
                 }
             };
@@ -581,8 +589,13 @@ public machine test_domain_facts_use_the_resolved_mathematical_signature()
                     },
                     |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                         mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
-                        mutable output: [|type_batch|::TypedPage; 2];
-                        let result: |type_batch|::ModuleResult = type_foundation(bytes, count, @mutable symbols, @mutable typed, @mutable output[..]);
+                        mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                            |type_batch|::BatchAllocation::Failed -> {
+                                crash Trap;
+                            },
+                            |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                        };
+                        let result: |type_batch|::ModuleResult = type_foundation(bytes, count, @mutable symbols, @mutable typed, @mutable output);
                         match result {
                             |type_batch|::ModuleResult::Complete -> {
                                 let predicate: u32 = |side|::lookup_lexical(
@@ -593,7 +606,7 @@ public machine test_domain_facts_use_the_resolved_mathematical_signature()
                                 );
                                 check(accepted);
                                 check(predicate != 0);
-                                check(count_uses(@output[0].call_targets[..], predicate, 0, 0) == 1);
+                                check(count_uses(|type_batch|::page_at(@output, 0).call_targets, predicate, 0, 0) == 1);
                             },
                             |type_batch|::ModuleResult::Refused { source_id, refusal } ->
                                 check(!accepted && source_id == 0 && (refusal.kind == |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH || refusal.kind == |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
@@ -602,6 +615,7 @@ public machine test_domain_facts_use_the_resolved_mathematical_signature()
                                 crash Trap;
                             }
                         };
+                        |type_batch|::release_batch(move output);
                         |typed_side|::typed_syntax_side_table_release(move typed);
                     }
                 };
@@ -659,8 +673,13 @@ machine predicate(
                 },
                 |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
-                    mutable output: [|type_batch|::TypedPage; 2];
-                    let result: |type_batch|::ModuleResult = type_foundation(bytes, count, @mutable symbols, @mutable typed, @mutable output[..]);
+                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                        |type_batch|::BatchAllocation::Failed -> {
+                            crash Trap;
+                        },
+                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                    };
+                    let result: |type_batch|::ModuleResult = type_foundation(bytes, count, @mutable symbols, @mutable typed, @mutable output);
                     match result {
                         |type_batch|::ModuleResult::Complete -> {
                             check(accept);
@@ -679,8 +698,8 @@ machine predicate(
                                     let sort: u32 = |typed_side|::sym_types_get(@typed, slot);
                                     check(|typed_side|::type_kind(@typed.pool, sort) == |typed_side|::TY_KIND_MATHEMATICAL_SORT);
                                     check(|typed_side|::type_data_a(@typed.pool, sort) == symbols.first_fixed_core +| (|builtin|::CORE_STRICT as u32));
-                                    check(contains (@output[0].type_ref_types[..], sort, 0));
-                                    check(contains (@output[0].expr_types[..], sort, 0));
+                                    check(contains (|type_batch|::page_at(@output, 0).type_ref_types, sort, 0));
+                                    check(contains (|type_batch|::page_at(@output, 0).expr_types, sort, 0));
                                 },
                                 false -> {
                                     crash Trap;
@@ -694,6 +713,7 @@ machine predicate(
                         }
                     };
 
+                    |type_batch|::release_batch(move output);
                     |typed_side|::typed_syntax_side_table_release(move typed);
                 }
             };
@@ -721,7 +741,7 @@ machine type_foundation(
     count: u64,
     symbols: @mutable |side|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_side|::TypedSyntaxSideTable,
-    output: @mutable [|type_batch|::TypedPage]
+    output: @mutable |type_batch|::TypedBatch
 ) -> |type_batch|::ModuleResult
     crashes? Trap {
     match |packed|::block_create() {
@@ -825,16 +845,23 @@ public machine test_negated_identity_forms_a_domain_fact()
                 },
                 |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
-                    mutable output: [|type_batch|::TypedPage; 2];
-                    check(type_foundation(bytes, 167, @mutable symbols, @mutable typed, @mutable output[..]) in |type_batch|::ModuleResult::Complete);
-                    let root: u64 = output[0].fact_values[0].arena_index as u64;
-                    match root > 0 && root <= output[0].expr_types.length && root <= output[0].call_targets.length {
+                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                        |type_batch|::BatchAllocation::Failed -> {
+                            crash Trap;
+                        },
+                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                    };
+                    check(type_foundation(bytes, 167, @mutable symbols, @mutable typed, @mutable output) in |type_batch|::ModuleResult::Complete);
+                    let entry_types: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
+                    check(entry_types.valid);
+                    let root: u64 = |page_rows|::at::<|rel|::PageHandle>(entry_types.fact_values, 0).arena_index as u64;
+                    match root > 0 && root <= entry_types.expr_types.length && root <= entry_types.call_targets.length {
                         true -> {
-                            let sort: u32 = output[0].expr_types[root - 1];
+                            let sort: u32 = entry_types.expr_types[root - 1];
                             check(|typed_side|::type_kind(@typed.pool, sort) == |typed_side|::TY_KIND_MATHEMATICAL_SORT);
                             check(|typed_side|::type_data_a(@typed.pool, sort) == symbols.first_fixed_core +| (|builtin|::CORE_STRICT as u32));
-                            check(output[0].call_targets[root - 1] == 0);
-                            check(output[0].static_types[0] == |typed_side|::TYPE_U64);
+                            check(entry_types.call_targets[root - 1] == 0);
+                            check(|page_rows|::at::<u32>(entry_types.static_types, 0) == |typed_side|::TYPE_U64);
                         },
                         false -> {
                             crash Trap;
@@ -846,6 +873,7 @@ public machine test_negated_identity_forms_a_domain_fact()
                         |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH,
                         |typed_side|::TY_KIND_INT
                     );
+                    |type_batch|::release_batch(move output);
                     |typed_side|::typed_syntax_side_table_release(move typed);
                 }
             };
@@ -937,18 +965,25 @@ machine identity_case(
                 },
                 |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
-                    mutable output: [|type_batch|::TypedPage; 2];
-                    let result: |type_batch|::ModuleResult = type_foundation(bytes, count, @mutable symbols, @mutable typed, @mutable output[..]);
+                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                        |type_batch|::BatchAllocation::Failed -> {
+                            crash Trap;
+                        },
+                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                    };
+                    let result: |type_batch|::ModuleResult = type_foundation(bytes, count, @mutable symbols, @mutable typed, @mutable output);
                     match result {
                         |type_batch|::ModuleResult::Complete -> {
                             check(refusal_kind == |typed_side|::TYPE_REFUSAL_NONE);
-                            let call: u64 = output[0].fact_values[0].arena_index as u64;
-                            match call > 0 && call <= output[0].call_targets.length && call <= output[0].expr_types.length {
+                            let entry_types: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
+                            check(entry_types.valid);
+                            let call: u64 = |page_rows|::at::<|rel|::PageHandle>(entry_types.fact_values, 0).arena_index as u64;
+                            match call > 0 && call <= entry_types.call_targets.length && call <= entry_types.expr_types.length {
                                 true -> {
-                                    let sort: u32 = output[0].expr_types[call - 1];
-                                    check(output[0].call_targets[call - 1] == symbols.first_fixed_core +| (|builtin|::CORE_IDENTITY as u32));
-                                    check(|typed_side|::type_kind(@typed.pool, output[0].static_types[0]) == carrier_kind);
-                                    check(carrier_kind == |typed_side|::TY_KIND_DATA || output[0].static_types[0] == |typed_side|::TYPE_U64);
+                                    let sort: u32 = entry_types.expr_types[call - 1];
+                                    check(entry_types.call_targets[call - 1] == symbols.first_fixed_core +| (|builtin|::CORE_IDENTITY as u32));
+                                    check(|typed_side|::type_kind(@typed.pool, |page_rows|::at::<u32>(entry_types.static_types, 0)) == carrier_kind);
+                                    check(carrier_kind == |typed_side|::TY_KIND_DATA || |page_rows|::at::<u32>(entry_types.static_types, 0) == |typed_side|::TYPE_U64);
                                     check(|typed_side|::type_kind(@typed.pool, sort) == |typed_side|::TY_KIND_MATHEMATICAL_SORT);
                                     check(|typed_side|::type_data_a(@typed.pool, sort) == symbols.first_fixed_core +| (|builtin|::CORE_TYPE as u32));
                                 },
@@ -962,6 +997,7 @@ machine identity_case(
                             crash Trap;
                         }
                     };
+                    |type_batch|::release_batch(move output);
                     |typed_side|::typed_syntax_side_table_release(move typed);
                 }
             };
@@ -1085,7 +1121,12 @@ machine check_call(
                                 },
                                 |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                                     mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
-                                    mutable output: [|type_batch|::TypedPage; 2];
+                                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                                        |type_batch|::BatchAllocation::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                                    };
                                     resolve_foundation(bytes, count, @mutable symbols, @mutable pages, @mutable bindings[..], @mutable first);
                                     check(|type_batch|::type_with_entry(
                                         entry,
@@ -1096,7 +1137,7 @@ machine check_call(
                                         @bindings[..],
                                         @mutable symbols,
                                         @mutable typed,
-                                        @mutable output[..]
+                                        @mutable output
                                     ) in |type_batch|::ModuleResult::Complete);
                                     match |pside|::prepared_syntax_side_table_create() {
                                         |pside|::PreparedCreateOutcome::Failed -> {
@@ -1104,21 +1145,29 @@ machine check_call(
                                         },
                                         |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                             mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
-                                            mutable states: [|preparation|::PreparedPage; 2];
+                                            mutable states: |preparation|::PreparedBatch = match |preparation|::create_batch() {
+                                                |preparation|::BatchAllocation::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |preparation|::BatchAllocation::Ready { storage } -> move storage
+                                            };
                                             check(|preparation|::prepare_with_entry(
                                                 @pages_entry.roots,
                                                 @first,
                                                 |packed|::tail(|packed|::view(@pages)),
                                                 @bindings[..],
-                                                @output[..],
+                                                @output,
                                                 @mutable symbols,
                                                 @mutable typed,
                                                 @mutable prepared,
-                                                @mutable states[..]
+                                                @mutable states
                                             ) in |preparation|::ModuleResult::Complete);
                                             |type_batch|::load_binding(@first, @mutable symbols);
-                                            |type_batch|::load_page(@output[0], @mutable typed);
-                                            |preparation|::load_page(@states[0], @mutable prepared);
+                                            let entry_types: |type_batch|::TypedPage = |type_batch|::page_at(@output, 0);
+                                            |type_batch|::load_page(@entry_types, @mutable typed);
+                                            let entry_facts: |preparation|::PreparedPage = |preparation|::page_at(@states, 0);
+                                            check(entry_facts.valid);
+                                            |preparation|::load_page(@entry_facts, @mutable prepared);
                                             let id: u64 = |typed_side|::fact_values_get(@typed, 0).arena_index as u64;
                                             match id > 0 && id <= prepared.calls.length {
                                                 true -> check(|pside|::calls_get(@prepared, id - 1).target in |pside|::CallTarget::Missing),
@@ -1126,23 +1175,37 @@ machine check_call(
                                                     crash Trap;
                                                 }
                                             };
-                                            mutable lowered: |lpir|::LoweredProgram;
+                                            mutable lowered: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
+                                                |lpir|::LoweredProgramCreateOutcome::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |lpir|::LoweredProgramCreateOutcome::Ok { program as created_lowered } -> move created_lowered
+                                            };
                                             |lower_batch|::lower_prepared_file(entry, @pages_entry, @symbols, @typed, @prepared, @mutable lowered);
                                             check(|lpir|::is_ok(@lowered));
                                             check(lowered.comparison_count == identities);
                                             check(|lpir|::residual_requires_at(@lowered, 0) == residual);
                                             check(identities <= lowered.comparisons.length);
                                             check_equalities(@lowered, identities);
-                                            mutable verdict: |cverdict|::CheckedProgramVerdict;
+                                            mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+                                                |cverdict|::VerdictCreateOutcome::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |cverdict|::VerdictCreateOutcome::Ok { verdict as created_verdict } -> move created_verdict
+                                            };
                                             |stage06_check|::check_lowered_program(@lowered, @mutable verdict);
                                             match accepted {
                                                 true -> check(|stage06_check|::is_admitted(@verdict)),
                                                 false -> check(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION)
                                             };
 
+                                            |preparation|::release_batch(move states);
                                             |pside|::prepared_syntax_side_table_release(move prepared);
+                                            |cverdict|::verdict_release(move verdict);
+                                            |lpir|::lowered_program_release(move lowered);
                                         }
                                     };
+                                    |type_batch|::release_batch(move output);
                                     |typed_side|::typed_syntax_side_table_release(move typed);
                                 }
                             };
@@ -1316,7 +1379,12 @@ public machine test_installed_stream_declarations_keep_their_authority()
                                 },
                                 |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                                     mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
-                                    mutable output: [|type_batch|::TypedPage; 3];
+                                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                                        |type_batch|::BatchAllocation::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                                    };
                                     check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
                                     check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                                     check(|resolve_batch|::resolve_imported_with_entry(
@@ -1350,10 +1418,11 @@ public machine test_installed_stream_declarations_keep_their_authority()
                                         @bindings[..],
                                         @mutable symbols,
                                         @mutable typed,
-                                        @mutable output[..]
+                                        @mutable output
                                     ) in |type_batch|::ModuleResult::Complete);
                                     check(|typed_side|::boundary_owner_get(@typed, read - 1) == symbols.primitives.read_byte.service);
                                     check(|typed_side|::boundary_owner_get(@typed, write - 1) == symbols.primitives.write_byte.service);
+                                    |type_batch|::release_batch(move output);
                                     |typed_side|::typed_syntax_side_table_release(move typed);
                                 }
                             };
@@ -1388,17 +1457,23 @@ public machine test_identity_checks_later_machine_signatures()
                 },
                 |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
-                    mutable output: [|type_batch|::TypedPage; 2];
+                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                        |type_batch|::BatchAllocation::Failed -> {
+                            crash Trap;
+                        },
+                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                    };
                     let valid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: u64) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
-                    check(type_foundation(valid, 260, @mutable symbols, @mutable typed, @mutable output[..]) in |type_batch|::ModuleResult::Complete);
+                    check(type_foundation(valid, 260, @mutable symbols, @mutable typed, @mutable output) in |type_batch|::ModuleResult::Complete);
                     let invalid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: bool8) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
-                    match type_foundation(invalid, 262, @mutable symbols, @mutable typed, @mutable output[..]) {
+                    match type_foundation(invalid, 262, @mutable symbols, @mutable typed, @mutable output) {
                         |type_batch|::ModuleResult::Refused { source_id, refusal } ->
                             check(source_id == 0 && refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS),
                         _ -> {
                             crash Trap;
                         }
                     };
+                    |type_batch|::release_batch(move output);
                     |typed_side|::typed_syntax_side_table_release(move typed);
                 }
             };

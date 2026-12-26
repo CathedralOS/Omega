@@ -249,7 +249,7 @@ public machine receive(
     slot: u64,
     place: |projection|::Place,
     roots: @mutable |cleanup|::BlockRoots,
-    moved: @mutable [bool8; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES]
+    moved: @mutable [bool8]
 ) -> bool8 {
     let storage: u64 = place.storage;
     transition {
@@ -306,7 +306,7 @@ machine incoming(
     input: @|codec|::CanonicalPublishInput,
     first_block: u64,
     target: u64,
-    moved: @mutable [bool8; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES],
+    moved: @mutable [bool8],
     end: u64,
     found: bool8
 ) -> bool8

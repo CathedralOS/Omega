@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Positive and negative unit tests for Stage 07 GAP-01 opcodes:
 // OP_SCALAR_BIT (59 -> wire 155), OP_CPU_SUPPORTS (58 -> wire 159),
 // OP_FLOAT_OPERATION (60 -> wire 45 for exact nearest FMA, fail closed otherwise),
@@ -107,7 +108,7 @@ machine make_arenas(
 ) -> |arenas_mod|::Stage07TranslationArenas
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |arenas_mod|::create(32u64, 8u64, 32u64, 4u64, 4u64) {
+    transition |arenas_mod|::create(32u64, 8u64, 32u64, 4u64, 4u64, 3u64) {
         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -173,9 +174,6 @@ machine reset_workspace(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) {
     |codec|::reset_publish_input(@mutable workspace.input);
-    workspace.changed_homes[0] = false;
-    workspace.changed_homes[1] = false;
-    workspace.changed_homes[2] = false;
 }
 
 machine validate_ext_ok(
@@ -520,7 +518,8 @@ public machine test_byte_words_atomics_and_assembly_refusal()
         @mutable workspace,
         @mutable arenas
     );
-    check(write_state.error_code == |publisher|::CANONICAL_PUB_OK && workspace.changed_homes[1]);
+    check(arenas.block.changed_homes.length >= 3u64);
+    check(write_state.error_code == |publisher|::CANONICAL_PUB_OK && |dyn|::as_slice::<bool8>(@arenas.block.changed_homes)[1]);
     check(workspace.input.struct_ops[3].op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE);
     check(workspace.input.struct_ops[3].result_kind == |bwire|::TAG_OP_RESULT_UNIT && workspace.input.struct_ops[3].id_a == 1u64 && workspace.input.struct_ops[3].id_b == 2u64
         && workspace.input.struct_ops[3].id_d == 2u64);
@@ -575,7 +574,8 @@ public machine test_byte_words_atomics_and_assembly_refusal()
         @mutable workspace,
         @mutable arenas
     );
-    check(at_load.error_code == |publisher|::CANONICAL_PUB_OK && !workspace.changed_homes[2]);
+    check(arenas.block.changed_homes.length >= 3u64);
+    check(at_load.error_code == |publisher|::CANONICAL_PUB_OK && !|dyn|::as_slice::<bool8>(@arenas.block.changed_homes)[2]);
     check(workspace.input.struct_ops[0].op_tag == |ext_enc|::OP_ATOMIC_ACCESS && workspace.input.struct_ops[0].sub_tag == |ext_enc|::ATOMIC_EVENT_LOAD);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
 
@@ -599,7 +599,8 @@ public machine test_byte_words_atomics_and_assembly_refusal()
         @mutable workspace,
         @mutable arenas
     );
-    check(at_store.error_code == |publisher|::CANONICAL_PUB_OK && workspace.changed_homes[2]);
+    check(arenas.block.changed_homes.length >= 3u64);
+    check(at_store.error_code == |publisher|::CANONICAL_PUB_OK && |dyn|::as_slice::<bool8>(@arenas.block.changed_homes)[2]);
     check(workspace.input.struct_ops[1].sub_tag == |ext_enc|::ATOMIC_EVENT_STORE);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
 

@@ -2168,8 +2168,8 @@ machine finish_lower_product_resolution(
                             inputs,
                             @slabs.additional,
                             |page_slabs|::slice_resolved(@slabs.additional_bindings),
-                            |page_slabs|::borrow_typed(@mutable slabs.typed_pages),
-                            |page_slabs|::borrow_prepared(@mutable slabs.prepared_pages),
+                            @mutable slabs.typed_pages,
+                            @mutable slabs.prepared_pages,
                             @mutable slabs.scratch,
                             |page_slabs|::slice_bytes(@slabs.product_pool),
                             workspace
@@ -2233,12 +2233,7 @@ machine finish_lower_product_resolution(
                             |plan_core|::finished(source, problem, @workspace.lowered)
                         },
                         |plan_core|::ProductStep::Ready ->
-                            |plan_core|::load_entry_from_slabs(
-                                @inputs.entry_binding,
-                                |page_slabs|::slice_typed(@slabs.typed_pages),
-                                |page_slabs|::slice_prepared(@slabs.prepared_pages),
-                                workspace
-                            ),
+                            |plan_core|::load_entry_from_slabs(@inputs.entry_binding, @slabs.typed_pages, @slabs.prepared_pages, workspace),
                         |plan_core|::ProductStep::TypeFailure { result as typed_result } -> {
                             match typed_result {
                                 |typing|::ModuleResult::Refused { source_id, refusal } -> {
@@ -3463,8 +3458,8 @@ machine evaluate_stage_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
                                 inputs,
                                 @build_prelude.block,
                                 |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
-                                |page_slabs|::borrow_typed(@mutable slabs.typed_pages),
-                                |page_slabs|::borrow_prepared(@mutable slabs.prepared_pages),
+                                @mutable slabs.typed_pages,
+                                @mutable slabs.prepared_pages,
                                 @mutable slabs.scratch,
                                 |page_slabs|::slice_bytes(@slabs.product_pool),
                                 |page_slabs|::borrow_bytes(@mutable slabs.dec_scratch),
@@ -3482,8 +3477,8 @@ machine evaluate_stage_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
                                 inputs,
                                 @slabs.additional,
                                 |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
-                                |page_slabs|::borrow_typed(@mutable slabs.typed_pages),
-                                |page_slabs|::borrow_prepared(@mutable slabs.prepared_pages),
+                                @mutable slabs.typed_pages,
+                                @mutable slabs.prepared_pages,
                                 @mutable slabs.scratch,
                                 |page_slabs|::slice_bytes(@slabs.product_pool),
                                 |page_slabs|::borrow_bytes(@mutable slabs.dec_scratch),
@@ -3506,8 +3501,8 @@ machine finish_stage_in_scratch(
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     dec_scratch: @mutable [u8],
@@ -3531,7 +3526,7 @@ machine finish_stage_in_scratch(
                     inputs,
                     additional,
                     @additional_bindings[..],
-                    @typed_pages[..],
+                    @$typed_pages,
                     prepared_pages,
                     scratch,
                     product_pool,
@@ -3571,8 +3566,8 @@ machine prepare_selected_in_scratch(
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @[|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -8310,8 +8305,8 @@ machine prepare_test_run<'a>(
                                 @slabs.bound_checked,
                                 |packed|::view(@slabs.query.additional),
                                 |page_slabs|::slice_resolved(@slabs.query.additional_bindings),
-                                |page_slabs|::slice_typed(@slabs.query.typed_pages),
-                                |page_slabs|::slice_prepared(@slabs.query.prepared_pages),
+                                @slabs.query.typed_pages,
+                                @slabs.query.prepared_pages,
                                 parsed_scratch
                             );
                             let ready: |test_entries|::DiscoveryOutcome = match {
@@ -8398,9 +8393,9 @@ machine prepare_adapters_with_requests(
     transition {
         count == 0 -> true,
         count > requests.length || plan.count > plan.tests.length || length > slabs.product_pool.count -> false,
-        !(|plan_core|::lower_with_adapters(pages, @slabs.additional, |page_slabs|::slice_resolved(@slabs.additional_bindings), |page_slabs|::slice_typed(@slabs.typed_pages), |page_slabs|::borrow_prepared(@mutable slabs.prepared_pages), @mutable slabs.scratch, |page_slabs|::slice_bytes(@slabs.product_pool), product_checked, @requests[..count]) in |plan_core|::BatchStep::Ready) ->
+        !(|plan_core|::lower_with_adapters(pages, @slabs.additional, |page_slabs|::slice_resolved(@slabs.additional_bindings), @slabs.typed_pages, @mutable slabs.prepared_pages, @mutable slabs.scratch, |page_slabs|::slice_bytes(@slabs.product_pool), product_checked, @requests[..count]) in |plan_core|::BatchStep::Ready) ->
             false,
-        !(|plan_core|::load_entry_from_slabs(@pages.entry_binding, |page_slabs|::slice_typed(@slabs.typed_pages), |page_slabs|::slice_prepared(@slabs.prepared_pages), product_checked) in |plan_core|::SourceCheck::Pending) ->
+        !(|plan_core|::load_entry_from_slabs(@pages.entry_binding, @slabs.typed_pages, @slabs.prepared_pages, product_checked) in |plan_core|::SourceCheck::Pending) ->
             false,
         !|ir|::is_ok(@product_checked.lowered) -> false,
         _ -> {
@@ -8417,8 +8412,8 @@ machine prepare_adapters_with_requests(
                                     product,
                                     |packed|::view(@slabs.additional),
                                     |page_slabs|::slice_resolved(@slabs.additional_bindings),
-                                    |page_slabs|::slice_typed(@slabs.typed_pages),
-                                    |page_slabs|::slice_prepared(@slabs.prepared_pages)
+                                    @slabs.typed_pages,
+                                    @slabs.prepared_pages
                                 ),
                                 @plan.tests[..plan.count],
                                 |page_slabs|::slice_bytes_prefix(@slabs.product_pool, length),
@@ -8532,8 +8527,8 @@ machine run_registered_test_groups_with_scratch<'a>(
                     product,
                     |packed|::view(@slabs.query.additional),
                     |page_slabs|::slice_resolved(@slabs.query.additional_bindings),
-                    |page_slabs|::slice_typed(@slabs.query.typed_pages),
-                    |page_slabs|::slice_prepared(@slabs.query.prepared_pages)
+                    @slabs.query.typed_pages,
+                    @slabs.query.prepared_pages
                 ),
                 @child.query.inputs,
                 |page_slabs|::slice_bytes(@slabs.query.product_pool),
@@ -8664,8 +8659,8 @@ machine build_registered_test_groups_with_scratch<'a>(
                     product,
                     |packed|::view(@slabs.query.additional),
                     |page_slabs|::slice_resolved(@slabs.query.additional_bindings),
-                    |page_slabs|::slice_typed(@slabs.query.typed_pages),
-                    |page_slabs|::slice_prepared(@slabs.query.prepared_pages)
+                    @slabs.query.typed_pages,
+                    @slabs.query.prepared_pages
                 ),
                 @child.query.inputs,
                 |page_slabs|::slice_bytes(@slabs.query.product_pool),

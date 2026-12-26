@@ -17,8 +17,6 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use source-syntax/scalar_syntax.omg as syntax;
 use {psi_tokens}/compact.omg as tokens;
@@ -910,12 +908,11 @@ public machine lower_policy(
     helpers: @|syntax|::ParsedText,
     imported: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
-    facts: @[|prepare|::PreparedPage],
+    facts: @|prepare|::PreparedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
-) -> bool8
-    requires 3 <= facts.length {
+) -> bool8 {
     |stage05|::begin_prepared_program(resolved, typed, @body.facts, @mutable body.program);
     transition |stage05|::expr_value_map_create() {
         |stage05|::ExprValueMapCreateOutcome::Failed -> false,
@@ -957,25 +954,38 @@ machine lower_policy_in(
     helpers: @|syntax|::ParsedText,
     imported: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
-    facts: @[|prepare|::PreparedPage],
+    facts: @|prepare|::PreparedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
     body: @mutable PolicyProgram
-) -> bool8
-    requires 3 <= facts.length {
-    let layouts: ModuleResult = lower_records(vocabulary, records, record_types, @facts[2], resolved, typed, @mutable body.facts, values, @mutable body.program);
+) -> bool8 {
+    let record_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 2);
+    let entry_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 0);
+    let helper_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 1);
+    let layouts: ModuleResult = lower_records(
+        vocabulary,
+        records,
+        record_types,
+        @record_page,
+        resolved,
+        typed,
+        @mutable body.facts,
+        values,
+        @mutable body.program
+    );
     let first: ModuleResult = match layouts in ModuleResult::Complete {
-        true -> visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, values, @mutable body.program),
+        true -> visit(Pass::Machines, source, parsed, entry, provider, @entry_page, resolved, typed, @mutable body.facts, values, @mutable body.program),
         false -> layouts
     };
     let result: ModuleResult = match first in ModuleResult::Complete {
         false -> first,
-        true -> visit(Pass::Machines, helper_source, helpers, imported, types, @facts[1], resolved, typed, @mutable body.facts, values, @mutable body.program)
+        true ->
+            visit(Pass::Machines, helper_source, helpers, imported, types, @helper_page, resolved, typed, @mutable body.facts, values, @mutable body.program)
     };
     |typing|::load_binding(entry, resolved);
     |typing|::load_page(provider, typed);
-    |prepare|::load_page(@facts[0], @mutable body.facts);
+    |prepare|::load_page(@entry_page, @mutable body.facts);
     transition result in ModuleResult::Complete {
         false -> false,
         true -> {
@@ -1206,35 +1216,37 @@ machine visit(
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
     let count: u64 = parsed.roots.tables.expressions.count;
     transition {
-        count > |pside|::MAX_PREPARED_EXPRS || facts.expr_count != count -> ModuleResult::InvalidPage { source_id: id },
+        !facts.valid || facts.expr_count != count -> ModuleResult::InvalidPage { source_id: id },
         used > decoded.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
-        binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
+        binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: id },
         resolved.has_file_selection && scope == |rside|::SYMBOL_NONE -> ModuleResult::Complete,
-        types.expr_count < count -> ModuleResult::InvalidPage { source_id: id },
+        parsed.roots.count != |resolve|::symbols(resolved, binding.root_syms).length || types.expr_count < count -> ModuleResult::InvalidPage { source_id: id },
         _ -> {
             |typing|::load_binding(binding, resolved);
             |typing|::load_expressions(types, typed, count);
             |prepare|::load_expressions(facts, prepared, count);
-            emit(pass, source, @decoded[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
-            let ec_slice: @mutable [|pside|::ConstValue] = |dyn|::as_mut_slice::<|pside|::ConstValue>(@mutable prepared.expr_const);
-            let call_slice: @mutable [|pside|::PreparedCall] = |dyn|::as_mut_slice::<|pside|::PreparedCall>(@mutable prepared.calls);
-            let clear_count_a: u64 = match count <= ec_slice.length {
-                true -> count,
-                false -> ec_slice.length
+            match |pside|::is_ok(prepared) && |tside|::is_ok(typed) && |rside|::is_ok(resolved) {
+                true ->
+                    emit(
+                        pass,
+                        source,
+                        @decoded[..used],
+                        @parsed.roots,
+                        |resolve|::symbols(resolved, binding.root_syms),
+                        resolved,
+                        typed,
+                        prepared,
+                        values,
+                        program,
+                        0
+                    ),
+                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
-            let clear_count: u64 = match clear_count_a <= call_slice.length {
-                true -> clear_count_a,
-                false -> call_slice.length
-            };
-            match clear_count <= ec_slice.length && clear_count <= call_slice.length {
-                true -> |pside|::clear_expressions(ec_slice, call_slice, 0, clear_count),
-                false -> {}
-            };
-            |tside|::clear_expression_rows(typed, count);
-            typed.expr_dirty = 0u32;
-            |typing|::clear_fixed_rows(typed, types.syntax_extent);
+            |pside|::clear_expression_prefix(prepared, count);
+            prepared.expressions_empty = true;
+            |typing|::clear_typed_page(typed);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
@@ -1244,12 +1256,9 @@ machine visit(
 }
 
 public data StagePageScratch [linear] {
-    prior: |vm_pages|::PageBuffer<|typing|::TypedPage>;
-    prior_facts: |vm_pages|::PageBuffer<|prepare|::PreparedPage>;
-    scratch_types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
-    scratch_facts: |vm_pages|::PageBuffer<|prepare|::PreparedPage>;
+    prior: |typing|::TypedBatch;
+    prior_facts: |prepare|::PreparedBatch;
 }
-
 public data StagePageScratchOutcome {
     case Ok(scratch: StagePageScratch);
     case Failed;
@@ -1258,61 +1267,18 @@ public data StagePageScratchOutcome {
 public machine stage_page_scratch_create(
 ) -> StagePageScratchOutcome
     reaches |vmem|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> StagePageScratchOutcome::Failed,
-        |vm_pages|::ZeroedAllocation::Ready { storage as prior } -> stage_page_scratch_prior_facts(move prior)
-    }
-}
-
-machine stage_page_scratch_prior_facts(
-    prior: |vm_pages|::PageBuffer<|typing|::TypedPage>
-) -> StagePageScratchOutcome
-    reaches |vmem|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|prepare|::PreparedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move prior);
-            StagePageScratchOutcome::Failed
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as prior_facts } -> stage_page_scratch_types(move prior, move prior_facts)
-    }
-}
-
-machine stage_page_scratch_types(
-    prior: |vm_pages|::PageBuffer<|typing|::TypedPage>,
-    prior_facts: |vm_pages|::PageBuffer<|prepare|::PreparedPage>
-) -> StagePageScratchOutcome
-    reaches |vmem|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |vm_pages|::release_plain::<|prepare|::PreparedPage>(move prior_facts);
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move prior);
-            StagePageScratchOutcome::Failed
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as scratch_types } -> stage_page_scratch_facts(move prior, move prior_facts, move scratch_types)
-    }
-}
-
-machine stage_page_scratch_facts(
-    prior: |vm_pages|::PageBuffer<|typing|::TypedPage>,
-    prior_facts: |vm_pages|::PageBuffer<|prepare|::PreparedPage>,
-    scratch_types: |vm_pages|::PageBuffer<|typing|::TypedPage>
-) -> StagePageScratchOutcome
-    reaches |vmem|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|prepare|::PreparedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move scratch_types);
-            |vm_pages|::release_plain::<|prepare|::PreparedPage>(move prior_facts);
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move prior);
-            StagePageScratchOutcome::Failed
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as scratch_facts } ->
-            StagePageScratchOutcome::Ok {
-                scratch: StagePageScratch {
-                    prior: move prior,
-                    prior_facts: move prior_facts,
-                    scratch_types: move scratch_types,
-                    scratch_facts: move scratch_facts
-                }
+    transition |typing|::create_batch() {
+        |typing|::BatchAllocation::Failed -> StagePageScratchOutcome::Failed,
+        |typing|::BatchAllocation::Ready { storage as prior } ->
+            match |prepare|::create_batch() {
+                |prepare|::BatchAllocation::Failed -> {
+                    |typing|::release_batch(move prior);
+                    StagePageScratchOutcome::Failed
+                },
+                |prepare|::BatchAllocation::Ready { storage as prior_facts } ->
+                    StagePageScratchOutcome::Ok {
+                        scratch: StagePageScratch { prior: move prior, prior_facts: move prior_facts }
+                    }
             }
     }
 }
@@ -1321,11 +1287,9 @@ public machine stage_page_scratch_release(
     scratch: StagePageScratch
 )
     reaches |vmem|::OsPageMemory {
-    let { prior, prior_facts, scratch_types, scratch_facts } = move scratch;
-    |vm_pages|::release_plain::<|prepare|::PreparedPage>(move scratch_facts);
-    |vm_pages|::release_plain::<|typing|::TypedPage>(move scratch_types);
-    |vm_pages|::release_plain::<|prepare|::PreparedPage>(move prior_facts);
-    |vm_pages|::release_plain::<|typing|::TypedPage>(move prior);
+    let { prior, prior_facts } = move scratch;
+    |prepare|::release_batch(move prior_facts);
+    |typing|::release_batch(move prior);
 }
 
 public machine lower_with_entry(
@@ -1335,8 +1299,8 @@ public machine lower_with_entry(
     bytes: @[u8],
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
-    facts: @[|prepare|::PreparedPage],
+    pages: @|typing|::TypedBatch,
+    facts: @|prepare|::PreparedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
@@ -1354,49 +1318,33 @@ public machine lower_with_entry(
                 StagePageScratchOutcome::Ok { scratch as created_pages } -> {
                     mutable scratch: |syntax|::ParsedText = move created_scratch;
                     mutable pages_scratch: StagePageScratch = move created_pages;
-                    let prior_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable pages_scratch.prior);
-                    let prior_facts_slice: @mutable [|prepare|::PreparedPage] = |vm_pages|::as_mut_slice::<|prepare|::PreparedPage>(@mutable pages_scratch.prior_facts);
-                    let scratch_types_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable pages_scratch.scratch_types);
-                    let scratch_facts_slice: @mutable [|prepare|::PreparedPage] = |vm_pages|::as_mut_slice::<|prepare|::PreparedPage>(@mutable pages_scratch.scratch_facts);
-                    transition prior_slice.length > 0u64 && prior_facts_slice.length > 0u64 && scratch_types_slice.length > 0u64 && scratch_facts_slice.length > 0u64 {
-                        true -> {
-                            let result: ModuleResult = lower_with_scratch(
-                                source,
-                                parsed,
-                                entry,
-                                bytes,
-                                additional,
-                                bindings,
-                                pages,
-                                facts,
-                                resolved,
-                                typed,
-                                prepared,
-                                program,
-                                @mutable prior_slice[0u64],
-                                @mutable prior_facts_slice[0u64],
-                                @mutable scratch,
-                                @mutable scratch_types_slice[0u64],
-                                @mutable scratch_facts_slice[0u64]
-                            );
-                            stage_page_scratch_release(move pages_scratch);
-                            |syntax|::parsed_text_release(move scratch);
-                            result
-                        },
-                        false -> {
-                            stage_page_scratch_release(move pages_scratch);
-                            |syntax|::parsed_text_release(move scratch);
-                            ModuleResult::Capacity
-                        }
-                    }
+                    let result: ModuleResult = lower_with_scratch(
+                        source,
+                        parsed,
+                        entry,
+                        bytes,
+                        additional,
+                        bindings,
+                        pages,
+                        facts,
+                        resolved,
+                        typed,
+                        prepared,
+                        program,
+                        @mutable pages_scratch.prior,
+                        @mutable pages_scratch.prior_facts,
+                        @mutable scratch
+                    );
+                    stage_page_scratch_release(move pages_scratch);
+                    |syntax|::parsed_text_release(move scratch);
+                    result
                 }
             }
         }
     }
 }
 
-// The caller can keep the five work pages between batches. Saving replaces all
-// of a prior page, and the others track the rows left by their last file.
+// Save the active columns before lowering and reuse the same buffers across batches.
 public machine lower_with_scratch(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
@@ -1404,22 +1352,21 @@ public machine lower_with_scratch(
     bytes: @[u8],
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
-    facts: @[|prepare|::PreparedPage],
+    pages: @|typing|::TypedBatch,
+    facts: @|prepare|::PreparedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram,
-    prior: @mutable |typing|::TypedPage,
-    prior_facts: @mutable |prepare|::PreparedPage,
-    scratch: @mutable |syntax|::ParsedText,
-    scratch_types: @mutable |typing|::TypedPage,
-    scratch_facts: @mutable |prepare|::PreparedPage
+    prior: @mutable |typing|::TypedBatch,
+    prior_facts: @mutable |prepare|::PreparedBatch,
+    scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> ModuleResult::PreparationFailed,
-        |packed|::length(additional) != bindings.length || pages.length == 0 || facts.length == 0 -> ModuleResult::Capacity,
+        |packed|::length(additional) != bindings.length || pages.ranges.length == 0 || facts.ranges.length == 0 -> ModuleResult::Capacity,
+        !|typing|::save_page(typed, prior) -> ModuleResult::Capacity,
         _ ->
             match |typing|::active_binding_capture(resolved) {
                 |typing|::ActiveBindingCreateOutcome::Failed -> ModuleResult::Capacity,
@@ -1440,9 +1387,7 @@ public machine lower_with_scratch(
                         program,
                         prior,
                         prior_facts,
-                        scratch,
-                        scratch_types,
-                        scratch_facts
+                        scratch
                     );
                     |typing|::restore_binding(@saved, resolved);
                     |typing|::active_binding_release(move saved);
@@ -1458,64 +1403,69 @@ public machine lower_with_scratch(
         bytes: @[u8],
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
-        pages: @[|typing|::TypedPage],
-        facts: @[|prepare|::PreparedPage],
+        pages: @|typing|::TypedBatch,
+        facts: @|prepare|::PreparedBatch,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         program: @mutable |lpir|::LoweredProgram,
-        prior: @mutable |typing|::TypedPage,
-        prior_facts: @mutable |prepare|::PreparedPage,
-        scratch: @mutable |syntax|::ParsedText,
-        scratch_types: @mutable |typing|::TypedPage,
-        scratch_facts: @mutable |prepare|::PreparedPage
+        prior: @mutable |typing|::TypedBatch,
+        prior_facts: @mutable |prepare|::PreparedBatch,
+        scratch: @mutable |syntax|::ParsedText
     ) -> ModuleResult
-        requires |packed|::length(additional) == bindings.length && pages.length > 0 && facts.length > 0 {
-        |typing|::save_page(typed, prior);
+        requires |packed|::length(additional) == bindings.length && pages.ranges.length > 0 {
         |typing|::clear_typed_page(typed);
         // A finished batch already left the expression columns empty, and
         // each visit empties the rows it loads. Only unknown columns need
         // to be saved and restored.
         let vacant: bool8 = prepared.expressions_empty;
-        match vacant {
-            true -> {},
-            false -> {
-                |prepare|::save_page(prepared, prior_facts);
-                |pside|::clear_expression_columns(prepared);
-            }
+        let saved: bool8 = vacant || |prepare|::save_page(prepared, prior_facts);
+        match saved && !vacant {
+            true -> |pside|::clear_expression_columns(prepared),
+            false -> {}
         };
-        let result: ModuleResult = match |stage05|::expr_value_map_create() {
-            |stage05|::ExprValueMapCreateOutcome::Failed -> ModuleResult::Capacity,
-            |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
-                mutable values: |stage05|::ExprValueMap = move created_values;
-                let pass_result: ModuleResult = run_lower_passes(
-                    source,
-                    parsed,
-                    entry,
-                    bytes,
-                    additional,
-                    bindings,
-                    pages,
-                    facts,
-                    resolved,
-                    typed,
-                    prepared,
-                    @mutable values,
-                    program,
-                    scratch,
-                    scratch_types,
-                    scratch_facts
-                );
-                |stage05|::expr_value_map_release(move values);
-                pass_result
-            }
+        let result: ModuleResult = match saved {
+            false -> ModuleResult::Capacity,
+            true ->
+                match |stage05|::expr_value_map_create() {
+                    |stage05|::ExprValueMapCreateOutcome::Failed -> ModuleResult::Capacity,
+                    |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+                        mutable values: |stage05|::ExprValueMap = move created_values;
+                        let pass_result: ModuleResult = run_lower_passes(
+                            source,
+                            parsed,
+                            entry,
+                            bytes,
+                            additional,
+                            bindings,
+                            pages,
+                            facts,
+                            resolved,
+                            typed,
+                            prepared,
+                            @mutable values,
+                            program,
+                            scratch
+                        );
+                        |stage05|::expr_value_map_release(move values);
+                        pass_result
+                    }
+                }
         };
-        |typing|::load_page(prior, typed);
-        match vacant {
-            true -> {},
-            false -> |prepare|::load_page(prior_facts, prepared)
+        let previous_types: |typing|::TypedPage = |typing|::page_at(prior, 0);
+        |typing|::load_page(@previous_types, typed);
+        match saved && !vacant {
+            true -> {
+                let previous: |prepare|::PreparedPage = |prepare|::page_at(prior_facts, 0);
+                |prepare|::load_page(@previous, prepared);
+            },
+            false -> {}
         };
-        match result in ModuleResult::Complete {
+        let restored_result: ModuleResult = match result in ModuleResult::Complete && (!|tside|::is_ok(typed) || !|pside|::is_ok(prepared)) {
+            true -> ModuleResult::PreparationFailed,
+            false -> result
+        };
+        match restored_result in ModuleResult::Complete {
             true -> {},
             false -> {
                 // Never expose the successfully lowered prefix as a module.
@@ -1529,7 +1479,7 @@ public machine lower_with_scratch(
                 };
             }
         };
-        result
+        restored_result
     }
 }
 
@@ -1540,18 +1490,16 @@ machine run_lower_passes(
     bytes: @[u8],
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
-    facts: @[|prepare|::PreparedPage],
+    pages: @|typing|::TypedBatch,
+    facts: @|prepare|::PreparedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
     program: @mutable |lpir|::LoweredProgram,
-    scratch: @mutable |syntax|::ParsedText,
-    scratch_types: @mutable |typing|::TypedPage,
-    scratch_facts: @mutable |prepare|::PreparedPage
+    scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult
-    requires |packed|::length(additional) == bindings.length && pages.length > 0 && facts.length > 0 {
+    requires |packed|::length(additional) == bindings.length && pages.ranges.length > 0 {
     let records: ModuleResult = run_pass(
         Pass::Records,
         source,
@@ -1567,32 +1515,11 @@ machine run_lower_passes(
         prepared,
         values,
         program,
-        scratch,
-        scratch_types,
-        scratch_facts
+        scratch
     );
     let lowered: ModuleResult = match records in ModuleResult::Complete {
         false -> records,
-        true ->
-            run_pass(
-                Pass::Machines,
-                source,
-                parsed,
-                entry,
-                bytes,
-                additional,
-                bindings,
-                pages,
-                facts,
-                resolved,
-                typed,
-                prepared,
-                values,
-                program,
-                scratch,
-                scratch_types,
-                scratch_facts
-            )
+        true -> run_pass(Pass::Machines, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, scratch)
     };
     match lowered in ModuleResult::Complete {
         false -> lowered,
@@ -1611,22 +1538,22 @@ machine run_pass(
     bytes: @[u8],
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
-    facts: @[|prepare|::PreparedPage],
+    pages: @|typing|::TypedBatch,
+    facts: @|prepare|::PreparedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
     program: @mutable |lpir|::LoweredProgram,
-    restored: @mutable |syntax|::ParsedText,
-    scratch_types: @mutable |typing|::TypedPage,
-    scratch_facts: @mutable |prepare|::PreparedPage
+    restored: @mutable |syntax|::ParsedText
 ) -> ModuleResult
-    requires pages.length > 0 && facts.length > 0 {
-    let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, values, program);
+    requires pages.ranges.length > 0 {
+    let entry_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 0);
+    let entry_types: |typing|::TypedPage = |typing|::page_at(pages, 0);
+    let first: ModuleResult = visit(pass, source, parsed, entry, @entry_types, @entry_page, resolved, typed, prepared, values, program);
     transition first in ModuleResult::Complete {
         false -> first,
-        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, scratch_types, scratch_facts, 0, 0)
+        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, 0, 0)
     }
 
     // The record pass has checked every page. The machine pass then needs only
@@ -1653,26 +1580,24 @@ machine run_pass(
         bytes: @[u8],
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
-        pages: @[|typing|::TypedPage],
-        facts: @[|prepare|::PreparedPage],
+        pages: @|typing|::TypedBatch,
+        facts: @|prepare|::PreparedBatch,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         values: @mutable |stage05|::ExprValueMap,
         program: @mutable |lpir|::LoweredProgram,
         restored: @mutable |syntax|::ParsedText,
-        types: @mutable |typing|::TypedPage,
-        page: @mutable |prepare|::PreparedPage,
         index: u64,
         offset: u64
     ) -> ModuleResult
-        requires index <= bindings.length && pages.length > 0 && facts.length > 0
+        requires index <= bindings.length && pages.ranges.length > 0
         terminates by bindings.length - index {
         transition {
             index == bindings.length -> ModuleResult::Complete,
             idle(pass, |packed|::file_summary(additional, index), @bindings[index], resolved.has_file_selection, program.record_candidate_count, offset) -> {
                 let next: u64 = offset +| |packed|::file_summary(additional, index).expressions;
-                walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, types, page, index + 1, next)
+                walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, index + 1, next)
             },
             _ -> {
                 let id: u64 = |packed|::source_file(additional, index).source_id.index;
@@ -1686,15 +1611,16 @@ machine run_pass(
                     _ -> {
                         let next: u64 = index + 1;
                         let count: u64 = restored.roots.tables.expressions.count;
-                        let result: ModuleResult = match |typing|::unpack(@pages[1..], index, offset, count, types) && |prepare|::unpack(
-                                @facts[1..],
+                        let page: |prepare|::PreparedPage = |prepare|::page_at(facts, next);
+                        let types: |typing|::TypedPage = |typing|::page_at(pages, next);
+                        let result: ModuleResult = match |typing|::matches_additional(pages, index, offset, count) && |prepare|::matches_additional(
+                                facts,
                                 index,
                                 offset,
-                                count,
-                                page
+                                count
                             ) {
                             false -> ModuleResult::InvalidPage { source_id: id },
-                            true -> visit(pass, @bytes[start..end], restored, @bindings[index], types, page, resolved, typed, prepared, values, program)
+                            true -> visit(pass, @bytes[start..end], restored, @bindings[index], @types, @page, resolved, typed, prepared, values, program)
                         };
                         transition {
                             offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,
@@ -1713,8 +1639,6 @@ machine run_pass(
                                     values,
                                     program,
                                     restored,
-                                    types,
-                                    page,
                                     next,
                                     offset + count
                                 )
@@ -1743,17 +1667,33 @@ machine lower_records(
     let scope: u32 = binding.module_scope;
     let generation: u32 = binding.generation;
     transition {
-        id == 0 || generation == 0 || scope <= |rside|::ROOT_SYMBOL || roots.count == 0 || roots.count > roots.items.length || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation ->
+        id == 0 || generation == 0 || scope <= |rside|::ROOT_SYMBOL || roots.count == 0 || roots.count != |resolve|::symbols(resolved, binding.root_syms).length || roots.count > roots.items.length || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation ->
             ModuleResult::InvalidPage { source_id: id },
-        binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
+        binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: id },
         _ -> {
             |typing|::load_binding(binding, resolved);
             |typing|::load_page(types, typed);
             |prepare|::load_page(facts, prepared);
             let empty: [u8; 0] = [];
-            emit(Pass::Records, @empty[..], @empty[..], roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
-            |typing|::clear_fixed_rows(typed, types.syntax_extent);
+            match |rside|::is_ok(resolved) && |tside|::is_ok(typed) && |pside|::is_ok(prepared) {
+                true ->
+                    emit(
+                        Pass::Records,
+                        @empty[..],
+                        @empty[..],
+                        roots,
+                        |resolve|::symbols(resolved, binding.root_syms),
+                        resolved,
+                        typed,
+                        prepared,
+                        values,
+                        program,
+                        0
+                    ),
+                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+            };
+            |typing|::clear_fixed_rows(typed);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
@@ -1787,8 +1727,8 @@ public machine lower_imported_batch(
     imports: @mutable [|selected|::SourceImportBinding],
     entry_binding: @mutable |resolve|::ResolvedPage,
     bindings: @mutable [|resolve|::ResolvedPage],
-    pages: @mutable [|typing|::TypedPage],
-    facts: @mutable [|prepare|::PreparedPage],
+    pages: @mutable |typing|::TypedBatch,
+    facts: @mutable |prepare|::PreparedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
@@ -1847,8 +1787,8 @@ public machine lower_imported_batch(
         count: u64,
         entry_binding: @mutable |resolve|::ResolvedPage,
         bindings: @mutable [|resolve|::ResolvedPage],
-        pages: @mutable [|typing|::TypedPage],
-        facts: @mutable [|prepare|::PreparedPage],
+        pages: @mutable |typing|::TypedBatch,
+        facts: @mutable |prepare|::PreparedBatch,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
@@ -1862,38 +1802,27 @@ public machine lower_imported_batch(
             StagePageScratchOutcome::Failed -> ImportedBatchResult::LowerFailed { result: ModuleResult::Capacity },
             StagePageScratchOutcome::Ok { scratch as created_pages } -> {
                 mutable pages_scratch: StagePageScratch = move created_pages;
-                let prior_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable pages_scratch.prior);
-                let prior_facts_slice: @mutable [|prepare|::PreparedPage] = |vm_pages|::as_mut_slice::<|prepare|::PreparedPage>(@mutable pages_scratch.prior_facts);
-                let scratch_types_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable pages_scratch.scratch_types);
-                let scratch_facts_slice: @mutable [|prepare|::PreparedPage] = |vm_pages|::as_mut_slice::<|prepare|::PreparedPage>(@mutable pages_scratch.scratch_facts);
-                let result: ImportedBatchResult = match prior_slice.length > 0u64 && prior_facts_slice.length > 0u64 && scratch_types_slice.length > 0u64
-                        && scratch_facts_slice.length > 0u64 {
-                    false -> ImportedBatchResult::LowerFailed { result: ModuleResult::Capacity },
-                    true ->
-                        run_imported_batch_with_pages(
-                            source,
-                            entry_file,
-                            parsed,
-                            bytes,
-                            additional,
-                            selection,
-                            imports,
-                            count,
-                            entry_binding,
-                            bindings,
-                            pages,
-                            facts,
-                            resolved,
-                            typed,
-                            prepared,
-                            program,
-                            scratch,
-                            @mutable prior_slice[0u64],
-                            @mutable prior_facts_slice[0u64],
-                            @mutable scratch_types_slice[0u64],
-                            @mutable scratch_facts_slice[0u64]
-                        )
-                };
+                let result: ImportedBatchResult = run_imported_batch_with_pages(
+                    source,
+                    entry_file,
+                    parsed,
+                    bytes,
+                    additional,
+                    selection,
+                    imports,
+                    count,
+                    entry_binding,
+                    bindings,
+                    pages,
+                    facts,
+                    resolved,
+                    typed,
+                    prepared,
+                    program,
+                    scratch,
+                    @mutable pages_scratch.prior,
+                    @mutable pages_scratch.prior_facts
+                );
                 stage_page_scratch_release(move pages_scratch);
                 result
             }
@@ -1911,17 +1840,15 @@ public machine lower_imported_batch(
         count: u64,
         entry_binding: @mutable |resolve|::ResolvedPage,
         bindings: @mutable [|resolve|::ResolvedPage],
-        pages: @mutable [|typing|::TypedPage],
-        facts: @mutable [|prepare|::PreparedPage],
+        pages: @mutable |typing|::TypedBatch,
+        facts: @mutable |prepare|::PreparedBatch,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         program: @mutable |lpir|::LoweredProgram,
         scratch: @mutable |syntax|::ParsedText,
-        prior: @mutable |typing|::TypedPage,
-        prior_facts: @mutable |prepare|::PreparedPage,
-        scratch_types: @mutable |typing|::TypedPage,
-        scratch_facts: @mutable |prepare|::PreparedPage
+        prior: @mutable |typing|::TypedBatch,
+        prior_facts: @mutable |prepare|::PreparedBatch
     ) -> ImportedBatchResult
         requires count <= imports.length
         reaches |vmem|::OsPageMemory {
@@ -1955,8 +1882,7 @@ public machine lower_imported_batch(
                     typed,
                     pages,
                     false,
-                    scratch,
-                    scratch_types
+                    scratch
                 );
                 transition res03 in |typing|::ModuleResult::Complete {
                     false -> ImportedBatchResult::TypeFailed { result: res03 },
@@ -1973,9 +1899,7 @@ public machine lower_imported_batch(
                             facts,
                             @empty_adapters[..],
                             prior,
-                            scratch,
-                            scratch_types,
-                            scratch_facts
+                            scratch
                         );
                         transition res04 in |prepare|::ModuleResult::Complete {
                             false -> ImportedBatchResult::PrepareFailed { result: res04 },
@@ -1995,9 +1919,7 @@ public machine lower_imported_batch(
                                     program,
                                     prior,
                                     prior_facts,
-                                    scratch,
-                                    scratch_types,
-                                    scratch_facts
+                                    scratch
                                 );
                                 transition res05 in ModuleResult::Complete {
                                     false -> ImportedBatchResult::LowerFailed { result: res05 },

@@ -202,9 +202,10 @@ public machine physical_slot_and_storage_parent(
     // provider declaration or lend its generation to a stale call.
     mutable wrong: |plans|::Plan = storage.names.plan;
     let root: u64 = wrong.realization_index;
+    let saved_root_sym: u32 = |resolved_pages|::symbol_at(@storage.workspace.symbols, wrong.root_syms, root);
     match root < wrong.root_syms.length {
         true -> {
-            wrong.root_syms[root] = wrong.helper;
+            |resolved_pages|::set_symbol(@mutable storage.workspace.symbols, wrong.root_syms, root, wrong.helper);
         },
         false -> {
             crash Trap;
@@ -239,6 +240,7 @@ public machine physical_slot_and_storage_parent(
                         @mutable storage.workspace,
                         @mutable storage.shapes
                     ));
+                    |resolved_pages|::set_symbol(@mutable storage.workspace.symbols, wrong.root_syms, root, saved_root_sym);
                     require_true(!|plans|::prepare_policy(
                         @records_slice[0u64],
                         source,
@@ -253,7 +255,7 @@ public machine physical_slot_and_storage_parent(
                     ));
                     // The projected machine is required even though the enclosing
                     // conformance has no root binding on this page.
-                    wrong.root_syms[root] = |symbols|::SYMBOL_NONE;
+                    |resolved_pages|::set_symbol(@mutable storage.workspace.symbols, wrong.root_syms, root, |symbols|::SYMBOL_NONE);
                     require_true(!|plans|::prepare_policy(
                         @records_slice[0u64],
                         source,
@@ -266,6 +268,7 @@ public machine physical_slot_and_storage_parent(
                         @mutable storage.workspace,
                         @mutable storage.shapes
                     ));
+                    |resolved_pages|::set_symbol(@mutable storage.workspace.symbols, wrong.root_syms, root, saved_root_sym);
                     wrong = storage.names.plan;
                     wrong.vocabulary_id = 99;
                     require_true(!|plans|::prepare_policy(
@@ -831,14 +834,14 @@ machine refused(
     require_true(storage.names.realization.machine == 0 && storage.names.policy_machine.length == 0 && storage.names.policy_entry.length == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
-    let shape_types: @[|typed_pages|::TypedPage] = |vm_pages|::as_slice::<|typed_pages|::TypedPage>(@storage.shapes.types);
     let shape_binding: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@storage.shapes.binding);
-    match shape_types.length > 0u64 && shape_binding.length > 0u64 {
+    match storage.shapes.types.ranges.length > 0u64 && shape_binding.length > 0u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            require_true(shape_types[0u64].generation == 0 && shape_types[0u64].module_scope == 0 && shape_types[0u64].source_id == 0);
+            require_true(|typed_pages|::page_at(@storage.shapes.types, 0u64).generation == 0 && |typed_pages|::page_at(@storage.shapes.types, 0u64).module_scope == 0
+                && |typed_pages|::page_at(@storage.shapes.types, 0u64).source_id == 0);
             require_true(shape_binding[0u64].generation == 0 && shape_binding[0u64].module_scope == 0 && storage.shapes.parsed.roots.count == 0);
         }
     };
@@ -1151,13 +1154,11 @@ machine typed_page_expr_type(
 }
 
 machine resolved_page_root_sym(
+    table: @|symbols|::ResolvedSyntaxSideTable,
     page: @|resolved_pages|::ResolvedPage,
     root: u64
 ) -> u32 {
-    transition root < page.root_syms.length {
-        true -> page.root_syms[root],
-        false -> 0u32
-    }
+    |resolved_pages|::symbol_at(table, page.root_syms, root)
 }
 
 // Resolving the provider's own calls must leave the nested helper call
@@ -1172,12 +1173,12 @@ machine retained_call(
     requires index <= page.parsed.roots.tables.expressions.count
     terminates by page.parsed.roots.tables.expressions.count - index {
     let nodes: @[|exprs|::ExpressionNode] = |exprs|::expr_nodes_slice(@page.parsed.roots.tables.expressions);
-    let types_slice: @[|typed_pages|::TypedPage] = |vm_pages|::as_slice::<|typed_pages|::TypedPage>(@page.types);
     let binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@page.binding);
     let occ_syms: @[u32] = |symbols|::resolved_syntax_side_table_occurrence_symbols(table);
     transition {
-        types_slice.length == 0u64 || binding_slice.length == 0u64 -> false,
-        index >= page.parsed.roots.tables.expressions.count || index >= nodes.length || index >= types_slice[0u64].expr_types.length -> false,
+        page.types.ranges.length == 0u64 || binding_slice.length == 0u64 -> false,
+        index >= page.parsed.roots.tables.expressions.count || index >= nodes.length -> false,
+        index >= |typed_pages|::page_at(@page.types, 0u64).expr_types.length -> false,
         _ -> {
             let item: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@page.parsed.roots.tables.expressions, index);
             let head: u64 = match item {
@@ -1189,7 +1190,10 @@ machine retained_call(
             let matches: bool8 = match head > 0 && head <= occ_count && occ_start < occ_syms.length && head <= occ_syms.length - occ_start {
                 true -> {
                     let slot: u64 = occ_start + (head - 1);
-                    slot < occ_syms.length && occ_syms[slot] == target && |typed|::is_boolean_type(@typed.pool, typed_page_expr_type(@types_slice[0u64], index))
+                    slot < occ_syms.length && occ_syms[slot] == target && |typed|::is_boolean_type(
+                        @typed.pool,
+                        typed_page_expr_type(@(|typed_pages|::page_at(@page.types, 0u64)), index)
+                    )
                 },
                 false -> false
             };
@@ -1220,9 +1224,8 @@ machine check_plan(
     let result: u32 = |typed|::type_data_c(@typed.pool, machine_type);
     let argument: u32 = parameter(@typed.pool, machine_type, result);
     require_true(|symbols|::is_ok(table) && |typed|::is_ok(typed));
-    let shape_types_slice: @[|typed_pages|::TypedPage] = |vm_pages|::as_slice::<|typed_pages|::TypedPage>(@storage.shapes.types);
     let shape_binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@storage.shapes.binding);
-    require_true(shape_types_slice.length > 0u64 && shape_binding_slice.length > 0u64);
+    require_true(storage.shapes.types.ranges.length > 0u64 && shape_binding_slice.length > 0u64);
     let shape_scope: u32 = shape_binding_slice[0u64].module_scope;
     let shape_source_id: u64 = shape_binding_slice[0u64].source_id;
     let shape_generation: u32 = shape_binding_slice[0u64].generation;
@@ -1243,14 +1246,14 @@ machine check_plan(
     require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, shape_source_id));
     let nested: u32 = |symbols|::lookup_lexical(table, integer_shape, |symbols|::lookup_name_id(@table.names, "integer"), |symbols|::NS_VALUE);
     require_true(named(table, nested as u64, integer_shape, "integer"));
-    require_true(shape_types_slice[0u64].source_id == shape_source_id && shape_types_slice[0u64].generation == shape_generation);
-    require_true(shape_types_slice[0u64].module_scope == shape_scope);
+    require_true(|typed_pages|::page_at(@storage.shapes.types, 0u64).source_id == shape_source_id && |typed_pages|::page_at(@storage.shapes.types, 0u64).generation == shape_generation);
+    require_true(|typed_pages|::page_at(@storage.shapes.types, 0u64).module_scope == shape_scope);
     let decl_indices: @[u32] = |symbols|::symbol_decl_index_slice(table);
     match integer_shape > 0 && integer_shape as u64 <= decl_indices.length {
         true -> {
             let root: u64 = decl_indices[(integer_shape - 1) as u64] as u64;
             match root < storage.shapes.parsed.roots.count && root < shape_binding_slice[0u64].root_syms.length {
-                true -> require_true(resolved_page_root_sym(@shape_binding_slice[0u64], root) == integer_shape),
+                true -> require_true(resolved_page_root_sym(table, @shape_binding_slice[0u64], root) == integer_shape),
                 false -> {
                     crash Trap;
                 }
@@ -1327,7 +1330,7 @@ machine check_plan(
     require_true(target != storage.names.realization.machine && storage.names.plan.call.generation == storage.names.generation);
     let row: u64 = storage.names.plan.realization_index;
     match row < storage.names.plan.root_syms.length {
-        true -> require_true(storage.names.plan.root_syms[row] == storage.names.realization.machine),
+        true -> require_true(|resolved_pages|::symbol_at(table, storage.names.plan.root_syms, row) == storage.names.realization.machine),
         false -> {
             crash Trap;
         }

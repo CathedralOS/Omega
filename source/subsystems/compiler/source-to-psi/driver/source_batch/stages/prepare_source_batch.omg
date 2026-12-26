@@ -12,14 +12,12 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 
 use driver/source_batch/support/adapter_requests.omg;
-use driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use source-syntax/scalar_syntax.omg as syntax;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use {psi_tokens}/compact.omg as tokens;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 data Pass [copy] {
@@ -923,25 +921,12 @@ public machine prepare_typed_file(
 
 // Symbol constants, layouts and specializations have module identities.
 // Expression slots restart on each syntax page.
-// Block zero retains the standalone entry. Subsequent blocks store two
-// parallel columns indexed by the concatenated expression domains. A file
-// may cross a block boundary without changing any page-local handles.
 public data PreparedRange [copy] {
     source_id: u64;
     generation: u32;
     module_scope: u32;
     start: u64;
     len: u64;
-}
-
-public data PreparedPage {
-    ranges: [PreparedRange; |batch|::RANGES_PER_BLOCK];
-    source_id: u64;
-    generation: u32;
-    module_scope: u32;
-    expr_count: u64;
-    expr_const: [|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS];
-    calls: [|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS];
 }
 
 public data ModuleResult [copy] {
@@ -952,96 +937,246 @@ public data ModuleResult [copy] {
     case Refused(source_id: u64, refusal: |pside|::PrepareRefusal);
 }
 
+// The batch owns one contiguous column for each expression fact.
+// Pages borrow only their live ranges. The entry has slot zero, followed
+// by the selected files in capture order. No view survives a resize.
+public data PreparedBatch [linear] {
+    ranges: |dyn|::DynamicBuffer<PreparedRange>;
+    expr_const: |dyn|::DynamicBuffer<|pside|::ConstValue>;
+    calls: |dyn|::DynamicBuffer<|pside|::PreparedCall>;
+}
+
+public data BatchAllocation {
+    case Ready(storage: PreparedBatch);
+    case Failed;
+}
+
+public data PreparedPage<'owner> [copy] {
+    valid: bool8;
+    source_id: u64;
+    generation: u32;
+    module_scope: u32;
+    start: u64;
+    expr_count: u64;
+    expr_const: @'owner [|pside|::ConstValue];
+    calls: @'owner [|pside|::PreparedCall];
+}
+
+public machine create_batch(
+) -> BatchAllocation
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<PreparedRange>(0) {
+        |dyn|::CreateOutcome::Failed -> BatchAllocation::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as ranges } ->
+            match |dyn|::allocate::<|pside|::ConstValue>(0) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<PreparedRange>(move ranges);
+                    BatchAllocation::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as constants } ->
+                    match |dyn|::allocate::<|pside|::PreparedCall>(0) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|pside|::ConstValue>(move constants);
+                            |dyn|::release::<PreparedRange>(move ranges);
+                            BatchAllocation::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as calls } ->
+                            BatchAllocation::Ready {
+                                storage: PreparedBatch {
+                                    ranges: move ranges,
+                                    expr_const: move constants,
+                                    calls: move calls
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine release_batch(
+    storage: PreparedBatch
+)
+    reaches |vm|::OsPageMemory {
+    let { ranges, expr_const, calls } = move storage;
+    |dyn|::release::<|pside|::PreparedCall>(move calls);
+    |dyn|::release::<|pside|::ConstValue>(move expr_const);
+    |dyn|::release::<PreparedRange>(move ranges);
+}
+
+machine begin_batch(
+    storage: @mutable PreparedBatch,
+    files: u64
+) -> bool8 {
+    |dyn|::clear::<PreparedRange>(@mutable storage.ranges);
+    |dyn|::clear::<|pside|::ConstValue>(@mutable storage.expr_const);
+    |dyn|::clear::<|pside|::PreparedCall>(@mutable storage.calls);
+    |dyn|::resize_zeroed_in_place::<PreparedRange>(@mutable storage.ranges, files)
+}
+
+machine reserve_page(
+    storage: @mutable PreparedBatch,
+    index: u64,
+    range: PreparedRange
+) -> bool8 {
+    let start: u64 = storage.expr_const.length;
+    transition {
+        start != storage.calls.length || range.len > 18446744073709551615u64 - start -> false,
+        !|dyn|::resize_zeroed_in_place::<|pside|::ConstValue>(@mutable storage.expr_const, start + range.len) -> false,
+        !|dyn|::resize_zeroed_in_place::<|pside|::PreparedCall>(@mutable storage.calls, start + range.len) -> false,
+        _ -> {
+            let ranges: @mutable [PreparedRange] = |dyn|::as_mut_slice::<PreparedRange>(@mutable storage.ranges);
+            transition index < ranges.length {
+                false -> false,
+                true -> {
+                    ranges[index] = range;
+                    ranges[index].start = start;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine page_at<'owner>(
+    storage: @'owner PreparedBatch,
+    index: u64
+) -> PreparedPage<'owner> {
+    let ranges: @'owner [PreparedRange] = |dyn|::as_slice::<PreparedRange>(@storage.ranges);
+    let constants: @'owner [|pside|::ConstValue] = |dyn|::as_slice::<|pside|::ConstValue>(@storage.expr_const);
+    let calls: @'owner [|pside|::PreparedCall] = |dyn|::as_slice::<|pside|::PreparedCall>(@storage.calls);
+    let span: PreparedRange = match index < ranges.length {
+        true -> ranges[index],
+        false -> PreparedRange { .. }
+    };
+    let start: u64 = span.start;
+    let count: u64 = span.len;
+    transition {
+        index >= ranges.length || start > constants.length || count > constants.length - start || start > calls.length || count > calls.length - start ->
+            PreparedPage {
+                valid: false,
+                expr_const: @constants[..0],
+                calls: @calls[..0],
+                ..
+            },
+        _ ->
+            PreparedPage {
+                valid: true,
+                source_id: span.source_id,
+                generation: span.generation,
+                module_scope: span.module_scope,
+                start: start,
+                expr_count: count,
+                expr_const: @constants[start..start + count],
+                calls: @calls[start..start + count]
+            }
+    }
+}
+
+// Typed ranges count only the additional files. Check their exact offset
+// against the same file's physical position after the entry prefix.
+public machine matches_additional(
+    storage: @PreparedBatch,
+    index: u64,
+    start: u64,
+    count: u64
+) -> bool8 {
+    transition index >= storage.ranges.length {
+        true -> false,
+        false -> {
+            let entry: PreparedPage = page_at(storage, 0);
+            let page: PreparedPage = page_at(storage, index + 1);
+            entry.valid && entry.start == 0 && page.valid && page.start >= entry.expr_count && page.start - entry.expr_count == start && page.expr_count == count
+        }
+    }
+}
+
+machine write_expressions(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    storage: @mutable PreparedBatch,
+    index: u64,
+    count: u64
+) -> bool8 {
+    let ranges: @[PreparedRange] = |dyn|::as_slice::<PreparedRange>(@storage.ranges);
+    transition {
+        index >= ranges.length || count != ranges[index].len -> false,
+        _ -> {
+            let start: u64 = ranges[index].start;
+            |slice|::copy_range::<|pside|::ConstValue>(
+                |pside|::expr_const_slice(prepared),
+                |dyn|::as_mut_slice::<|pside|::ConstValue>(@mutable storage.expr_const),
+                0,
+                start,
+                count
+            ) && |slice|::copy_range::<|pside|::PreparedCall>(
+                |pside|::calls_slice(prepared),
+                |dyn|::as_mut_slice::<|pside|::PreparedCall>(@mutable storage.calls),
+                0,
+                start,
+                count
+            )
+        }
+    }
+}
+
+// A saved active workspace may have facts outside the last file's prefix.
 public machine save_page(
     prepared: @|pside|::PreparedSyntaxSideTable,
-    page: @mutable PreparedPage
-) {
-    clear_page_all_expressions(page);
-    let ec_src: @[|pside|::ConstValue] = |pside|::expr_const_slice(prepared);
-    let calls_src: @[|pside|::PreparedCall] = |pside|::calls_slice(prepared);
-    let ec_len: u64 = match ec_src.length <= page.expr_const.length {
-        true -> ec_src.length,
-        false -> page.expr_const.length
-    };
-    let calls_len: u64 = match calls_src.length <= page.calls.length {
-        true -> calls_src.length,
-        false -> page.calls.length
-    };
-    page.expr_count = ec_len;
-    _ = |slice|::copy_range::<|pside|::ConstValue>(ec_src, @mutable page.expr_const[..], 0, 0, ec_len);
-    _ = |slice|::copy_range::<|pside|::PreparedCall>(calls_src, @mutable page.calls[..], 0, 0, calls_len);
+    storage: @mutable PreparedBatch
+) -> bool8 {
+    let count: u64 = prepared.expr_const.length;
+    count == prepared.calls.length && begin_batch(storage, 1) && reserve_page(storage, 0, PreparedRange { len: count,.. }) && write_expressions(
+        prepared,
+        storage,
+        0,
+        count
+    )
 }
 
 public machine load_page(
     page: @PreparedPage,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
+    |pside|::clear_expression_columns(prepared);
     prepared.expressions_empty = false;
     prepared.expression_extent = |pside|::PreparedExtent::Unknown;
-    let ec_len: u64 = page.expr_const.length;
-    let calls_len: u64 = page.calls.length;
-    _ = |pside|::ensure_expr_len(prepared, ec_len);
-    _ = |slice|::copy_range::<|pside|::ConstValue>(@page.expr_const[..], |pside|::expr_const_mut_slice(prepared), 0, 0, ec_len);
-    _ = |slice|::copy_range::<|pside|::PreparedCall>(@page.calls[..], |pside|::calls_mut_slice(prepared), 0, 0, calls_len);
+    load_expressions(page, prepared, page.expr_count);
 }
 
-// Whole-workspace snapshots above have no syntax domain. During a batch
-// the two columns share a file-local prefix. The work table is empty
-// between visits, so loading a smaller file cannot inherit the last one.
 public machine load_expressions(
     page: @PreparedPage,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     count: u64
-)
-    requires count <= |pside|::MAX_PREPARED_EXPRS {
-    _ = |pside|::ensure_expr_len(prepared, count);
-    _ = |slice|::copy_range::<|pside|::ConstValue>(@page.expr_const[..], |pside|::expr_const_mut_slice(prepared), 0u64, 0u64, count);
-    _ = |slice|::copy_range::<|pside|::PreparedCall>(@page.calls[..], |pside|::calls_mut_slice(prepared), 0u64, 0u64, count);
-}
-
-machine publish_expressions(
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    page: @mutable PreparedPage,
-    count: u64
-)
-    requires count <= |pside|::MAX_PREPARED_EXPRS {
-    _ = |slice|::copy_range::<|pside|::ConstValue>(|pside|::expr_const_slice(prepared), @mutable page.expr_const[..], 0u64, 0u64, count);
-    _ = |slice|::copy_range::<|pside|::PreparedCall>(|pside|::calls_slice(prepared), @mutable page.calls[..], 0u64, 0u64, count);
-    |pside|::clear_expression_prefix(prepared, count);
-}
-
-// Clear in place with zero-sized stack frame so callers never stage and probe
-// multi-MiB `[ConstValue; MAX_PREPARED_EXPRS]` or `[PreparedCall; MAX_PREPARED_EXPRS]`
-// zero templates on the stack.
-machine clear_page_all_expressions(
-    page: @mutable PreparedPage
 ) {
-    let ec_len: u64 = page.expr_const.length;
-    let calls_len: u64 = page.calls.length;
-    let limit: u64 = match ec_len <= calls_len {
-        true -> ec_len,
-        false -> calls_len
-    };
-    |pside|::clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], 0u64, limit);
+    transition {
+        !page.valid || count != page.expr_const.length || count != page.calls.length ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !|pside|::ensure_expr_len(prepared, count) -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
+        !|slice|::copy_range::<|pside|::ConstValue>(page.expr_const, |pside|::expr_const_mut_slice(prepared), 0, 0, count) || !|slice|::copy_range::<|pside|::PreparedCall>(page.calls, |pside|::calls_mut_slice(prepared), 0, 0, count) ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            prepared.expressions_empty = count == 0;
+        }
+    }
 }
 
-// Fresh zeroed pages (`generation == 0 && expr_count == 0`) start empty, so
-// keep their demand-zero OS backing untouched. Reused pages overwrite the new
-// prefix and retire only the old tail.
-machine resize_page(
-    page: @mutable PreparedPage,
-    count: u64
-) {
-    let old: u64 = page.expr_count;
-    match page.generation == 0 && old == 0 {
-        true -> {},
-        false ->
-            match page.generation == 0 || old > page.calls.length {
-                true -> clear_page_all_expressions(page),
-                false -> |pside|::clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], count, old)
-            }
-    };
-    page.expr_count = count;
+machine restore_expressions(
+    storage: @PreparedBatch,
+    index: u64,
+    binding: @|resolve|::ResolvedPage,
+    count: u64,
+    skipped: bool8,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool8 {
+    let page: PreparedPage = page_at(storage, index);
+    transition {
+        !page.valid || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope || page.expr_count != count ->
+            false,
+        skipped -> true,
+        _ -> {
+            load_expressions(@page, prepared, count);
+            |pside|::is_ok(prepared)
+        }
+    }
 }
 
 machine visit(
@@ -1055,55 +1190,43 @@ machine visit(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     progress: @mutable |stage04_prepare|::ConstPassOutcome,
-    page: @mutable PreparedPage
+    output: @mutable PreparedBatch,
+    index: u64
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
     let count: u64 = roots.tables.expressions.count;
     let fresh: bool8 = declares(phase) || phase in Pass::Records;
     let skipped: bool8 = resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE;
     transition {
-        count > |pside|::MAX_PREPARED_EXPRS -> ModuleResult::Capacity,
-        !fresh && page.expr_count != count -> ModuleResult::InvalidPage { source_id: id },
-        roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
+        roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
             ModuleResult::InvalidPage { source_id: id },
+        !skipped && roots.count != |resolve|::symbols(resolved, binding.root_syms).length -> ModuleResult::InvalidPage { source_id: id },
         !skipped && types.expr_count < count -> ModuleResult::InvalidPage { source_id: id },
+        fresh && !reserve_page(output, index, PreparedRange { source_id: id, generation: binding.generation, module_scope: binding.module_scope, len: count,.. }) ->
+            ModuleResult::Capacity,
+        !fresh && !restore_expressions(output, index, binding, count, skipped, prepared) -> ModuleResult::InvalidPage { source_id: id },
+        skipped -> ModuleResult::Complete,
+        !|pside|::ensure_expr_len(prepared, count) -> ModuleResult::Capacity,
         _ -> {
-            match fresh {
+            |typing|::load_binding(binding, resolved);
+            |typing|::load_expressions(types, typed, count);
+            |pside|::begin_page(prepared, count);
+            transition |tside|::is_ok(typed) && |rside|::is_ok(resolved) {
+                false -> ModuleResult::TypingFailed,
                 true -> {
-                    resize_page(page, count);
-                    page.source_id = id;
-                    page.generation = binding.generation;
-                    page.module_scope = binding.module_scope;
-                },
-                false -> {}
-            };
-            transition skipped {
-                true -> {
-                    match fresh {
-                        true -> publish_expressions(prepared, page, count),
-                        false -> {}
-                    };
-                    ModuleResult::Complete
-                },
-                false -> {
-                    |typing|::load_binding(binding, resolved);
-                    |typing|::load_expressions(types, typed, count);
-                    match fresh {
-                        true -> |pside|::begin_page(prepared, count),
-                        false -> load_expressions(page, prepared, count)
-                    };
                     match phase in Pass::Bodies && coverage.remaining != 0 {
                         true -> |adapter_requests|::seed_page(roots, binding, resolved, typed, requests, coverage, prepared),
                         false -> {}
                     };
-                    prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared, progress);
-                    publish_expressions(prepared, page, count);
-                    |tside|::clear_expression_rows(typed, count);
-                    typed.expr_dirty = 0u32;
-                    |typing|::clear_fixed_rows(typed, types.syntax_extent);
-                    transition |pside|::is_ok(prepared) {
-                        true -> ModuleResult::Complete,
-                        false -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal }
+                    prepare_page(roots, resolved, typed, |resolve|::symbols(resolved, binding.root_syms), phase, prepared, progress);
+                    let written: bool8 = write_expressions(prepared, output, index, count);
+                    |pside|::clear_expression_prefix(prepared, count);
+                    prepared.expressions_empty = true;
+                    |typing|::clear_typed_page(typed);
+                    transition {
+                        !written -> ModuleResult::Capacity,
+                        !|pside|::is_ok(prepared) -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal },
+                        _ -> ModuleResult::Complete
                     }
                 }
             }
@@ -1120,9 +1243,10 @@ machine finish(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> ModuleResult {
     |typing|::load_page(prior, typed);
-    transition result in ModuleResult::Complete {
-        false -> result,
-        true -> {
+    transition {
+        !(result in ModuleResult::Complete) -> result,
+        !|tside|::is_ok(typed) || !|rside|::is_ok(resolved) -> ModuleResult::TypingFailed,
+        _ -> {
             match prepared.pending_bodies != 0 {
                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 false -> |stage04_prepare|::close_applications(resolved, typed, prepared)
@@ -1155,10 +1279,9 @@ public machine prepare_forwarding_call(
     provider: u32,
     helper: u32,
     site: |rel|::PageHandle,
-    output: @mutable [PreparedPage],
+    output: @mutable PreparedBatch,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> bool8
-    requires 3 <= output.length {
+) -> bool8 {
     let call: u64 = site.arena_index as u64;
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> false,
@@ -1167,7 +1290,7 @@ public machine prepare_forwarding_call(
             false,
         scope <= |rside|::ROOT_SYMBOL || vocabulary_id == entry.source_id || vocabulary_id == imported.source_id -> false,
         records.source_id != vocabulary_id || records.generation != entry.generation || records.module_scope != scope -> false,
-        site.generation != entry.generation || call == 0 || call > |pside|::MAX_PREPARED_EXPRS -> false,
+        site.generation != entry.generation || call == 0 || call > roots.tables.expressions.count || !begin_batch(output, 3) -> false,
         _ -> {
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
@@ -1188,7 +1311,8 @@ public machine prepare_forwarding_call(
                 typed,
                 prepared,
                 @mutable progress,
-                @mutable output[2]
+                output,
+                2
             );
             // The provider and helper bindings contain only machine roots.
             // The inline provider already has a qualified root. Its enclosing
@@ -1196,55 +1320,29 @@ public machine prepare_forwarding_call(
             let headers: Pass = Pass::Machines { declarations: true };
             let bodies: Pass = Pass::Machines { declarations: false };
             let first: ModuleResult = match layouts in ModuleResult::Complete {
-                true ->
-                    visit(roots, entry, entry_types, headers, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable progress, @mutable output[0]),
+                true -> visit(roots, entry, entry_types, headers, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable progress, output, 0),
                 false -> layouts
             };
             let declarations: ModuleResult = match first in ModuleResult::Complete {
-                true ->
-                    visit(
-                        helpers,
-                        imported,
-                        helper_types,
-                        headers,
-                        @empty[..],
-                        @mutable coverage,
-                        resolved,
-                        typed,
-                        prepared,
-                        @mutable progress,
-                        @mutable output[1]
-                    ),
+                true -> visit(helpers, imported, helper_types, headers, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable progress, output, 1),
                 false -> first
             };
             let body: ModuleResult = match declarations in ModuleResult::Complete {
-                true ->
-                    visit(roots, entry, entry_types, bodies, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable progress, @mutable output[0]),
+                true -> visit(roots, entry, entry_types, bodies, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable progress, output, 0),
                 false -> declarations
             };
             let result: ModuleResult = match body in ModuleResult::Complete {
-                true ->
-                    visit(
-                        helpers,
-                        imported,
-                        helper_types,
-                        bodies,
-                        @empty[..],
-                        @mutable coverage,
-                        resolved,
-                        typed,
-                        prepared,
-                        @mutable progress,
-                        @mutable output[1]
-                    ),
+                true -> visit(helpers, imported, helper_types, bodies, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable progress, output, 1),
                 false -> body
             };
             |typing|::load_binding(entry, resolved);
             match finish(result, entry.source_id, entry_types, resolved, typed, prepared) {
                 ModuleResult::Complete -> {
+                    let page: PreparedPage = page_at(output, 0);
                     let owner: u32 = |pside|::find_monomorphic_spec(@prepared.specs, provider);
                     let target: u32 = |pside|::find_monomorphic_spec(@prepared.specs, helper);
-                    owner != |pside|::SPEC_NONE && owner != target && target != |pside|::SPEC_NONE && |pside|::machine_spec(output[0].calls[call - 1]) == target
+                    owner != |pside|::SPEC_NONE && owner != target && target != |pside|::SPEC_NONE && page.valid && call > 0 && call <= page.calls.length
+                        && |pside|::machine_spec(page.calls[call - 1]) == target
                 },
                 _ -> false
             }
@@ -1259,11 +1357,11 @@ public machine prepare_with_entry(
     entry: @|resolve|::ResolvedPage,
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
+    pages: @|typing|::TypedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    output: @mutable [PreparedPage]
+    output: @mutable PreparedBatch
 ) -> ModuleResult {
     let empty: [|adapter_requests|::Request; 0] = [];
     prepare_with_adapters(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, @empty[..])
@@ -1274,11 +1372,11 @@ public machine prepare_with_adapters(
     entry: @|resolve|::ResolvedPage,
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
+    pages: @|typing|::TypedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    output: @mutable [PreparedPage],
+    output: @mutable PreparedBatch,
     requests: @[|adapter_requests|::Request]
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
@@ -1294,169 +1392,65 @@ machine prepare_with_alloc_prior(
     entry: @|resolve|::ResolvedPage,
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
+    pages: @|typing|::TypedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    output: @mutable [PreparedPage],
+    output: @mutable PreparedBatch,
     requests: @[|adapter_requests|::Request],
     created_restored: |syntax|::ParsedText
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
+    transition |typing|::create_batch() {
+        |typing|::BatchAllocation::Failed -> {
             |syntax|::parsed_text_release(move created_restored);
             ModuleResult::Capacity
         },
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned_prior } ->
-            prepare_with_alloc_scratch_types(
-                roots,
-                entry,
-                additional,
-                bindings,
-                pages,
-                resolved,
-                typed,
-                prepared,
-                output,
-                requests,
-                move created_restored,
-                move owned_prior
-            )
-    }
-}
-
-machine prepare_with_alloc_scratch_types(
-    roots: @|parser|::ParsedRootItems,
-    entry: @|resolve|::ResolvedPage,
-    additional: |packed|::View,
-    bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    output: @mutable [PreparedPage],
-    requests: @[|adapter_requests|::Request],
-    created_restored: |syntax|::ParsedText,
-    owned_prior: |vm_pages|::PageBuffer<|typing|::TypedPage>
-) -> ModuleResult
-    reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move owned_prior);
-            |syntax|::parsed_text_release(move created_restored);
-            ModuleResult::Capacity
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned_scratch } ->
-            prepare_with_alloc_facts(
-                roots,
-                entry,
-                additional,
-                bindings,
-                pages,
-                resolved,
-                typed,
-                prepared,
-                output,
-                requests,
-                move created_restored,
-                move owned_prior,
-                move owned_scratch
-            )
-    }
-}
-
-machine prepare_with_alloc_facts(
-    roots: @|parser|::ParsedRootItems,
-    entry: @|resolve|::ResolvedPage,
-    additional: |packed|::View,
-    bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    output: @mutable [PreparedPage],
-    requests: @[|adapter_requests|::Request],
-    created_restored: |syntax|::ParsedText,
-    owned_prior: |vm_pages|::PageBuffer<|typing|::TypedPage>,
-    owned_scratch: |vm_pages|::PageBuffer<|typing|::TypedPage>
-) -> ModuleResult
-    reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<PreparedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move owned_scratch);
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move owned_prior);
-            |syntax|::parsed_text_release(move created_restored);
-            ModuleResult::Capacity
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned_page } -> {
+        |typing|::BatchAllocation::Ready { storage as owned_prior } -> {
             mutable restored: |syntax|::ParsedText = move created_restored;
-            mutable prior_buf: |vm_pages|::PageBuffer<|typing|::TypedPage> = move owned_prior;
-            mutable scratch_buf: |vm_pages|::PageBuffer<|typing|::TypedPage> = move owned_scratch;
-            mutable page_buf: |vm_pages|::PageBuffer<PreparedPage> = move owned_page;
-            let prior_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable prior_buf);
-            let scratch_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable scratch_buf);
-            let page_slice: @mutable [PreparedPage] = |vm_pages|::as_mut_slice::<PreparedPage>(@mutable page_buf);
-            transition prior_slice.length > 0u64 && scratch_slice.length > 0u64 && page_slice.length > 0u64 {
-                true -> {
-                    let result: ModuleResult = prepare_with_scratch(
-                        roots,
-                        entry,
-                        additional,
-                        bindings,
-                        pages,
-                        resolved,
-                        typed,
-                        prepared,
-                        output,
-                        requests,
-                        @mutable prior_slice[0u64],
-                        @mutable restored,
-                        @mutable scratch_slice[0u64],
-                        @mutable page_slice[0u64]
-                    );
-                    |vm_pages|::release_plain::<PreparedPage>(move page_buf);
-                    |vm_pages|::release_plain::<|typing|::TypedPage>(move scratch_buf);
-                    |vm_pages|::release_plain::<|typing|::TypedPage>(move prior_buf);
-                    |syntax|::parsed_text_release(move restored);
-                    result
-                },
-                false -> {
-                    |vm_pages|::release_plain::<PreparedPage>(move page_buf);
-                    |vm_pages|::release_plain::<|typing|::TypedPage>(move scratch_buf);
-                    |vm_pages|::release_plain::<|typing|::TypedPage>(move prior_buf);
-                    |syntax|::parsed_text_release(move restored);
-                    ModuleResult::Capacity
-                }
-            }
+            mutable prior: |typing|::TypedBatch = move owned_prior;
+            let result: ModuleResult = prepare_with_scratch(
+                roots,
+                entry,
+                additional,
+                bindings,
+                pages,
+                resolved,
+                typed,
+                prepared,
+                output,
+                requests,
+                @mutable prior,
+                @mutable restored
+            );
+            |typing|::release_batch(move prior);
+            |syntax|::parsed_text_release(move restored);
+            result
         }
     }
 }
 
-// An adapter is a requested specialization, not an extra source call.
-// Wait for every header before seeding it into the normal body pass.
-// The caller can keep the four work pages between batches. Saving replaces
-// all of prior, and the others track the rows left by their last file.
+// The decoded syntax and prior workspace survive successive batches.
 public machine prepare_with_scratch(
     roots: @|parser|::ParsedRootItems,
     entry: @|resolve|::ResolvedPage,
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
-    pages: @[|typing|::TypedPage],
+    pages: @|typing|::TypedBatch,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    output: @mutable [PreparedPage],
+    output: @mutable PreparedBatch,
     requests: @[|adapter_requests|::Request],
-    prior: @mutable |typing|::TypedPage,
-    restored: @mutable |syntax|::ParsedText,
-    scratch_types: @mutable |typing|::TypedPage,
-    scratch_page: @mutable PreparedPage
+    prior: @mutable |typing|::TypedBatch,
+    restored: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> ModuleResult::TypingFailed,
-        bindings.length != |packed|::length(additional) || pages.length == 0 || output.length == 0 -> ModuleResult::Capacity,
+        bindings.length != |packed|::length(additional) || pages.ranges.length == 0 || bindings.length == 18446744073709551615u64 || !begin_batch(output, bindings.length + 1) ->
+            ModuleResult::Capacity,
+        !|typing|::save_page(typed, prior) -> ModuleResult::Capacity,
         _ ->
             match |typing|::active_binding_capture(resolved) {
                 |typing|::ActiveBindingCreateOutcome::Failed -> ModuleResult::Capacity,
@@ -1473,14 +1467,12 @@ public machine prepare_with_scratch(
                         prepared,
                         output,
                         requests,
-                        prior,
-                        restored,
-                        scratch_types,
-                        scratch_page
+                        restored
                     );
                     |typing|::restore_binding(@saved, resolved);
                     |typing|::active_binding_release(move saved);
-                    let finished: ModuleResult = finish(complete, entry.source_id, prior, resolved, typed, prepared);
+                    let previous: |typing|::TypedPage = |typing|::page_at(prior, 0);
+                    let finished: ModuleResult = finish(complete, entry.source_id, @previous, resolved, typed, prepared);
                     // Every visit published its rows and emptied the columns. Closing
                     // applications writes only the specialization tables.
                     prepared.expressions_empty = finished in ModuleResult::Complete;
@@ -1494,19 +1486,15 @@ public machine prepare_with_scratch(
         entry: @|resolve|::ResolvedPage,
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
-        pages: @[|typing|::TypedPage],
+        pages: @|typing|::TypedBatch,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
-        output: @mutable [PreparedPage],
+        output: @mutable PreparedBatch,
         requests: @[|adapter_requests|::Request],
-        prior: @mutable |typing|::TypedPage,
-        restored: @mutable |syntax|::ParsedText,
-        scratch_types: @mutable |typing|::TypedPage,
-        scratch_page: @mutable PreparedPage
+        restored: @mutable |syntax|::ParsedText
     ) -> ModuleResult
-        requires bindings.length == |packed|::length(additional) && pages.length > 0 && output.length > 0 {
-        |typing|::save_page(typed, prior);
+        requires bindings.length == |packed|::length(additional) && pages.ranges.length > 0 {
         |typing|::clear_typed_page(typed);
         mutable coverage: |adapter_requests|::Coverage = |adapter_requests|::Coverage { remaining: requests.length };
         mutable progress: |stage04_prepare|::ConstPassOutcome;
@@ -1525,8 +1513,6 @@ public machine prepare_with_scratch(
             @mutable coverage,
             @mutable progress,
             restored,
-            scratch_types,
-            scratch_page,
             0,
             0
         );
@@ -1546,8 +1532,6 @@ public machine prepare_with_scratch(
                     requests,
                     @mutable coverage,
                     restored,
-                    scratch_types,
-                    scratch_page,
                     |pside|::MAX_PREPARED_SYMS
                 )
         };
@@ -1569,8 +1553,6 @@ public machine prepare_with_scratch(
                     @mutable coverage,
                     @mutable progress,
                     restored,
-                    scratch_types,
-                    scratch_page,
                     0,
                     0
                 )
@@ -1586,22 +1568,7 @@ public machine prepare_with_scratch(
         };
         match result in ModuleResult::Complete && prepared.pending_bodies > 0 {
             false -> result,
-            true ->
-                drain(
-                    roots,
-                    entry,
-                    additional,
-                    bindings,
-                    pages,
-                    resolved,
-                    typed,
-                    prepared,
-                    output,
-                    restored,
-                    scratch_types,
-                    scratch_page,
-                    |pside|::MAX_PREPARED_SYMS
-                )
+            true -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, restored, |pside|::MAX_PREPARED_SYMS)
         }
     }
 
@@ -1613,19 +1580,17 @@ public machine prepare_with_scratch(
         entry: @|resolve|::ResolvedPage,
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
-        pages: @[|typing|::TypedPage],
+        pages: @|typing|::TypedBatch,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
-        output: @mutable [PreparedPage],
+        output: @mutable PreparedBatch,
         requests: @[|adapter_requests|::Request],
         coverage: @mutable |adapter_requests|::Coverage,
         restored: @mutable |syntax|::ParsedText,
-        scratch_types: @mutable |typing|::TypedPage,
-        scratch_page: @mutable PreparedPage,
         fuel: u64
     ) -> ModuleResult
-        requires output.length > 0 && pages.length > 0
+        requires pages.ranges.length > 0
         terminates by fuel {
         transition fuel > 0 {
             false -> ModuleResult::Capacity,
@@ -1646,8 +1611,6 @@ public machine prepare_with_scratch(
                     coverage,
                     @mutable progress,
                     restored,
-                    scratch_types,
-                    scratch_page,
                     0,
                     0
                 );
@@ -1670,8 +1633,6 @@ public machine prepare_with_scratch(
                             coverage,
                             @mutable strict_progress,
                             restored,
-                            scratch_types,
-                            scratch_page,
                             0,
                             0
                         )
@@ -1690,8 +1651,6 @@ public machine prepare_with_scratch(
                             requests,
                             coverage,
                             restored,
-                            scratch_types,
-                            scratch_page,
                             fuel - 1
                         )
                 }
@@ -1706,17 +1665,15 @@ public machine prepare_with_scratch(
         entry: @|resolve|::ResolvedPage,
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
-        pages: @[|typing|::TypedPage],
+        pages: @|typing|::TypedBatch,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
-        output: @mutable [PreparedPage],
+        output: @mutable PreparedBatch,
         restored: @mutable |syntax|::ParsedText,
-        scratch_types: @mutable |typing|::TypedPage,
-        scratch_page: @mutable PreparedPage,
         fuel: u64
     ) -> ModuleResult
-        requires output.length > 0 && pages.length > 0
+        requires pages.ranges.length > 0
         terminates by fuel {
         transition fuel > 0 {
             false -> ModuleResult::Capacity,
@@ -1740,8 +1697,6 @@ public machine prepare_with_scratch(
                     @mutable coverage,
                     @mutable progress,
                     restored,
-                    scratch_types,
-                    scratch_page,
                     0,
                     0
                 );
@@ -1751,7 +1706,7 @@ public machine prepare_with_scratch(
                         |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
                         ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal }
                     },
-                    _ -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, restored, scratch_types, scratch_page, fuel - 1)
+                    _ -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, restored, fuel - 1)
                 }
             }
         }
@@ -1763,13 +1718,11 @@ public machine prepare_with_scratch(
         phase: Pass,
         summary: |packed|::FileSummary,
         binding: @|resolve|::ResolvedPage,
-        output: @[PreparedPage],
+        output: @PreparedBatch,
         file_selection: bool8,
         index: u64,
         start: u64
     ) -> bool8 {
-        let block: u64 = 1 + index / |batch|::RANGES_PER_BLOCK;
-        let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
         let unselected: bool8 = file_selection && binding.module_scope == |rside|::SYMBOL_NONE;
         let vacant: bool8 = match phase {
             Pass::Declarations -> false,
@@ -1780,12 +1733,10 @@ public machine prepare_with_scratch(
             Pass::Machines { declarations as _ } -> false
         };
         transition {
-            !vacant || !summary.known || block >= output.length || slot >= output[block].ranges.length -> false,
+            !vacant || !summary.known || !matches_additional(output, index, start, summary.expressions) -> false,
             _ -> {
-                let storage: @PreparedPage = @output[block];
-                let span: PreparedRange = storage.ranges[slot];
-                span.start == start && span.len == summary.expressions && span.source_id == binding.source_id && span.generation == binding.generation
-                    && span.module_scope == binding.module_scope
+                let span: PreparedPage = page_at(output, index +| 1);
+                span.valid && span.source_id == binding.source_id && span.generation == binding.generation && span.module_scope == binding.module_scope
             }
         }
     }
@@ -1795,46 +1746,44 @@ public machine prepare_with_scratch(
         entry: @|resolve|::ResolvedPage,
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
-        pages: @[|typing|::TypedPage],
+        pages: @|typing|::TypedBatch,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
-        output: @mutable [PreparedPage],
+        output: @mutable PreparedBatch,
         phase: Pass,
         requests: @[|adapter_requests|::Request],
         coverage: @mutable |adapter_requests|::Coverage,
         progress: @mutable |stage04_prepare|::ConstPassOutcome,
         restored: @mutable |syntax|::ParsedText,
-        types: @mutable |typing|::TypedPage,
-        scratch_page: @mutable PreparedPage,
         index: u64,
         start: u64
     ) -> ModuleResult
-        requires index <= bindings.length && output.length > 0 && pages.length > 0
+        requires index <= bindings.length && pages.ranges.length > 0
         terminates by bindings.length - index {
         let summary: |packed|::FileSummary = |packed|::file_summary(additional, index -| 1);
-        let quiet: bool8 = index > 0 && idle(phase, summary, @bindings[index -| 1], @output[..], resolved.has_file_selection, index -| 1, start);
+        let quiet: bool8 = index > 0 && idle(phase, summary, @bindings[index -| 1], output, resolved.has_file_selection, index -| 1, start);
+        let types: |typing|::TypedPage = |typing|::page_at(pages, index);
         let result: ModuleResult = match {
-            index == 0 -> visit(roots, entry, @pages[0], phase, requests, coverage, resolved, typed, prepared, progress, @mutable output[0]),
+            index == 0 -> visit(roots, entry, @types, phase, requests, coverage, resolved, typed, prepared, progress, output, 0),
             quiet -> ModuleResult::Complete,
             _ -> {
                 let prior: u64 = index - 1;
                 let id: u64 = |packed|::source_file(additional, prior).source_id.index;
                 let previous: |typing|::PageIdentity = |typing|::identity(pages, prior);
-                match !|packed|::read(additional, prior, restored) || !previous.present || bindings[prior].source_id != id || id <= previous.source_id
-                        || bindings[prior].generation <= previous.generation || !|typing|::unpack(
-                        @pages[1..],
+                match !|packed|::read(additional, prior, restored) || (!(phase in Pass::Declarations) && !matches_additional(
+                        output,
                         prior,
                         start,
-                        restored.roots.tables.expressions.count,
-                        types
-                    ) {
+                        restored.roots.tables.expressions.count
+                    )) || !previous.present || bindings[prior].source_id != id || id <= previous.source_id || bindings[prior].generation <= previous.generation
+                        || !|typing|::matches_additional(pages, prior, start, restored.roots.tables.expressions.count) {
                     true -> ModuleResult::InvalidPage { source_id: id },
                     false -> {
-                        let page_res: ModuleResult = visit_packed(
+                        let page_res: ModuleResult = visit(
                             @restored.roots,
                             @bindings[prior],
-                            types,
+                            @types,
                             phase,
                             requests,
                             coverage,
@@ -1842,10 +1791,8 @@ public machine prepare_with_scratch(
                             typed,
                             prepared,
                             progress,
-                            @mutable output[1..],
-                            scratch_page,
-                            prior,
-                            start
+                            output,
+                            index
                         );
                         match page_res in ModuleResult::Complete && phase in Pass::Constants {
                             true ->
@@ -1853,7 +1800,7 @@ public machine prepare_with_scratch(
                                     @restored.roots,
                                     |tokens|::stream_decoded_bytes(@restored.tokens),
                                     restored.tokens.decoded_byte_len,
-                                    @bindings[prior].root_syms[..],
+                                    |resolve|::symbols(resolved, bindings[prior].root_syms),
                                     resolved,
                                     prepared
                                 ),
@@ -1888,140 +1835,12 @@ public machine prepare_with_scratch(
                             coverage,
                             progress,
                             restored,
-                            types,
-                            scratch_page,
                             index + 1,
                             start + count
                         )
                 }
             },
             false -> result
-        }
-    }
-}
-
-public machine unpack(
-    blocks: @[PreparedPage],
-    index: u64,
-    start: u64,
-    count: u64,
-    page: @mutable PreparedPage
-) -> bool8 {
-    let block: u64 = index / |batch|::RANGES_PER_BLOCK;
-    transition {
-        block >= blocks.length || count > page.calls.length -> false,
-        _ -> {
-            let storage: @PreparedPage = @blocks[block];
-            let span: PreparedRange = storage.ranges[index % |batch|::RANGES_PER_BLOCK];
-            transition {
-                span.start != start || span.len != count || start > 18446744073709551615u64 - count -> false,
-                _ -> {
-                    resize_page(page, count);
-                    page.source_id = span.source_id;
-                    page.generation = span.generation;
-                    page.module_scope = span.module_scope;
-                    read_rows(blocks, page, start, count, 0)
-                }
-            }
-        }
-    }
-}
-
-machine read_rows(
-    blocks: @[PreparedPage],
-    page: @mutable PreparedPage,
-    start: u64,
-    count: u64,
-    index: u64
-) -> bool8
-    requires index <= count
-    terminates by count - index {
-    transition {
-        index == count -> true,
-        index >= page.calls.length || index >= page.expr_const.length || start > 18446744073709551615u64 - index -> false,
-        _ -> {
-            let position: u64 = start + index;
-            let block: u64 = position / |pside|::MAX_PREPARED_EXPRS;
-            let slot: u64 = position % |pside|::MAX_PREPARED_EXPRS;
-            transition block < blocks.length && slot < blocks[block].calls.length && slot < blocks[block].expr_const.length {
-                false -> false,
-                true -> {
-                    let storage: @PreparedPage = @blocks[block];
-                    page.calls[index] = storage.calls[slot];
-                    page.expr_const[index] = storage.expr_const[slot];
-                    read_rows(blocks, page, start, count, index + 1)
-                }
-            }
-        }
-    }
-}
-
-machine write_rows(
-    blocks: @mutable [PreparedPage],
-    page: @PreparedPage,
-    start: u64,
-    count: u64,
-    index: u64
-) -> bool8
-    requires index <= count
-    terminates by count - index {
-    transition {
-        index == count -> true,
-        index >= page.calls.length || index >= page.expr_const.length || start > 18446744073709551615u64 - index -> false,
-        _ -> {
-            let position: u64 = start + index;
-            let block: u64 = position / |pside|::MAX_PREPARED_EXPRS;
-            let slot: u64 = position % |pside|::MAX_PREPARED_EXPRS;
-            transition block < blocks.length && slot < blocks[block].calls.length && slot < blocks[block].expr_const.length {
-                false -> false,
-                true -> {
-                    blocks[block].calls[slot] = page.calls[index];
-                    blocks[block].expr_const[slot] = page.expr_const[index];
-                    write_rows(blocks, page, start, count, index + 1)
-                }
-            }
-        }
-    }
-}
-
-machine visit_packed(
-    roots: @|parser|::ParsedRootItems,
-    binding: @|resolve|::ResolvedPage,
-    types: @|typing|::TypedPage,
-    phase: Pass,
-    requests: @[|adapter_requests|::Request],
-    coverage: @mutable |adapter_requests|::Coverage,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    progress: @mutable |stage04_prepare|::ConstPassOutcome,
-    blocks: @mutable [PreparedPage],
-    page: @mutable PreparedPage,
-    index: u64,
-    start: u64
-) -> ModuleResult {
-    let count: u64 = roots.tables.expressions.count;
-    let block: u64 = index / |batch|::RANGES_PER_BLOCK;
-    transition {
-        block >= blocks.length || count > page.calls.length || start > 18446744073709551615u64 - count -> ModuleResult::Capacity,
-        !declares(phase) && (!unpack(@blocks[..], index, start, count, page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope) ->
-            ModuleResult::InvalidPage { source_id: binding.source_id },
-        _ -> {
-            let result: ModuleResult = visit(roots, binding, types, phase, requests, coverage, resolved, typed, prepared, progress, page);
-            transition {
-                !(result in ModuleResult::Complete) -> result,
-                !write_rows(blocks, page, start, count, 0) -> ModuleResult::Capacity,
-                _ -> {
-                    blocks[block].ranges[index % |batch|::RANGES_PER_BLOCK] = PreparedRange {
-                        source_id: page.source_id,
-                        generation: page.generation,
-                        module_scope: page.module_scope,
-                        start: start,
-                        len: count
-                    };
-                    result
-                }
-            }
         }
     }
 }

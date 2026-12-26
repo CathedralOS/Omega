@@ -134,8 +134,6 @@ public data PublishedNativeBinding [copy] {
     parameter_kinds: [u8; 8];
 }
 
-public const BLOCK_BYTE_VALUE_CAPACITY: u64 = 256u64;
-
 public data CanonicalPsiPublishWorkspace {
     application_target: u32;
     published_native_bindings: [PublishedNativeBinding; |lowered_ir|::MAX_NATIVE_BINDINGS];
@@ -148,17 +146,9 @@ public data CanonicalPsiPublishWorkspace {
     providers: |selected_providers|::Workspace;
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
-    block_byte_values: [u64; BLOCK_BYTE_VALUE_CAPACITY];
-    changed_homes: [bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
-    join_moved: [bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
     // Local IDs are program-wide. Only this machine's slice holds live bindings.
     local_start: u64;
     local_end: u64;
-    // High-water marks of touched scratch prefixes so fresh OS demand-zero
-    // workspaces stay unfaulted and reused workspaces clear O(dirty).
-    dirty_place_count: u64;
-    dirty_join_place_count: u64;
-    block_byte_values_dirty: bool8;
     value_places_dirty: bool8;
     diagnostic_step: u8;
     diagnostic_code: u8;
@@ -853,7 +843,8 @@ public machine append_checked_callable(
                     program.local_count as u64,
                     typed.pool.count as u64,
                     program.machine_count as u64,
-                    max_blocks
+                    max_blocks,
+                    workspace.input.structural_places.length
                 ) {
                 |translation_arenas|::TranslationArenasCreateOutcome::Failed -> {
                     workspace.diagnostic_step = 14u8;
@@ -1067,7 +1058,8 @@ machine stage_selected_with_names(
                     program.local_count as u64,
                     typed.pool.count as u64,
                     program.machine_count as u64,
-                    max_blocks
+                    max_blocks,
+                    workspace.input.structural_places.length
                 ) {
                 |translation_arenas|::TranslationArenasCreateOutcome::Failed ->
                     StageTranslationOutcome { error_code: CANONICAL_PUB_CAPACITY, receiver_matches: false },

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
@@ -291,7 +292,7 @@ machine emit_projected_element_view_write(
     path: @|projection|::Projection,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @|arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
     let index_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, root);
     let write_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, write_slot);
@@ -336,7 +337,7 @@ machine emit_projected_element_view_write(
                         index_inst.arg_b,
                         index_val,
                         @workspace.input,
-                        @workspace.changed_homes[..],
+                        |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
                         state.first_op
                     );
                     let next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
@@ -354,7 +355,8 @@ machine emit_projected_element_view_write(
                         stored,
                         measured.id,
                         next,
-                        workspace
+                        workspace,
+                        arenas
                     )
                 }
             }
@@ -369,7 +371,7 @@ machine emit_element_view_write(
     slot: u64,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @|arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
     let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let a: u64 = inst.arg_a as u64;
@@ -411,7 +413,7 @@ machine emit_element_view_write(
                                 inst.arg_b,
                                 index_val,
                                 @workspace.input,
-                                @workspace.changed_homes[..],
+                                |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
                                 state.first_op
                             );
                             let next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
@@ -430,7 +432,8 @@ machine emit_element_view_write(
                                 value,
                                 measured.id,
                                 next,
-                                workspace
+                                workspace,
+                                arenas
                             )
                         }
                     }
@@ -447,7 +450,7 @@ machine emit_record_view_write(
     slot: u64,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @|arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
     let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let a: u64 = inst.arg_a as u64;
@@ -489,7 +492,7 @@ machine emit_record_view_write(
                         inst.arg_b,
                         index_val,
                         @workspace.input,
-                        @workspace.changed_homes[..],
+                        |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
                         state.first_op
                     );
                     let obligation: u64 = state.next_obligation_id;

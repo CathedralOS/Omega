@@ -572,9 +572,10 @@ machine emit_place(
                             && workspace.input.struct_arg_count <= workspace.input.struct_args.length {
                         true -> {
                             let origin: u64 = workspace.input.struct_args[workspace.input.struct_arg_count - 1].place_id;
-                            match origin > 0 && origin <= workspace.changed_homes.length {
+                            match origin > 0 && origin <= arenas.block.changed_homes.length {
                                 true -> {
-                                    workspace.changed_homes[origin - 1] = true;
+                                    let changes: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                                    changes[origin - 1] = true;
                                 },
                                 false -> {}
                             };
@@ -722,14 +723,14 @@ machine emit_place(
                         |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
                         |storage|::Declaration::Full -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         |storage|::Declaration::Ready { id } -> {
-                            workspace.block_byte_values_dirty = true;
+                            arenas.block.block_byte_values_dirty = true;
                             let lit_s1: @[u8] = |lowered_ir|::literal_bytes_slice(program);
                             let emitted: |arrays|::ByteArrayEmission = |arrays|::emit_byte_array(
                                 @lit_s1[left..end],
                                 id,
                                 state,
                                 @mutable workspace.input,
-                                @mutable workspace.block_byte_values[..]
+                                |dyn|::as_mut_slice::<u64>(@mutable arenas.block.block_byte_values)
                             );
                             transition emitted.place > 0 {
                                 false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),

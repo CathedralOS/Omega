@@ -135,24 +135,33 @@ public machine test_end_to_end_multi_declaration_positive_resolution()
                             require_ok(|side|::file_aliases_get(@symbols, 0).name == |side|::lookup_name_id(@symbols.names, "util"));
                             require_ok(|side|::file_aliases_get(@symbols, 0).scope == bindings[0].module_scope);
                             require_ok(bindings[0].module_scope != root);
-                            require_ok(first.root_syms[2] == child(@symbols, root, "LIMIT", |side|::KIND_CONSTANT));
-                            require_ok(first.root_syms[3] == child(@symbols, root, "Mode", |side|::KIND_DATA));
-                            require_ok(first.root_syms[4] == child(@symbols, root, "Counter", |side|::KIND_DATA));
-                            require_ok(first.root_syms[5] == child(@symbols, root, "Counter::ZERO", |side|::KIND_CONSTANT));
-                            require_ok(first.root_syms[6] == child(@symbols, root, "CounterAlias", |side|::KIND_TYPE_ALIAS));
-                            require_ok(first.root_syms[7] == child(@symbols, root, "Runner", |side|::KIND_TRAIT));
-                            require_ok(first.root_syms[8] == child(@symbols, root, "reset", |side|::KIND_MACHINE));
-                            require_ok(first.root_syms[9] == child(@symbols, root, "run_step", |side|::KIND_MACHINE));
-                            let helper: u32 = child(@symbols, first.root_syms[9], "local_helper", |side|::KIND_STATE);
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 2) == child(@symbols, root, "LIMIT", |side|::KIND_CONSTANT));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 3) == child(@symbols, root, "Mode", |side|::KIND_DATA));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 4) == child(@symbols, root, "Counter", |side|::KIND_DATA));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 5) == child(@symbols, root, "Counter::ZERO", |side|::KIND_CONSTANT));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 6) == child(
+                                @symbols,
+                                root,
+                                "CounterAlias",
+                                |side|::KIND_TYPE_ALIAS
+                            ));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 7) == child(@symbols, root, "Runner", |side|::KIND_TRAIT));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 8) == child(@symbols, root, "reset", |side|::KIND_MACHINE));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 9) == child(@symbols, root, "run_step", |side|::KIND_MACHINE));
+                            let helper: u32 = child(@symbols, |resolve_batch|::symbol_at(@symbols, first.root_syms, 9), "local_helper", |side|::KIND_STATE);
                             let custom: u32 = child(@symbols, |side|::ROOT_SYMBOL, "u13", |side|::KIND_BUILTIN_TYPE);
                             let types_used: u64 = pages_entry.roots.tables.type_references.count;
                             let expressions: u64 = pages_entry.roots.tables.expressions.count;
-                            require_ok(contains (@first.type_syms[..], custom, types_used));
-                            require_ok(contains (@first.type_syms[..], bindings[0].root_syms[0], types_used));
+                            require_ok(contains (|resolve_batch|::symbols(@symbols, first.type_syms), custom, types_used));
+                            require_ok(contains (
+                                |resolve_batch|::symbols(@symbols, first.type_syms),
+                                |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0),
+                                types_used
+                            ));
                             |resolve_batch|::load_binding(@first, @mutable symbols);
-                            require_ok(contains (|side|::expr_syms_slice(@symbols), first.root_syms[5], expressions));
+                            require_ok(contains (|side|::expr_syms_slice(@symbols), |resolve_batch|::symbol_at(@symbols, first.root_syms, 5), expressions));
                             require_ok(contains (|side|::expr_syms_slice(@symbols), helper, expressions));
-                            require_ok(contains (|side|::expr_syms_slice(@symbols), bindings[0].root_syms[1], expressions));
+                            require_ok(contains (|side|::expr_syms_slice(@symbols), |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1), expressions));
                             |side|::resolved_syntax_side_table_release(move symbols);
                         }
                     };
@@ -468,13 +477,13 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
                             require_ok(symbols.file_alias_count == 3);
                             require_ok(|side|::file_aliases_get(@symbols, 1).scope == first.module_scope);
                             require_ok(|side|::file_aliases_get(@symbols, 2).scope == first.module_scope);
-                            require_ok(contains (@first.type_syms[..], cell, pages_entry.roots.tables.type_references.count));
+                            require_ok(contains (|resolve_batch|::symbols(@symbols, first.type_syms), cell, pages_entry.roots.tables.type_references.count));
                             mutable _p1_entry_tmp: |syntax|::ParsedText = move pages_entry;
                             require_ok(|packed|::read(|packed|::view(@pages), 1, @mutable _p1_entry_tmp));
                             let _p1_tref_cnt: u64 = _p1_entry_tmp.roots.tables.type_references.count;
                             require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable _p1_entry_tmp));
                             pages_entry = move _p1_entry_tmp;
-                            require_ok(contains (@bindings[0].type_syms[..], cell, _p1_tref_cnt));
+                            require_ok(contains (|resolve_batch|::symbols(@symbols, bindings[0].type_syms), cell, _p1_tref_cnt));
                             require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[1..], 1, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
                             mutable sf1_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
                             sf1_a.has_package_identity = true;
@@ -495,7 +504,7 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
                             require_ok(|side|::file_aliases_get(@symbols, 2).same_instance);
                             require_ok(|side|::file_aliases_get(@symbols, 2).scope == first.module_scope);
                             let packaged: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
-                            require_ok(contains (@bindings[0].type_syms[..], packaged, _p1_tref_cnt));
+                            require_ok(contains (|resolve_batch|::symbols(@symbols, bindings[0].type_syms), packaged, _p1_tref_cnt));
                             sf1_a.package_identity.digest[0] = 18;
                             |packed|::set_source_file(@mutable pages, 1, sf1_a);
                             require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
@@ -673,8 +682,18 @@ public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
                             mutable first: |resolve_batch|::ResolvedPage;
                             require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
-                            require_ok(first.root_syms[1] == child(@symbols, first.module_scope, "Counter", |side|::KIND_DATA));
-                            require_ok(first.type_syms[0] == child(@symbols, |side|::ROOT_SYMBOL, "u64", |side|::KIND_BUILTIN_TYPE));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.root_syms, 1) == child(
+                                @symbols,
+                                first.module_scope,
+                                "Counter",
+                                |side|::KIND_DATA
+                            ));
+                            require_ok(|resolve_batch|::symbol_at(@symbols, first.type_syms, 0) == child(
+                                @symbols,
+                                |side|::ROOT_SYMBOL,
+                                "u64",
+                                |side|::KIND_BUILTIN_TYPE
+                            ));
                             require_ok(symbols.file_alias_count == 1);
                             require_ok(|side|::file_aliases_get(@symbols, 0).name == |side|::lookup_name_id(@symbols.names, "dep"));
                             require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);

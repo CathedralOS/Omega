@@ -51,7 +51,6 @@ machine translate_program(
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
-            reset_changed_homes(workspace);
             workspace.value_places_dirty = false;
             let inst_limit: u64 = clamp_limit(program.inst_count as u64, arenas.needs_value.length);
             let local_limit: u64 = clamp_limit(program.local_count as u64, arenas.last_storage_use.length);
@@ -69,13 +68,6 @@ machine translate_program(
                 false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, 0u64, workspace, arenas, companion_names)
             };
             workspace.boundaries.has_pending = |roots|::pending_tables_has_any(@arenas.pending);
-            let used_places: u64 = clamp_limit(workspace.input.structural_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
-            match used_places > workspace.dirty_place_count {
-                true -> {
-                    workspace.dirty_place_count = used_places;
-                },
-                false -> {}
-            };
             let bcount: u64 = workspace.input.boundary_machine_count;
             transition status != |publisher|::CANONICAL_PUB_OK {
                 true -> status,
@@ -109,32 +101,6 @@ machine translate_program(
         match used <= capacity {
             true -> used,
             false -> capacity
-        }
-    }
-
-    machine reset_changed_homes(
-        workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-    ) {
-        let prev_places: u64 = clamp_limit(workspace.dirty_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
-        match prev_places > 0u64 {
-            true -> clear_bools(@mutable workspace.changed_homes[..prev_places], 0),
-            false -> {}
-        };
-        workspace.dirty_place_count = 0;
-
-        machine clear_bools(
-            slots: @mutable [bool8],
-            index: u64
-        )
-            requires index <= slots.length
-            terminates by slots.length - index {
-            transition index < slots.length {
-                true -> {
-                    slots[index] = false;
-                    clear_bools(slots, index + 1)
-                },
-                false -> {}
-            }
         }
     }
 }

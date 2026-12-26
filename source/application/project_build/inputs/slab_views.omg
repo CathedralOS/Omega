@@ -1,5 +1,4 @@
 // Capacity constants and per-page scratch shared by hosted and standalone builds.
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
@@ -22,18 +21,11 @@ public const BOUND_POOL_BYTES: u64 = 8388608u64;
 // Interpreter decode scratch backed by OS pages in hosted builds.
 public const DEC_SCRATCH_BYTES: u64 = 1048576u64;
 
-// Work pages shared by every batch over one set of slabs. A single file or
-// saved snapshot occupies each at a time. No result survives here: parsing
-// and unpacking replace the previous file before a stage reads its rows.
-// The four large per-page tables live in demand-zeroed OS page mappings so
-// `Scratch`, `PageStorage`, and `ProjectStorage` stay under a few KiB inline
-// instead of embedding 32.11 MiB per copy across call frames and stack probes.
+// Reuse parsed syntax and both snapshots across stage visits.
 public data Scratch [linear] {
     parsed: |syntax|::ParsedText;
-    types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
-    facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
-    saved_types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
-    saved_facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
+    saved_types: |typing|::TypedBatch;
+    saved_facts: |preparation|::PreparedBatch;
 }
 
 public data ScratchOutcome {
@@ -42,10 +34,8 @@ public data ScratchOutcome {
 }
 
 data ScratchBuffers [linear] {
-    types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
-    facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
-    saved_types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
-    saved_facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
+    saved_types: |typing|::TypedBatch;
+    saved_facts: |preparation|::PreparedBatch;
 }
 
 data ScratchBuffersOutcome {
@@ -56,61 +46,24 @@ data ScratchBuffersOutcome {
 machine create_scratch_buffers(
 ) -> ScratchBuffersOutcome
     reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> ScratchBuffersOutcome::Failed,
-        |vm_pages|::ZeroedAllocation::Ready { storage as types } -> create_scratch_facts(move types)
-    }
-}
-
-machine create_scratch_facts(
-    types: |vm_pages|::PageBuffer<|typing|::TypedPage>
-) -> ScratchBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|preparation|::PreparedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
-            ScratchBuffersOutcome::Failed
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as facts } -> create_scratch_saved_types(move types, move facts)
-    }
-}
-
-machine create_scratch_saved_types(
-    types: |vm_pages|::PageBuffer<|typing|::TypedPage>,
-    facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>
-) -> ScratchBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
-            ScratchBuffersOutcome::Failed
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as saved_types } -> create_scratch_saved_facts(move types, move facts, move saved_types)
+    transition |typing|::create_batch() {
+        |typing|::BatchAllocation::Failed -> ScratchBuffersOutcome::Failed,
+        |typing|::BatchAllocation::Ready { storage as saved_types } -> create_scratch_saved_facts(move saved_types)
     }
 }
 
 machine create_scratch_saved_facts(
-    types: |vm_pages|::PageBuffer<|typing|::TypedPage>,
-    facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>,
-    saved_types: |vm_pages|::PageBuffer<|typing|::TypedPage>
+    saved_types: |typing|::TypedBatch
 ) -> ScratchBuffersOutcome
     reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|preparation|::PreparedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move saved_types);
-            |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
-            |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
+    transition |preparation|::create_batch() {
+        |preparation|::BatchAllocation::Failed -> {
+            |typing|::release_batch(move saved_types);
             ScratchBuffersOutcome::Failed
         },
-        |vm_pages|::ZeroedAllocation::Ready { storage as saved_facts } ->
+        |preparation|::BatchAllocation::Ready { storage as saved_facts } ->
             ScratchBuffersOutcome::Ok {
-                buffers: ScratchBuffers {
-                    types: move types,
-                    facts: move facts,
-                    saved_types: move saved_types,
-                    saved_facts: move saved_facts
-                }
+                buffers: ScratchBuffers { saved_types: move saved_types, saved_facts: move saved_facts }
             }
     }
 }
@@ -119,11 +72,9 @@ machine release_scratch_buffers(
     buffers: ScratchBuffers
 )
     reaches |vm|::OsPageMemory {
-    let { types, facts, saved_types, saved_facts } = move buffers;
-    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move saved_facts);
-    |vm_pages|::release_plain::<|typing|::TypedPage>(move saved_types);
-    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
-    |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
+    let { saved_types, saved_facts } = move buffers;
+    |preparation|::release_batch(move saved_facts);
+    |typing|::release_batch(move saved_types);
 }
 
 public machine create_scratch(
@@ -138,12 +89,10 @@ public machine create_scratch(
                     ScratchOutcome::Failed
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-                    let { types, facts, saved_types, saved_facts } = move buffers;
+                    let { saved_types, saved_facts } = move buffers;
                     ScratchOutcome::Ok {
                         scratch: Scratch {
                             parsed: move parsed,
-                            types: move types,
-                            facts: move facts,
                             saved_types: move saved_types,
                             saved_facts: move saved_facts
                         }
@@ -158,10 +107,8 @@ public machine release_scratch(
     scratch: Scratch
 )
     reaches |vm|::OsPageMemory {
-    let { parsed, types, facts, saved_types, saved_facts } = move scratch;
-    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move saved_facts);
-    |vm_pages|::release_plain::<|typing|::TypedPage>(move saved_types);
-    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
-    |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
+    let { parsed, saved_types, saved_facts } = move scratch;
+    |preparation|::release_batch(move saved_facts);
+    |typing|::release_batch(move saved_types);
     |syntax|::parsed_text_release(move parsed);
 }

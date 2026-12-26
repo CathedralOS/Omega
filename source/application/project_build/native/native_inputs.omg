@@ -11,7 +11,6 @@ use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/page_slabs.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
@@ -578,7 +577,7 @@ machine visit<'q>(
     count: u64
 ) -> bool8
     requires cursor <= count {
-    let typed_pages: @[|typing|::TypedPage] = |page_slabs|::slice_typed(@input_slabs.typed_pages);
+    let typed_pages: @|typing|::TypedBatch = @input_slabs.typed_pages;
     let additional: |packed|::View = |packed|::view(@input_slabs.additional);
     mutable loaded_source_id: u64 = 0u64;
     visit_loop(
@@ -605,7 +604,7 @@ machine visit_loop<'q, 'a>(
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     additional: |packed|::View<'a>,
     restored: @mutable |syntax|::ParsedText,
     loaded_source_id: @mutable u64,
@@ -626,8 +625,7 @@ machine visit_loop<'q, 'a>(
             let live: u64 = inputs.prepared.file_count;
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             transition {
-                id >= live || live > inputs.files.length || !owner.present || |batch|::block_count(live) > typed_pages.length || id >= inputs.selection.flags.length ->
-                    false,
+                id >= live || live > inputs.files.length || !owner.present || live > typed_pages.ranges.length || id >= inputs.selection.flags.length -> false,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != live || !inputs.selection.flags[id] -> false,
                 owner.source_id != id || owner.module_scope == |symbols|::SYMBOL_NONE -> false,
                 inputs.prepared.byte_count > inputs_pool.length || !author(build, row) || inputs.files[id].source_id.index != id -> false,
@@ -1424,7 +1422,7 @@ machine verify_all_batched<'q>(
                                         |page_slabs|::slice_bytes(@active_slabs.product_pool),
                                         |packed|::view(@active_slabs.additional),
                                         |page_slabs|::slice_resolved(@active_slabs.additional_bindings),
-                                        |page_slabs|::slice_typed(@active_slabs.typed_pages),
+                                        @active_slabs.typed_pages,
                                         @mutable active_slabs.scratch,
                                         product,
                                         queue,
@@ -1476,7 +1474,7 @@ machine verify_batched_page_entry<'q, 'a>(
     product_pool: @[u8],
     additional: |packed|::View<'a>,
     additional_bindings: @[|resolution|::ResolvedPage],
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     scratch_slot: @mutable |slab_views|::Scratch,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
@@ -1485,13 +1483,14 @@ machine verify_batched_page_entry<'q, 'a>(
 ) -> bool8
     crashes? Trap {
     let total: u64 = execution.dependencies.native.formation_count;
+    let page: |typing|::TypedPage = |typing|::page_at(typed_pages, target_source_id);
     transition {
         first_cursor > total -> false,
         target_source_id == 0u64 ->
-            match typed_pages.length == 0 {
+            match !page.valid {
                 true -> false,
                 false ->
-                    match |declarations|::prepare_batch_page_entry0(package, @typed_pages[0], scratch, product_pool, product) {
+                    match |declarations|::prepare_batch_page_entry0(package, @page, scratch, product_pool, product) {
                         false -> false,
                         true ->
                             verify_group_batched_entry0(
@@ -1513,64 +1512,42 @@ machine verify_batched_page_entry<'q, 'a>(
             },
         _ -> {
             let rel_index: u64 = target_source_id - 1u64;
-            let block_index: u64 = rel_index / |batch|::RANGES_PER_BLOCK;
-            let slot_index: u64 = rel_index % |batch|::RANGES_PER_BLOCK;
-            let page_index: u64 = 1u64 +| block_index;
-            transition rel_index >= additional_bindings.length || typed_pages.length <= 1u64 || page_index >= typed_pages.length {
-                true -> false,
-                false -> {
-                    let block_page: @|typing|::TypedPage = @typed_pages[page_index];
-                    transition {
-                        slot_index >= block_page.ranges.length -> false,
-                        !|packed|::read(additional, rel_index, @mutable scratch_slot.parsed) -> false,
-                        _ -> {
-                            let range_start: u64 = block_page.ranges[slot_index].start;
-                            let range_len: u64 = block_page.ranges[slot_index].len;
-                            let scratch_types: @mutable [|typing|::TypedPage] = |page_slabs|::borrow_typed(@mutable scratch_slot.types);
-                            transition scratch_types.length == 0u64 || !|typing|::unpack(
-                                    @typed_pages[1u64..],
-                                    rel_index,
-                                    range_start,
-                                    range_len,
-                                    @mutable scratch_types[0u64]
-                                ) {
-                                true -> false,
-                                false ->
-                                    match |declarations|::prepare_batch_page(
-                                            package,
-                                            target_source_id,
-                                            @scratch_slot.parsed.roots,
-                                            @additional_bindings[rel_index],
-                                            @scratch_types[0u64],
-                                            scratch,
-                                            product_pool,
-                                            product
-                                        ) {
-                                        false -> false,
-                                        true ->
-                                            verify_group_batched_additional(
-                                                index,
-                                                target_source_id,
-                                                build_file,
-                                                build_pool,
-                                                execution,
-                                                session_buffers,
-                                                scratch,
-                                                product_pool,
-                                                @scratch_slot.parsed.roots,
-                                                @additional_bindings[rel_index],
-                                                product,
-                                                queue,
-                                                qslices,
-                                                contract_bytes,
-                                                first_cursor,
-                                                total
-                                            )
-                                    }
-                            }
-                        }
+            transition {
+                rel_index >= additional_bindings.length || !page.valid -> false,
+                !|packed|::read(additional, rel_index, @mutable scratch_slot.parsed) -> false,
+                page.expr_count != scratch_slot.parsed.roots.tables.expressions.count -> false,
+                _ ->
+                    match |declarations|::prepare_batch_page(
+                            package,
+                            target_source_id,
+                            @scratch_slot.parsed.roots,
+                            @additional_bindings[rel_index],
+                            @page,
+                            scratch,
+                            product_pool,
+                            product
+                        ) {
+                        false -> false,
+                        true ->
+                            verify_group_batched_additional(
+                                index,
+                                target_source_id,
+                                build_file,
+                                build_pool,
+                                execution,
+                                session_buffers,
+                                scratch,
+                                product_pool,
+                                @scratch_slot.parsed.roots,
+                                @additional_bindings[rel_index],
+                                product,
+                                queue,
+                                qslices,
+                                contract_bytes,
+                                first_cursor,
+                                total
+                            )
                     }
-                }
             }
         }
     }

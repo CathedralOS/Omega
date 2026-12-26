@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_source_to_psi}/driver/source_batch/support/adapter_requests.omg;
 use {compiler_facade_test_support}/registration.omg as fixture;
@@ -53,10 +54,38 @@ machine check(
     }
 }
 
-data Entry {
+data Entry [linear] {
     file: |custody|::SourceFile;
     binding: |resolution|::ResolvedPage;
-    page: [|typing|::TypedPage; 3];
+    page: |typing|::TypedBatch;
+}
+
+machine create_entry(
+) -> Entry
+    crashes? Trap {
+    transition |typing|::create_batch() {
+        |typing|::BatchAllocation::Failed -> {
+            crash Trap;
+        },
+        |typing|::BatchAllocation::Ready { storage } -> Entry { page: move storage, .. }
+    }
+}
+
+machine release_entry(
+    entry: Entry
+) {
+    let { page, .. } = move entry;
+    |typing|::release_batch(move page);
+}
+
+machine change_generation(
+    entry: @mutable Entry,
+    generation: u32
+)
+    crashes? Trap {
+    let rows: @mutable [|typing|::TypedRange] = |dyn|::as_mut_slice::<|typing|::TypedRange>(@mutable entry.page.ranges);
+    check(rows.length > 0);
+    rows[0].generation = generation;
 }
 
 machine prepare_in_block(
@@ -126,17 +155,22 @@ machine prepare_in_block(
     match build {
         true -> {
             resolve_and_type(entry, bytes, selection, packed_view, @mutable bindings[..], output, workspace);
-            mutable facts: [|preparation|::PreparedPage; 3];
+            mutable facts: |preparation|::PreparedBatch = match |preparation|::create_batch() {
+                |preparation|::BatchAllocation::Failed -> {
+                    crash Trap;
+                },
+                |preparation|::BatchAllocation::Ready { storage } -> move storage
+            };
             check(|preparation|::prepare_with_entry(
                 @workspace.parsed.roots,
                 @output.binding,
                 packed_view,
                 @bindings[..],
-                @output.page[..],
+                @output.page,
                 @mutable workspace.resolved,
                 @mutable workspace.typed,
                 @mutable workspace.prepared,
-                @mutable facts[..]
+                @mutable facts
             ) in |preparation|::ModuleResult::Complete);
             check(|lowering|::lower_with_entry(
                 entry,
@@ -145,13 +179,14 @@ machine prepare_in_block(
                 bytes,
                 packed_view,
                 @bindings[..],
-                @output.page[..],
-                @facts[..],
+                @output.page,
+                @facts,
                 @mutable workspace.resolved,
                 @mutable workspace.typed,
                 @mutable workspace.prepared,
                 @mutable workspace.lowered
             ) in |lowering|::ModuleResult::Complete);
+            |preparation|::release_batch(move facts);
         },
         false -> resolve_and_type(entry, bytes, selection, packed_view, @mutable bindings[..0], output, workspace)
     }
@@ -222,7 +257,7 @@ machine resolve_and_type<'a>(
         @bindings[..],
         @mutable workspace.resolved,
         @mutable workspace.typed,
-        @mutable output.page[..]
+        @mutable output.page
     ) in |typing|::ModuleResult::Complete);
 }
 
@@ -303,6 +338,7 @@ machine run(
     rows: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
     reaches |os_vm|::OsPageMemory {
+    let page: |typing|::TypedPage = |typing|::page_at(@product.page, 0);
     |admission|::admit(
         session,
         group_names,
@@ -314,7 +350,7 @@ machine run(
         @product.file,
         product_ws,
         @product.binding,
-        @product.page[0],
+        @page,
         rows
     )
 }
@@ -326,7 +362,7 @@ machine prepare_test_product(
     file: @|custody|::SourceFile,
     workspace: @mutable |frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    pages: @[|typing|::TypedPage]
+    pages: @|typing|::TypedBatch
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
     let none: [|adapter_requests|::Request; 0] = [];
@@ -338,7 +374,7 @@ machine prepare_selected_in_block(
     file: @|custody|::SourceFile,
     workspace: @mutable |frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    pages: @[|typing|::TypedPage],
+    pages: @|typing|::TypedBatch,
     requests: @[|adapter_requests|::Request],
     empty_block: @|packed|::Block
 ) -> bool8
@@ -346,7 +382,6 @@ machine prepare_selected_in_block(
     |fixture|::revoke(workspace);
     let additional: |packed|::View = |packed|::view(empty_block);
     let bindings: [|resolution|::ResolvedPage; 0] = [];
-    mutable facts: [|preparation|::PreparedPage; 1];
     let start: u64 = file.source.start;
     let byte_length: u64 = file.source.len;
     let end: u64 = start +| byte_length;
@@ -355,18 +390,28 @@ machine prepare_selected_in_block(
         byte_length > pool.length - start -> false,
         end < start -> false,
         end > pool.length -> false,
-        pages.length != 1 -> false,
+        pages.ranges.length != 1 -> false,
         binding.source_id != file.source_id.index -> false,
         _ -> {
             let source_slice: @[u8] = @pool[start..end];
-            let first_page: @|typing|::TypedPage = @pages[0];
-            transition {
-                !(|preparation|::prepare_with_adapters(@workspace.parsed.roots, binding, additional, @bindings[..], pages, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable facts[..], requests) in |preparation|::ModuleResult::Complete) ->
-                    false,
-                !(|lowering|::lower_with_entry(source_slice, @workspace.parsed, binding, pool, additional, @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
-                    false,
-                !|frontend|::load_application_entry(binding, first_page, @facts[0], workspace) -> false,
-                _ -> |frontend|::check_workspace_lowered(workspace) == true
+            let first_page: |typing|::TypedPage = |typing|::page_at(pages, 0);
+            transition |preparation|::create_batch() {
+                |preparation|::BatchAllocation::Failed -> false,
+                |preparation|::BatchAllocation::Ready { storage } -> {
+                    mutable facts: |preparation|::PreparedBatch = move storage;
+                    let ready: bool8 = match {
+                        !(|preparation|::prepare_with_adapters(@workspace.parsed.roots, binding, additional, @bindings[..], pages, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable facts, requests) in |preparation|::ModuleResult::Complete) ->
+                            false,
+                        !(|lowering|::lower_with_entry(source_slice, @workspace.parsed, binding, pool, additional, @bindings[..], pages, @facts, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
+                            false,
+                        _ -> {
+                            let entry: |preparation|::PreparedPage = |preparation|::page_at(@facts, 0);
+                            first_page.valid && entry.valid && |frontend|::load_application_entry(binding, @first_page, @entry, workspace) && |frontend|::check_workspace_lowered(workspace)
+                        }
+                    };
+                    |preparation|::release_batch(move facts);
+                    ready
+                }
             }
         }
     }
@@ -377,7 +422,7 @@ machine prepare_selected(
     file: @|custody|::SourceFile,
     workspace: @mutable |frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
-    pages: @[|typing|::TypedPage],
+    pages: @|typing|::TypedBatch,
     requests: @[|adapter_requests|::Request]
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
@@ -467,6 +512,7 @@ machine check_selection_with_scratch(
     report.count = 1;
     mutable plan: |roster|::Plan;
     let indices: [u64; 0] = [];
+    let page: |typing|::TypedPage = |typing|::page_at(@product.page, 0);
     let discovery: |entries|::DiscoveryOutcome = |entries|::collect_candidates(
         selected,
         2,
@@ -482,7 +528,7 @@ machine check_selection_with_scratch(
         @product.file,
         product_ws,
         @product.binding,
-        @product.page[0],
+        @page,
         |product_pages|::Input::Single,
         @indices[..],
         parsed_scratch,
@@ -612,7 +658,7 @@ machine check_entries(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page));
     let left: u32 = machine_symbol(@$product_ws, "left");
     let right: u32 = machine_symbol(@$product_ws, "right");
     // A parameterized implementation of Other::alpha is an ordinary
@@ -741,30 +787,32 @@ machine check_entries(
             |storage|::release_interpreter_state(move live_vm);
         }
     };
-    let owner: u32 = product.binding.type_syms[0];
+    let owner: u32 = |resolution|::symbol_at(@product_ws.resolved, product.binding.type_syms, 0);
     check(owner != 0);
-    product.binding.type_syms[0] = 0;
+    |resolution|::set_symbol(@mutable product_ws.resolved, product.binding.type_syms, 0, 0);
     check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
-    product.binding.type_syms[0] = owner;
+    |resolution|::set_symbol(@mutable product_ws.resolved, product.binding.type_syms, 0, owner);
 
     // Proven clauses never authorize a leftover proof obligation.
     check(|fixture|::leave_obligation(product_ws, first, |fixture|::Clause::Precondition));
     check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
-    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page));
     check(|fixture|::leave_obligation(product_ws, first, |fixture|::Clause::Postcondition));
     check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
-    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page));
 
     // A matching name cannot replace the checked satisfaction edge.
     check(|fixture|::remove_requirement(product_ws, second));
     check(!|frontend|::publish_checked_application("test_helper", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
     check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 0, right, @mutable workspace, @mutable bytes[..]).ok);
-    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page));
 
     // A missing input page rejects preparation before lowering. The old
     // test must no longer publish, even with its original binding.
     check(|fixture|::admitted(@$product_ws) == true);
-    check(!prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..0]));
+    let empty: Entry = create_entry();
+    check(!prepare_test_product(pool, @product.file, product_ws, @product.binding, @empty.page));
+    release_entry(move empty);
     check(!|fixture|::admitted(@$product_ws));
     let stale: |frontend|::ApplicationPublication = publish(
         session,
@@ -790,7 +838,7 @@ machine run_registrations_in_workspace(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable build: Entry;
+    mutable build: Entry = create_entry();
     prepare(pool, true, 170, @mutable build, build_ws);
     let name: u32 = |symbols|::lookup_name_id(@build_ws.resolved.names, "build");
     let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build_ws.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
@@ -817,6 +865,7 @@ machine run_registrations_in_workspace(
                 |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
                     check(machine_symbol == issuer && written > 0);
                     exercise_product(pool, @build, @$build_ws, issuer, fingerprint, |publication|::sites(@workspace), @mutable session_buffers);
+                    release_entry(move build);
                     |installed|::release_session_buffers(move session_buffers);
                 },
                 _ -> {
@@ -860,7 +909,7 @@ machine exercise_product_in_workspace(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable product: Entry;
+    mutable product: Entry = create_entry();
     prepare(pool, false, 170, @mutable product, product_ws);
     mutable session: |installed|::Session;
     session.last_activation = 1;
@@ -901,9 +950,10 @@ machine exercise_product_in_workspace(
     |symbols|::module_filename_set(@mutable product_ws.resolved, 0, 0);
     check(run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
     |symbols|::module_filename_set(@mutable product_ws.resolved, 0, filename);
-    product.page[0].generation = 0;
+    change_generation(@mutable product, 0);
     check(run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
-    product.page[0].generation = product.binding.generation;
+    let generation: u32 = product.binding.generation;
+    change_generation(@mutable product, generation);
     session.groups.rows[1].request.subject.name = session.groups.rows[0].request.subject.name;
     check(run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OCCURRENCE_MISSING);
     owner.invocation = 2;
@@ -939,6 +989,7 @@ machine exercise_product_in_workspace(
     // An extra retained row cannot stand in for a real execution.
     session.groups.count = 2;
     check(run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_ACTIVATION_MISSING);
+    release_entry(move product);
 }
 
 // Keep the two compiler workspaces in separate frames. The combined
@@ -976,9 +1027,9 @@ machine run_adapter_pairs_in_workspace(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable product: Entry;
+    mutable product: Entry = create_entry();
     prepare(pool, false, 24, @mutable product, product_ws);
-    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page));
     let first: u32 = machine_symbol(@$product_ws, "first");
     let second: u32 = machine_symbol(@$product_ws, "second");
     let adapter: u32 = machine_symbol(@$product_ws, "with_buf");
@@ -1001,10 +1052,11 @@ machine run_adapter_pairs_in_workspace(
     let source: @[u8] = @pool[24..];
     check_direct_selection(source, @product, @$product_ws);
     check(!|frontend|::valid_test_adapter(source, @product.binding, requirement, first, adapter, @$product_ws));
-    check(prepare_selected(pool, @product.file, product_ws, @product.binding, @product.page[..1], @selected[..]));
+    check(prepare_selected(pool, @product.file, product_ws, @product.binding, @product.page, @selected[..]));
     check(|frontend|::valid_test_adapter(source, @product.binding, requirement, first, adapter, @$product_ws));
     check(|frontend|::valid_test_adapter(source, @product.binding, requirement, second, adapter, @$product_ws));
     check(!|frontend|::valid_test_adapter(source, @product.binding, requirement, second, first, @$product_ws));
+    release_entry(move product);
 }
 
 // A single template produces two different checked entries. The first

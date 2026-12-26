@@ -32,8 +32,8 @@ public machine sources<'a>(
     product: @|bound|::Workspace,
     additional: |packed|::View<'a>,
     bindings: @'a [|resolver|::ResolvedPage],
-    typed_pages: @'a [|typing|::TypedPage],
-    prepared_pages: @'a [|preparation|::PreparedPage]
+    typed_pages: @'a |typing|::TypedBatch,
+    prepared_pages: @'a |preparation|::PreparedBatch
 ) -> |product_pages|::Input<'a> {
     |product_pages|::Input::Batch {
         pages: captured_pages(pages, pages_pool, product, additional, bindings, typed_pages, prepared_pages)
@@ -48,8 +48,8 @@ public machine captured_pages<'a>(
     product: @|bound|::Workspace,
     additional: |packed|::View<'a>,
     bindings: @'a [|resolver|::ResolvedPage],
-    typed_pages: @'a [|typing|::TypedPage],
-    prepared_pages: @'a [|preparation|::PreparedPage]
+    typed_pages: @'a |typing|::TypedBatch,
+    prepared_pages: @'a |preparation|::PreparedBatch
 ) -> |product_pages|::Pages<'a> {
     |product_pages|::Pages {
         additional: additional,
@@ -100,14 +100,15 @@ public machine candidates<'a>(
     product_checked: @|frontend|::Stage06Workspace,
     additional: |packed|::View<'a>,
     bindings: @'a [|resolver|::ResolvedPage],
-    typed_pages: @'a [|typing|::TypedPage],
-    prepared_pages: @'a [|preparation|::PreparedPage],
+    typed_pages: @'a |typing|::TypedBatch,
+    prepared_pages: @'a |preparation|::PreparedBatch,
     parsed_scratch: @mutable |syntax|::ParsedText
 ) -> |test_entries|::DiscoveryOutcome
     reaches |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap {
     mutable indices: [u64; 512];
-    match typed_pages.length == 0 || product.imports.count != execution.dependencies.groups.count || !file_indices(@product.imports, @mutable indices[..], 0) {
+    let entry_types: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
+    match !entry_types.valid || product.imports.count != execution.dependencies.groups.count || !file_indices(@product.imports, @mutable indices[..], 0) {
         true -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
         false ->
             |test_entries|::collect_candidates(
@@ -125,7 +126,7 @@ public machine candidates<'a>(
                 @pages.files[0],
                 product_checked,
                 @pages.entry_binding,
-                @typed_pages[0],
+                @entry_types,
                 sources(pages, pages_pool, product, additional, bindings, typed_pages, prepared_pages),
                 @indices[..],
                 parsed_scratch,

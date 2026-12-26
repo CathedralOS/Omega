@@ -39,47 +39,59 @@ machine resolve(
     let files: [|custody|::SourceFile; 1] = [|custody|::SourceFile { source_id: |source_text|::source_id_new(0), source: |custody|::TextSpan { start: 0, len: source.length }, origin: origin,.. }];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    check(|batch|::parse_selected(@files[..], source, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
-    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_module_pages(source, |packed|::view(@pages), @mutable bindings[..], @mutable symbols);
-    match expected == |side|::REFUSAL_NONE {
-        true -> check(result in |resolve_batch|::ModuleResult::Complete),
-        false -> {
-            check(result in |resolve_batch|::ModuleResult::Refused);
-            check(symbols.refusal.kind == expected && symbols.refusal.span_start == start && symbols.refusal.span_end == end);
-        }
-    };
-    match origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && expected == |side|::REFUSAL_NONE {
-        true -> {
-            let ordinary: u32 = bindings[0].root_syms[0];
-            let owner: u32 = bindings[0].root_syms[1];
-            let attached: u64 = bindings[0].root_syms[2] as u64;
-            check(ordinary > 0 && owner > 0 && (ordinary as u64) != attached);
-            match attached > 0 && attached <= |side|::MAX_SYMBOLS {
-                true -> {
-                    check(|side|::machine_attached_data_get(@symbols, attached - 1) == owner);
-                    check(|side|::name_equals(@symbols.names, |side|::symbol_name_get(@symbols, attached - 1), "Accessor::read"));
-                    check(|side|::machine_name_spans_get(@symbols, attached - 1).span.start == start && |side|::machine_name_spans_get(@symbols, attached - 1).span.end == end);
-                    let name: u32 = |side|::lookup_name_id(@symbols.names, "read");
-                    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) == ordinary);
-                },
-                false -> {
+            mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+            match |side|::resolved_syntax_side_table_create() {
+                |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
+                },
+                |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                    mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                    check(|batch|::parse_selected(@files[..], source, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_module_pages(
+                        source,
+                        |packed|::view(@pages),
+                        @mutable bindings[..],
+                        @mutable symbols
+                    );
+                    match expected == |side|::REFUSAL_NONE {
+                        true -> check(result in |resolve_batch|::ModuleResult::Complete),
+                        false -> {
+                            check(result in |resolve_batch|::ModuleResult::Refused);
+                            check(symbols.refusal.kind == expected && symbols.refusal.span_start == start && symbols.refusal.span_end == end);
+                        }
+                    };
+                    match origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && expected == |side|::REFUSAL_NONE {
+                        true -> {
+                            let ordinary: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0);
+                            let owner: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1);
+                            let attached: u64 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 2) as u64;
+                            check(ordinary > 0 && owner > 0 && (ordinary as u64) != attached);
+                            match attached > 0 && attached <= |side|::MAX_SYMBOLS {
+                                true -> {
+                                    check(|side|::machine_attached_data_get(@symbols, attached - 1) == owner);
+                                    check(|side|::name_equals(@symbols.names, |side|::symbol_name_get(@symbols, attached - 1), "Accessor::read"));
+                                    check(|side|::machine_name_spans_get(@symbols, attached - 1).span.start == start && |side|::machine_name_spans_get(
+                                        @symbols,
+                                        attached - 1
+                                    ).span.end == end);
+                                    let name: u32 = |side|::lookup_name_id(@symbols.names, "read");
+                                    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) == ordinary);
+                                },
+                                false -> {
+                                    crash Trap;
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                    |side|::resolved_syntax_side_table_release(move symbols);
                 }
             };
-        },
-        false -> {}
-    };
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
             |packed|::block_release(move pages);
         }
     };
@@ -163,36 +175,43 @@ machine helper(
     let files: [|custody|::SourceFile; 1] = [|custody|::SourceFile { source_id: |source_text|::source_id_new(0), source: |custody|::TextSpan { start: 0, len: source.length },.. }];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    check(|batch|::parse_selected(@files[..], source, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    check(|resolve_batch|::resolve_module_pages(source, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
-    let name: u32 = |side|::lookup_name_id(@symbols.names, "embed");
-    let selected: u32 = |side|::find_direct_child_in_namespace(@symbols, |side|::ROOT_SYMBOL, name, expected);
-    let builtin: u32 = |side|::find_direct_child_in_namespace(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_BUILTIN_FUNCTION);
-    check(selected != 0 && builtin != 0);
-    // An ordinary machine binds the callee name. Free proof targets
-    // belong to the application itself and do not create a value.
-    |resolve_batch|::load_binding(@bindings[0], @mutable symbols);
-    match expected == |side|::NS_VALUE {
-        true -> check(|side|::expr_syms_get(@symbols, 0) == selected && |side|::expr_syms_get(@symbols, 2) != builtin),
-        false -> check(|side|::expr_syms_get(@symbols, 0) == 0 && |side|::expr_syms_get(@symbols, 2) == selected)
-    };
-    maybe_check_builtin_refusal(expected, source, @pages_entry, @bindings[..], |packed|::tail(|packed|::view(@pages)), @mutable symbols);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            check(|batch|::parse_selected(@files[..], source, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                            check(|resolve_batch|::resolve_module_pages(source, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+                            let name: u32 = |side|::lookup_name_id(@symbols.names, "embed");
+                            let selected: u32 = |side|::find_direct_child_in_namespace(@symbols, |side|::ROOT_SYMBOL, name, expected);
+                            let builtin: u32 = |side|::find_direct_child_in_namespace(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_BUILTIN_FUNCTION);
+                            check(selected != 0 && builtin != 0);
+                            // An ordinary machine binds the callee name. Free proof targets
+                            // belong to the application itself and do not create a value.
+                            |resolve_batch|::load_binding(@bindings[0], @mutable symbols);
+                            match expected == |side|::NS_VALUE {
+                                true -> check(|side|::expr_syms_get(@symbols, 0) == selected && |side|::expr_syms_get(@symbols, 2) != builtin),
+                                false -> check(|side|::expr_syms_get(@symbols, 0) == 0 && |side|::expr_syms_get(@symbols, 2) == selected)
+                            };
+                            maybe_check_builtin_refusal(expected, source, @pages_entry, @bindings[..], |packed|::tail(|packed|::view(@pages)), @mutable symbols);
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
@@ -215,10 +234,17 @@ machine helper(
             false -> {},
             true -> {
                 transition |types|::typed_syntax_side_table_create() {
-                    |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+                    |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
                     |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                         mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                        mutable output: [|type_batch|::TypedPage; 1];
+                        mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                            |type_batch|::BatchAllocation::Failed -> {
+                                crash Trap;
+                            },
+                            |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                        };
                         // Out-of-context `embed(...)` in a runtime machine body is refused in Stage 03.
                         check(|type_batch|::type_with_entry(
                             source,
@@ -229,9 +255,10 @@ machine helper(
                             @bindings[1..],
                             symbols,
                             @mutable typed,
-                            @mutable output[..]
+                            @mutable output
                         ) in |type_batch|::ModuleResult::Refused);
                         check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+                        |type_batch|::release_batch(move output);
                         |types|::typed_syntax_side_table_release(move typed);
                     }
                 }

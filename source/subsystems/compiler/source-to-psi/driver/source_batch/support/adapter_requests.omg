@@ -40,7 +40,11 @@ public machine root(
             roots.count,
         _ -> {
             let index: u64 = |symbols|::symbol_decl_index_get(resolved, id - 1) as u64;
-            transition index < roots.count && index < roots.items.length && index < entry.root_syms.length && entry.root_syms[index] == symbol {
+            transition index < roots.count && index < roots.items.length && index < entry.root_syms.length && |resolution|::symbol_at(
+                    resolved,
+                    entry.root_syms,
+                    index
+                ) == symbol {
                 true -> index,
                 false -> roots.count
             }

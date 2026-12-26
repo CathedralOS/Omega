@@ -944,7 +944,7 @@ machine lookup_in_page(
                 |symbols|::type_parameters_get(resolved, slot).count != 0 -> 0,
                 _ -> {
                     let decl: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
-                    match decl < page.root_syms.length && page.root_syms[decl] == symbol {
+                    match decl < page.root_syms.length && |resolution|::symbol_at(resolved, page.root_syms, decl) == symbol {
                         true -> symbol,
                         false -> 0
                     }

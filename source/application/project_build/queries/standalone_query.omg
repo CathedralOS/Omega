@@ -1,5 +1,4 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_facade}/publication/build_publication.omg;
 // Pure bundled-query evaluation shared by standalone Alpha builds and hosted builds.
@@ -122,7 +121,7 @@ public machine answer_captured(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     input_additional: @|packed|::Block,
-    input_typed_pages: @[|typing|::TypedPage],
+    input_typed_pages: @|typing|::TypedBatch,
     input_product_pool: @[u8],
     directory: |pages|::Directory,
     directory_bytes: @[u8],
@@ -132,7 +131,7 @@ public machine answer_captured(
     session_buffers: @mutable |installed|::SessionBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
-    work_typed_pages: @mutable [|typing|::TypedPage],
+    work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8]
 ) -> |receiver|::Invocation
@@ -209,7 +208,7 @@ public machine drive(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     input_additional: @|packed|::Block,
-    input_typed_pages: @[|typing|::TypedPage],
+    input_typed_pages: @|typing|::TypedBatch,
     input_product_pool: @[u8],
     directory: |pages|::Directory,
     directory_bytes: @[u8],
@@ -222,7 +221,7 @@ public machine drive(
     dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
-    work_typed_pages: @mutable [|typing|::TypedPage],
+    work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8],
     product: @mutable |frontend|::Stage03Workspace
@@ -273,7 +272,7 @@ public machine drive(
                         work,
                         work_additional,
                         @work_additional_bindings[..],
-                        @work_typed_pages[..],
+                        @$work_typed_pages,
                         work_scratch,
                         @work_product_pool[..],
                         product
@@ -378,7 +377,7 @@ public machine drive(
                                         work,
                                         work_additional,
                                         @work_additional_bindings[..],
-                                        @work_typed_pages[..],
+                                        @$work_typed_pages,
                                         work_scratch,
                                         @work_product_pool[..],
                                         product
@@ -855,7 +854,7 @@ machine select_query(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     input_additional: @|packed|::Block,
-    input_typed_pages: @[|typing|::TypedPage],
+    input_typed_pages: @|typing|::TypedBatch,
     input_product_pool: @[u8],
     directory: |pages|::Directory,
     directory_bytes: @[u8],
@@ -945,7 +944,7 @@ machine reply_checked(
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
+    work_typed_pages: @|typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
@@ -1069,7 +1068,7 @@ machine reply_from_additional(
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
+    work_typed_pages: @|typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
@@ -1104,7 +1103,7 @@ machine reply_from_additional(
                         session_buffers,
                         work,
                         @work_product_pool[..],
-                        @work_typed_pages[..],
+                        @$work_typed_pages,
                         product
                     ),
                 false ->
@@ -1135,30 +1134,16 @@ machine unpack_discovered_member(
     file_index: u64,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
-    member_parsed: @mutable |syntax|::ParsedText,
-    member_types: @mutable |typing|::TypedPage
+    work_typed_pages: @|typing|::TypedBatch,
+    member_parsed: @mutable |syntax|::ParsedText
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
     let rel_index: u64 = file_index -| 1u64;
-    let block_index: u64 = rel_index / |batch|::RANGES_PER_BLOCK;
-    let slot_index: u64 = rel_index % |batch|::RANGES_PER_BLOCK;
-    let page_index: u64 = 1u64 +| block_index;
+    let page: |typing|::TypedPage = |typing|::page_at(work_typed_pages, file_index);
     transition {
-        file_index == 0u64 -> false,
-        rel_index >= work_additional_bindings.length || work_typed_pages.length <= 1u64 || page_index >= work_typed_pages.length -> false,
+        file_index == 0 || rel_index >= work_additional_bindings.length || !page.valid -> false,
         !|packed|::read(|packed|::view(work_additional), rel_index, member_parsed) -> false,
-        _ -> {
-            let block_page: @|typing|::TypedPage = @work_typed_pages[page_index];
-            transition slot_index >= block_page.ranges.length {
-                true -> false,
-                false -> {
-                    let range_start: u64 = block_page.ranges[slot_index].start;
-                    let range_len: u64 = block_page.ranges[slot_index].len;
-                    |typing|::unpack(@work_typed_pages[1u64..], rel_index, range_start, range_len, member_types)
-                }
-            }
-        }
+        _ -> page.expr_count == member_parsed.roots.tables.expressions.count
     }
 }
 
@@ -1177,7 +1162,7 @@ machine reply_discovered(
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
+    work_typed_pages: @|typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
@@ -1237,7 +1222,7 @@ machine reply_discovered_with_member_parsed(
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
+    work_typed_pages: @|typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @[u8],
     member_parsed: @mutable |syntax|::ParsedText,
@@ -1247,16 +1232,9 @@ machine reply_discovered_with_member_parsed(
     reaches |os_vm|::OsPageMemory
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
-    let unpacked: bool8 = unpack_discovered_into_scratch(
-        file_index,
-        work_additional,
-        work_additional_bindings,
-        work_typed_pages,
-        member_parsed,
-        @mutable work_scratch.saved_types
-    );
-    let saved_types_read: @[|typing|::TypedPage] = |vm_pages|::as_slice::<|typing|::TypedPage>(@work_scratch.saved_types);
-    transition !unpacked || saved_types_read.length == 0u64 {
+    let unpacked: bool8 = unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, member_parsed);
+    let membership: |typing|::TypedPage = |typing|::page_at(work_typed_pages, file_index);
+    transition !unpacked || !membership.valid {
         true -> stop(execution, vm, session_buffers, invalid),
         false ->
             reply_with_discovered_page(
@@ -1269,7 +1247,7 @@ machine reply_discovered_with_member_parsed(
                 used,
                 @member_parsed.roots,
                 @work_additional_bindings[file_index - 1u64],
-                @saved_types_read[0u64],
+                @membership,
                 execution,
                 vm,
                 session_buffers,
@@ -1277,24 +1255,6 @@ machine reply_discovered_with_member_parsed(
                 @work_product_pool[..],
                 product
             )
-    }
-}
-
-machine unpack_discovered_into_scratch(
-    file_index: u64,
-    work_additional: @|packed|::Block,
-    work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
-    member_parsed: @mutable |syntax|::ParsedText,
-    saved_types: @mutable |vm_pages|::PageBuffer<|typing|::TypedPage>
-) -> bool8
-    requires file_index > 0u64 && file_index - 1u64 < work_additional_bindings.length
-    terminates? {
-    let saved_types_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(saved_types);
-    transition saved_types_slice.length == 0u64 {
-        true -> false,
-        false ->
-            unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, member_parsed, @mutable saved_types_slice[0u64])
     }
 }
 
@@ -1312,7 +1272,7 @@ machine reply_discovered_with_author_in_scratch0(
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
+    work_typed_pages: @|typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
@@ -1370,7 +1330,7 @@ machine reply_discovered_with_author_and_member(
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
+    work_typed_pages: @|typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @[u8],
     member_parsed: @mutable |syntax|::ParsedText,
@@ -1380,16 +1340,9 @@ machine reply_discovered_with_author_and_member(
     reaches |os_vm|::OsPageMemory
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
-    let unpacked: bool8 = unpack_discovered_into_scratch(
-        file_index,
-        work_additional,
-        work_additional_bindings,
-        work_typed_pages,
-        member_parsed,
-        @mutable work_scratch.saved_types
-    );
-    let saved_types_read: @[|typing|::TypedPage] = |vm_pages|::as_slice::<|typing|::TypedPage>(@work_scratch.saved_types);
-    transition !unpacked || saved_types_read.length == 0u64 {
+    let unpacked: bool8 = unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, member_parsed);
+    let membership: |typing|::TypedPage = |typing|::page_at(work_typed_pages, file_index);
+    transition !unpacked || !membership.valid {
         true -> stop(execution, vm, session_buffers, invalid),
         false ->
             reply_with_discovered_page(
@@ -1402,7 +1355,7 @@ machine reply_discovered_with_author_and_member(
                 used,
                 @member_parsed.roots,
                 @work_additional_bindings[file_index - 1u64],
-                @saved_types_read[0u64],
+                @membership,
                 execution,
                 vm,
                 session_buffers,
@@ -1501,7 +1454,7 @@ machine retain_pages(
     work: @mutable Workspace,
     work_additional: @|packed|::Block,
     work_additional_bindings: @[|resolver|::ResolvedPage],
-    work_typed_pages: @[|typing|::TypedPage],
+    work_typed_pages: @|typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @[u8],
     product: @|frontend|::Stage03Workspace
@@ -1574,7 +1527,7 @@ public machine check_once(
     dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
-    work_typed_pages: @mutable [|typing|::TypedPage],
+    work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8],
     product: @mutable |frontend|::Stage03Workspace
@@ -1721,7 +1674,7 @@ machine check_batch_loaded(
     dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
-    work_typed_pages: @mutable [|typing|::TypedPage],
+    work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8],
     product: @mutable |frontend|::Stage03Workspace
@@ -1852,7 +1805,7 @@ public machine check_batch(
     dep_packages_bufs: @|packages|::ClosureBuffers,
     work_additional: @mutable |packed|::Block,
     work_additional_bindings: @mutable [|resolver|::ResolvedPage],
-    work_typed_pages: @mutable [|typing|::TypedPage],
+    work_typed_pages: @mutable |typing|::TypedBatch,
     work_scratch: @mutable |slabs|::Scratch,
     work_product_pool: @mutable [u8],
     product: @mutable |frontend|::Stage03Workspace
@@ -2258,13 +2211,13 @@ machine reply(
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
-    work_typed_pages: @[|typing|::TypedPage],
+    work_typed_pages: @|typing|::TypedBatch,
     work_product_pool: @[u8],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     reaches |os_vm|::OsPageMemory
     terminates? {
-    let typed_pages: @[|typing|::TypedPage] = @work_typed_pages[..];
+    let typed_pages: @|typing|::TypedBatch = @$work_typed_pages;
     reply_with_typed_pages(
         entry,
         artifact,
@@ -2296,12 +2249,13 @@ machine reply_with_typed_pages(
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_pool: @[u8],
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     reaches |os_vm|::OsPageMemory
     terminates? {
-    transition used <= work_pool.length && typed_pages.length > 0 {
+    let entry_types: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
+    transition used <= work_pool.length && entry_types.valid {
         false -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
         true -> {
             mutable source: |named|::NamedSource;
@@ -2326,7 +2280,7 @@ machine reply_with_typed_pages(
                 @member,
                 @work_pool[..used],
                 @work.inputs.entry_binding,
-                @typed_pages[0],
+                @entry_types,
                 page_loaded,
                 product,
                 @mutable work.encoded[..],

@@ -110,9 +110,10 @@ machine emit_element_view(
                             match array_subslice && mutable_subslice && workspace.input.struct_arg_count > 0 && workspace.input.struct_arg_count <= workspace.input.struct_args.length {
                                 true -> {
                                     let origin: u64 = workspace.input.struct_args[workspace.input.struct_arg_count - 1].place_id;
-                                    match origin > 0 && origin <= workspace.changed_homes.length {
+                                    match origin > 0 && origin <= arenas.block.changed_homes.length {
                                         true -> {
-                                            workspace.changed_homes[origin - 1] = true;
+                                            let changes: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                                            changes[origin - 1] = true;
                                         },
                                         false -> {}
                                     };
@@ -244,7 +245,7 @@ machine emit_element_view(
                                                         inst.arg_b,
                                                         index,
                                                         @workspace.input,
-                                                        @workspace.changed_homes[..],
+                                                        |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
                                                         work_state.first_op
                                                     );
                                                     let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(
@@ -284,7 +285,7 @@ machine emit_element_view(
                                                         inst.arg_b,
                                                         selector,
                                                         @workspace.input,
-                                                        @workspace.changed_homes[..],
+                                                        |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
                                                         work_state.first_op
                                                     )
                                             };
@@ -322,7 +323,7 @@ machine emit_element_view(
                                                                 bounded_end_id,
                                                                 end_val,
                                                                 @workspace.input,
-                                                                @workspace.changed_homes[..],
+                                                                |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
                                                                 work_state.first_op
                                                             ),
                                                         false -> extent
@@ -392,9 +393,10 @@ machine emit_element_view(
                                                             ..
                                                         }
                                                     );
-                                                    match mutable_subslice && source.id > 0 && source.id <= workspace.changed_homes.length {
+                                                    match mutable_subslice && source.id > 0 && source.id <= arenas.block.changed_homes.length {
                                                         true -> {
-                                                            workspace.changed_homes[source.id - 1] = true;
+                                                            let changes: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                                                            changes[source.id - 1] = true;
                                                         },
                                                         false -> {}
                                                     };

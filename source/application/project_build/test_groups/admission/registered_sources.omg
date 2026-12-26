@@ -139,11 +139,11 @@ machine discover_page<'a>(
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery
     reaches |vm|::OsPageMemory {
-    mutable types: |typing|::TypedPage;
-    mutable facts: |prep|::PreparedPage;
+    let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, page);
+    let facts: |prep|::PreparedPage = |prep|::page_at(pages.prepared_pages, page);
     transition {
         page == 0 || page >= pages.files.length || page > pages.bindings.length -> |tests|::Discovery::Refused,
-        !|product_pages|::read(pages, page, parsed_scratch, @mutable types, @mutable facts) -> |tests|::Discovery::Refused,
+        !|product_pages|::read(pages, page, parsed_scratch) -> |tests|::Discovery::Refused,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
             transition {
@@ -212,11 +212,11 @@ machine valid_imported_adapter<'a>(
     product: @|frontend|::Stage06Workspace,
     parsed_scratch: @mutable |syntax|::ParsedText
 ) -> bool8 {
-    mutable types: |typing|::TypedPage;
-    mutable facts: |prep|::PreparedPage;
+    let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, page);
+    let facts: |prep|::PreparedPage = |prep|::page_at(pages.prepared_pages, page);
     transition {
         page == 0 || page >= pages.files.length || page > pages.bindings.length -> false,
-        !|product_pages|::read(pages, page, parsed_scratch, @mutable types, @mutable facts) -> false,
+        !|product_pages|::read(pages, page, parsed_scratch) -> false,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
             transition {
@@ -286,12 +286,12 @@ machine publish_imported<'a>(
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
     crashes? Trap {
-    mutable types: |typing|::TypedPage;
-    mutable facts: |prep|::PreparedPage;
+    let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, page);
+    let facts: |prep|::PreparedPage = |prep|::page_at(pages.prepared_pages, page);
     let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
     transition {
         page == 0 || page >= pages.files.length || page > pages.bindings.length -> refused,
-        !|product_pages|::read(pages, page, parsed_scratch, @mutable types, @mutable facts) -> refused,
+        !|product_pages|::read(pages, page, parsed_scratch) -> refused,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
             transition {

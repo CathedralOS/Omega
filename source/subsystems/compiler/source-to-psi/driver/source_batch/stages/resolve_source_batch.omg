@@ -20,7 +20,6 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
-use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {symbol_table}/boundary_primitives.omg as primitives;
@@ -36,88 +35,13 @@ public machine resolve_parsed_file(
 )
     reaches |vm|::OsPageMemory {
     |stage02_resolve|::init_side_table(resolved);
+    |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     |rside|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
-    let item_count: u64 = roots.count;
-    let member_count: u64 = roots.used as u64;
-    transition item_count <= roots.items.length && member_count <= roots.members.length {
-        false -> {},
-        true ->
-            match item_count <= 64u64 {
-                true -> {
-                    mutable root_syms: [u32; 64];
-                    resolve_parsed_file_with_root_syms(source, roots, member_count, item_count, @mutable root_syms[..], resolved);
-                },
-                false ->
-                    match |dyn|::allocate_zeroed::<u32>(item_count) {
-                        |dyn|::CreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                        |dyn|::CreateOutcome::Ok { buffer as owned_syms } -> {
-                            mutable root_syms_buf: |dyn|::DynamicBuffer<u32> = move owned_syms;
-                            resolve_parsed_file_with_root_syms(
-                                source,
-                                roots,
-                                member_count,
-                                item_count,
-                                |dyn|::as_mut_slice::<u32>(@mutable root_syms_buf),
-                                resolved
-                            );
-                            |dyn|::release::<u32>(move root_syms_buf);
-                        }
-                    }
-            }
-    }
-
-    machine resolve_parsed_file_with_root_syms(
-        source: @[u8],
-        roots: @|parser|::ParsedRootItems,
-        member_count: u64,
-        item_count: u64,
-        root_syms: @mutable [u32],
-        resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
-    )
-        requires item_count <= roots.items.length && member_count <= roots.members.length
-        reaches |vm|::OsPageMemory {
-        transition item_count <= root_syms.length {
-            false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-            true -> {
-                index_roots(
-                    source,
-                    roots,
-                    @|parser|::root_members_slice(roots)[0..member_count],
-                    0u64,
-                    item_count,
-                    root_syms,
-                    PageOrigin::User,
-                    false,
-                    resolved
-                );
-                transition |stage02_resolve|::work_stack_create() {
-                    |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                    |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
-                        mutable work_stack: |stage02_resolve|::WorkStack = move created_work_stack;
-                        resolve_roots_with_stack(
-                            source,
-                            roots,
-                            @|parser|::root_members_slice(roots)[0..member_count],
-                            root_syms,
-                            0u64,
-                            item_count,
-                            false,
-                            false,
-                            false,
-                            0,
-                            @mutable work_stack,
-                            resolved
-                        );
-                        |stage02_resolve|::work_stack_release(move work_stack);
-                    }
-                }
-            }
-        }
-    }
+    resolve_file(source, roots, false, resolved);
 }
 
-// Index all top-level declarations and resolve non-body signatures + machine
-// headers only, leaving machine bodies for per-machine streaming.
+// Leave bodies for the streaming pass and export the declarations to
+// the caller's reusable slice.
 public machine resolve_file_headers(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -126,34 +50,30 @@ public machine resolve_file_headers(
 )
     reaches |vm|::OsPageMemory {
     |stage02_resolve|::init_side_table(resolved);
+    |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     |rside|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
-    let item_count: u64 = roots.count;
-    let member_count: u64 = roots.used as u64;
-    transition item_count <= roots.items.length && item_count <= root_syms.length && member_count <= roots.members.length {
-        false -> {},
-        true -> {
-            index_roots(source, roots, @|parser|::root_members_slice(roots)[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, false, resolved);
-            transition |stage02_resolve|::work_stack_create() {
-                |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
-                    mutable work_stack: |stage02_resolve|::WorkStack = move created_work_stack;
-                    resolve_roots_with_stack(
-                        source,
-                        roots,
-                        @|parser|::root_members_slice(roots)[0..member_count],
-                        root_syms,
-                        0u64,
-                        item_count,
-                        false,
-                        true,
-                        false,
-                        0,
-                        @mutable work_stack,
-                        resolved
-                    );
-                    |stage02_resolve|::work_stack_release(move work_stack);
-                }
-            }
+    resolve_file(source, roots, true, resolved);
+    transition |slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@resolved.occurrence_symbols), root_syms, 0, 0, roots.count) {
+        true -> {},
+        false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, 0, 0)
+    }
+}
+
+machine resolve_file(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    headers_only: bool8,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    let count: u64 = roots.count;
+    let used: u64 = roots.used as u64;
+    mutable span: SymbolSpan;
+    transition {
+        count > roots.items.length || used > roots.members.length -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        !reserve_symbols(resolved, @mutable span, count) || span.length != count -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, 0, 0),
+        _ -> {
+            index_roots(source, roots, @|parser|::root_members_slice(roots)[..used], 0, count, span, PageOrigin::User, false, resolved);
+            resolve_roots(source, roots, @|parser|::root_members_slice(roots)[..used], span, 0, count, false, headers_only, false, 0, resolved);
         }
     }
 }
@@ -313,7 +233,7 @@ machine index_roots(
     members: @[|syntax_ids|::Identifier],
     root_index: u64,
     limit: u64,
-    root_syms: @mutable [u32],
+    root_syms: SymbolSpan,
     origin: PageOrigin,
     deferred: bool8,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
@@ -425,7 +345,7 @@ machine index_roots(
                 |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
                 |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
             };
-            root_syms[root_index] = sym;
+            set_symbol(resolved, root_syms, root_index, sym);
             match (origin in PageOrigin::BuildPrelude) && sym > 0 && (sym as u64) <= resolved.symbol_name.length {
                 false -> {},
                 true -> index_build_prelude_root(root_entry, sym, resolved)
@@ -600,7 +520,7 @@ machine resolve_roots(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     members: @[|syntax_ids|::Identifier],
-    root_syms: @[u32],
+    root_syms: SymbolSpan,
     root_index: u64,
     limit: u64,
     toolchain: bool8,
@@ -637,7 +557,7 @@ machine resolve_roots_with_stack(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     members: @[|syntax_ids|::Identifier],
-    root_syms: @[u32],
+    root_syms: SymbolSpan,
     root_index: u64,
     limit: u64,
     toolchain: bool8,
@@ -652,7 +572,7 @@ machine resolve_roots_with_stack(
     transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
         true -> {
             let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
-            let sym: u32 = root_syms[root_index];
+            let sym: u32 = symbol_at(resolved, root_syms, root_index);
             match root_entry {
                 |parser|::Root::Data { item } ->
                     match item {
@@ -832,6 +752,70 @@ machine resolve_roots_with_stack(
     }
 }
 
+// Symbol slots for every file share the resolution table's growable
+// occurrence_symbols buffer. Offsets survive relocation. The owner and
+// call-route columns are indexed only by expression occurrences.
+public data SymbolSpan [copy] {
+    start: u64;
+    length: u64;
+}
+
+public machine reserve_symbols(
+    table: @mutable |rside|::ResolvedSyntaxSideTable,
+    span: @mutable SymbolSpan,
+    count: u64
+) -> bool8 {
+    let start: u64 = table.occurrence_symbols.length;
+    transition {
+        count > 18446744073709551615u64 - start || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.occurrence_symbols, start + count) -> {
+            |rside|::record_refusal(table, |rside|::REFUSAL_CAPACITY, 0, 0, 0, 0);
+            false
+        },
+        _ -> {
+            $span = SymbolSpan { start: start, length: count };
+            true
+        }
+    }
+}
+
+public machine symbols<'owner>(
+    table: @'owner |rside|::ResolvedSyntaxSideTable,
+    span: SymbolSpan
+) -> @'owner [u32] {
+    let slots: @'owner [u32] = |dyn|::as_slice::<u32>(@table.occurrence_symbols);
+    transition span.start <= slots.length && span.length <= slots.length - span.start {
+        true -> @slots[span.start..span.start + span.length],
+        false -> @slots[..0]
+    }
+}
+
+public machine symbol_at(
+    table: @|rside|::ResolvedSyntaxSideTable,
+    span: SymbolSpan,
+    index: u64
+) -> u32 {
+    let slots: @[u32] = symbols(table, span);
+    transition index < slots.length {
+        true -> slots[index],
+        false -> |rside|::SYMBOL_NONE
+    }
+}
+
+public machine set_symbol(
+    table: @mutable |rside|::ResolvedSyntaxSideTable,
+    span: SymbolSpan,
+    index: u64,
+    symbol: u32
+) {
+    let slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.occurrence_symbols);
+    transition span.start <= slots.length && span.length <= slots.length - span.start && index < span.length {
+        true -> {
+            slots[span.start + index] = symbol;
+        },
+        false -> |rside|::record_refusal(table, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0)
+    }
+}
+
 // Symbols are shared. Syntax handles are local to a page, so the same
 // arena index on two pages must keep two different bindings.
 public data ResolvedPage {
@@ -844,15 +828,16 @@ public data ResolvedPage {
     source_id: u64;
     generation: u32;
     module_scope: u32;
-    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
-    static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
-    type_syms: [u32; |rside|::MAX_TYPE_SYMS];
-    local_syms: [u32; |rside|::MAX_LOCAL_SYMS];
+    root_syms: SymbolSpan;
+    static_syms: SymbolSpan;
+    type_syms: SymbolSpan;
+    local_syms: SymbolSpan;
+    expression_symbols: SymbolSpan;
     occurrence_start: u64;
     occurrence_count: u64;
-    scalar_guarantee_owner: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
-    fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
-    // A page built by hand leaves this unknown and is copied in full.
+    scalar_guarantee_owner: SymbolSpan;
+    fact_syms: SymbolSpan;
+    // A snapshot with unknown extent preserves each full live column.
     syntax_extent: |rside|::SyntaxExtent;
 }
 
@@ -885,6 +870,7 @@ public machine resolve_module_pages(
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
     |stage02_resolve|::init_side_table(resolved);
+    |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     transition |packed|::length(pages) <= bindings.length {
         false -> ModuleResult::Capacity,
         true -> {
@@ -959,6 +945,12 @@ const SMALL_ENTRY_IMPORTS: u64 = 64u64;
 const SMALL_INDEXED_FILES: u64 = 64u64;
 const SMALL_INDEXED_ALIASES: u64 = 256u64;
 const SMALL_SEEN_NAMES: u64 = 2048u64;
+
+data FilenameScratch [linear] {
+    path: |dyn|::DynamicBuffer<u8>;
+    starts: |dyn|::DynamicBuffer<u64>;
+    lengths: |dyn|::DynamicBuffer<u64>;
+}
 
 machine resolve_captured_entry(
     entry: @[u8],
@@ -1063,6 +1055,7 @@ public machine resolve_with_entry(
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
     |stage02_resolve|::init_side_table(resolved);
+    |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     transition {
         additional.len > bindings.length -> ModuleResult::Capacity,
         roots.import_count > 0 -> {
@@ -1323,136 +1316,129 @@ machine load_syntax_rows(
     binding: @ResolvedPage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) {
-    let copied: bool8 = match binding.syntax_extent {
-        |rside|::SyntaxExtent::Unknown -> false,
-        |rside|::SyntaxExtent::Rows { rows } -> {
-            |rside|::clear_syntax(resolved);
-            |rside|::cover_syntax(resolved, binding.syntax_extent);
-            |slice|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
-                @binding.type_syms[..],
-                |rside|::type_syms_mut_slice(resolved),
-                0,
-                0,
-                rows.type_references
-            ) && |slice|::copy_range::<u32>(@binding.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, rows.statements) && |slice|::copy_range::<u32>(
-                @binding.scalar_guarantee_owner[..],
-                |rside|::scalar_guarantee_owner_mut_slice(resolved),
-                0,
-                0,
-                rows.facts
-            ) && |slice|::copy_range::<u32>(@binding.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, rows.facts)
-        }
+    |rside|::clear_syntax(resolved);
+    let valid: bool8 = match binding.syntax_extent {
+        |rside|::SyntaxExtent::Unknown -> true,
+        |rside|::SyntaxExtent::Rows { rows } ->
+            binding.static_syms.length == rows.static_arguments && binding.type_syms.length == rows.type_references && binding.local_syms.length == rows.statements
+                && binding.scalar_guarantee_owner.length == rows.facts && binding.fact_syms.length == rows.facts
     };
-    match copied {
-        true -> {},
-        false -> {
-            _ = |rside|::ensure_static_sym_len(resolved, binding.static_syms.length);
-            _ = |rside|::ensure_type_sym_len(resolved, binding.type_syms.length);
-            _ = |rside|::ensure_local_sym_len(resolved, binding.local_syms.length);
-            _ = |rside|::ensure_fact_len(resolved, binding.fact_syms.length);
-            _ = |slice|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, binding.static_syms.length);
-            _ = |slice|::copy_range::<u32>(@binding.type_syms[..], |rside|::type_syms_mut_slice(resolved), 0, 0, binding.type_syms.length);
-            _ = |slice|::copy_range::<u32>(@binding.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, binding.local_syms.length);
-            _ = |slice|::copy_range::<u32>(
-                @binding.scalar_guarantee_owner[..],
-                |rside|::scalar_guarantee_owner_mut_slice(resolved),
-                0,
-                0,
-                binding.scalar_guarantee_owner.length
-            );
-            _ = |slice|::copy_range::<u32>(@binding.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, binding.fact_syms.length);
-        }
-    };
-    resolved.syntax_extent = binding.syntax_extent;
+    let loaded: bool8 = valid && |rside|::ensure_static_sym_len(resolved, binding.static_syms.length) && |rside|::ensure_type_sym_len(
+        resolved,
+        binding.type_syms.length
+    ) && |rside|::ensure_local_sym_len(resolved, binding.local_syms.length) && |rside|::ensure_fact_len(resolved, binding.fact_syms.length) && |rside|::ensure_fact_len(
+        resolved,
+        binding.scalar_guarantee_owner.length
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.static_syms),
+        binding.static_syms.start,
+        0,
+        binding.static_syms.length
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.type_syms),
+        binding.type_syms.start,
+        0,
+        binding.type_syms.length
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.local_syms),
+        binding.local_syms.start,
+        0,
+        binding.local_syms.length
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.scalar_guarantee_owner),
+        binding.scalar_guarantee_owner.start,
+        0,
+        binding.scalar_guarantee_owner.length
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.fact_syms),
+        binding.fact_syms.start,
+        0,
+        binding.fact_syms.length
+    );
+    transition loaded {
+        true -> {
+            resolved.syntax_extent = binding.syntax_extent;
+        },
+        false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+    }
 }
 
-// The first save of a page copies every row, because the page's own extent
-// is unknown until then. Later saves replace only its known rows.
+// Deferred bodies replace the original rows. A new snapshot reserves
+// its complete live domain before writing any column.
 machine save_syntax_rows(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    binding: @mutable ResolvedPage
-) {
-    let copied: bool8 = match resolved.syntax_extent {
-        |rside|::SyntaxExtent::Unknown -> false,
-        |rside|::SyntaxExtent::Rows { rows } ->
-            clear_saved_rows_tail(binding, rows) && |slice|::copy_range::<u32>(
-                |rside|::static_syms_slice(resolved),
-                @mutable binding.static_syms[..],
-                0,
-                0,
-                rows.static_arguments
-            ) && |slice|::copy_range::<u32>(|rside|::type_syms_slice(resolved), @mutable binding.type_syms[..], 0, 0, rows.type_references) && |slice|::copy_range::<u32>(
-                |rside|::local_syms_slice(resolved),
-                @mutable binding.local_syms[..],
-                0,
-                0,
-                rows.statements
-            ) && |slice|::copy_range::<u32>(|rside|::scalar_guarantee_owner_slice(resolved), @mutable binding.scalar_guarantee_owner[..], 0, 0, rows.facts)
-                && |slice|::copy_range::<u32>(|rside|::fact_syms_slice(resolved), @mutable binding.fact_syms[..], 0, 0, rows.facts)
-    };
-    match copied {
-        true -> {},
-        false -> {
-            replace_u32_column(|rside|::static_syms_slice(resolved), @mutable binding.static_syms[..]);
-            replace_u32_column(|rside|::type_syms_slice(resolved), @mutable binding.type_syms[..]);
-            replace_u32_column(|rside|::local_syms_slice(resolved), @mutable binding.local_syms[..]);
-            replace_u32_column(|rside|::scalar_guarantee_owner_slice(resolved), @mutable binding.scalar_guarantee_owner[..]);
-            replace_u32_column(|rside|::fact_syms_slice(resolved), @mutable binding.fact_syms[..]);
-        }
-    };
-    binding.syntax_extent = resolved.syntax_extent;
-
-    machine replace_u32_column(
-        src: @[u32],
-        dst: @mutable [u32]
-    ) {
-        let count: u64 = match src.length <= dst.length {
-            true -> src.length,
-            false -> dst.length
-        };
-        _ = |slice|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
-        let total: u64 = dst.length;
-        match count < total {
-            true -> |rside|::clear_u32_rows(@mutable dst[count..total], total - count),
-            false -> {}
-        };
-    }
-
-    machine clear_ids_tail(
-        ids: @mutable [u32],
-        from: u64,
-        to: u64
-    ) -> bool8 {
-        transition to > ids.length {
-            true -> false,
-            false -> {
-                transition from < to {
-                    true -> {
-                        |rside|::clear_u32_rows(@mutable ids[from..to], to - from);
-                        true
-                    },
-                    false -> true
-                }
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    binding: @mutable ResolvedPage,
+    replace: bool8
+) -> bool8 {
+    let rows: |rside|::SyntaxRows = match resolved.syntax_extent {
+        |rside|::SyntaxExtent::Rows { rows as known } -> known,
+        |rside|::SyntaxExtent::Unknown ->
+            |rside|::SyntaxRows {
+                static_arguments: resolved.static_syms.length,
+                type_references: resolved.type_syms.length,
+                statements: resolved.local_syms.length,
+                facts: resolved.fact_syms.length
             }
-        }
-    }
-
-    machine clear_saved_rows_tail(
-        binding: @mutable ResolvedPage,
-        next_rows: |rside|::SyntaxRows
-    ) -> bool8 {
-        match binding.syntax_extent {
-            |rside|::SyntaxExtent::Unknown -> binding.source_id == 0 && binding.generation == 0 && binding.occurrence_count == 0,
-            |rside|::SyntaxExtent::Rows { rows } ->
-                clear_ids_tail(@mutable binding.static_syms[..], next_rows.static_arguments, rows.static_arguments) && clear_ids_tail(
-                    @mutable binding.type_syms[..],
-                    next_rows.type_references,
-                    rows.type_references
-                ) && clear_ids_tail(@mutable binding.local_syms[..], next_rows.statements, rows.statements) && clear_ids_tail(
-                    @mutable binding.scalar_guarantee_owner[..],
-                    next_rows.facts,
-                    rows.facts
-                ) && clear_ids_tail(@mutable binding.fact_syms[..], next_rows.facts, rows.facts)
+    };
+    let ready: bool8 = match replace {
+        true ->
+            binding.static_syms.length == rows.static_arguments && binding.type_syms.length == rows.type_references && binding.local_syms.length == rows.statements
+                && binding.scalar_guarantee_owner.length == rows.facts && binding.fact_syms.length == rows.facts,
+        false ->
+            reserve_symbols(resolved, @mutable binding.static_syms, rows.static_arguments) && reserve_symbols(
+                resolved,
+                @mutable binding.type_syms,
+                rows.type_references
+            ) && reserve_symbols(resolved, @mutable binding.local_syms, rows.statements) && reserve_symbols(
+                resolved,
+                @mutable binding.scalar_guarantee_owner,
+                rows.facts
+            ) && reserve_symbols(resolved, @mutable binding.fact_syms, rows.facts)
+    };
+    let saved: bool8 = ready && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.static_syms),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
+        0,
+        binding.static_syms.start,
+        rows.static_arguments
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.type_syms),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
+        0,
+        binding.type_syms.start,
+        rows.type_references
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.local_syms),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
+        0,
+        binding.local_syms.start,
+        rows.statements
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.scalar_guarantee_owner),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
+        0,
+        binding.scalar_guarantee_owner.start,
+        rows.facts
+    ) && |slice|::copy_range::<u32>(
+        |dyn|::as_slice::<u32>(@resolved.fact_syms),
+        |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
+        0,
+        binding.fact_syms.start,
+        rows.facts
+    );
+    transition saved {
+        true -> {
+            binding.syntax_extent = resolved.syntax_extent;
+            true
+        },
+        false -> {
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            false
         }
     }
 }
@@ -1463,11 +1449,13 @@ public machine save_binding(
     expressions: u64
 )
     reaches |vm|::OsPageMemory {
-    save_syntax_rows(resolved, binding);
     |rside|::cover_expressions(resolved, expressions);
     let start: u64 = resolved.occurrence_count;
-    match start <= |rside|::RETAINED_EXPRESSIONS && expressions <= |rside|::RETAINED_EXPRESSIONS - start && expressions <= resolved.expr_syms.length
-            && |rside|::resolved_syntax_side_table_reserve_occurrences(resolved, start + expressions) {
+    match expressions <= 18446744073709551615u64 - start && expressions <= resolved.expr_syms.length && save_syntax_rows(resolved, binding, false)
+            && reserve_symbols(resolved, @mutable binding.expression_symbols, expressions) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+            @mutable resolved.occurrence_owners,
+            start + expressions
+        ) && |dyn|::ensure_len_zeroed_in_place::<|rside|::CallRoute>(@mutable resolved.occurrence_routes, start + expressions) {
         false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, 0, 0),
         true -> {
             binding.occurrence_start = start;
@@ -1538,11 +1526,13 @@ machine visit_page(
         roots.tables.text.count != 1 || generation == 0u32 || (roots.tables.text.sources[0].text_len as u64) != source.length -> false,
         resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE -> {
             // A different namespace group owns this page. Keep its position.
+            binding.root_syms = SymbolSpan { .. };
             binding.source_id = id;
             binding.generation = generation;
             true
         },
-        count > binding.root_syms.length -> false,
+        indexing && !reserve_symbols(resolved, @mutable binding.root_syms, count) -> false,
+        count != binding.root_syms.length || count != symbols(resolved, binding.root_syms).length -> false,
         indexing -> {
             binding.module_scope = match resolved.has_file_selection {
                 true -> binding.module_scope,
@@ -1559,7 +1549,7 @@ machine visit_page(
                 |selected|::DeferredBodies::Imported -> binding.module_scope != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude
             };
             |rside|::cover_syntax(resolved, syntax_extent(roots));
-            index_roots(source, roots, @|parser|::root_members_slice(roots)[0..used], 0, count, @mutable binding.root_syms[..], origin, deferred, resolved);
+            index_roots(source, roots, @|parser|::root_members_slice(roots)[0..used], 0, count, binding.root_syms, origin, deferred, resolved);
             match binding.module_scope == |rside|::ROOT_SYMBOL && resolved.has_file_selection {
                 true -> {
                     resolved.shared_end = resolved.symbol_count;
@@ -1577,7 +1567,7 @@ machine visit_page(
                 source,
                 roots,
                 @|parser|::root_members_slice(roots)[0..used],
-                @binding.root_syms[..],
+                binding.root_syms,
                 0,
                 count,
                 !(origin in PageOrigin::User),
@@ -1734,7 +1724,7 @@ machine member_owner_symbol(
     transition {
         index >= roots.count || index >= binding.root_syms.length || index >= roots.items.length -> 0,
         _ -> {
-            let symbol: u32 = binding.root_syms[index];
+            let symbol: u32 = symbol_at(resolved, binding.root_syms, index);
             let slot: u64 = (symbol as u64) -| 1;
             transition {
                 symbol > |rside|::ROOT_SYMBOL && symbol <= resolved.symbol_count && slot < resolved.symbol_kind.length && slot < resolved.symbol_parent.length && slot < resolved.symbol_name.length && (|rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_DATA || |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_TRAIT) && |rside|::symbol_parent_get(resolved, slot) == |rside|::ROOT_SYMBOL && |rside|::name_equals(@resolved.names, |rside|::symbol_name_get(resolved, slot), name) ->
@@ -1938,6 +1928,7 @@ machine resolve_exact(
 ) -> ModuleResult {
     let entry_id: u64 = entry_file.source_id.index;
     |stage02_resolve|::init_side_table(resolved);
+    |dyn|::clear::<u32>(@mutable resolved.occurrence_symbols);
     let aliases_ready: bool8 = imports.length <= |rside|::MAX_FILE_ALIASES && |rside|::ensure_file_alias_len(resolved, imports.length);
     transition {
         !aliases_ready || imports.length > resolved.file_aliases.length -> ModuleResult::Capacity,
@@ -2308,9 +2299,9 @@ machine resolve_exact(
         transition upper_bound <= SMALL_SEEN_NAMES {
             true -> {
                 mutable seen: [bool8; SMALL_SEEN_NAMES];
-                retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, @mutable seen[..], 0)
+                retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, @mutable seen[..])
             },
-            false -> retain_batch_filenames_dynamic(bytes, entry_file, pages, bindings, resolved, product_entry)
+            false -> retain_batch_filenames_dynamic(bytes, entry_file, pages, bindings, resolved, product_entry, upper_bound)
         }
     }
 
@@ -2320,10 +2311,11 @@ machine resolve_exact(
         pages: |packed|::View,
         bindings: @[ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        product_entry: bool8
+        product_entry: bool8,
+        upper_bound: u64
     ) -> ModuleResult
         reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<bool8>(|rside|::MAX_NAMES) {
+        match |dyn|::allocate_zeroed::<bool8>(upper_bound) {
             |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
             |dyn|::CreateOutcome::Ok { buffer } -> {
                 mutable seen: |dyn|::DynamicBuffer<bool8> = move buffer;
@@ -2334,8 +2326,7 @@ machine resolve_exact(
                     bindings,
                     resolved,
                     product_entry,
-                    |dyn|::as_mut_slice::<bool8>(@mutable seen),
-                    0
+                    |dyn|::as_mut_slice::<bool8>(@mutable seen)
                 );
                 |dyn|::release::<bool8>(move seen);
                 result
@@ -2518,7 +2509,63 @@ machine resolve_exact(
         bindings: @[ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         product_entry: bool8,
+        seen: @mutable [bool8]
+    ) -> ModuleResult
+        reaches |vm|::OsPageMemory {
+        // The name is interned before its bytes are reused to encode a
+        // toolchain unit. Keep the three allocations across the entire batch.
+        transition |dyn|::allocate::<u8>(0) {
+            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
+            |dyn|::CreateOutcome::Ok { buffer as path } ->
+                match |dyn|::allocate::<u64>(0) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<u8>(move path);
+                        ModuleResult::Capacity
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as starts } ->
+                        match |dyn|::allocate::<u64>(0) {
+                            |dyn|::CreateOutcome::Failed -> {
+                                |dyn|::release::<u64>(move starts);
+                                |dyn|::release::<u8>(move path);
+                                ModuleResult::Capacity
+                            },
+                            |dyn|::CreateOutcome::Ok { buffer as lengths } -> {
+                                mutable scratch: FilenameScratch = FilenameScratch { path: move path, starts: move starts, lengths: move lengths };
+                                let result: ModuleResult = walk_filenames(
+                                    bytes,
+                                    entry_file,
+                                    pages,
+                                    bindings,
+                                    resolved,
+                                    product_entry,
+                                    seen,
+                                    @mutable scratch,
+                                    0
+                                );
+                                let {
+                                    path as path_bytes,
+                                    starts as component_starts,
+                                    lengths as component_lengths
+                                } = move scratch;
+                                |dyn|::release::<u64>(move component_lengths);
+                                |dyn|::release::<u64>(move component_starts);
+                                |dyn|::release::<u8>(move path_bytes);
+                                result
+                            }
+                        }
+                }
+        }
+    }
+
+    machine walk_filenames(
+        bytes: @[u8],
+        entry_file: |custody|::SourceFile,
+        pages: |packed|::View,
+        bindings: @[ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        product_entry: bool8,
         seen: @mutable [bool8],
+        scratch: @mutable FilenameScratch,
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
@@ -2526,11 +2573,11 @@ machine resolve_exact(
         transition {
             index == bindings.length ->
                 match product_entry {
-                    true -> retain_filename(bytes, entry_file, |rside|::ROOT_SYMBOL, true, resolved, seen, 0),
+                    true -> retain_filename(bytes, entry_file, |rside|::ROOT_SYMBOL, true, resolved, seen, scratch, 0),
                     false -> ModuleResult::Complete
                 },
             bindings[index].module_scope == |rside|::SYMBOL_NONE ->
-                retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, seen, index + 1),
+                walk_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, seen, scratch, index + 1),
             _ -> {
                 let file: |custody|::SourceFile = |packed|::source_file(pages, index);
                 let local: bool8 = |file_inputs|::file_visibility(entry_file, file, bytes).same_instance;
@@ -2549,10 +2596,10 @@ machine resolve_exact(
                 let saved: ModuleResult = match {
                     !keep_file -> ModuleResult::Complete,
                     file.has_package_identity && !|provenance|::package_key_is_valid(file.package_identity) -> ModuleResult::InvalidPage { index: index },
-                    _ -> retain_filename(bytes, file, bindings[index].module_scope, local, resolved, seen, index)
+                    _ -> retain_filename(bytes, file, bindings[index].module_scope, local, resolved, seen, scratch, index)
                 };
                 transition saved in ModuleResult::Complete {
-                    true -> retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, seen, index + 1),
+                    true -> walk_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, seen, scratch, index + 1),
                     false -> saved
                 }
             }
@@ -2566,154 +2613,52 @@ machine resolve_exact(
         local: bool8,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         seen: @mutable [bool8],
+        scratch: @mutable FilenameScratch,
         index: u64
     ) -> ModuleResult {
-        mutable path: [u8; 512];
-        mutable starts: [u64; 32];
-        mutable lengths: [u64; 32];
-        let name: |custody|::LogicalFilenameResult = |custody|::logical_filename(file, bytes, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
+        // A component consumes at least one path byte. Each encoded component
+        // adds a u64 length. The three tags, four u64 fields and digest take
+        // 67 bytes, plus the root namespace or the embedded "omega" name.
+        let size: u64 = file.path.len;
         transition {
-            name.status == |custody|::CUSTODY_ERR_CAPACITY || name.written > path.length ->
-                retain_filename_wide(bytes, file, owner, local, resolved, seen, index, 0u8),
-            name.status != |custody|::CUSTODY_OK || name.written == 0 || owner == 0 || (owner as u64) > resolved.module_filename.length ->
+            size > |custody|::MAX_BYTES_LEN || file.path.start > bytes.length || size > bytes.length - file.path.start || file.package_root.len > |custody|::MAX_BYTES_LEN || file.package_root.start > bytes.length || file.package_root.len > bytes.length - file.package_root.start ->
                 ModuleResult::InvalidPage { index: index },
             _ -> {
-                let id: u32 = |rside|::intern_name(@mutable resolved.names, @path[..name.written]);
-                let slot: u64 = (id as u64) -| 1;
-                transition {
-                    id == 0 || slot >= seen.length -> ModuleResult::Capacity,
-                    !local && resolved.imported_file_count >= |rside|::MAX_IMPORTED_FILES -> ModuleResult::Capacity,
-                    !local && !file.has_package_identity ->
-                        retain_toolchain_small(bytes, file, owner, id, resolved, index, @mutable starts[..], @mutable lengths[..], seen, local),
-                    !local ->
-                        match |rside|::retain_file(
-                                resolved,
-                                |rside|::ModuleFile {
-                                    scope: owner,
-                                    filename: id,
-                                    owner: |rside|::FileOwner::Package { key: file.package_identity }
-                                }
-                            ) {
-                            true -> ModuleResult::Complete,
-                            false -> ModuleResult::InvalidPage { index: index }
-                        },
-                    seen[slot] -> ModuleResult::InvalidPage { index: index },
-                    _ -> {
-                        seen[slot] = true;
-                        |rside|::mark_cold(resolved, |rside|::COLD_MODULE_FILENAME, (owner - 1) as u64);
-                        |rside|::module_filename_set(resolved, (owner - 1) as u64, id);
-                        ModuleResult::Complete
-                    }
-                }
-            }
-        }
-    }
-
-    machine retain_toolchain_small(
-        bytes: @[u8],
-        file: |custody|::SourceFile,
-        owner: u32,
-        id: u32,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        index: u64,
-        starts: @mutable [u64],
-        lengths: @mutable [u64],
-        seen: @mutable [bool8],
-        local: bool8
-    ) -> ModuleResult
-        requires starts.length == lengths.length {
-        mutable encoder: |digest|::DomainDigestEncoder;
-        mutable unit: [u8; 4096];
-        let revision: |custody|::DigestResult = toolchain_revision(@mutable encoder, file, bytes, @mutable unit[..], starts, lengths);
-        transition {
-            revision.status == |custody|::CUSTODY_ERR_CAPACITY -> retain_filename_wide(bytes, file, owner, local, resolved, seen, index, 0u8),
-            revision.status != |custody|::CUSTODY_OK -> ModuleResult::InvalidPage { index: index },
-            |rside|::retain_file(resolved, |rside|::ModuleFile { scope: owner, filename: id, owner: |rside|::FileOwner::Toolchain { revision: revision.digest } }) ->
-                ModuleResult::Complete,
-            _ -> ModuleResult::InvalidPage { index: index }
-        }
-    }
-
-    // Demand-zeroed wide fallback keeps the 136 KiB buffers off the stack entirely.
-    machine retain_filename_wide(
-        bytes: @[u8],
-        file: |custody|::SourceFile,
-        owner: u32,
-        local: bool8,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        seen: @mutable [bool8],
-        index: u64,
-        enter: u8
-    ) -> ModuleResult
-        reaches |vm|::OsPageMemory
-        terminates by 1u8 -| enter {
-        transition enter > 0u8 {
-            true -> ModuleResult::InvalidPage { index: index },
-            false ->
-                match |dyn|::allocate_zeroed::<u8>(8192u64) {
-                    |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
-                    |dyn|::CreateOutcome::Ok { buffer as path_buf } -> {
-                        mutable path: |dyn|::DynamicBuffer<u8> = move path_buf;
-                        let result: ModuleResult = retain_filename_wide_starts(bytes, file, owner, local, resolved, seen, index, @mutable path);
-                        |dyn|::release::<u8>(move path);
-                        result
-                    }
-                }
-        }
-    }
-
-    machine retain_filename_wide_starts(
-        bytes: @[u8],
-        file: |custody|::SourceFile,
-        owner: u32,
-        local: bool8,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        seen: @mutable [bool8],
-        index: u64,
-        path: @mutable |dyn|::DynamicBuffer<u8>
-    ) -> ModuleResult
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<u64>(4096u64) {
-            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
-            |dyn|::CreateOutcome::Ok { buffer as starts_buf } -> {
-                mutable starts: |dyn|::DynamicBuffer<u64> = move starts_buf;
-                let result: ModuleResult = retain_filename_wide_lengths(bytes, file, owner, local, resolved, seen, index, path, @mutable starts);
-                |dyn|::release::<u64>(move starts);
-                result
-            }
-        }
-    }
-
-    machine retain_filename_wide_lengths(
-        bytes: @[u8],
-        file: |custody|::SourceFile,
-        owner: u32,
-        local: bool8,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        seen: @mutable [bool8],
-        index: u64,
-        path: @mutable |dyn|::DynamicBuffer<u8>,
-        starts: @mutable |dyn|::DynamicBuffer<u64>
-    ) -> ModuleResult
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<u64>(4096u64) {
-            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
-            |dyn|::CreateOutcome::Ok { buffer as lengths_buf } -> {
-                mutable lengths: |dyn|::DynamicBuffer<u64> = move lengths_buf;
-                let path_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(path);
-                let starts_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(starts);
-                let lengths_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable lengths);
-                let result: ModuleResult = match starts_slice.length == lengths_slice.length {
-                    true -> retain_filename_wide_body(bytes, file, owner, local, resolved, seen, index, path_slice, starts_slice, lengths_slice),
-                    false -> ModuleResult::Capacity
+                let width: u64 = match !local && !file.has_package_identity {
+                    true -> size * 9 + 67 + file.package_root.len + 5,
+                    false -> size
                 };
-                |dyn|::release::<u64>(move lengths);
-                result
+                transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.path, width) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                        @mutable scratch.starts,
+                        size
+                    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.lengths, size) {
+                    false -> ModuleResult::Capacity,
+                    true -> {
+                        let starts: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.starts);
+                        let lengths: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.lengths);
+                        transition starts.length == lengths.length {
+                            false -> ModuleResult::Capacity,
+                            true ->
+                                retain_logical_name(
+                                    bytes,
+                                    file,
+                                    owner,
+                                    local,
+                                    resolved,
+                                    seen,
+                                    index,
+                                    |dyn|::as_mut_slice::<u8>(@mutable scratch.path),
+                                    starts,
+                                    lengths
+                                )
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine retain_filename_wide_body(
+    machine retain_logical_name(
         bytes: @[u8],
         file: |custody|::SourceFile,
         owner: u32,
@@ -2738,7 +2683,7 @@ machine resolve_exact(
                 transition {
                     id == 0 || slot >= seen.length -> ModuleResult::Capacity,
                     !local && resolved.imported_file_count >= |rside|::MAX_IMPORTED_FILES -> ModuleResult::Capacity,
-                    !local && !file.has_package_identity -> retain_toolchain_wide(bytes, file, owner, id, resolved, index, starts, lengths),
+                    !local && !file.has_package_identity -> retain_toolchain(bytes, file, owner, id, resolved, index, path, starts, lengths),
                     !local ->
                         match |rside|::retain_file(
                                 resolved,
@@ -2763,40 +2708,27 @@ machine resolve_exact(
         }
     }
 
-    machine retain_toolchain_wide(
+    machine retain_toolchain(
         bytes: @[u8],
         file: |custody|::SourceFile,
         owner: u32,
         id: u32,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         index: u64,
+        unit: @mutable [u8],
         starts: @mutable [u64],
         lengths: @mutable [u64]
     ) -> ModuleResult
         reaches |vm|::OsPageMemory
         requires starts.length == lengths.length {
-        match |dyn|::allocate_zeroed::<u8>(65536u64) {
-            |dyn|::CreateOutcome::Failed -> ModuleResult::Capacity,
-            |dyn|::CreateOutcome::Ok { buffer as unit_buf } -> {
-                mutable unit: |dyn|::DynamicBuffer<u8> = move unit_buf;
-                mutable encoder: |digest|::DomainDigestEncoder;
-                let revision: |custody|::DigestResult = toolchain_revision(
-                    @mutable encoder,
-                    file,
-                    bytes,
-                    |dyn|::as_mut_slice::<u8>(@mutable unit),
-                    starts,
-                    lengths
-                );
-                |dyn|::release::<u8>(move unit);
-                transition {
-                    revision.status == |custody|::CUSTODY_ERR_CAPACITY -> ModuleResult::Capacity,
-                    revision.status != |custody|::CUSTODY_OK -> ModuleResult::InvalidPage { index: index },
-                    |rside|::retain_file(resolved, |rside|::ModuleFile { scope: owner, filename: id, owner: |rside|::FileOwner::Toolchain { revision: revision.digest } }) ->
-                        ModuleResult::Complete,
-                    _ -> ModuleResult::InvalidPage { index: index }
-                }
-            }
+        mutable encoder: |digest|::DomainDigestEncoder;
+        let revision: |custody|::DigestResult = toolchain_revision(@mutable encoder, file, bytes, unit, starts, lengths);
+        transition {
+            revision.status == |custody|::CUSTODY_ERR_CAPACITY -> ModuleResult::Capacity,
+            revision.status != |custody|::CUSTODY_OK -> ModuleResult::InvalidPage { index: index },
+            |rside|::retain_file(resolved, |rside|::ModuleFile { scope: owner, filename: id, owner: |rside|::FileOwner::Toolchain { revision: revision.digest } }) ->
+                ModuleResult::Complete,
+            _ -> ModuleResult::InvalidPage { index: index }
         }
     }
 
@@ -3109,8 +3041,8 @@ public machine complete_deferred_bodies(
                                 |rside|::cover_syntax(resolved, syntax_extent(@restored.roots));
                                 let items: @[|parser|::Root] = |parser|::root_items_slice(@restored.roots);
                                 let count: u64 = restored.roots.count;
-                                match count <= items.length && count <= bindings[index].root_syms.length {
-                                    true -> resume(@bytes[start..end], @restored.roots, @items[..count], @bindings[index].root_syms[..count], resolved, 0),
+                                match count <= items.length && count == bindings[index].root_syms.length {
+                                    true -> resume(@bytes[start..end], @restored.roots, @items[..count], bindings[index].root_syms, resolved, 0),
                                     false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                                 };
                                 replace_occurrences(@mutable bindings[index], resolved, restored.roots.tables.expressions.count);
@@ -3132,7 +3064,7 @@ public machine complete_deferred_bodies(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
         items: @[|parser|::Root],
-        symbols: @[u32],
+        symbols: SymbolSpan,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         index: u64
     )
@@ -3141,7 +3073,7 @@ public machine complete_deferred_bodies(
         transition index < items.length && resolved.outstanding_bodies > 0 && |rside|::is_ok(resolved) {
             false -> {},
             true -> {
-                let raw_id: u32 = symbols[index];
+                let raw_id: u32 = symbol_at(resolved, symbols, index);
                 let used: u64 = roots.used as u64;
                 let root_entry: |parser|::Root = items[index];
                 let slot: u64 = (raw_id as u64) -| 1;
@@ -3647,8 +3579,10 @@ machine replace_occurrences(
         false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         true -> {
             record_expression_references(resolved, expressions);
-            save_syntax_rows(resolved, binding);
-            retain_occurrences(binding, resolved, 0)
+            transition save_syntax_rows(resolved, binding, true) {
+                true -> retain_occurrences(binding, resolved, 0),
+                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+            }
         }
     }
 }
@@ -3662,33 +3596,34 @@ machine restore_occurrences(
     let start: u64 = binding.occurrence_start;
     let count: u64 = binding.occurrence_count;
     transition {
-        start > resolved.occurrence_count || count > resolved.occurrence_count - start || resolved.occurrence_count > |rside|::RETAINED_EXPRESSIONS || count > |rside|::MAX_EXPR_SYMS ->
+        start > resolved.occurrence_count || count > resolved.occurrence_count - start || binding.expression_symbols.length != count || binding.expression_symbols.start > resolved.occurrence_symbols.length || count > resolved.occurrence_symbols.length - binding.expression_symbols.start ->
             |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         index == count -> {},
         _ -> {
             let copy_len: u64 = count - index;
             let src_start: u64 = start + index;
-            _ = |slice|::copy_range::<u32>(
-                |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
-                |dyn|::as_mut_slice::<u32>(@mutable resolved.expr_syms),
-                src_start,
-                index,
-                copy_len
-            );
-            _ = |slice|::copy_range::<u32>(
-                |dyn|::as_slice::<u32>(@resolved.occurrence_owners),
-                |dyn|::as_mut_slice::<u32>(@mutable resolved.result_owner),
-                src_start,
-                index,
-                copy_len
-            );
-            _ = |slice|::copy_range::<|rside|::CallRoute>(
-                |dyn|::as_slice::<|rside|::CallRoute>(@resolved.occurrence_routes),
-                |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable resolved.call_routes),
-                src_start,
-                index,
-                copy_len
-            );
+            match |slice|::copy_range::<u32>(
+                    |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
+                    |dyn|::as_mut_slice::<u32>(@mutable resolved.expr_syms),
+                    binding.expression_symbols.start + index,
+                    index,
+                    copy_len
+                ) && |slice|::copy_range::<u32>(
+                    |dyn|::as_slice::<u32>(@resolved.occurrence_owners),
+                    |dyn|::as_mut_slice::<u32>(@mutable resolved.result_owner),
+                    src_start,
+                    index,
+                    copy_len
+                ) && |slice|::copy_range::<|rside|::CallRoute>(
+                    |dyn|::as_slice::<|rside|::CallRoute>(@resolved.occurrence_routes),
+                    |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable resolved.call_routes),
+                    src_start,
+                    index,
+                    copy_len
+                ) {
+                true -> {},
+                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+            }
         }
     }
 }
@@ -3702,33 +3637,34 @@ machine retain_occurrences(
     let start: u64 = binding.occurrence_start;
     let count: u64 = binding.occurrence_count;
     transition {
-        start > resolved.occurrence_count || count > resolved.occurrence_count - start || resolved.occurrence_count > |rside|::RETAINED_EXPRESSIONS || count > |rside|::MAX_EXPR_SYMS ->
+        start > resolved.occurrence_count || count > resolved.occurrence_count - start || binding.expression_symbols.length != count || binding.expression_symbols.start > resolved.occurrence_symbols.length || count > resolved.occurrence_symbols.length - binding.expression_symbols.start ->
             |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         index == count -> {},
         _ -> {
             let copy_len: u64 = count - index;
             let dst_start: u64 = start + index;
-            _ = |slice|::copy_range::<u32>(
-                |dyn|::as_slice::<u32>(@resolved.expr_syms),
-                |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
-                index,
-                dst_start,
-                copy_len
-            );
-            _ = |slice|::copy_range::<u32>(
-                |dyn|::as_slice::<u32>(@resolved.result_owner),
-                |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_owners),
-                index,
-                dst_start,
-                copy_len
-            );
-            _ = |slice|::copy_range::<|rside|::CallRoute>(
-                |dyn|::as_slice::<|rside|::CallRoute>(@resolved.call_routes),
-                |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable resolved.occurrence_routes),
-                index,
-                dst_start,
-                copy_len
-            );
+            match |slice|::copy_range::<u32>(
+                    |dyn|::as_slice::<u32>(@resolved.expr_syms),
+                    |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
+                    index,
+                    binding.expression_symbols.start + index,
+                    copy_len
+                ) && |slice|::copy_range::<u32>(
+                    |dyn|::as_slice::<u32>(@resolved.result_owner),
+                    |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_owners),
+                    index,
+                    dst_start,
+                    copy_len
+                ) && |slice|::copy_range::<|rside|::CallRoute>(
+                    |dyn|::as_slice::<|rside|::CallRoute>(@resolved.call_routes),
+                    |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable resolved.occurrence_routes),
+                    index,
+                    dst_start,
+                    copy_len
+                ) {
+                true -> {},
+                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+            }
         }
     }
 }

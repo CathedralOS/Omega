@@ -56,7 +56,7 @@ public machine prepare_batch_page_entry0(
                 !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> false,
                 !|provenance|::package_key_eq(file.package_identity, |provenance|::PackageKeyIdentity { digest: package }) -> false,
                 binding.source_id != 0 || !|subject|::matches_entry(@file, binding.source_id, file.source.len) -> false,
-                !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || !scope_ok || page.module_scope != binding.module_scope ->
+                !page.valid || !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || !scope_ok || page.module_scope != binding.module_scope ->
                     false,
                 page.source_id != binding.source_id || generation == 0 || page.generation != generation -> false,
                 product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> false,
@@ -368,7 +368,7 @@ public machine resolve(
     contract_bytes: @mutable [u8]
 ) -> Anchor
     crashes? Trap {
-    let typed_pages: @[|typing|::TypedPage] = |hosted_pages|::slice_typed(@scratch_slabs.typed_pages);
+    let typed_pages: @|typing|::TypedBatch = @scratch_slabs.typed_pages;
     resolve_with_typed_pages(package, row, names, scratch, |hosted_pages|::slice_bytes(@scratch_slabs.product_pool), typed_pages, product, work, contract_bytes)
 }
 
@@ -378,19 +378,19 @@ machine resolve_with_typed_pages(
     names: @|retained_inputs|::CompanionNames,
     scratch: @mutable |query|::Workspace,
     product_pool: @[u8],
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
     contract_bytes: @mutable [u8]
 ) -> Anchor
     crashes? Trap {
     let missing: Anchor = Anchor { .. };
-    transition typed_pages.length == 0 {
+    transition typed_pages.ranges.length == 0 {
         true -> missing,
         false -> {
             let file: |custody|::SourceFile = scratch.inputs.files[0];
             let binding: @|resolution|::ResolvedPage = @scratch.inputs.entry_binding;
-            let page: @|typing|::TypedPage = @typed_pages[0];
+            let page: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
             let length: u64 = scratch.inputs.source_length;
             let used: u64 = scratch.inputs.prepared.byte_count;
             let captured: u64 = scratch.captured.used;
@@ -421,7 +421,7 @@ machine resolve_with_typed_pages(
                         split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
                         _ -> {
                             |typing|::load_binding(binding, @mutable product.resolved);
-                            |typing|::load_page(page, @mutable product.typed);
+                            |typing|::load_page(@page, @mutable product.typed);
                             locate(
                                 @local[..split],
                                 @local[suffix..],
@@ -640,7 +640,8 @@ machine locate(
             let slot: u64 = (state as u64) -| 1;
             transition {
                 root >= roots.count || root >= roots.items.length -> missing,
-                |typing|::lookup_page_root(roots, resolved, @binding.root_syms[..], root, |symbols|::KIND_TRAIT) != owner -> missing,
+                root >= |resolution|::symbols(resolved, binding.root_syms).length -> missing,
+                |typing|::lookup_page_root(roots, resolved, |resolution|::symbols(resolved, binding.root_syms), root, |symbols|::KIND_TRAIT) != owner -> missing,
                 state == 0 || state > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> missing,
                 // Capture validates the binders against the frozen signature.
                 // A generic declaration cannot supply closed execution evidence.

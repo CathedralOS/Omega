@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
@@ -63,7 +64,7 @@ machine emit_replacement(
     path: @|projection|::Projection,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @|arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
     let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let scalar: bool8 = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::owned_call_type(
@@ -120,9 +121,10 @@ machine emit_replacement(
                 ..
             };
             workspace.input.op_count = target + 1;
-            match destination > 0 && destination <= workspace.changed_homes.length {
+            match destination > 0 && destination <= arenas.block.changed_homes.length {
                 true -> {
-                    workspace.changed_homes[destination - 1] = true;
+                    let changes: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                    changes[destination - 1] = true;
                 },
                 false -> {}
             };
