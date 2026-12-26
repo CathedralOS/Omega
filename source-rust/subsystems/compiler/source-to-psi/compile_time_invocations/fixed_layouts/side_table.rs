@@ -1675,13 +1675,16 @@ pub fn settle_demanded_layout_storage_plans_from_side_tables(
     if candidates.is_empty() {
         return Ok(());
     }
+    let inputs = crate::compile_time_invocations::TypedSideTableInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+    };
     let mut compiled_plans = CompiledLayoutPlans::default();
     for target in targets {
-        settle_demanded_layout_storage_plans_for_target_with_plans(
-            syntax,
-            dense_index,
-            resolved,
-            typed,
+        settle_demanded_layout_storage_plans_for_target(
+            inputs,
             prepared,
             target,
             &candidates,
@@ -1705,68 +1708,24 @@ pub struct CompiledLayoutPlans {
 }
 
 /// Evaluates demanded `LayoutStorage<Value, Policy>` plans (including const-generic
-/// overrides from specialized provider calls) for one specific target profile.
-pub fn settle_demanded_layout_storage_plans_for_target_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    prepared: &mut PreparedSideTable,
-    target: &LayoutTargetFacts,
-    demanded: &[DemandedLayoutStorage],
-) -> Result<(), Vec<Diagnostic>> {
-    let mut plans = CompiledLayoutPlans::default();
-    settle_demanded_layout_storage_plans_for_target_with_plans(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        prepared,
-        target,
-        demanded,
-        &mut plans,
-    )
-}
-
-/// Like [`settle_demanded_layout_storage_plans_for_target_from_side_tables`],
-/// reusing already-compiled policy invocations in `plans` across target scopes.
-#[allow(clippy::too_many_arguments)]
-pub fn settle_demanded_layout_storage_plans_for_target_with_plans(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    prepared: &mut PreparedSideTable,
-    target: &LayoutTargetFacts,
-    demanded: &[DemandedLayoutStorage],
-    plans: &mut CompiledLayoutPlans,
-) -> Result<(), Vec<Diagnostic>> {
-    if resolved.layout_storage_symbols.is_empty() || demanded.is_empty() {
-        return Ok(());
-    }
-    settle_demanded_layout_storage_plans_for_target_with_cache(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        prepared,
-        target,
-        demanded,
-        plans,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn settle_demanded_layout_storage_plans_for_target_with_cache(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
+/// overrides from specialized provider calls) for one specific target profile,
+/// reusing already-compiled policy invocations in `compiled_plans` across scopes.
+pub fn settle_demanded_layout_storage_plans_for_target(
+    inputs: crate::compile_time_invocations::TypedSideTableInputs<'_>,
     prepared: &mut PreparedSideTable,
     target: &LayoutTargetFacts,
     candidates: &[DemandedLayoutStorage],
     compiled_plans: &mut CompiledLayoutPlans,
 ) -> Result<(), Vec<Diagnostic>> {
+    let crate::compile_time_invocations::TypedSideTableInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+    } = inputs;
+    if resolved.layout_storage_symbols.is_empty() || candidates.is_empty() {
+        return Ok(());
+    }
     let mut root_items_by_symbol: Vec<(u32, syntax_trees::item::ItemHandle)> =
         Vec::with_capacity(syntax.roots.items.len());
     for &item_handle in &syntax.roots.items {
