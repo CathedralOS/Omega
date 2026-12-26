@@ -279,29 +279,66 @@ pub fn exact_cast_has_native_carriers(
 pub struct NativeInput<'a, T> {
     source: &'a T,
     geometry: &'a NativeGeometry<'a>,
-    structural_results: std::sync::OnceLock<Vec<StructuralProducer>>, // Lazily populated and sorted by `place` on first `structural_result_instructions` call.
-    operation_index: std::sync::OnceLock<Vec<OperationProducer>>, // Lazily populated and sorted by `operation` on first `instructions_by_operation` call.
-    structural_places_index: std::sync::OnceLock<Vec<(semantic_vocabulary::PlaceId, usize)>>, // Sorted `(place, index into signature.structural_places)`.
-    structural_params_index: std::sync::OnceLock<Vec<StructuralParamEntry>>, // Sorted by `place`.
-    descriptor_use_candidates: std::sync::OnceLock<Vec<semantic_vocabulary::PlaceId>>, // Sorted superset of places that may require a materialized descriptor.
+    structural_results: std::sync::OnceLock<KeyedMultiIndex<BlockPosition>>, // Lazily populated on first `structural_result_instructions` call.
+    operation_index: std::sync::OnceLock<KeyedMultiIndex<BlockPosition>>, // Lazily populated on first `instructions_by_operation` call.
+    structural_places_index: std::sync::OnceLock<KeyedMultiIndex<u32>>, // Maps `PlaceId` to indices into `signature.structural_places`.
+    structural_params_index: std::sync::OnceLock<KeyedMultiIndex<StructuralParamSlot>>, // Maps `PlaceId` to entry or block structural parameter slots.
+    descriptor_use_candidates: std::sync::OnceLock<arena::FlatFnvMap<u64, ()>>, // Superset of places that may require a materialized descriptor.
 }
 
-struct StructuralProducer {
-    place: semantic_vocabulary::PlaceId,
-    block: usize,    // Index into `source.blocks`.
-    position: usize, // Index into `source.blocks[block].instructions`.
+struct KeyedMultiIndex<V> {
+    rows: arena::FlatFnvMap<u64, u32>,
+    entries: arena::CsrTable<V>,
 }
 
-struct OperationProducer {
-    operation: semantic_vocabulary::OperationId,
-    block: usize,
-    position: usize,
+impl<V: Copy + Default> KeyedMultiIndex<V> {
+    fn from_pairs(pairs: Vec<(u64, V)>) -> Self {
+        let mut rows: arena::FlatFnvMap<u64, u32> = arena::FlatFnvMap::with_capacity(pairs.len());
+        let mut mapped: Vec<(u32, V)> = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            let row = if let Some(&existing) = rows.get(key) {
+                existing
+            } else {
+                let next = u32::try_from(rows.len()).expect("keyed multi-index row overflow");
+                rows.insert(key, next);
+                next
+            };
+            mapped.push((row, value));
+        }
+        let mut builder = arena::CsrBuilder::new(
+            u32::try_from(rows.len()).expect("keyed multi-index row count fits in u32"),
+        );
+        for &(row, _) in &mapped {
+            builder.count(row).expect("counted row within bounds");
+        }
+        let mut fill = builder
+            .start_fill::<V>()
+            .expect("keyed multi-index item count fits in u32");
+        for (row, value) in mapped {
+            fill.push(row, value).expect("scatter matches count pass");
+        }
+        let entries = fill
+            .finish()
+            .expect("scatter fills every counted multi-index entry");
+        Self { rows, entries }
+    }
+
+    #[inline]
+    fn get(&self, key: u64) -> &[V] {
+        self.rows.get(key).map_or(&[], |&row| self.entries.row(row))
+    }
 }
 
-struct StructuralParamEntry {
-    place: semantic_vocabulary::PlaceId,
-    block: Option<usize>, // `None` for entry `signature.parameters`, `Some(idx)` for `source.blocks[idx].structural_parameters`.
-    position: usize,
+#[derive(Clone, Copy, Default)]
+struct BlockPosition {
+    block: u32,    // Index into `source.blocks`.
+    position: u32, // Index into `source.blocks[block].instructions`.
+}
+
+#[derive(Clone, Copy, Default)]
+struct StructuralParamSlot {
+    block_plus_one: u32, // `0` for entry `signature.parameters`, `idx + 1` for `source.blocks[idx].structural_parameters`.
+    position: u32,
 }
 
 impl<'a, T> NativeInput<'a, T> {
@@ -342,30 +379,30 @@ impl<'a> NativeFunction<'a> {
         &self,
         place: semantic_vocabulary::PlaceId,
     ) -> impl Iterator<Item = &'a crate::LegalizedScalarInstruction> + '_ {
-        let rows = self.structural_results.get_or_init(|| {
+        let index = self.structural_results.get_or_init(|| {
             let mut rows = Vec::new();
             for (block, body) in self.source.blocks.iter().enumerate() {
+                let block = u32::try_from(block).expect("block count fits in u32");
                 for (position, row) in body.instructions.iter().enumerate() {
                     if let Some(result) = row.kind.get_structural_result() {
-                        rows.push(StructuralProducer {
-                            place: result.place,
-                            block,
-                            position,
-                        });
+                        rows.push((
+                            result.place.get(),
+                            BlockPosition {
+                                block,
+                                position: u32::try_from(position)
+                                    .expect("instruction count fits in u32"),
+                            },
+                        ));
                     }
                 }
             }
-            if !rows.is_sorted_by_key(|row| row.place) {
-                rows.sort_unstable_by_key(|row| row.place);
-            }
-            rows
+            KeyedMultiIndex::from_pairs(rows)
         });
-        let first = rows.partition_point(|row| row.place < place);
         let source = self.source;
-        rows[first..]
+        index
+            .get(place.get())
             .iter()
-            .take_while(move |row| row.place == place)
-            .map(move |row| &source.blocks[row.block].instructions[row.position])
+            .map(move |row| &source.blocks[row.block as usize].instructions[row.position as usize])
     }
 
     /// Every instruction with this `OperationId`, in block/instruction order, including duplicates.
@@ -373,28 +410,28 @@ impl<'a> NativeFunction<'a> {
         &self,
         operation: semantic_vocabulary::OperationId,
     ) -> impl Iterator<Item = &'a crate::LegalizedScalarInstruction> + '_ {
-        let rows = self.operation_index.get_or_init(|| {
+        let index = self.operation_index.get_or_init(|| {
             let mut rows = Vec::new();
             for (block, body) in self.source.blocks.iter().enumerate() {
+                let block = u32::try_from(block).expect("block count fits in u32");
                 for (position, row) in body.instructions.iter().enumerate() {
-                    rows.push(OperationProducer {
-                        operation: row.operation,
-                        block,
-                        position,
-                    });
+                    rows.push((
+                        row.operation.get(),
+                        BlockPosition {
+                            block,
+                            position: u32::try_from(position)
+                                .expect("instruction count fits in u32"),
+                        },
+                    ));
                 }
             }
-            if !rows.is_sorted_by_key(|row| (row.operation, row.block, row.position)) {
-                rows.sort_unstable_by_key(|row| (row.operation, row.block, row.position));
-            }
-            rows
+            KeyedMultiIndex::from_pairs(rows)
         });
-        let first = rows.partition_point(|row| row.operation < operation);
         let source = self.source;
-        rows[first..]
+        index
+            .get(operation.get())
             .iter()
-            .take_while(move |row| row.operation == operation)
-            .map(move |row| &source.blocks[row.block].instructions[row.position])
+            .map(move |row| &source.blocks[row.block as usize].instructions[row.position as usize])
     }
 
     /// Every `StructuralPlaceDeclaration` for `place`, preserving duplicates for fail-closed checks.
@@ -402,27 +439,28 @@ impl<'a> NativeFunction<'a> {
         &self,
         place: semantic_vocabulary::PlaceId,
     ) -> impl Iterator<Item = &'a terminal_psi::StructuralPlaceDeclaration> + '_ {
-        let rows = self.structural_places_index.get_or_init(|| {
+        let index = self.structural_places_index.get_or_init(|| {
             let Some(signature) = self.source.structural.as_ref() else {
-                return Vec::new();
+                return KeyedMultiIndex::from_pairs(Vec::new());
             };
-            let mut rows: Vec<_> = signature
+            let rows: Vec<_> = signature
                 .structural_places
                 .iter()
                 .enumerate()
-                .map(|(index, declaration)| (declaration.id, index))
+                .map(|(slot, declaration)| {
+                    (
+                        declaration.id.get(),
+                        u32::try_from(slot).expect("structural place count fits in u32"),
+                    )
+                })
                 .collect();
-            if !rows.is_sorted_by_key(|&(id, index)| (id, index)) {
-                rows.sort_unstable_by_key(|&(id, index)| (id, index));
-            }
-            rows
+            KeyedMultiIndex::from_pairs(rows)
         });
-        let first = rows.partition_point(|&(id, _)| id < place);
         let structural = self.source.structural.as_ref();
-        rows[first..]
+        index
+            .get(place.get())
             .iter()
-            .take_while(move |&(id, _)| *id == place)
-            .filter_map(move |&(_, index)| structural.map(|sig| &sig.structural_places[index]))
+            .filter_map(move |&slot| structural.map(|sig| &sig.structural_places[slot as usize]))
     }
 
     /// Every entry or block structural parameter declaring `place`, preserving duplicates for fail-closed checks.
@@ -435,68 +473,74 @@ impl<'a> NativeFunction<'a> {
             &'a terminal_psi::StructuralParameterDeclaration,
         ),
     > + '_ {
-        let rows = self.structural_params_index.get_or_init(|| {
+        let index = self.structural_params_index.get_or_init(|| {
             let mut rows = Vec::new();
             if let Some(signature) = self.source.structural.as_ref() {
                 for (position, parameter) in signature.parameters.iter().enumerate() {
-                    rows.push(StructuralParamEntry {
-                        place: parameter.semantic.place,
-                        block: None,
-                        position,
-                    });
+                    rows.push((
+                        parameter.semantic.place.get(),
+                        StructuralParamSlot {
+                            block_plus_one: 0,
+                            position: u32::try_from(position)
+                                .expect("entry parameter count fits in u32"),
+                        },
+                    ));
                 }
             }
             for (block, body) in self.source.blocks.iter().enumerate() {
+                let block_plus_one =
+                    u32::try_from(block + 1).expect("block count plus one fits in u32");
                 for (position, parameter) in body.structural_parameters.iter().enumerate() {
-                    rows.push(StructuralParamEntry {
-                        place: parameter.place,
-                        block: Some(block),
-                        position,
-                    });
+                    rows.push((
+                        parameter.place.get(),
+                        StructuralParamSlot {
+                            block_plus_one,
+                            position: u32::try_from(position)
+                                .expect("block parameter count fits in u32"),
+                        },
+                    ));
                 }
             }
-            if !rows.is_sorted_by_key(|row| row.place) {
-                rows.sort_unstable_by_key(|row| row.place);
-            }
-            rows
+            KeyedMultiIndex::from_pairs(rows)
         });
-        let first = rows.partition_point(|row| row.place < place);
         let source = self.source;
-        rows[first..]
-            .iter()
-            .take_while(move |row| row.place == place)
-            .filter_map(move |entry| match entry.block {
+        index.get(place.get()).iter().filter_map(move |entry| {
+            match entry.block_plus_one.checked_sub(1) {
                 None => source
                     .structural
                     .as_ref()
-                    .map(|sig| (None, &sig.parameters[entry.position].semantic)),
+                    .map(|sig| (None, &sig.parameters[entry.position as usize].semantic)),
                 Some(block_idx) => {
-                    let body = &source.blocks[block_idx];
-                    Some((Some(body.id), &body.structural_parameters[entry.position]))
+                    let body = &source.blocks[block_idx as usize];
+                    Some((
+                        Some(body.id),
+                        &body.structural_parameters[entry.position as usize],
+                    ))
                 }
-            })
+            }
+        })
     }
 
-    /// Conservative sorted superset of places that may require a materialized
+    /// Conservative superset of places that may require a materialized
     /// view descriptor (matches every arm of `established_view_input::requires_descriptor`).
     pub fn may_require_descriptor(&self, place: semantic_vocabulary::PlaceId) -> bool {
         let places = self.descriptor_use_candidates.get_or_init(|| {
-            let mut out = Vec::new();
-            let push_arg = |out: &mut Vec<semantic_vocabulary::PlaceId>,
+            let mut out = arena::FlatFnvMap::new();
+            let push_arg = |out: &mut arena::FlatFnvMap<u64, ()>,
                             argument: &crate::LegalizedScalarArgument| {
                 if let crate::LegalizedScalarArgument::Structural {
                     semantic, target, ..
                 } = argument
                     && (!semantic.path.is_empty() || target.shape == target.destination.shape)
                 {
-                    out.push(semantic.place);
+                    out.insert(semantic.place.get(), ());
                 }
             };
             for block in &self.source.blocks {
                 match &block.terminator {
                     crate::LegalizedScalarTerminator::Jump { successor, .. } => {
                         for binding in &successor.structural_bindings {
-                            out.push(binding.semantic.argument.place);
+                            out.insert(binding.semantic.argument.place.get(), ());
                         }
                     }
                     crate::LegalizedScalarTerminator::Conditional {
@@ -509,7 +553,7 @@ impl<'a> NativeFunction<'a> {
                             .iter()
                             .chain(when_false.structural_bindings.iter())
                         {
-                            out.push(binding.semantic.argument.place);
+                            out.insert(binding.semantic.argument.place.get(), ());
                         }
                     }
                     crate::LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
@@ -525,7 +569,7 @@ impl<'a> NativeFunction<'a> {
                         )]
                         match &returned.value {
                             crate::LegalizedScalarReturnValue::SharedDescriptor { place } => {
-                                out.push(*place);
+                                out.insert(place.get(), ());
                             }
                             crate::LegalizedScalarReturnValue::Structural {
                                 source:
@@ -533,7 +577,7 @@ impl<'a> NativeFunction<'a> {
                                         result, ..
                                     },
                             } => {
-                                out.push(result.place);
+                                out.insert(result.place.get(), ());
                             }
                             _ => {}
                         }
@@ -557,7 +601,7 @@ impl<'a> NativeFunction<'a> {
                         }
                         crate::LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
                             for argument in &call.structural_arguments {
-                                out.push(argument.place);
+                                out.insert(argument.place.get(), ());
                             }
                         }
                         crate::LegalizedScalarInstructionKind::EstablishReference {
@@ -571,7 +615,9 @@ impl<'a> NativeFunction<'a> {
                         | crate::LegalizedScalarInstructionKind::EstablishAccessReference {
                             source: argument,
                             ..
-                        } => out.push(argument.place),
+                        } => {
+                            out.insert(argument.place.get(), ());
+                        }
                         crate::LegalizedScalarInstructionKind::ByteSequenceLength {
                             source, ..
                         }
@@ -599,7 +645,7 @@ impl<'a> NativeFunction<'a> {
                             ..
                         } => {
                             if !source.path.is_empty() {
-                                out.push(source.place);
+                                out.insert(source.place.get(), ());
                             }
                         }
                         crate::LegalizedScalarInstructionKind::ActivateTaskRegister {
@@ -610,7 +656,7 @@ impl<'a> NativeFunction<'a> {
                         } => {
                             for argument in [gdt, task_state, scratch] {
                                 if !argument.path.is_empty() {
-                                    out.push(argument.place);
+                                    out.insert(argument.place.get(), ());
                                 }
                             }
                         }
@@ -621,7 +667,7 @@ impl<'a> NativeFunction<'a> {
                         } => {
                             for argument in [gdt, scratch] {
                                 if !argument.path.is_empty() {
-                                    out.push(argument.place);
+                                    out.insert(argument.place.get(), ());
                                 }
                             }
                         }
@@ -646,7 +692,7 @@ impl<'a> NativeFunction<'a> {
                             ..
                         } => {
                             if !path.is_empty() {
-                                out.push(*source);
+                                out.insert(source.get(), ());
                             }
                         }
                         crate::LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
@@ -655,7 +701,7 @@ impl<'a> NativeFunction<'a> {
                                 if let terminal_psi::RecordFieldValue::Structural(argument) =
                                     &field.value
                                 {
-                                    out.push(argument.place);
+                                    out.insert(argument.place.get(), ());
                                 }
                             }
                         }
@@ -664,7 +710,7 @@ impl<'a> NativeFunction<'a> {
                             ..
                         } => {
                             for argument in elements {
-                                out.push(argument.place);
+                                out.insert(argument.place.get(), ());
                             }
                         }
                         crate::LegalizedScalarInstructionKind::StructuralByteViewFieldStore {
@@ -674,13 +720,17 @@ impl<'a> NativeFunction<'a> {
                         | crate::LegalizedScalarInstructionKind::StructuralLeafCopy {
                             source,
                             ..
-                        } => out.push(*source),
+                        } => {
+                            out.insert(source.get(), ());
+                        }
                         crate::LegalizedScalarInstructionKind::PackedIntegerUnary {
                             source, ..
                         }
                         | crate::LegalizedScalarInstructionKind::PackedFloatUnary {
                             source, ..
-                        } => out.push(source.place),
+                        } => {
+                            out.insert(source.place.get(), ());
+                        }
                         crate::LegalizedScalarInstructionKind::PackedIntegerBinary {
                             left,
                             right,
@@ -691,8 +741,8 @@ impl<'a> NativeFunction<'a> {
                             right,
                             ..
                         } => {
-                            out.push(left.place);
-                            out.push(right.place);
+                            out.insert(left.place.get(), ());
+                            out.insert(right.place.get(), ());
                         }
                         crate::LegalizedScalarInstructionKind::PackedIntegerTernary {
                             a: first_operand,
@@ -706,25 +756,23 @@ impl<'a> NativeFunction<'a> {
                             c: third_operand,
                             ..
                         } => {
-                            out.push(first_operand.place);
-                            out.push(second_operand.place);
-                            out.push(third_operand.place);
+                            out.insert(first_operand.place.get(), ());
+                            out.insert(second_operand.place.get(), ());
+                            out.insert(third_operand.place.get(), ());
                         }
                         crate::LegalizedScalarInstructionKind::StoreStructuralField {
                             value,
                             ..
-                        } => out.push(*value),
+                        } => {
+                            out.insert(value.get(), ());
+                        }
                         _ => {}
                     }
                 }
             }
-            if !out.is_sorted() {
-                out.sort_unstable();
-            }
-            out.dedup();
             out
         });
-        places.binary_search(&place).is_ok()
+        places.contains_key(place.get())
     }
 }
 
