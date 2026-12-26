@@ -12,33 +12,197 @@ fn selector<'a>() -> Selector<'a> {
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
-        locals: vec![],
-        param_pointers: vec![],
-        readonly_param_places: vec![],
-        scalar_ref_descriptors: vec![],
-        primitive_locals: vec![],
-        block_structural_params: vec![],
+        places: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
         call_copy_base: 0,
         call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
-        place_types: vec![],
-        array_locals: vec![],
-        structural_arrays: vec![],
-        element_views: vec![],
         record_fields: vec![],
         sum_cases: vec![],
-        byte_locals: vec![],
-        value_types: Vec::new(),
+        values: Vec::new(),
         code: vec![],
-        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
+    }
+}
+
+impl Selector<'_> {
+    fn place_meta_mut(&mut self, place: PlaceId) -> &mut PlaceMeta {
+        match self
+            .places
+            .binary_search_by_key(&place, |entry| entry.place)
+        {
+            Ok(index) => &mut self.places[index],
+            Err(index) => {
+                self.places.insert(
+                    index,
+                    PlaceMeta {
+                        place,
+                        slot: None,
+                        structural_type: None,
+                        param_pointer: false,
+                        readonly_param: false,
+                        scalar_ref_descriptor: false,
+                        primitive_scalar: None,
+                        block_param: None,
+                        array_local: None,
+                        structural_array: None,
+                        element_view: None,
+                        byte_local: None,
+                    },
+                );
+                &mut self.places[index]
+            }
+        }
+    }
+
+    fn value_meta_mut(&mut self, id: ValueId) -> &mut ValueMeta {
+        match self.values.binary_search_by_key(&id, |entry| entry.id) {
+            Ok(index) => &mut self.values[index],
+            Err(index) => {
+                self.values.insert(
+                    index,
+                    ValueMeta {
+                        id,
+                        scalar_type: None,
+                        wide_slot: None,
+                    },
+                );
+                &mut self.values[index]
+            }
+        }
+    }
+
+    fn set_locals(&mut self, rows: impl IntoIterator<Item = (PlaceId, usize)>) {
+        for entry in &mut self.places {
+            entry.slot = None;
+        }
+        for (place, slot) in rows {
+            self.place_meta_mut(place).slot = Some(slot);
+        }
+    }
+
+    fn set_param_pointers(&mut self, places: impl IntoIterator<Item = PlaceId>) {
+        for entry in &mut self.places {
+            entry.param_pointer = false;
+        }
+        for place in places {
+            self.place_meta_mut(place).param_pointer = true;
+        }
+    }
+
+    fn set_readonly_param_places(&mut self, places: impl IntoIterator<Item = PlaceId>) {
+        for entry in &mut self.places {
+            entry.readonly_param = false;
+        }
+        for place in places {
+            self.place_meta_mut(place).readonly_param = true;
+        }
+    }
+
+    fn set_scalar_ref_descriptors(&mut self, places: impl IntoIterator<Item = PlaceId>) {
+        for entry in &mut self.places {
+            entry.scalar_ref_descriptor = false;
+        }
+        for place in places {
+            self.place_meta_mut(place).scalar_ref_descriptor = true;
+        }
+    }
+
+    #[allow(dead_code)]
+    fn set_primitive_locals(
+        &mut self,
+        rows: impl IntoIterator<Item = (PlaceId, ClosedScalarType)>,
+    ) {
+        for entry in &mut self.places {
+            entry.primitive_scalar = None;
+        }
+        for (place, scalar) in rows {
+            self.place_meta_mut(place).primitive_scalar = Some(scalar);
+        }
+    }
+
+    fn set_block_structural_params(
+        &mut self,
+        rows: impl IntoIterator<Item = (PlaceId, BlockParamKind)>,
+    ) {
+        for entry in &mut self.places {
+            entry.block_param = None;
+        }
+        for (place, kind) in rows {
+            self.place_meta_mut(place).block_param = Some(kind);
+        }
+    }
+
+    fn set_place_types(&mut self, rows: impl IntoIterator<Item = (PlaceId, StructuralTypeId)>) {
+        for entry in &mut self.places {
+            entry.structural_type = None;
+        }
+        for (place, ty) in rows {
+            self.place_meta_mut(place).structural_type = Some(ty);
+        }
+    }
+
+    fn set_array_locals(&mut self, rows: impl IntoIterator<Item = (PlaceId, ScalarArrayStorage)>) {
+        for entry in &mut self.places {
+            entry.array_local = None;
+        }
+        for (place, storage) in rows {
+            self.place_meta_mut(place).array_local = Some(storage);
+        }
+    }
+
+    fn set_structural_arrays(
+        &mut self,
+        rows: impl IntoIterator<Item = (PlaceId, StructuralArrayLayout)>,
+    ) {
+        for entry in &mut self.places {
+            entry.structural_array = None;
+        }
+        for (place, layout) in rows {
+            self.place_meta_mut(place).structural_array = Some(layout);
+        }
+    }
+
+    fn set_element_views(&mut self, rows: impl IntoIterator<Item = (PlaceId, LocalElementView)>) {
+        for entry in &mut self.places {
+            entry.element_view = None;
+        }
+        for (place, view) in rows {
+            self.place_meta_mut(place).element_view = Some(view);
+        }
+    }
+
+    fn set_byte_locals(&mut self, rows: impl IntoIterator<Item = (PlaceId, LocalByteSequence)>) {
+        for entry in &mut self.places {
+            entry.byte_local = None;
+        }
+        for (place, byte_local) in rows {
+            self.place_meta_mut(place).byte_local = Some(byte_local);
+        }
+    }
+
+    fn set_value_types(&mut self, rows: impl IntoIterator<Item = (ValueId, ClosedScalarType)>) {
+        for entry in &mut self.values {
+            entry.scalar_type = None;
+        }
+        for (id, ty) in rows {
+            self.value_meta_mut(id).scalar_type = Some(ty);
+        }
+    }
+
+    fn set_wide_values(&mut self, rows: impl IntoIterator<Item = (ValueId, usize)>) {
+        for entry in &mut self.values {
+            entry.wide_slot = None;
+        }
+        for (id, slot) in rows {
+            self.value_meta_mut(id).wide_slot = Some(slot);
+        }
     }
 }
 
@@ -125,9 +289,8 @@ fn returned_literal_survives_reuse_of_the_callee_frame() {
     ]);
     for (label, bytes) in [(first, expected.as_slice()), (second, b"other")] {
         let mut sel = selector();
-        sel.locals.push((slot, 0));
-        sel.byte_locals
-            .push((slot, LocalByteSequence::ViewSlot { writable: false }));
+        sel.set_locals([(slot, 0)]);
+        sel.set_byte_locals([(slot, LocalByteSequence::ViewSlot { writable: false })]);
         sel.code
             .extend([Instruction::Label(label), Instruction::EnterFrame]);
         sel.establish_byte_sequence_literal(slot, bytes).unwrap();
@@ -970,7 +1133,7 @@ fn bit_operations_execute_clz_ctz_and_bswap() {
     let v_out = ValueId::new(11).unwrap();
     let run_u128_narrow = |op: BitOp, val: u128| -> u64 {
         let mut sel = selector();
-        sel.wide_values = vec![(v_in, 0)];
+        sel.set_wide_values(vec![(v_in, 0)]);
         sel.wide_constant(v_in, semantic_vocabulary::IntegerValue::Unsigned(val))
             .unwrap();
         sel.bit_op(op, u128_ty, v_out, v_in).unwrap();
@@ -995,7 +1158,7 @@ fn bit_operations_execute_clz_ctz_and_bswap() {
     );
 
     let mut sel = selector();
-    sel.wide_values = vec![(v_in, 0), (v_out, 2)];
+    sel.set_wide_values(vec![(v_in, 0), (v_out, 2)]);
     let sample = 0x0102_0304_0506_0708_1112_1314_1516_1718u128;
     sel.wide_constant(v_in, semantic_vocabulary::IntegerValue::Unsigned(sample))
         .unwrap();
@@ -1119,7 +1282,7 @@ fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly()
     let p10 = PlaceId::new(10).unwrap();
     let p2 = PlaceId::new(2).unwrap();
     let p7 = PlaceId::new(7).unwrap();
-    sel.locals = vec![(p2, 1), (p7, 2), (p10, 0)];
+    sel.set_locals(vec![(p2, 1), (p7, 2), (p10, 0)]);
     sel.local_address(p10).unwrap();
     sel.local_address(p2).unwrap();
     sel.local_address(p7).unwrap();
@@ -1320,8 +1483,8 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
             .div_ceil(WORD_BYTES as usize)
             .max(1);
         let mut sel = selector();
-        sel.locals = vec![(place, 0)];
-        sel.array_locals = vec![(place, storage)];
+        sel.set_locals(vec![(place, 0)]);
+        sel.set_array_locals(vec![(place, storage)]);
 
         sel.establish_scalar_array(place, &[v(1), v(2), v(3)], storage)
             .unwrap();
@@ -1343,8 +1506,8 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
 
         // Runtime-index store into index 1, then fixed-index read of index 1.
         let mut sel_rw = selector();
-        sel_rw.locals = vec![(place, 0)];
-        sel_rw.array_locals = vec![(place, storage)];
+        sel_rw.set_locals(vec![(place, 0)]);
+        sel_rw.set_array_locals(vec![(place, storage)]);
         sel_rw
             .establish_scalar_array(place, &[v(1), v(2), v(3)], storage)
             .unwrap();
@@ -1393,8 +1556,8 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
         2,
     );
     let mut bad = selector();
-    bad.locals = vec![(place, 0)];
-    bad.array_locals = vec![(place, u16_storage)];
+    bad.set_locals(vec![(place, 0)]);
+    bad.set_array_locals(vec![(place, u16_storage)]);
     assert!(
         bad.read_local_scalar_array(place, &[StructuralPathSegment::FixedIndex(2)], &[], v(6))
             .is_err()
@@ -1611,7 +1774,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
         (f(4), 0x0123_4567_89ab_cdef),
     ] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0)];
+        sel.set_locals(vec![(p(1), 0)]);
         sel.record_fields = rec_fields.clone();
         sel.establish_fields(p(1), None, &inits).unwrap();
         sel.read_local_field(p(1), None, field_id, v(7)).unwrap();
@@ -1623,7 +1786,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
 
     // Store bool into previously Uninitialized field 5 and overwrite i32 field 3.
     let mut sel_store = selector();
-    sel_store.locals = vec![(p(1), 0)];
+    sel_store.set_locals(vec![(p(1), 0)]);
     sel_store.record_fields = rec_fields.clone();
     sel_store.establish_fields(p(1), None, &inits).unwrap();
     sel_store
@@ -1661,7 +1824,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     for byte_size in [24u32, 64, 65, 80] {
         let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
         let mut sel_zero = selector();
-        sel_zero.locals = vec![(p(1), 0)];
+        sel_zero.set_locals(vec![(p(1), 0)]);
         // Dirty the first and last word before zeroing.
         sel_zero.local_address(p(1)).unwrap();
         sel_zero.code.extend([
@@ -1691,16 +1854,16 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     // Local byte sequence literal (16-byte descriptor) + bounded owned buffer.
     let payload = b"Hello,Alpha";
     let mut sel_bytes = selector();
-    sel_bytes.locals = vec![(p(1), 0), (p(2), 4), (p(3), 7)];
-    sel_bytes.byte_locals = vec![
+    sel_bytes.set_locals(vec![(p(1), 0), (p(2), 4), (p(3), 7)]);
+    sel_bytes.set_byte_locals(vec![
         (p(1), LocalByteSequence::ViewSlot { writable: false }),
         (p(2), LocalByteSequence::BoundedOwned { capacity: 16 }),
         (p(3), LocalByteSequence::ViewSlot { writable: false }),
-    ];
-    sel_bytes.value_types = vec![
+    ]);
+    sel_bytes.set_value_types(vec![
         (v(3), ClosedScalarType::try_from(u8_scalar).unwrap()),
         (v(4), ClosedScalarType::try_from(u32_scalar).unwrap()),
-    ];
+    ]);
 
     // Literal length + 1-byte, 4-byte, and 8-byte reads + empty literal.
     sel_bytes
@@ -1719,8 +1882,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     let mut sel_lit_read = sel_bytes.code.clone();
     {
         let mut s = selector();
-        s.locals = sel_bytes.locals.clone();
-        s.byte_locals = sel_bytes.byte_locals.clone();
+        s.places = sel_bytes.places.clone();
         s.byte_sequence_read(
             p(1),
             v(1),
@@ -1737,9 +1899,8 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
 
     // Copy literal into BoundedOwned buffer, overwrite byte + u32, check length and read back.
     let mut sel_owned = selector();
-    sel_owned.locals = sel_bytes.locals.clone();
-    sel_owned.byte_locals = sel_bytes.byte_locals.clone();
-    sel_owned.value_types = sel_bytes.value_types.clone();
+    sel_owned.places = sel_bytes.places.clone();
+    sel_owned.values = sel_bytes.values.clone();
     sel_owned.zero_local_words(p(2), 24).unwrap();
     sel_owned
         .establish_byte_sequence_literal(p(1), payload)
@@ -1767,8 +1928,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     );
     // Verify BoundedOwned length reads back 11 from offset 0.
     let mut sel_owned_len = selector();
-    sel_owned_len.locals = sel_bytes.locals.clone();
-    sel_owned_len.byte_locals = sel_bytes.byte_locals.clone();
+    sel_owned_len.places = sel_bytes.places.clone();
     sel_owned_len.zero_local_words(p(2), 24).unwrap();
     sel_owned_len
         .establish_byte_sequence_literal(p(1), payload)
@@ -1969,7 +2129,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         (v(3), (-123_456i64) as u64),
     ];
     let mut sel_sum = selector();
-    sel_sum.locals = base_locals.clone();
+    sel_sum.set_locals(base_locals.clone());
     sel_sum.record_fields = fields_tbl.clone();
     sel_sum.sum_cases = cases_tbl.clone();
     sel_sum
@@ -1991,7 +2151,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         1
     );
     let mut sel_neg_mem = selector();
-    sel_neg_mem.locals = base_locals.clone();
+    sel_neg_mem.set_locals(base_locals.clone());
     sel_neg_mem.record_fields = fields_tbl.clone();
     sel_neg_mem.sum_cases = cases_tbl.clone();
     sel_neg_mem
@@ -2014,7 +2174,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
 
     // Direct common field read (case = None) and case payload read (case = Some(c(2))).
     let mut sel_read = selector();
-    sel_read.locals = base_locals.clone();
+    sel_read.set_locals(base_locals.clone());
     sel_read.record_fields = fields_tbl.clone();
     sel_read.sum_cases = cases_tbl.clone();
     sel_read
@@ -2032,7 +2192,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     let f11_off = sum_layout.cases[1].fields[0].byte_offset;
     let f12_off = sum_layout.cases[1].fields[1].byte_offset;
     let mut sel_disp = selector();
-    sel_disp.locals = base_locals.clone();
+    sel_disp.set_locals(base_locals.clone());
     sel_disp.record_fields = fields_tbl.clone();
     sel_disp.sum_cases = cases_tbl.clone();
     sel_disp
@@ -2100,12 +2260,12 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     // such field to consume the selector.
     let mut selected = Selector {
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
-        place_types: vec![(p(1), sum_id), (p(2), inner_id)],
-        locals: base_locals.clone(),
         record_fields: fields_tbl.clone(),
         sum_cases: cases_tbl.clone(),
         ..selector()
     };
+    selected.set_place_types(vec![(p(1), sum_id), (p(2), inner_id)]);
+    selected.set_locals(base_locals.clone());
     let payload = [StructuralPathSegment::Case(c(2))];
     selected
         .establish_case(p(1), c(2), &case2_inits, &sum_layout)
@@ -2140,9 +2300,8 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         access: StructuralAccess::Owned,
         path: vec![StructuralPathSegment::Case(c(3))],
     };
-    selected
-        .byte_locals
-        .push((p(4), LocalByteSequence::ViewSlot { writable: false }));
+    selected.place_meta_mut(p(4)).byte_local =
+        Some(LocalByteSequence::ViewSlot { writable: false });
     selected
         .establish_byte_sequence_literal(p(4), b"payload")
         .unwrap();
@@ -2251,7 +2410,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         ),
     ] {
         let mut sel_zs = selector();
-        sel_zs.locals = vec![(p(1), 0)];
+        sel_zs.set_locals(vec![(p(1), 0)]);
         sel_zs.sum_cases = vec![((p(1), c(1)), 0), ((p(1), c(2)), 1)];
         sel_zs.record_fields = vec![(
             (p(1), Some(c(2)), f(30)),
@@ -2292,7 +2451,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         );
 
         let mut sel_zs_disp = selector();
-        sel_zs_disp.locals = sel_zs.locals.clone();
+        sel_zs_disp.places = sel_zs.places.clone();
         sel_zs_disp.sum_cases = sel_zs.sum_cases.clone();
         sel_zs_disp.record_fields = sel_zs.record_fields.clone();
         sel_zs_disp
@@ -2344,7 +2503,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
 
     // 3. Nested structural field init + StoreStructuralField + unrolled & looped byte copies.
     let mut sel_copy = selector();
-    sel_copy.locals = base_locals.clone();
+    sel_copy.set_locals(base_locals.clone());
     sel_copy.record_fields = fields_tbl.clone();
     sel_copy.sum_cases = cases_tbl.clone();
     // Establish inner record p(2) = { f1 = 0x1122334455667788, f2 = -777 }
@@ -2399,7 +2558,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     // word. The last copied byte and the following sentinel must survive.
     for size in [16u32, 24, 40, 45, 47] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 6)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 6)]);
         for (place, offset, byte) in [(p(1), size - 1, 0xab), (p(2), size, 0xcd)] {
             sel.local_address(place).unwrap();
             sel.code.extend([
@@ -2476,7 +2635,11 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
 
     // 1. HostedWriteByteI32 emits opcode 0x12 WRITE bytes to Alpha stdout.
     let mut sel_write = selector();
-    sel_write.value_types = vec![(v(1), i32_closed), (v(2), i32_closed), (v(3), i32_closed)];
+    sel_write.set_value_types(vec![
+        (v(1), i32_closed),
+        (v(2), i32_closed),
+        (v(3), i32_closed),
+    ]);
     sel_write.hosted_write_byte_i32(false, v(1)).unwrap();
     sel_write.hosted_write_byte_i32(false, v(2)).unwrap();
     sel_write.hosted_write_byte_i32(false, v(3)).unwrap();
@@ -2495,7 +2658,7 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
     assert_eq!(out, b"OK\n");
     // Fail-closed: non-unit result or non-i32 source.
     assert!(sel_write.hosted_write_byte_i32(true, v(1)).is_err());
-    sel_write.value_types = vec![(v(4), u8_closed)];
+    sel_write.set_value_types(vec![(v(4), u8_closed)]);
     assert!(sel_write.hosted_write_byte_i32(false, v(4)).is_err());
 
     // 2. Subslice (read-only + writable views), concatenation, and byte equality.
@@ -2507,7 +2670,7 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
     // p(6): literal "Hello, Alpha?" (13B, 2 words)
     // p(7): writable ViewSlot subslice of p(4)[7..13] (2 words)
     let mut sel = selector();
-    sel.locals = vec![
+    sel.set_locals(vec![
         (p(1), 0),
         (p(2), 3),
         (p(3), 7),
@@ -2515,8 +2678,8 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
         (p(5), 13),
         (p(6), 17),
         (p(7), 21),
-    ];
-    sel.byte_locals = vec![
+    ]);
+    sel.set_byte_locals(vec![
         (p(1), LocalByteSequence::ViewSlot { writable: false }),
         (p(2), LocalByteSequence::ViewSlot { writable: false }),
         (p(3), LocalByteSequence::ViewSlot { writable: false }),
@@ -2524,8 +2687,8 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
         (p(5), LocalByteSequence::ViewSlot { writable: false }),
         (p(6), LocalByteSequence::ViewSlot { writable: false }),
         (p(7), LocalByteSequence::ViewSlot { writable: true }),
-    ];
-    sel.value_types = vec![(v(10), u8_closed)];
+    ]);
+    sel.set_value_types(vec![(v(10), u8_closed)]);
 
     sel.establish_byte_sequence_literal(p(1), b"Hello, ")
         .unwrap();
@@ -2622,8 +2785,11 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
     for &sample in pred_samples {
         for predicate in ByteSequencePredicate::ALL {
             let mut sp = selector();
-            sp.locals = vec![(p(1), 0)];
-            sp.byte_locals = vec![(p(1), LocalByteSequence::ViewSlot { writable: false })];
+            sp.set_locals(vec![(p(1), 0)]);
+            sp.set_byte_locals(vec![(
+                p(1),
+                LocalByteSequence::ViewSlot { writable: false },
+            )]);
             sp.establish_byte_sequence_literal(p(1), sample).unwrap();
             sp.byte_sequence_length(p(1), 8, v(1)).unwrap();
             sp.byte_sequence_predicate(&whole(p(1), v(1)), predicate, v(2))
@@ -2763,10 +2929,14 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
 
     // 1. FixedArray -> Mutable ElementView -> Subslice [1..4] -> Write index 1 (backing index 2) -> Read back via backing array and subslice.
     let mut sel = selector();
-    sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)];
-    sel.array_locals = vec![(p(1), array_storage)];
-    sel.element_views = vec![(p(2), mut_view), (p(3), mut_view), (p(4), shared_view)];
-    sel.value_types = vec![(v(7), i32_closed)];
+    sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)]);
+    sel.set_array_locals(vec![(p(1), array_storage)]);
+    sel.set_element_views(vec![
+        (p(2), mut_view),
+        (p(3), mut_view),
+        (p(4), shared_view),
+    ]);
+    sel.set_value_types(vec![(v(7), i32_closed)]);
 
     sel.establish_scalar_array(p(1), &[v(1), v(2), v(3), v(4)], array_storage)
         .unwrap();
@@ -2817,9 +2987,9 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
     rec_fields.sort_unstable_by_key(|&(key, _)| key);
 
     let mut sel_arr = selector();
-    sel_arr.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 8)];
+    sel_arr.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 8)]);
     sel_arr.record_fields = rec_fields;
-    sel_arr.structural_arrays = vec![(p(3), struct_arr_layout)];
+    sel_arr.set_structural_arrays(vec![(p(3), struct_arr_layout)]);
     sel_arr
         .establish_fields(
             p(1),
@@ -3030,39 +3200,37 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
-        locals: vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)],
-        param_pointers: vec![],
-        readonly_param_places: vec![],
-        scalar_ref_descriptors: vec![],
-        primitive_locals: vec![],
-        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
         call_copy_base: 0,
         call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
-        place_types: vec![
-            (p(1), arr_u16_ty),
-            (p(2), view_u16_shared),
-            (p(3), view_u16_mut),
-            (p(4), view_u8_shared),
-        ],
-        array_locals: vec![(p(1), arr_storage)],
-        structural_arrays: vec![],
-        element_views: vec![(p(2), view_shared_layout), (p(3), view_mut_layout)],
         record_fields: vec![],
         sum_cases: vec![],
-        byte_locals: vec![(p(4), LocalByteSequence::ViewSlot { writable: false })],
-        value_types: vec![(v(5), u64_closed)],
         code: vec![],
-        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
+        places: vec![],
+        values: Vec::new(),
     };
+    sel.set_locals(vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)]);
+    sel.set_place_types(vec![
+        (p(1), arr_u16_ty),
+        (p(2), view_u16_shared),
+        (p(3), view_u16_mut),
+        (p(4), view_u8_shared),
+    ]);
+    sel.set_array_locals(vec![(p(1), arr_storage)]);
+    sel.set_element_views(vec![(p(2), view_shared_layout), (p(3), view_mut_layout)]);
+    sel.set_byte_locals(vec![(
+        p(4),
+        LocalByteSequence::ViewSlot { writable: false },
+    )]);
+    sel.set_value_types(vec![(v(5), u64_closed)]);
     sel.establish_scalar_array(p(1), &[v(1), v(2), v(3), v(4)], arr_storage)
         .unwrap();
     let shared_arg = |place| StructuralArgument {
@@ -3147,51 +3315,44 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
-        locals: vec![
-            (p(1), 0),
-            (p(2), 2),
-            (p(3), 4),
-            (p(4), 8),
-            (p(5), 9),
-            (p(6), 13),
-        ],
-        param_pointers: vec![],
-        readonly_param_places: vec![],
-        scalar_ref_descriptors: vec![],
-        primitive_locals: vec![],
-        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
         call_copy_base: 0,
         call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
-        place_types: vec![
-            (p(1), rec_ty),
-            (p(2), rec_ty),
-            (p(3), rec_arr_ty),
-            (p(4), ref_rec_arr_ty),
-            (p(5), view_u8_shared),
-            (p(6), view_u8_shared),
-        ],
-        array_locals: vec![],
-        structural_arrays: vec![(p(3), struct_arr_layout)],
-        element_views: vec![],
         record_fields: rec_fields,
         sum_cases: vec![],
-        byte_locals: vec![
-            (p(5), LocalByteSequence::ViewSlot { writable: false }),
-            (p(6), LocalByteSequence::ViewSlot { writable: false }),
-        ],
-        value_types: vec![],
         code: vec![],
-        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
+        places: vec![],
+        values: Vec::new(),
     };
+    sel_proj.set_locals(vec![
+        (p(1), 0),
+        (p(2), 2),
+        (p(3), 4),
+        (p(4), 8),
+        (p(5), 9),
+        (p(6), 13),
+    ]);
+    sel_proj.set_place_types(vec![
+        (p(1), rec_ty),
+        (p(2), rec_ty),
+        (p(3), rec_arr_ty),
+        (p(4), ref_rec_arr_ty),
+        (p(5), view_u8_shared),
+        (p(6), view_u8_shared),
+    ]);
+    sel_proj.set_structural_arrays(vec![(p(3), struct_arr_layout)]);
+    sel_proj.set_byte_locals(vec![
+        (p(5), LocalByteSequence::ViewSlot { writable: false }),
+        (p(6), LocalByteSequence::ViewSlot { writable: false }),
+    ]);
     sel_proj
         .establish_fields(
             p(1),
@@ -3321,52 +3482,47 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
-        locals: vec![
-            (p(1), 0),
-            (p(2), 2),
-            (p(3), 4),
-            (p(4), 8),
-            (p(5), 10),
-            (p(6), 11),
-        ],
-        param_pointers: vec![p(5)],
-        readonly_param_places: vec![p(5)],
-        scalar_ref_descriptors: vec![],
-        primitive_locals: vec![],
-        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
         call_copy_base: 0,
         call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
-        place_types: vec![
-            (p(1), rec_ty),
-            (p(2), rec_ty),
-            (p(3), rec_arr_ty),
-            (p(4), view_rec_shared),
-            (p(5), view_rec_shared),
-            (p(6), view_rec_mut),
-        ],
-        array_locals: vec![],
-        structural_arrays: vec![(p(3), struct_arr_layout)],
-        element_views: vec![
-            (p(4), rec_view_shared_layout),
-            (p(5), rec_view_shared_layout),
-            (p(6), rec_view_mut_layout),
-        ],
         record_fields: rec_fields_param,
         sum_cases: vec![],
-        byte_locals: vec![],
-        value_types: vec![],
         code: vec![],
-        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
+        places: vec![],
+        values: Vec::new(),
     };
+    sel_param.set_locals(vec![
+        (p(1), 0),
+        (p(2), 2),
+        (p(3), 4),
+        (p(4), 8),
+        (p(5), 10),
+        (p(6), 11),
+    ]);
+    sel_param.set_param_pointers(vec![p(5)]);
+    sel_param.set_readonly_param_places(vec![p(5)]);
+    sel_param.set_place_types(vec![
+        (p(1), rec_ty),
+        (p(2), rec_ty),
+        (p(3), rec_arr_ty),
+        (p(4), view_rec_shared),
+        (p(5), view_rec_shared),
+        (p(6), view_rec_mut),
+    ]);
+    sel_param.set_structural_arrays(vec![(p(3), struct_arr_layout)]);
+    sel_param.set_element_views(vec![
+        (p(4), rec_view_shared_layout),
+        (p(5), rec_view_shared_layout),
+        (p(6), rec_view_mut_layout),
+    ]);
     sel_param
         .establish_fields(
             p(1),
@@ -3550,64 +3706,58 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
-        locals: vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)],
-        param_pointers: vec![p(3), p(4), p(5)],
-        readonly_param_places: vec![p(3)],
-        scalar_ref_descriptors: vec![],
-        primitive_locals: vec![],
-        block_structural_params: vec![
-            (p(1), BlockParamKind::Owned { byte_size: 16 }),
-            (p(2), BlockParamKind::Owned { byte_size: 16 }),
-            (
-                p(3),
-                BlockParamKind::Borrowed {
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: rec_ty,
-                },
-            ),
-            (
-                p(4),
-                BlockParamKind::Borrowed {
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type: rec_ty,
-                },
-            ),
-            (
-                p(5),
-                BlockParamKind::Borrowed {
-                    access: StructuralAccess::MutableBorrow,
-                    structural_type: rec_ty,
-                },
-            ),
-        ],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
         call_copy_base: 0,
         call_copy_words: 0,
         owned_binding_scratch_base: 7,
         owned_binding_scratch_words: 4,
-        place_types: vec![
-            (p(1), rec_ty),
-            (p(2), rec_ty),
-            (p(3), rec_ty),
-            (p(4), rec_ty),
-            (p(5), rec_ty),
-        ],
-        array_locals: vec![],
-        structural_arrays: vec![],
-        element_views: vec![],
         record_fields: rec_fields,
         sum_cases: vec![],
-        byte_locals: vec![],
-        value_types: vec![],
         code: vec![],
-        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
+        places: vec![],
+        values: Vec::new(),
     };
+    sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)]);
+    sel.set_param_pointers(vec![p(3), p(4), p(5)]);
+    sel.set_readonly_param_places(vec![p(3)]);
+    sel.set_block_structural_params(vec![
+        (p(1), BlockParamKind::Owned { byte_size: 16 }),
+        (p(2), BlockParamKind::Owned { byte_size: 16 }),
+        (
+            p(3),
+            BlockParamKind::Borrowed {
+                access: StructuralAccess::SharedBorrow,
+                structural_type: rec_ty,
+            },
+        ),
+        (
+            p(4),
+            BlockParamKind::Borrowed {
+                access: StructuralAccess::SharedBorrow,
+                structural_type: rec_ty,
+            },
+        ),
+        (
+            p(5),
+            BlockParamKind::Borrowed {
+                access: StructuralAccess::MutableBorrow,
+                structural_type: rec_ty,
+            },
+        ),
+    ]);
+    sel.set_place_types(vec![
+        (p(1), rec_ty),
+        (p(2), rec_ty),
+        (p(3), rec_ty),
+        (p(4), rec_ty),
+        (p(5), rec_ty),
+    ]);
 
     // Fail-closed: cannot bind shared-borrow place p(3) to mutable block parameter p(5).
     assert!(
@@ -4042,41 +4192,38 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
-        locals: vec![(p(1), 0), (p(2), holder_words), (p(3), holder_words + 4)],
-        param_pointers: vec![],
-        readonly_param_places: vec![],
-        scalar_ref_descriptors: vec![],
-        primitive_locals: vec![],
-        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
         call_copy_base: 0,
         call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
-        place_types: vec![
-            (p(1), holder_ty),
-            (p(2), shared_view_ty),
-            (p(3), shared_view_ty),
-        ],
-        array_locals: vec![],
-        structural_arrays: vec![],
-        element_views: vec![],
         record_fields: vec![],
         sum_cases: vec![],
-        byte_locals: vec![
-            (p(2), LocalByteSequence::ViewSlot { writable: false }),
-            (p(3), LocalByteSequence::ViewSlot { writable: false }),
-        ],
-        value_types: vec![(v(4), u8_closed)],
         code: vec![],
-        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
+        places: vec![],
+        values: Vec::new(),
     };
+    sel.set_locals(vec![
+        (p(1), 0),
+        (p(2), holder_words),
+        (p(3), holder_words + 4),
+    ]);
+    sel.set_place_types(vec![
+        (p(1), holder_ty),
+        (p(2), shared_view_ty),
+        (p(3), shared_view_ty),
+    ]);
+    sel.set_byte_locals(vec![
+        (p(2), LocalByteSequence::ViewSlot { writable: false }),
+        (p(3), LocalByteSequence::ViewSlot { writable: false }),
+    ]);
+    sel.set_value_types(vec![(v(4), u8_closed)]);
     let owned_holder = StructuralArgument {
         place: p(1),
         access: StructuralAccess::Owned,
@@ -4306,32 +4453,23 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
         native_geometry: Some(native_geometry),
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
-        locals: vec![(p(1), 0), (p(2), 1)],
-        param_pointers: vec![],
-        readonly_param_places: vec![],
-        scalar_ref_descriptors: vec![],
-        primitive_locals: vec![],
-        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
         call_copy_base: 0,
         call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
-        place_types: vec![(p(1), ty(1)), (p(2), ty(2))],
-        array_locals: vec![],
-        structural_arrays: vec![],
-        element_views: vec![],
         record_fields: vec![],
         sum_cases: vec![],
-        byte_locals: vec![],
-        value_types: vec![],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
         code: vec![],
-        wide_values: Vec::new(),
         next_label: 0,
+        places: vec![],
+        values: Vec::new(),
     };
+    sel.set_locals(vec![(p(1), 0), (p(2), 1)]);
+    sel.set_place_types(vec![(p(1), ty(1)), (p(2), ty(2))]);
 
     let loc1 = StructuralArgument {
         place: p(1),
@@ -4599,24 +4737,24 @@ fn raw_borrows_execute_on_alpha_vm() {
     // 2. BorrowAt (scalar @u32 + slice @[u32]) and UpgradeMutability (scalar @u32 -> @mutable u32, slice @[u32] -> @mutable [u32]).
     let mut bsel = selector();
     bsel.resolver = Some(resolver);
-    bsel.locals = vec![
+    bsel.set_locals(vec![
         (p(1), 0), // backing 2x u32 (1 word)
         (p(2), 1), // shared @u32 (2 words: {addr, codec})
         (p(3), 3), // upgraded @mutable u32 (2 words)
         (p(4), 5), // shared @[u32] (2 words: {base, len})
         (p(5), 7), // upgraded @mutable [u32] (2 words)
-    ];
-    bsel.place_types = vec![
+    ]);
+    bsel.set_place_types(vec![
         (p(1), u64_ty),
         (p(2), shared_u32_ref),
         (p(3), mut_u32_ref),
         (p(4), shared_u32_slice),
         (p(5), mut_u32_slice),
-    ];
-    bsel.scalar_ref_descriptors = vec![p(2), p(3)];
-    bsel.readonly_param_places = vec![p(2)];
-    bsel.element_views = vec![(p(4), shared_view), (p(5), mut_view)];
-    bsel.value_types = vec![(v(2), u32_closed), (v(4), u32_closed)];
+    ]);
+    bsel.set_scalar_ref_descriptors(vec![p(2), p(3)]);
+    bsel.set_readonly_param_places(vec![p(2)]);
+    bsel.set_element_views(vec![(p(4), shared_view), (p(5), mut_view)]);
+    bsel.set_value_types(vec![(v(2), u32_closed), (v(4), u32_closed)]);
 
     // Obtain address of p(1) into v(1).
     bsel.local_address(p(1)).unwrap();
@@ -4715,14 +4853,18 @@ fn raw_borrows_execute_on_alpha_vm() {
     let rec_resolver = StructuralLayoutResolver::new(&rec_rows).unwrap();
     let mut rsel = selector();
     rsel.resolver = Some(rec_resolver);
-    rsel.locals = vec![
+    rsel.set_locals(vec![
         (p(1), 0), // backing record (8 bytes = 1 word)
         (p(2), 1), // shared @Record (1 word pointer)
         (p(3), 2), // upgraded @mutable Record (1 word pointer)
-    ];
-    rsel.place_types = vec![(p(1), rec_ty), (p(2), shared_rec_ref), (p(3), mut_rec_ref)];
-    rsel.readonly_param_places = vec![p(2)];
-    rsel.value_types = vec![(v(2), u32_closed), (v(3), u32_closed)];
+    ]);
+    rsel.set_place_types(vec![
+        (p(1), rec_ty),
+        (p(2), shared_rec_ref),
+        (p(3), mut_rec_ref),
+    ]);
+    rsel.set_readonly_param_places(vec![p(2)]);
+    rsel.set_value_types(vec![(v(2), u32_closed), (v(3), u32_closed)]);
     rsel.local_address(p(1)).unwrap();
     rsel.code.push(Instruction::Mov(Value(v(1)), SCRATCH));
     rsel.borrow_at(p(2), v(1), None).unwrap();
@@ -4861,8 +5003,8 @@ fn activation_claims_execute_on_alpha_vm() {
         let mut sel = selector();
         sel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
         // total = 24 (sum) + 8 (backing len) + 32 (payload) = 64 bytes = 8 words.
-        sel.locals = vec![(p(1), 0)];
-        sel.value_types = vec![(v(1), u64_closed), (v(2), u32_closed)];
+        sel.set_locals(vec![(p(1), 0)]);
+        sel.set_value_types(vec![(v(1), u64_closed), (v(2), u32_closed)]);
 
         // Pre-poison backing length and payload words to verify zero_local_words clears them.
         sel.code
@@ -4932,8 +5074,8 @@ fn activation_claims_execute_on_alpha_vm() {
     // 2. Fail-closed validation for EstablishActivationClaim.
     let mut bad_sel = selector();
     bad_sel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
-    bad_sel.locals = vec![(p(1), 0)];
-    bad_sel.value_types = vec![(v(1), i64_closed), (v(2), u64_closed)];
+    bad_sel.set_locals(vec![(p(1), 0)]);
+    bad_sel.set_value_types(vec![(v(1), i64_closed), (v(2), u64_closed)]);
     // Non-u64 committed value must be rejected.
     assert!(
         bad_sel
@@ -5006,11 +5148,11 @@ fn activation_claims_execute_on_alpha_vm() {
     };
 
     let mut dsel = selector();
-    dsel.locals = vec![
+    dsel.set_locals(vec![
         (p(1), 0), // source descriptor (2 words)
         (p(2), 2), // split result (5 words = 40 bytes)
         (p(3), 7), // merge result (3 words = 24 bytes)
-    ];
+    ]);
     dsel.store_place_u64(p(1), 0, Value(v(1))).unwrap();
     dsel.store_place_u64(p(1), 8, Value(v(2))).unwrap();
     dsel.divide_activation_claim(p(2), p(1), &split_layout, true)
@@ -5237,31 +5379,31 @@ fn storage_and_access_references_execute_on_alpha_vm() {
     // same-width @u8 -> @i8 reinterpretation (0xFE -> -2), and byte-window @Record.
     let mut ssel = selector();
     ssel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
-    ssel.locals = vec![
+    ssel.set_locals(vec![
         (p(1), 0), // [u8; 8] = 1 word (0x1234_5678_0000_00FE)
         (p(2), 1), // @u32 (2 words)
         (p(3), 3), // @u8 (2 words)
         (p(4), 5), // @i8 reinterpreted from @u8 (2 words)
         (p(5), 7), // @Record byte-window at offset 0 (1 word)
         (p(6), 8), // @mutable u32 for readonly fail-closed check (2 words)
-    ];
-    ssel.place_types = vec![
+    ]);
+    ssel.set_place_types(vec![
         (p(1), bytes8_ty),
         (p(2), ref_u32_shared),
         (p(3), ref_u8_shared),
         (p(4), ref_i8_shared),
         (p(5), ref_rec_shared),
         (p(6), ref_u32_mut),
-    ];
-    ssel.scalar_ref_descriptors = vec![p(2), p(3), p(4), p(6)];
-    ssel.value_types = vec![
+    ]);
+    ssel.set_scalar_ref_descriptors(vec![p(2), p(3), p(4), p(6)]);
+    ssel.set_value_types(vec![
         (v(1), u64_closed),
         (v(2), u64_closed),
         (v(3), i64_closed),
         (v(10), u32_closed),
         (v(11), u8_closed),
         (v(12), u32_closed),
-    ];
+    ]);
 
     // Seed p(1) with 0x1234_5678_0000_00FE (low byte 0xFE = -2 as i8, upper u32 = 0x1234_5678).
     ssel.code
@@ -5373,7 +5515,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
         )
         .is_err()
     );
-    ssel.readonly_param_places = vec![p(1)];
+    ssel.set_readonly_param_places(vec![p(1)]);
     assert!(
         ssel.establish_storage_reference(
             p(6),
@@ -5393,20 +5535,24 @@ fn storage_and_access_references_execute_on_alpha_vm() {
     // plus BorrowedExtent / Owned / Shared->Mutable fail-closed checks.
     let mut asel = selector();
     asel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
-    asel.locals = vec![
+    asel.set_locals(vec![
         (p(1), 0), // backing Record (1 word)
         (p(2), 1), // Resident owner { base @ +0, len @ +8 } (2 words)
         (p(3), 3), // @mutable Record from Resident (1 word)
         (p(4), 4), // @u32 from Resident (2 words)
-    ];
-    asel.place_types = vec![
+    ]);
+    asel.set_place_types(vec![
         (p(1), rec_ty),
         (p(2), owner_ty),
         (p(3), ref_rec_mut),
         (p(4), ref_u32_shared),
-    ];
-    asel.scalar_ref_descriptors = vec![p(4)];
-    asel.value_types = vec![(v(1), u32_closed), (v(2), u32_closed), (v(3), u32_closed)];
+    ]);
+    asel.set_scalar_ref_descriptors(vec![p(4)]);
+    asel.set_value_types(vec![
+        (v(1), u32_closed),
+        (v(2), u32_closed),
+        (v(3), u32_closed),
+    ]);
 
     // Populate owner.base = &p(1), owner.len = 8.
     asel.local_address(p(1)).unwrap();
@@ -5592,11 +5738,11 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     ];
     for rel in rels {
         let mut sel = selector();
-        sel.value_types = vec![
+        sel.set_value_types(vec![
             (v(1), f32_closed),
             (v(2), f32_closed),
             (v(3), ClosedScalarType::Boolean),
-        ];
+        ]);
         sel.ieee_float_compare(v(3), rel, IeeeFloatFormat::Binary32, v(1), v(2))
             .unwrap();
         for &a in f32_samples {
@@ -5642,11 +5788,11 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     ];
     for rel in rels {
         let mut sel = selector();
-        sel.value_types = vec![
+        sel.set_value_types(vec![
             (v(1), f64_closed),
             (v(2), f64_closed),
             (v(3), ClosedScalarType::Boolean),
-        ];
+        ]);
         sel.ieee_float_compare(v(3), rel, IeeeFloatFormat::Binary64, v(1), v(2))
             .unwrap();
         for &a in f64_samples {
@@ -5686,8 +5832,8 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     ];
     {
         let mut csel = selector();
-        csel.locals = vec![(p(1), 0)];
-        csel.value_types = vec![(v(1), f32_closed)];
+        csel.set_locals(vec![(p(1), 0)]);
+        csel.set_value_types(vec![(v(1), f32_closed)]);
         csel.ieee_float_classify(
             p(1),
             class_ty,
@@ -5720,8 +5866,8 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     ];
     {
         let mut csel = selector();
-        csel.locals = vec![(p(1), 0)];
-        csel.value_types = vec![(v(1), f64_closed)];
+        csel.set_locals(vec![(p(1), 0)]);
+        csel.set_value_types(vec![(v(1), f64_closed)]);
         csel.ieee_float_classify(
             p(1),
             class_ty,
@@ -5749,7 +5895,7 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     };
     {
         let mut tsel = selector();
-        tsel.value_types = vec![(v(1), f32_closed), (v(3), f32_closed)];
+        tsel.set_value_types(vec![(v(1), f32_closed), (v(3), f32_closed)]);
         tsel.float_result_policy(v(3), IeeeFloatFormat::Binary32, trap_policy)
             .unwrap();
         // Finite f32 (with dirty upper bits) passes through masked.
@@ -5797,11 +5943,11 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     }
     {
         let mut ssel = selector();
-        ssel.value_types = vec![
+        ssel.set_value_types(vec![
             (v(1), f64_closed),
             (v(2), ClosedScalarType::Boolean),
             (v(3), f64_closed),
-        ];
+        ]);
         ssel.float_result_policy(v(3), IeeeFloatFormat::Binary64, sat_policy)
             .unwrap();
         // eligible = 1: +/-Inf saturate to +/-f64::MAX; NaN & finite stay unchanged.
@@ -5850,8 +5996,12 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
 
     // 4. Fail-closed validation checks.
     let mut bad = selector();
-    bad.locals = vec![(p(1), 0)];
-    bad.value_types = vec![(v(1), u64_closed), (v(2), f64_closed), (v(3), u64_closed)];
+    bad.set_locals(vec![(p(1), 0)]);
+    bad.set_value_types(vec![
+        (v(1), u64_closed),
+        (v(2), f64_closed),
+        (v(3), u64_closed),
+    ]);
     assert!(
         bad.ieee_float_compare(v(3), Rel::Equal, IeeeFloatFormat::Binary64, v(1), v(2))
             .is_err()
@@ -5960,7 +6110,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
     ];
     for op in predicates {
         let mut s32 = selector();
-        s32.value_types = vec![(v(1), f32_closed), (v(2), ClosedScalarType::Boolean)];
+        s32.set_value_types(vec![(v(1), f32_closed), (v(2), ClosedScalarType::Boolean)]);
         s32.nearest_ieee_float_arithmetic(v(2), real(IeeeFloatFormat::Binary32, op), &[v(1)])
             .unwrap();
         for &(raw, bits) in f32_samples {
@@ -5998,7 +6148,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         }
 
         let mut s64 = selector();
-        s64.value_types = vec![(v(1), f64_closed), (v(2), ClosedScalarType::Boolean)];
+        s64.set_value_types(vec![(v(1), f64_closed), (v(2), ClosedScalarType::Boolean)]);
         s64.nearest_ieee_float_arithmetic(v(2), real(IeeeFloatFormat::Binary64, op), &[v(1)])
             .unwrap();
         for &bits in f64_samples {
@@ -6039,7 +6189,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
     // 2. Negate (exact IEEE 754 bit-level sign flip, normalizes f32 upper bits).
     {
         let mut s32 = selector();
-        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed)];
+        s32.set_value_types(vec![(v(1), f32_closed), (v(2), f32_closed)]);
         s32.nearest_ieee_float_arithmetic(
             v(2),
             real(IeeeFloatFormat::Binary32, Op::Negate),
@@ -6055,7 +6205,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         }
 
         let mut s64 = selector();
-        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed)];
+        s64.set_value_types(vec![(v(1), f64_closed), (v(2), f64_closed)]);
         s64.nearest_ieee_float_arithmetic(
             v(2),
             real(IeeeFloatFormat::Binary64, Op::Negate),
@@ -6074,7 +6224,11 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
     // 3. Minimum and Maximum (exact FloatSemantics::minimum / maximum across all 196 pairs).
     for op in [Op::Minimum, Op::Maximum] {
         let mut s32 = selector();
-        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed), (v(3), f32_closed)];
+        s32.set_value_types(vec![
+            (v(1), f32_closed),
+            (v(2), f32_closed),
+            (v(3), f32_closed),
+        ]);
         s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
             .unwrap();
         for &(l_raw, l_bits) in f32_samples {
@@ -6098,7 +6252,11 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         }
 
         let mut s64 = selector();
-        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed), (v(3), f64_closed)];
+        s64.set_value_types(vec![
+            (v(1), f64_closed),
+            (v(2), f64_closed),
+            (v(3), f64_closed),
+        ]);
         s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
             .unwrap();
         for &l_bits in f64_samples {
@@ -6125,11 +6283,11 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
     // 4. Compare and Classify via NearestIeeeFloatArithmetic.
     {
         let mut sc = selector();
-        sc.value_types = vec![
+        sc.set_value_types(vec![
             (v(1), f64_closed),
             (v(2), f64_closed),
             (v(3), ClosedScalarType::Boolean),
-        ];
+        ]);
         sc.nearest_ieee_float_arithmetic(
             v(3),
             real(IeeeFloatFormat::Binary64, Op::Compare(Rel::Less)),
@@ -6166,7 +6324,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         );
 
         let mut sk = selector();
-        sk.value_types = vec![(v(1), f32_closed), (v(2), u64_closed)];
+        sk.set_value_types(vec![(v(1), f32_closed), (v(2), u64_closed)]);
         sk.nearest_ieee_float_arithmetic(
             v(2),
             real(IeeeFloatFormat::Binary32, Op::Classify),
@@ -6200,12 +6358,12 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
 
     // 5. Fail-closed validation checks.
     let mut bad = selector();
-    bad.value_types = vec![
+    bad.set_value_types(vec![
         (v(1), u64_closed),
         (v(2), f64_closed),
         (v(3), f32_closed),
         (v(4), ClosedScalarType::Boolean),
-    ];
+    ]);
     // Wrong arity.
     assert!(
         bad.nearest_ieee_float_arithmetic(
@@ -6324,7 +6482,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
     ];
     {
         let mut s = selector();
-        s.value_types = vec![(v(1), f32_closed), (v(2), f64_closed)];
+        s.set_value_types(vec![(v(1), f32_closed), (v(2), f64_closed)]);
         s.nearest_ieee_float_arithmetic(
             v(2),
             real(IeeeFloatFormat::Binary64, Op::ConvertFormat),
@@ -6383,7 +6541,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
     ];
     {
         let mut s = selector();
-        s.value_types = vec![(v(1), f64_closed), (v(2), f32_closed)];
+        s.set_value_types(vec![(v(1), f64_closed), (v(2), f32_closed)]);
         s.nearest_ieee_float_arithmetic(
             v(2),
             real(IeeeFloatFormat::Binary32, Op::ConvertFormat),
@@ -6462,7 +6620,10 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
         let src_ty = carrier_closed(carrier);
         for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
             let mut s = selector();
-            s.value_types = vec![(v(1), src_ty), (v(2), ClosedScalarType::IeeeFloat(format))];
+            s.set_value_types(vec![
+                (v(1), src_ty),
+                (v(2), ClosedScalarType::IeeeFloat(format)),
+            ]);
             s.nearest_ieee_float_arithmetic(v(2), real(format, Op::FromInteger(carrier)), &[v(1)])
                 .unwrap();
             if carrier.is_signed() {
@@ -6621,7 +6782,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
         let dst_ty = carrier_closed(carrier);
         for domain in [Domain::Exact, Domain::Trapping, Domain::Saturating] {
             let mut s64 = selector();
-            s64.value_types = vec![(v(1), f64_closed), (v(2), dst_ty)];
+            s64.set_value_types(vec![(v(1), f64_closed), (v(2), dst_ty)]);
             s64.nearest_ieee_float_arithmetic(
                 v(2),
                 real(
@@ -6655,7 +6816,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
             }
 
             let mut s32 = selector();
-            s32.value_types = vec![(v(1), f32_closed), (v(2), dst_ty)];
+            s32.set_value_types(vec![(v(1), f32_closed), (v(2), dst_ty)]);
             s32.nearest_ieee_float_arithmetic(
                 v(2),
                 real(
@@ -6688,12 +6849,12 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
 
     // 5. Fail-closed type & arity checks for ConvertFormat, FromInteger, TruncateToInteger.
     let mut bad = selector();
-    bad.value_types = vec![
+    bad.set_value_types(vec![
         (v(1), f32_closed),
         (v(2), f64_closed),
         (v(3), carrier_closed(Carrier::I32)),
         (v(4), carrier_closed(Carrier::U32)),
-    ];
+    ]);
     // ConvertFormat source/result mismatch.
     assert!(
         bad.nearest_ieee_float_arithmetic(
@@ -6831,7 +6992,11 @@ fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
 
     for op in [Op::Add, Op::Subtract] {
         let mut s32 = selector();
-        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed), (v(3), f32_closed)];
+        s32.set_value_types(vec![
+            (v(1), f32_closed),
+            (v(2), f32_closed),
+            (v(3), f32_closed),
+        ]);
         s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
             .unwrap();
         for &(l_raw, l_bits) in f32_samples {
@@ -6862,7 +7027,11 @@ fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
         }
 
         let mut s64 = selector();
-        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed), (v(3), f64_closed)];
+        s64.set_value_types(vec![
+            (v(1), f64_closed),
+            (v(2), f64_closed),
+            (v(3), f64_closed),
+        ]);
         s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
             .unwrap();
         for &l_bits in f64_samples {
@@ -6895,7 +7064,11 @@ fn ieee_float_add_and_subtract_execute_on_alpha_vm() {
 
     // Fail-closed arity & type checks for Add/Subtract.
     let mut bad = selector();
-    bad.value_types = vec![(v(1), f32_closed), (v(2), f64_closed), (v(3), f64_closed)];
+    bad.set_value_types(vec![
+        (v(1), f32_closed),
+        (v(2), f64_closed),
+        (v(3), f64_closed),
+    ]);
     assert!(
         bad.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, Op::Add), &[v(2)])
             .is_err()
@@ -7005,7 +7178,11 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
     // 1. Multiply & Divide matrices for f32 and f64.
     for op in [Op::Multiply, Op::Divide] {
         let mut s32 = selector();
-        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed), (v(3), f32_closed)];
+        s32.set_value_types(vec![
+            (v(1), f32_closed),
+            (v(2), f32_closed),
+            (v(3), f32_closed),
+        ]);
         s32.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary32, op), &[v(1), v(2)])
             .unwrap();
         for &(l_raw, l_bits) in f32_samples {
@@ -7036,7 +7213,11 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         }
 
         let mut s64 = selector();
-        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed), (v(3), f64_closed)];
+        s64.set_value_types(vec![
+            (v(1), f64_closed),
+            (v(2), f64_closed),
+            (v(3), f64_closed),
+        ]);
         s64.nearest_ieee_float_arithmetic(v(3), real(IeeeFloatFormat::Binary64, op), &[v(1), v(2)])
             .unwrap();
         for &l_bits in f64_samples {
@@ -7080,7 +7261,7 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
     ];
     {
         let mut s32 = selector();
-        s32.value_types = vec![(v(1), f32_closed), (v(2), f32_closed)];
+        s32.set_value_types(vec![(v(1), f32_closed), (v(2), f32_closed)]);
         s32.nearest_ieee_float_arithmetic(
             v(2),
             real(IeeeFloatFormat::Binary32, Op::SquareRoot),
@@ -7118,7 +7299,7 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
     ];
     {
         let mut s64 = selector();
-        s64.value_types = vec![(v(1), f64_closed), (v(2), f64_closed)];
+        s64.set_value_types(vec![(v(1), f64_closed), (v(2), f64_closed)]);
         s64.nearest_ieee_float_arithmetic(
             v(2),
             real(IeeeFloatFormat::Binary64, Op::SquareRoot),
@@ -7147,12 +7328,12 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
     // 3. MultiplyThenAdd (separate product rounding followed by addition rounding).
     {
         let mut s32 = selector();
-        s32.value_types = vec![
+        s32.set_value_types(vec![
             (v(1), f32_closed),
             (v(2), f32_closed),
             (v(3), f32_closed),
             (v(4), f32_closed),
-        ];
+        ]);
         s32.nearest_ieee_float_arithmetic(
             v(4),
             real(IeeeFloatFormat::Binary32, Op::MultiplyThenAdd),
@@ -7197,12 +7378,12 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
     }
     {
         let mut s64 = selector();
-        s64.value_types = vec![
+        s64.set_value_types(vec![
             (v(1), f64_closed),
             (v(2), f64_closed),
             (v(3), f64_closed),
             (v(4), f64_closed),
-        ];
+        ]);
         s64.nearest_ieee_float_arithmetic(
             v(4),
             real(IeeeFloatFormat::Binary64, Op::MultiplyThenAdd),
@@ -7245,12 +7426,12 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
 
     // 4. Fail-closed arity & type checks.
     let mut bad = selector();
-    bad.value_types = vec![
+    bad.set_value_types(vec![
         (v(1), f32_closed),
         (v(2), f64_closed),
         (v(3), f64_closed),
         (v(4), f64_closed),
-    ];
+    ]);
     assert!(
         bad.nearest_ieee_float_arithmetic(
             v(3),
@@ -7313,7 +7494,7 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
     let run_bin = |format, op, dir, a: u64, b: u64| -> u64 {
         let ty = ClosedScalarType::IeeeFloat(format);
         let mut s = selector();
-        s.value_types = vec![(v(1), ty), (v(2), ty), (v(3), ty)];
+        s.set_value_types(vec![(v(1), ty), (v(2), ty), (v(3), ty)]);
         s.nearest_ieee_float_arithmetic(
             v(3),
             real(
@@ -7332,7 +7513,7 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
     let run_sqrt = |format, dir, a: u64| -> u64 {
         let ty = ClosedScalarType::IeeeFloat(format);
         let mut s = selector();
-        s.value_types = vec![(v(1), ty), (v(2), ty)];
+        s.set_value_types(vec![(v(1), ty), (v(2), ty)]);
         s.nearest_ieee_float_arithmetic(
             v(2),
             real(format, Op::DirectedSquareRoot { rounding: dir }),
@@ -8078,7 +8259,11 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
 
     // Fail-closed arity/type checks.
     let mut bad = selector();
-    bad.value_types = vec![(v(1), f32_closed), (v(2), f64_closed), (v(3), f64_closed)];
+    bad.set_value_types(vec![
+        (v(1), f32_closed),
+        (v(2), f64_closed),
+        (v(3), f64_closed),
+    ]);
     assert!(
         bad.nearest_ieee_float_arithmetic(
             v(3),
@@ -8145,12 +8330,12 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
     ];
     {
         let mut s = selector();
-        s.value_types = vec![
+        s.set_value_types(vec![
             (v(1), f32_closed),
             (v(2), f32_closed),
             (v(3), f32_closed),
             (v(4), f32_closed),
-        ];
+        ]);
         s.nearest_ieee_float_arithmetic(
             v(4),
             real(IeeeFloatFormat::Binary32, Op::FusedMultiplyAdd),
@@ -8276,12 +8461,12 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
     ];
     {
         let mut s = selector();
-        s.value_types = vec![
+        s.set_value_types(vec![
             (v(1), f64_closed),
             (v(2), f64_closed),
             (v(3), f64_closed),
             (v(4), f64_closed),
-        ];
+        ]);
         s.nearest_ieee_float_arithmetic(
             v(4),
             real(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
@@ -8340,7 +8525,7 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
     let run_dfma = |format, dir, a: u64, b: u64, c: u64| -> u64 {
         let ty = ClosedScalarType::IeeeFloat(format);
         let mut s = selector();
-        s.value_types = vec![(v(1), ty), (v(2), ty), (v(3), ty), (v(4), ty)];
+        s.set_value_types(vec![(v(1), ty), (v(2), ty), (v(3), ty), (v(4), ty)]);
         s.nearest_ieee_float_arithmetic(
             v(4),
             real(format, Op::DirectedFusedMultiplyAdd { rounding: dir }),
@@ -8544,12 +8729,12 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
 
     // 4. Fail-closed arity & type checks for FMA / DirectedFusedMultiplyAdd.
     let mut bad = selector();
-    bad.value_types = vec![
+    bad.set_value_types(vec![
         (v(1), f32_closed),
         (v(2), f64_closed),
         (v(3), f64_closed),
         (v(4), f64_closed),
-    ];
+    ]);
     assert!(
         bad.nearest_ieee_float_arithmetic(
             v(4),
@@ -8591,7 +8776,7 @@ fn scalar_representation_view_handles_float_bitcasts() {
 
     let run = |src_ty, dst_ty, input: u64| -> u64 {
         let mut s = selector();
-        s.value_types = vec![(v(1), src_ty), (v(2), dst_ty)];
+        s.set_value_types(vec![(v(1), src_ty), (v(2), dst_ty)]);
         s.scalar_representation_view(src_ty, dst_ty, v(2), v(1))
             .unwrap();
         eval_selected(&s.code, &[(v(1), input)], v(2)).unwrap()
@@ -8687,12 +8872,12 @@ fn projected_case_membership_and_dispatch_follow_pointer_slots_and_indices() {
     //   elem 0: tag=0, payload=0
     //   elem 1: tag=1, payload=777
     let mut s = selector();
-    s.locals = vec![(p(1), 0), (p(2), 2)];
-    s.value_types = vec![
+    s.set_locals(vec![(p(1), 0), (p(2), 2)]);
+    s.set_value_types(vec![
         (v(1), u64_ty),
         (v(2), ClosedScalarType::Boolean),
         (v(3), u64_ty),
-    ];
+    ]);
     // Write backing base address (&place 2) into place 1 word 0, and elem 1 into place 2.
     s.local_address(p(2)).unwrap();
     s.code.push(Instruction::Mov(TEMP1, SCRATCH));
@@ -8733,8 +8918,8 @@ fn projected_case_membership_and_dispatch_follow_pointer_slots_and_indices() {
 
     // Projected dispatch: select arm 0 (-> 10) vs arm 1 (-> payload + 100 = 877).
     let mut d = selector();
-    d.locals = vec![(p(1), 0), (p(2), 2)];
-    d.value_types = vec![(v(1), u64_ty), (v(2), u64_ty), (v(3), u64_ty)];
+    d.set_locals(vec![(p(1), 0), (p(2), 2)]);
+    d.set_value_types(vec![(v(1), u64_ty), (v(2), u64_ty), (v(3), u64_ty)]);
     d.local_address(p(2)).unwrap();
     d.code.push(Instruction::Mov(TEMP1, SCRATCH));
     d.local_address(p(1)).unwrap();
@@ -8797,7 +8982,7 @@ fn projected_case_membership_and_dispatch_follow_pointer_slots_and_indices() {
 
     // Fail-closed: scalar_descriptor pointer slot and out-of-bounds index range reject.
     let mut bad = selector();
-    bad.locals = vec![(p(1), 0)];
+    bad.set_locals(vec![(p(1), 0)]);
     assert!(
         bad.emit_case_base_address(
             p(1),
@@ -8974,47 +9159,39 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
         native_geometry: Some(native_geometry),
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
-        locals: vec![(p(1), 0), (p(2), 3), (p(3), 4), (p(4), 6), (p(5), 8)],
-        param_pointers: vec![],
-        readonly_param_places: vec![],
-        scalar_ref_descriptors: vec![],
-        primitive_locals: vec![],
-        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
         call_copy_base: 0,
         call_copy_words: 0,
         owned_binding_scratch_base: 0,
         owned_binding_scratch_words: 0,
-        place_types: vec![
-            (p(1), view_ty),
-            (p(2), view_ref_ty),
-            (p(3), tok_ty),
-            (p(4), tok_ty),
-            (p(5), tok_ty),
-        ],
-        array_locals: vec![],
-        structural_arrays: vec![],
-        element_views: vec![],
         record_fields: vec![],
         sum_cases: vec![],
-        byte_locals: vec![],
-        value_types: vec![
-            (v(1), i16_ty),
-            (v(2), i16_ty),
-            (v(3), i16_ty),
-            (v(4), i16_ty),
-            (v(5), u64_ty),
-            (v(6), u64_ty),
-        ],
         code: vec![],
-        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
+        places: vec![],
+        values: Vec::new(),
     };
+    sel.set_locals(vec![(p(1), 0), (p(2), 3), (p(3), 4), (p(4), 6), (p(5), 8)]);
+    sel.set_place_types(vec![
+        (p(1), view_ty),
+        (p(2), view_ref_ty),
+        (p(3), tok_ty),
+        (p(4), tok_ty),
+        (p(5), tok_ty),
+    ]);
+    sel.set_value_types(vec![
+        (v(1), i16_ty),
+        (v(2), i16_ty),
+        (v(3), i16_ty),
+        (v(4), i16_ty),
+        (v(5), u64_ty),
+        (v(6), u64_ty),
+    ]);
 
     // Initialize backing p(1): tok = (17, 101), delta = -12i16; p(2) = &p(1); p(3) = (43, 303).
     sel.local_address(p(1)).unwrap();
@@ -9326,10 +9503,8 @@ fn wide_128_bit_arithmetic_bitwise_shifts_compare_and_casts_execute_on_alpha_vm(
                                 out_wide: ValueId|
      -> u128 {
         let mut sel = selector();
-        sel.wide_values = wide_vals.to_vec();
-        sel.wide_values.sort_by_key(|&(id, _)| id);
-        sel.value_types = types.to_vec();
-        sel.value_types.sort_by_key(|&(id, _)| id);
+        sel.set_wide_values(wide_vals.iter().copied());
+        sel.set_value_types(types.iter().copied());
         build(&mut sel).unwrap();
         // Extract lo and hi into narrow outputs via two separate runs? No:
         // pack lo and hi? Better: read lo in run 1 and hi in run 2, or emit lo/hi to two u64s!
@@ -9526,8 +9701,8 @@ fn wide_128_bit_arithmetic_bitwise_shifts_compare_and_casts_execute_on_alpha_vm(
             (Cmp::LessOrEqual, la < 0 || (la as u128) <= rb),
         ] {
             let mut sel = selector();
-            sel.wide_values = vec![(v(1), 0), (v(2), 2)];
-            sel.value_types = vec![(v(1), i128_closed), (v(2), u128_closed)];
+            sel.set_wide_values(vec![(v(1), 0), (v(2), 2)]);
+            sel.set_value_types(vec![(v(1), i128_closed), (v(2), u128_closed)]);
             sel.wide_constant(v(1), IntegerValue::Signed(la)).unwrap();
             sel.wide_constant(v(2), IntegerValue::Unsigned(rb)).unwrap();
             sel.compare(pred, [i128_closed, u128_closed], v(3), v(1), v(2))
@@ -9615,7 +9790,7 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
 
     let eval_16 = |build: &dyn Fn(&mut Selector<'_>) -> Result<(), String>| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
         build(&mut sel).unwrap();
         let out_lo = v(50);
         let out_hi = v(51);
@@ -9733,7 +9908,7 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
 
     // Negative twin: ShiftRightLogicalI16x8 with out-of-range count >= 16 fails closed.
     let mut sel_bad = selector();
-    sel_bad.locals = vec![(p(1), 0), (p(3), 2)];
+    sel_bad.set_locals(vec![(p(1), 0), (p(3), 2)]);
     assert!(
         sel_bad
             .packed_integer_unary(p(3), UnOp::ShiftRightLogicalI16x8 { count: 16 }, &arg(p(1)))
@@ -10008,7 +10183,7 @@ fn wide_128_bit_saturating_arithmetic_executes_signed_and_unsigned() {
     };
     let run_sat_u128 = |op: SatOp, a: u128, b: u128| -> u128 {
         let mut sel = selector();
-        sel.wide_values = vec![(v(1), 0), (v(2), 2), (v(3), 4)];
+        sel.set_wide_values(vec![(v(1), 0), (v(2), 2), (v(3), 4)]);
         sel.wide_constant(v(1), IntegerValue::Unsigned(a)).unwrap();
         sel.wide_constant(v(2), IntegerValue::Unsigned(b)).unwrap();
         sel.wide_saturating_binary(op, u128_int, v(3), v(1), v(2))
@@ -10024,7 +10199,7 @@ fn wide_128_bit_saturating_arithmetic_executes_signed_and_unsigned() {
     };
     let run_sat_i128 = |op: SatOp, a: i128, b: i128| -> i128 {
         let mut sel = selector();
-        sel.wide_values = vec![(v(1), 0), (v(2), 2), (v(3), 4)];
+        sel.set_wide_values(vec![(v(1), 0), (v(2), 2), (v(3), 4)]);
         sel.wide_constant(v(1), IntegerValue::Signed(a)).unwrap();
         sel.wide_constant(v(2), IntegerValue::Signed(b)).unwrap();
         sel.wide_saturating_binary(op, i128_int, v(3), v(1), v(2))
@@ -10152,14 +10327,14 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
     // 1. 128-bit -> 256-bit ConcatPair, 256-bit Bitcast, LowHalf, HighHalf.
     {
         let mut sel = selector();
-        sel.locals = vec![
+        sel.set_locals(vec![
             (p(1), 0),
             (p(2), 2),
             (p(3), 4),
             (p(4), 8),
             (p(5), 12),
             (p(6), 14),
-        ];
+        ]);
         let left = [0x1122_3344_5566_7788u64, 0x99aa_bbcc_ddee_ff00u64];
         let right = [0x0102_0304_0506_0708u64, 0xf0e0_d0c0_b0a0_9080u64];
         emit_write_words(&mut sel, p(1), &left);
@@ -10183,7 +10358,7 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
     // 2. 256-bit & 512-bit bitwise ops (BitXorU8x32, BitAndNotI16x16, BitOrI64x8).
     {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 8), (p(3), 16)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16)]);
         let a = [
             0xf0f0_f0f0_f0f0_f0f0u64,
             0x0f0f_0f0f_0f0f_0f0fu64,
@@ -10212,7 +10387,7 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
         assert_eq!(read_words(&sel.code, 16, 4, 24), expected_xor);
 
         let mut sel2 = selector();
-        sel2.locals = vec![(p(1), 0), (p(2), 8), (p(3), 16)];
+        sel2.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16)]);
         emit_write_words(&mut sel2, p(1), &a);
         emit_write_words(&mut sel2, p(2), &b);
         sel2.packed_integer_binary(p(3), BinOp::BitAndNotI16x16, &arg(p(1)), &arg(p(2)))
@@ -10221,7 +10396,7 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
         assert_eq!(read_words(&sel2.code, 16, 4, 24), expected_andnot);
 
         let mut sel3 = selector();
-        sel3.locals = vec![(p(1), 0), (p(2), 8), (p(3), 16)];
+        sel3.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16)]);
         emit_write_words(&mut sel3, p(1), &a);
         emit_write_words(&mut sel3, p(2), &b);
         sel3.packed_integer_binary(p(3), BinOp::BitOrI64x8, &arg(p(1)), &arg(p(2)))
@@ -10233,7 +10408,7 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
     // 3. UnpackLowQuadwordsU32x4 / UnpackHighQuadwordsI32x4 + CastU64x2ToU8x16.
     {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)]);
         emit_write_words(&mut sel, p(1), &[0x1111u64, 0x2222u64]);
         emit_write_words(&mut sel, p(2), &[0x3333u64, 0x4444u64]);
         sel.packed_integer_binary(p(3), BinOp::UnpackLowQuadwordsU32x4, &arg(p(1)), &arg(p(2)))
@@ -10258,7 +10433,7 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
     };
     let run_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
         for (place, bytes) in [(p(1), a), (p(2), b)] {
             let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
             let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
@@ -10386,7 +10561,7 @@ fn packed_integer_unary_movemask_abs_shifts_and_reduce_execute_on_alpha_vm() {
     };
     let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2)]);
         let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
         let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
         sel.local_address(p(1)).unwrap();
@@ -10506,7 +10681,7 @@ fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
     };
     let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2)]);
         let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
         let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
         sel.local_address(p(1)).unwrap();
@@ -10538,7 +10713,7 @@ fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
     };
     let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
         for (place, bytes) in [(p(1), a), (p(2), b)] {
             let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
             let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
@@ -10643,7 +10818,7 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
     };
     let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
         for (place, bytes) in [(p(1), a), (p(2), b)] {
             let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
             let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
@@ -10774,7 +10949,7 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
     };
     let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2)]);
         let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
         let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
         sel.local_address(p(1)).unwrap();
@@ -10806,7 +10981,7 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
     };
     let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
         for (place, bytes) in [(p(1), a), (p(2), b)] {
             let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
             let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
@@ -10932,7 +11107,7 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
     };
     let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4)]);
         for (place, bytes) in [(p(1), a), (p(2), b)] {
             let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
             let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
@@ -10969,7 +11144,7 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
     // 1. Deinterleave3U8x16 followed by Interleave3U8x16 round-trips 48 bytes.
     {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 6), (p(3), 12)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 6), (p(3), 12)]);
         let input: [u8; 48] = std::array::from_fn(|i| (i * 3 + 7) as u8);
         sel.local_address(p(1)).unwrap();
         for w in 0..6 {
@@ -11095,7 +11270,7 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
     // 4. BroadcastPairI16x4ToI16x16 & Permute2x128I16x16.
     {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 1), (p(3), 2), (p(4), 6)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 1), (p(3), 2), (p(4), 6)]);
         sel.local_address(p(1)).unwrap();
         sel.code.extend([
             Instruction::Imm(TEMP1, 0x1111_2222_3333_4444u64),
@@ -11155,7 +11330,7 @@ fn packed_integer_ternary_all_10_ops_execute_bit_exact_on_alpha_vm() {
     };
     let run_tern_16 = |op: TernOp, a: [u8; 16], b: [u8; 16], c: [u8; 16]| -> [u8; 16] {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)]);
         for (place, bytes) in [(p(1), a), (p(2), b), (p(3), c)] {
             let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
             let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
@@ -11286,7 +11461,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
 
     let run_bin = |op: BinOp, a: &[u8], b: &[u8], out_len: usize| -> Vec<u8> {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 8), (p(3), 16)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16)]);
         for (idx, chunk) in a.chunks(8).enumerate() {
             let mut bytes = [0u8; 8];
             bytes[..chunk.len()].copy_from_slice(chunk);
@@ -11327,7 +11502,7 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
 
     let run_tern = |op: TernOp, a: &[u8], b: &[u8], c: &[u8], out_len: usize| -> Vec<u8> {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 8), (p(3), 16), (p(4), 24)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 8), (p(3), 16), (p(4), 24)]);
         for (place, data) in [(p(1), a), (p(2), b), (p(3), c)] {
             for (idx, chunk) in data.chunks(8).enumerate() {
                 let mut bytes = [0u8; 8];
@@ -11648,7 +11823,7 @@ fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
 
     let run_un = |op: UnOp, src: &[u8], out_len: usize| -> Vec<u8> {
         let mut sel = selector();
-        sel.locals = vec![(p(1), 0), (p(2), 8)];
+        sel.set_locals(vec![(p(1), 0), (p(2), 8)]);
         for (idx, chunk) in src.chunks(8).enumerate() {
             let mut bytes = [0u8; 8];
             bytes[..chunk.len()].copy_from_slice(chunk);

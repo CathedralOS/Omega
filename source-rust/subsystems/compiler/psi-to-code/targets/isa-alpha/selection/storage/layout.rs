@@ -3,7 +3,7 @@
 
 use calling_conventions::{
     ConventionalSumLayout, IndirectPointerLocation, MachineRegister, ValueLocation, ValuePlacement,
-    terminal_layout::{ScalarArrayStorage, StructuralLayoutResolver, StructuralLayouts},
+    terminal_layout::{StructuralLayoutResolver, StructuralLayouts},
 };
 use semantic_vocabulary::{
     ClosedScalarType, IntegerSign, PlaceId, StructuralCaseId, StructuralTypeId,
@@ -538,22 +538,21 @@ pub(super) fn resolve_sum_field(
 }
 
 pub(super) fn register_local_structural_metadata(
-    place: PlaceId,
-    structural_type: StructuralTypeId,
+    meta: &mut super::PlaceMeta,
     fallback_access: Option<StructuralAccess>,
     structural_geometry: Option<&(StructuralLayoutResolver<'_>, StructuralLayouts<'_>)>,
-    array_locals: &mut Vec<(PlaceId, ScalarArrayStorage)>,
-    structural_arrays: &mut Vec<(PlaceId, StructuralArrayLayout)>,
-    element_views: &mut Vec<(PlaceId, LocalElementView)>,
     record_fields: &mut Vec<(FieldKey, FieldLayout)>,
     sum_cases: &mut Vec<((PlaceId, StructuralCaseId), usize)>,
-    byte_locals: &mut Vec<(PlaceId, LocalByteSequence)>,
 ) -> Result<(), String> {
     let Some((resolver, layouts)) = structural_geometry else {
         return Ok(());
     };
+    let place = meta.place;
+    let Some(structural_type) = meta.structural_type else {
+        return Ok(());
+    };
     if let Some(storage) = layouts.scalar_array_storage(structural_type) {
-        array_locals.push((place, storage));
+        meta.array_local = Some(storage);
     } else if let Ok(decl) = resolver.declaration(structural_type) {
         if decl.shape.sum_members().is_some() {
             if let Ok(layout) = resolver.sum_layout(structural_type) {
@@ -573,7 +572,7 @@ pub(super) fn register_local_structural_metadata(
                 }
                 StructuralTypeShape::FixedArray { .. } => {
                     if let Ok(layout) = resolve_structural_array_layout(resolver, structural_type) {
-                        structural_arrays.push((place, layout));
+                        meta.structural_array = Some(layout);
                     }
                 }
                 StructuralTypeShape::ElementView { .. } => {
@@ -582,22 +581,19 @@ pub(super) fn register_local_structural_metadata(
                         structural_type,
                         fallback_access,
                     ) {
-                        element_views.push((place, view));
+                        meta.element_view = Some(view);
                     }
                 }
                 StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
                     capacity,
                 }) => {
-                    byte_locals.push((place, LocalByteSequence::BoundedOwned { capacity }));
+                    meta.byte_local = Some(LocalByteSequence::BoundedOwned { capacity });
                 }
                 StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => {
-                    byte_locals.push((
-                        place,
-                        LocalByteSequence::ViewSlot {
-                            writable: access.or(fallback_access)
-                                == Some(StructuralAccess::MutableBorrow),
-                        },
-                    ));
+                    meta.byte_local = Some(LocalByteSequence::ViewSlot {
+                        writable: access.or(fallback_access)
+                            == Some(StructuralAccess::MutableBorrow),
+                    });
                 }
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }

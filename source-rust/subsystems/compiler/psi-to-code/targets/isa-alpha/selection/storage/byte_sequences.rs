@@ -5,10 +5,9 @@ use super::*;
 
 impl Selector<'_> {
     pub(super) fn byte_sequence_kind(&self, place: PlaceId) -> Result<LocalByteSequence, String> {
-        self.byte_locals
-            .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|position| self.byte_locals[position].1)
-            .map_err(|_| format!("unsupported Alpha non-local byte sequence {place:?}"))
+        self.place_meta(place)
+            .and_then(|meta| meta.byte_local)
+            .ok_or_else(|| format!("unsupported Alpha non-local byte sequence {place:?}"))
     }
 
     // Only the descriptor lives in the frame. The view may escape this
@@ -97,11 +96,7 @@ impl Selector<'_> {
         if has_result {
             return Err("Alpha HostedWriteByteI32 must not produce a result".into());
         }
-        let source_type = self
-            .value_types
-            .binary_search_by_key(&source, |&(id, _)| id)
-            .ok()
-            .map(|position| self.value_types[position].1);
+        let source_type = self.value_type(source);
         if !matches!(
             source_type,
             Some(ClosedScalarType::Integer(integer))
@@ -116,11 +111,7 @@ impl Selector<'_> {
     }
 
     pub(super) fn alpha_console_read_byte(&mut self, destination: ValueId) -> Result<(), String> {
-        let dest_type = self
-            .value_types
-            .binary_search_by_key(&destination, |&(id, _)| id)
-            .ok()
-            .map(|position| self.value_types[position].1);
+        let dest_type = self.value_type(destination);
         if !matches!(
             dest_type,
             Some(ClosedScalarType::Integer(integer))
@@ -142,11 +133,7 @@ impl Selector<'_> {
         if has_result {
             return Err("Alpha AlphaConsoleWriteByte must not produce a result".into());
         }
-        let source_type = self
-            .value_types
-            .binary_search_by_key(&source, |&(id, _)| id)
-            .ok()
-            .map(|position| self.value_types[position].1);
+        let source_type = self.value_type(source);
         if !matches!(
             source_type,
             Some(ClosedScalarType::Integer(integer))
@@ -219,10 +206,7 @@ impl Selector<'_> {
             return Err("Alpha cannot write to an immutable byte sequence".into());
         }
         let value_type = self
-            .value_types
-            .binary_search_by_key(&value, |&(id, _)| id)
-            .ok()
-            .map(|position| self.value_types[position].1)
+            .value_type(value)
             .ok_or_else(|| format!("missing Alpha byte sequence write value type {value:?}"))?;
         let width = byte_sequence_access_width(value_type)?;
         self.byte_sequence_backing_ptr(place, SCRATCH)?;
@@ -302,10 +286,7 @@ impl Selector<'_> {
                 let effective = access.unwrap_or(argument.access);
                 Ok(LocalByteSequence::ViewSlot {
                     writable: effective == StructuralAccess::MutableBorrow
-                        && self
-                            .readonly_param_places
-                            .binary_search(&argument.place)
-                            .is_err(),
+                        && !self.is_readonly_param(argument.place),
                 })
             }
         }
@@ -364,18 +345,12 @@ impl Selector<'_> {
         value: ValueId,
     ) -> Result<(), String> {
         if destination.access == StructuralAccess::SharedBorrow
-            || self
-                .readonly_param_places
-                .binary_search(&destination.place)
-                .is_ok()
+            || self.is_readonly_param(destination.place)
         {
             return Err("Alpha cannot write to a shared byte sequence field".into());
         }
         let value_type = self
-            .value_types
-            .binary_search_by_key(&value, |&(id, _)| id)
-            .ok()
-            .map(|position| self.value_types[position].1)
+            .value_type(value)
             .ok_or_else(|| format!("missing Alpha byte field write value type {value:?}"))?;
         let width = byte_sequence_access_width(value_type)?;
         match self.resolve_byte_field(destination, field, indices)? {
@@ -401,10 +376,7 @@ impl Selector<'_> {
         length: ValueId,
     ) -> Result<(), String> {
         if destination.access == StructuralAccess::SharedBorrow
-            || self
-                .readonly_param_places
-                .binary_search(&destination.place)
-                .is_ok()
+            || self.is_readonly_param(destination.place)
         {
             return Err("Alpha cannot store into a shared byte sequence field".into());
         }
@@ -433,10 +405,7 @@ impl Selector<'_> {
         source: PlaceId,
     ) -> Result<(), String> {
         if destination.access == StructuralAccess::SharedBorrow
-            || self
-                .readonly_param_places
-                .binary_search(&destination.place)
-                .is_ok()
+            || self.is_readonly_param(destination.place)
         {
             return Err("Alpha cannot store into a shared byte view field".into());
         }
@@ -478,10 +447,7 @@ impl Selector<'_> {
         };
         if dst_writable
             && (source.access == StructuralAccess::SharedBorrow
-                || self
-                    .readonly_param_places
-                    .binary_search(&source.place)
-                    .is_ok())
+                || self.is_readonly_param(source.place))
         {
             return Err("Alpha cannot derive a mutable byte view from a shared borrow".into());
         }

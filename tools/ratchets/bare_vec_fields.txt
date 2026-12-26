@@ -666,7 +666,7 @@
 2 source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/binding.rs
 10 source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/encoding.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/helpers.rs
-23 source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/selection/selection.rs
+12 source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/selection/selection.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/isa-riscv64/binding.rs
 3 source-rust/subsystems/compiler/psi-to-code/targets/isa-riscv64/encoding.rs
 11 source-rust/subsystems/compiler/psi-to-code/targets/isa-riscv64/mod.rs

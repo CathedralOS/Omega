@@ -8,10 +8,9 @@ impl Selector<'_> {
         &self,
         place: PlaceId,
     ) -> Result<StructuralArrayLayout, String> {
-        self.structural_arrays
-            .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|position| self.structural_arrays[position].1)
-            .map_err(|_| format!("unsupported Alpha non-local structural array {place:?}"))
+        self.place_meta(place)
+            .and_then(|meta| meta.structural_array)
+            .ok_or_else(|| format!("unsupported Alpha non-local structural array {place:?}"))
     }
 
     pub(super) fn establish_structural_array(
@@ -42,10 +41,9 @@ impl Selector<'_> {
     }
 
     pub(super) fn element_view_layout(&self, place: PlaceId) -> Result<LocalElementView, String> {
-        self.element_views
-            .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|position| self.element_views[position].1)
-            .map_err(|_| format!("unsupported Alpha non-local element view {place:?}"))
+        self.place_meta(place)
+            .and_then(|meta| meta.element_view)
+            .ok_or_else(|| format!("unsupported Alpha non-local element view {place:?}"))
     }
 
     fn emit_backing_pointer_from_scratch(
@@ -117,9 +115,7 @@ impl Selector<'_> {
         length: ValueId,
     ) -> Result<(), String> {
         if let Some(access) = self.destination_reference_access(destination) {
-            if access == StructuralAccess::MutableBorrow
-                && self.readonly_param_places.binary_search(&source).is_ok()
-            {
+            if access == StructuralAccess::MutableBorrow && self.is_readonly_param(source) {
                 return Err(
                     "Alpha cannot derive a mutable fixed-array window from a shared parameter"
                         .into(),
@@ -134,7 +130,7 @@ impl Selector<'_> {
             return Ok(());
         }
         let view = self.element_view_layout(destination)?;
-        if view.writable && self.readonly_param_places.binary_search(&source).is_ok() {
+        if view.writable && self.is_readonly_param(source) {
             return Err(
                 "Alpha cannot derive a mutable element view from a shared parameter".into(),
             );
@@ -239,10 +235,7 @@ impl Selector<'_> {
         };
         if dst_writable
             && (source.access == StructuralAccess::SharedBorrow
-                || self
-                    .readonly_param_places
-                    .binary_search(&source.place)
-                    .is_ok())
+                || self.is_readonly_param(source.place))
         {
             return Err("Alpha cannot derive a mutable view from a shared borrow".into());
         }
@@ -303,10 +296,7 @@ impl Selector<'_> {
                         stride: 1,
                         writable: access.unwrap_or(source.access)
                             == StructuralAccess::MutableBorrow
-                            && self
-                                .readonly_param_places
-                                .binary_search(&source.place)
-                                .is_err(),
+                            && !self.is_readonly_param(source.place),
                     }
                 }
                 StructuralTypeShape::ElementView {
@@ -327,10 +317,7 @@ impl Selector<'_> {
                         stride,
                         writable: access.unwrap_or(source.access)
                             == StructuralAccess::MutableBorrow
-                            && self
-                                .readonly_param_places
-                                .binary_search(&source.place)
-                                .is_err(),
+                            && !self.is_readonly_param(source.place),
                     }
                 }
                 StructuralTypeShape::Opaque
@@ -555,11 +542,7 @@ impl Selector<'_> {
         else {
             return Err("Alpha scalar element view write on non-scalar view".into());
         };
-        let value_type = self
-            .value_types
-            .binary_search_by_key(&value, |&(id, _)| id)
-            .ok()
-            .map(|position| self.value_types[position].1);
+        let value_type = self.value_type(value);
         if value_type != Some(element_scalar) {
             return Err("Alpha element view write scalar mismatch".into());
         }
@@ -623,11 +606,7 @@ impl Selector<'_> {
         let elem_type = self.element_view_element_type(place)?;
         self.element_view_element_address(place, view.stride, index)?;
         let projected = self.resolve_path_from_address(elem_type, path, indices)?;
-        let value_type = self
-            .value_types
-            .binary_search_by_key(&value, |&(id, _)| id)
-            .ok()
-            .map(|position| self.value_types[position].1);
+        let value_type = self.value_type(value);
         if value_type != projected.leaf_scalar {
             return Err("Alpha projected element view write scalar mismatch".into());
         }
@@ -674,10 +653,7 @@ impl Selector<'_> {
         if let Some(access) = self.destination_reference_access(destination) {
             if access == StructuralAccess::MutableBorrow
                 && (source.access == StructuralAccess::SharedBorrow
-                    || self
-                        .readonly_param_places
-                        .binary_search(&source.place)
-                        .is_ok())
+                    || self.is_readonly_param(source.place))
             {
                 return Err(
                     "Alpha cannot derive a mutable fixed-array window from a shared borrow".into(),
@@ -696,10 +672,7 @@ impl Selector<'_> {
         let view = self.element_view_layout(destination)?;
         if view.writable
             && (source.access == StructuralAccess::SharedBorrow
-                || self
-                    .readonly_param_places
-                    .binary_search(&source.place)
-                    .is_ok())
+                || self.is_readonly_param(source.place))
         {
             return Err("Alpha cannot derive a mutable element view from a shared borrow".into());
         }
@@ -736,10 +709,7 @@ impl Selector<'_> {
         let dst_view = self.element_view_layout(destination)?;
         if dst_view.writable
             && (source.access == StructuralAccess::SharedBorrow
-                || self
-                    .readonly_param_places
-                    .binary_search(&source.place)
-                    .is_ok())
+                || self.is_readonly_param(source.place))
         {
             return Err("Alpha cannot derive a mutable element view from a shared borrow".into());
         }
@@ -859,10 +829,7 @@ impl Selector<'_> {
         value: ValueId,
     ) -> Result<(), String> {
         if destination.access == StructuralAccess::SharedBorrow
-            || self
-                .readonly_param_places
-                .binary_search(&destination.place)
-                .is_ok()
+            || self.is_readonly_param(destination.place)
         {
             return Err("Alpha cannot write to a shared element view field".into());
         }
@@ -891,11 +858,7 @@ impl Selector<'_> {
         }
         self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
         let elem_indices = &indices[dst_runtime_count..];
-        let value_type = self
-            .value_types
-            .binary_search_by_key(&value, |&(id, _)| id)
-            .ok()
-            .map(|position| self.value_types[position].1);
+        let value_type = self.value_type(value);
         if path.is_empty() && elem_indices.is_empty() {
             let (Some(width), Some(element_scalar)) = (view.element_width, view.element_scalar)
             else {

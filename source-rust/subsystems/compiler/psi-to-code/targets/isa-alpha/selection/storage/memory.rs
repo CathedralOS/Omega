@@ -18,7 +18,7 @@ impl Selector<'_> {
                 "invalid Alpha storage location query {query:?} result {result_type:?}"
             ));
         }
-        if self.scalar_ref_descriptors.binary_search(&source).is_ok() {
+        if self.is_scalar_ref_descriptor(source) {
             if !path.is_empty() || !indices.is_empty() {
                 return Err(
                     "Alpha storage location query cannot project past a borrowed scalar reference"
@@ -363,13 +363,7 @@ impl Selector<'_> {
             operation,
             terminal_psi::TerminalAccessorKind::Write | terminal_psi::TerminalAccessorKind::Swap
         );
-        if writes
-            && location.path.is_empty()
-            && self
-                .readonly_param_places
-                .binary_search(&location.place)
-                .is_ok()
-        {
+        if writes && location.path.is_empty() && self.is_readonly_param(location.place) {
             return Err("Alpha AccessorScalarAccess cannot write through a shared borrow".into());
         }
 
@@ -445,10 +439,7 @@ impl Selector<'_> {
                 }
                 if let Some(rep) = replacement {
                     let rep_type = self
-                        .value_types
-                        .binary_search_by_key(rep, |&(id, _)| id)
-                        .ok()
-                        .map(|position| self.value_types[position].1)
+                        .value_type(*rep)
                         .ok_or("missing Alpha accessor replacement value type")?;
                     if rep_type.as_checking() != scalar {
                         return Err("Alpha accessor replacement type mismatch".into());
