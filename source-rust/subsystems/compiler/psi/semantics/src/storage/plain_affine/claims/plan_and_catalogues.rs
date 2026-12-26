@@ -19,7 +19,7 @@ impl ClaimsPlan {
     ) {
         self.completion_receipts.insert(site, receipts);
     }
-    pub fn call_frontier(&self, site: InvocationSite) -> Option<&[ClaimLocation]> {
+    pub fn call_frontier(&self, site: InvocationSite) -> Option<&[Arc<ClaimLocation>]> {
         let &(start, len) = self.frontiers.get(site)?;
         let start = start as usize;
         Some(&self.frontier_locations[start..start + len as usize])
@@ -27,15 +27,13 @@ impl ClaimsPlan {
     pub fn call_is_unreachable(&self, site: InvocationSite) -> bool {
         self.unreachable.contains(site)
     }
-    pub(super) fn record_frontier(&mut self, site: InvocationSite, claims: Vec<ClaimLocation>) {
-        if claims.is_empty() {
-            self.frontiers.insert(site, (0, 0));
-            return;
-        }
-        let start = u32::try_from(self.frontier_locations.len())
-            .expect("claim frontier location pool exceeds u32");
-        let len = u32::try_from(claims.len()).expect("claim frontier slice exceeds u32");
-        self.frontier_locations.extend(claims);
+    pub(super) fn record_frontier(&mut self, site: InvocationSite, state: &ClaimsState) {
+        let offset = self.frontier_locations.len();
+        self.frontier_locations
+            .extend(state.live_locations().cloned());
+        let start = u32::try_from(offset).expect("claim frontier location pool exceeds u32");
+        let len = u32::try_from(self.frontier_locations.len() - offset)
+            .expect("claim frontier slice exceeds u32");
         self.frontiers.insert(site, (start, len));
     }
     pub(super) fn mark_unreachable(&mut self, site: InvocationSite) {

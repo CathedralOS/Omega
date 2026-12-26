@@ -452,8 +452,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
     }
     pub(super) fn snapshot(&mut self, site: InvocationSite, state: &ClaimsState, settled: bool) {
         if settled {
-            self.plan
-                .record_frontier(site, state.live().cloned().collect::<Vec<_>>());
+            self.plan.record_frontier(site, state);
         }
     }
 }

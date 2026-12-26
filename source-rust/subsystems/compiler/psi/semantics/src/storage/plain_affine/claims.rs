@@ -291,8 +291,9 @@ pub struct ClaimsPlan {
     loan_completions: Vec<terminal_psi::LoanCompletion>,
     /// Invocation-site table: the claim each activation release consumes.
     released_claims: SiteTable<ClaimId>,
-    /// Flat pool of frontier claim locations indexed by `frontiers`.
-    frontier_locations: Vec<ClaimLocation>,
+    /// Retain the location visible at each call. Relocation uses copy-on-write,
+    /// so unchanged claims share their paths across consecutive frontiers.
+    frontier_locations: Vec<Arc<ClaimLocation>>,
     /// Invocation-site table: `(start, len)` range in `frontier_locations` per call site.
     frontiers: SiteTable<(u32, u32)>,
     /// Invocation sites in unreachable blocks.
@@ -530,7 +531,7 @@ mod claims_plan_table_tests {
                     path: Vec::new(),
                 }],
             );
-            plan.record_frontier(site, Vec::new());
+            plan.record_frontier(site, &ClaimsState::default());
             plan.record_released_claim(site, claim);
             plan.mark_unreachable(site);
         }
@@ -555,6 +556,58 @@ mod claims_plan_table_tests {
         assert_eq!(plan.call_frontier(absent), None);
         assert_eq!(plan.released_claim_at(absent), None);
         assert!(!plan.call_is_unreachable(absent));
+    }
+
+    #[test]
+    fn call_frontiers_share_locations_until_relocation() {
+        let site = |id| InvocationSite::Operation(OperationId::new(id).unwrap());
+        let identity = ClaimId::new(1).unwrap();
+        let from = PlaceId::new(1).unwrap();
+        let to = PlaceId::new(2).unwrap();
+        let mut state = ClaimsState {
+            claim_ids: Arc::from([identity]),
+            place_ids: Arc::from([from, to]),
+            claims: vec![None],
+            ..Default::default()
+        };
+        let mut plan = ClaimsPlan::default();
+        plan.record_frontier(site(1), &state);
+        state
+            .put(ClaimLocation {
+                identity,
+                place: from,
+                path: vec![Path::FixedIndex(4)],
+            })
+            .unwrap();
+        plan.record_frontier(site(2), &state);
+        plan.record_frontier(site(3), &state);
+        state
+            .relocate_from(
+                &StructuralArgument::whole(from, StructuralAccess::Owned),
+                to,
+                &[Path::FixedIndex(3)],
+            )
+            .unwrap();
+        plan.record_frontier(site(4), &state);
+        drop(state);
+
+        assert!(plan.call_frontier(site(1)).unwrap().is_empty());
+        let [first] = plan.call_frontier(site(2)).unwrap() else {
+            panic!("expected one claim")
+        };
+        let [next] = plan.call_frontier(site(3)).unwrap() else {
+            panic!("expected one claim")
+        };
+        let [moved] = plan.call_frontier(site(4)).unwrap() else {
+            panic!("expected one claim")
+        };
+        assert!(Arc::ptr_eq(first, next));
+        assert_eq!(first.identity, identity);
+        assert_eq!(first.place, from);
+        assert_eq!(first.path, [Path::FixedIndex(4)]);
+        assert_eq!(moved.identity, identity);
+        assert_eq!(moved.place, to);
+        assert_eq!(moved.path, [Path::FixedIndex(3), Path::FixedIndex(4)]);
     }
 
     #[test]
