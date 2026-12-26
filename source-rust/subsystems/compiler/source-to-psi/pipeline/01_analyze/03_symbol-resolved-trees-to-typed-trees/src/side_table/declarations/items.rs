@@ -204,7 +204,7 @@ impl<'input> SideTableTyper<'input> {
                     self.data_variants.push(DataVariantEntry {
                         owner_symbol: owner_symbol.raw(),
                         variant_name,
-                        fields: payload_fields,
+                        fields: payload_fields.into(),
                     });
                 }
                 DataMember::Retired(_) => {}
@@ -345,10 +345,10 @@ impl<'input> SideTableTyper<'input> {
                 .len() as u32,
             lifetime_param_count: trait_def.lifetime_parameters.len() as u32,
             declaration,
-            parent_applications,
+            parent_applications: parent_applications.into(),
             refined_application,
-            const_param_trait_requirements,
-            methods,
+            const_param_trait_requirements: const_param_trait_requirements.into(),
+            methods: methods.into(),
         });
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);

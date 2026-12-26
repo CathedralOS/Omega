@@ -431,6 +431,7 @@ impl<'input> SideTableTyper<'input> {
             let domains = [left, right].map(|parameter| {
                 let reference = self.ast.items.state_parameter(parameter).type_reference;
                 self.binding_domains(reference)
+                    .map(std::sync::Arc::from)
                     .unwrap_or_else(|| self.binding_domain(reference).into_iter().collect())
             });
             self.operator_machines.push(OperatorMachine {

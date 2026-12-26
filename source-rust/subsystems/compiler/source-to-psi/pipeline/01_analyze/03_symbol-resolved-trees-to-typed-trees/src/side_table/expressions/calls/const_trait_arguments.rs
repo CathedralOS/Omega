@@ -375,7 +375,7 @@ impl<'input> SideTableTyper<'input> {
                     .conformance_keys
                     .iter()
                     .find(|key| key.alias_symbol == Some(supplied))
-                    .map(|key| key.argument_types.clone());
+                    .map(|key| key.argument_types.to_vec());
                 if let Some(actual_args) = supplied_args.as_mut()
                     && let Some(conf_arg_raws) =
                         self.lower_conformance_application_arguments(supplied, argument, span)
@@ -541,7 +541,7 @@ impl<'input> SideTableTyper<'input> {
             let Some(schema) = self.find_trait_schema(current_trait.raw()) else {
                 continue;
             };
-            let mut parent_applications = schema.parent_applications.clone();
+            let mut parent_applications = schema.parent_applications.to_vec();
             if let Some(refined_application) = schema.refined_application {
                 parent_applications.push(refined_application);
             }

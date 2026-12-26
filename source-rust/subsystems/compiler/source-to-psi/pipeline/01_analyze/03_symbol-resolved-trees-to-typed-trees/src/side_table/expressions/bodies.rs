@@ -344,7 +344,7 @@ impl<'input> SideTableTyper<'input> {
                                 super_sym.raw(),
                                 &super_args,
                             );
-                            for method in &super_schema.methods {
+                            for method in super_schema.methods.iter() {
                                 let method_sig =
                                     self.ast.items.state_signature(method.signature_handle);
                                 let raw_ty = self.lower_state_signature_type(
