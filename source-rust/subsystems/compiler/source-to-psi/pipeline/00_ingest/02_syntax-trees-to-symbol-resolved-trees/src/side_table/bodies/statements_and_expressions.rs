@@ -1148,7 +1148,7 @@ fn product_description_operation(
             semantic_vocabulary::SourceLocator::parse(first_text).and_then(|locator| locator.alias)
     {
         if let Some(binding) = symbols.lookup_file_alias(sink.read_side_table(), source_id, alias)
-            && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id)
+            && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id())
         {
             return None;
         }
@@ -1157,7 +1157,7 @@ fn product_description_operation(
     // Also allow bare package-alias product selectors such as `api::Status::Ready`
     // when the leading segment does not refer to a Build-scope file alias.
     if let Some(binding) = symbols.lookup_file_alias(sink.read_side_table(), source_id, first_text)
-        && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id)
+        && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id())
     {
         return None;
     }
@@ -1225,8 +1225,8 @@ fn cpu_feature_for_call(
         || owner.kind != SideTableSymbolKind::Data
         || owner.parent() != Some(module)
         || owner.name_id != symbols.names.lookup("Feature")?
-        || owner.source_id != callee.source_id
-        || variant.source_id != callee.source_id
+        || owner.source_id() != callee.source_id()
+        || variant.source_id() != callee.source_id()
     {
         return None;
     }

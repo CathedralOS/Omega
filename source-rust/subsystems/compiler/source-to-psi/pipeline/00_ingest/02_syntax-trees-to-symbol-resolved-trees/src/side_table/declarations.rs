@@ -148,7 +148,7 @@ pub(super) fn index_scoped_aliases(
                             && source_map.bundled_core_file(file.source_id) == Some(hardware) =>
                     {
                         let module = symbols.ensure_source_module(file.source_id);
-                        symbols.cpu_feature_modules.push((module, hardware));
+                        symbols.local.cpu_feature_modules.push((module, hardware));
                     }
                     BundledFile::CoreReflect
                         if file.dependency_scope == source_provenance::DependencyScope::Build
@@ -157,7 +157,7 @@ pub(super) fn index_scoped_aliases(
                                 == Some(BundledFile::CoreReflect) =>
                     {
                         let module = symbols.ensure_source_module(file.source_id);
-                        symbols.build_reflection_modules.push(module);
+                        symbols.local.build_reflection_modules.push(module);
                     }
                     BundledFile::CoreLayout
                         if source_map.source_is_selected(file.source_id)
@@ -165,7 +165,7 @@ pub(super) fn index_scoped_aliases(
                                 == Some(BundledFile::CoreLayout) =>
                     {
                         let module = symbols.ensure_source_module(file.source_id);
-                        symbols.layout_modules.push(module);
+                        symbols.local.layout_modules.push(module);
                     }
                     BundledFile::CoreCodeLayout
                         if source_map.source_is_selected(file.source_id)
@@ -233,6 +233,7 @@ pub(super) fn index_scoped_aliases(
             {
                 let name = symbols.names.intern(namespace);
                 symbols
+                    .local
                     .build_prelude_namespaces
                     .push((name, file.source_id));
                 if namespace == "Build" {
@@ -276,7 +277,7 @@ pub(super) fn index_scoped_aliases(
             ) = core
             {
                 let module = symbols.ensure_source_module(file.source_id);
-                symbols.builtin_modules.push((module, file_kind));
+                symbols.local.builtin_modules.push((module, file_kind));
             }
             if core == Some(BundledFile::CoreFloatMeaning) {
                 sink.side_table
@@ -457,7 +458,7 @@ pub(super) fn index_scoped_aliases(
         if let Some(existing) = sink.side_table.file_alias(importer_source, alias_name) {
             sink.bind_item_symbol(item_handle, existing.target_scope);
             if let Some(target) = symbols.record(existing.target_scope) {
-                record_sibling_import(sink, sources, use_item, target.source_id);
+                record_sibling_import(sink, sources, use_item, target.source_id());
             }
             continue;
         }
@@ -971,7 +972,7 @@ pub(crate) fn index_all_declarations(
             ) =
                 symbol_resolved_trees::side_table::BuildCall::from_member(machine.name.as_str(ast))
         {
-            symbols.build_members.push((symbol, operation));
+            symbols.local.build_members.push((symbol, operation));
         }
         if let Item::Machine(machine) = item
             && (machine.bodyless || machine.boundary)
@@ -1045,7 +1046,9 @@ pub(crate) fn index_all_declarations(
             build_name_id,
             NS_TYPE | NS_VALUE,
         )
-        && let Some(build_source_id) = symbols.record(build_symbol).map(|record| record.source_id)
+        && let Some(build_source_id) = symbols
+            .record(build_symbol)
+            .map(|record| record.source_id())
     {
         for &operation_name in BUILD_DESIGNATED_OPERATIONS {
             let name_id = symbols.names.intern(operation_name);
@@ -2196,7 +2199,7 @@ pub(super) fn index_machine_item(
     let is_overload_peer = prior.is_some_and(|prior_symbol| {
         is_free_machine
             && symbols.record(prior_symbol).is_some_and(|prior_record| {
-                prior_record.overload_free() && prior_record.source_id == source_id
+                prior_record.overload_free() && prior_record.source_id() == source_id
             })
     });
 

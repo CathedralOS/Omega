@@ -505,15 +505,24 @@ const SYMBOL_FLAG_NON_INHERITABLE_DATA_VALUE_PARAM: u8 = 1 << 3;
 pub(crate) struct SymbolRecord {
     /// Two-bit-per-name 64-bit Bloom filter over direct named children of this scope.
     pub(crate) child_name_bloom: u64,
-    pub(crate) source_id: SourceId,
+    source_id_raw: u32,
     parent_raw: u32,
     pub(crate) name_id: u32,
     alias_target_raw: u32,
+    /// 1-based slot of the previous older symbol with the same `(parent, name_id)` (`0` = oldest).
+    pub(super) parent_name_prev: u32,
     pub(crate) kind: SideTableSymbolKind,
     flags: u8,
 }
 
+const _: () = assert!(std::mem::size_of::<SymbolRecord>() == 32);
+
 impl SymbolRecord {
+    #[inline(always)]
+    pub(crate) const fn source_id(&self) -> SourceId {
+        SourceId(self.source_id_raw as usize)
+    }
+
     #[inline(always)]
     pub(crate) const fn parent(&self) -> Option<SymbolId> {
         SymbolId::new(self.parent_raw)
@@ -577,6 +586,57 @@ struct ParentNameBucket {
 
 const DENSE_SOURCE_MODULE_LIMIT: usize = 4096;
 
+/// Permanent declaration tables shared between an immutable installed prefix
+/// (`Arc<DeclarationTables>`) and the active mutable local layer.
+#[derive(Clone, Default)]
+pub(super) struct DeclarationTables {
+    pub(super) records: Vec<SymbolRecord>,
+    pub(super) decl_meta: Vec<DeclMeta>,
+    /// Open-addressed index keyed by `(parent, name_id)` storing inline keys and the
+    /// 1-based slot of the newest symbol for that key (`0` = empty bucket).
+    parent_name_buckets: Vec<ParentNameBucket>,
+    /// Sorted `(overload_group, member_symbol)` pairs for O(log M + group_size) arity selection.
+    pub(super) overload_group_members: Vec<(SymbolId, SymbolId)>,
+    /// Direct `(trait_symbol, parent_trait_symbol)` inheritance edges from `refines` and `parents`.
+    pub(super) trait_parents: Vec<(SymbolId, SymbolId)>,
+    /// Direct O(1) lookup for dense `SourceId`s (`< DENSE_SOURCE_MODULE_LIMIT`); `0` = absent.
+    pub(super) source_modules_dense: Vec<u32>,
+    /// Sorted by `SourceId.0` for O(log F) lookup of sparse `SourceId`s.
+    pub(super) source_modules: Vec<(SourceId, SymbolId)>,
+    /// Sorted list of toolchain `SourceId`s (for compiler-supplied core namespaces).
+    pub(super) toolchain_sources: Vec<SourceId>,
+    /// Installed namespace name and source for each toolchain Build module.
+    pub(super) build_prelude_namespaces: Vec<(u32, SourceId)>,
+    pub(super) build_members: Vec<(SymbolId, symbol_resolved_trees::side_table::BuildCall)>,
+    /// Sorted list of `SourceId`s in `DependencyScope::Build` that can see `<build-prelude>` unqualified.
+    pub(super) build_scope_sources: Vec<SourceId>,
+    /// Sorted `(build_source_id, group_index)` pairs mapping each `DependencyScope::Build`
+    /// source to its package's slice inside `product_module_group_items`.
+    pub(super) build_package_product_groups: Vec<(SourceId, u32)>,
+    /// Flat CSR ranges into `product_module_group_items` for per-package product module scopes.
+    pub(super) product_module_group_ranges: Vec<(u32, u32)>,
+    /// Concatenated sorted, deduplicated product module scopes visible to Build files.
+    pub(super) product_module_group_items: Vec<SymbolId>,
+    /// Admitted toolchain `core` authority/service module scopes (`authority/*.omg`,
+    /// `memory/unsafe.omg`, `process/process_exit.omg`) for `reaches` service lookup.
+    pub(super) core_service_modules: Vec<SymbolId>,
+    /// Selected modules whose complete source matches the installed core reflection library.
+    pub(super) build_reflection_modules: Vec<SymbolId>,
+    pub(super) builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
+    /// Selected modules authenticated against the installed core layout library.
+    pub(super) layout_modules: Vec<SymbolId>,
+    /// Selected hardware modules authenticated against the installed core sources.
+    pub(super) cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
+}
+
+impl DeclarationTables {
+    #[inline]
+    pub(super) fn product_module_group(&self, group_index: usize) -> Option<&[SymbolId]> {
+        let &(start, end) = self.product_module_group_ranges.get(group_index)?;
+        Some(&self.product_module_group_items[start as usize..end as usize])
+    }
+}
+
 /// Flat dense resolver state paired with a target [`ResolvedSideTable`].
 #[derive(Clone)]
 pub(crate) struct SideTableSymbolIndex {
@@ -584,15 +644,9 @@ pub(crate) struct SideTableSymbolIndex {
     empty_name_id: u32,
     self_name_id: u32,
     nat_name_id: u32,
-    installed: Option<Arc<InstalledDeclarations>>,
-    records: Vec<SymbolRecord>,
-    decl_meta: Vec<DeclMeta>,
-    /// Open-addressed index keyed by `(parent, name_id)` storing inline keys and the
-    /// 1-based slot of the newest symbol for that key (`0` = empty bucket).
-    parent_name_buckets: Vec<ParentNameBucket>,
+    installed: Option<Arc<DeclarationTables>>,
+    pub(super) local: DeclarationTables,
     parent_name_key_count: usize,
-    /// 1-based slot of the previous older symbol with the same `(parent, name_id)` (`0` = oldest).
-    parent_name_prev: Vec<u32>,
     /// When active, `insert_symbol` writes body-local symbols into the
     /// reusable transient workspace below and resets it in O(dirty) between
     /// root items instead of growing the permanent declaration hash table.
@@ -603,7 +657,6 @@ pub(crate) struct SideTableSymbolIndex {
     /// Starting zero-based slot index of `transient_records` for the active body.
     transient_base_index: usize,
     transient_records: Vec<SymbolRecord>,
-    transient_parent_name_prev: Vec<u32>,
     transient_buckets: Vec<ParentNameBucket>,
     transient_key_count: usize,
     /// Exact bucket indices written in `transient_buckets` during the active body.
@@ -614,46 +667,15 @@ pub(crate) struct SideTableSymbolIndex {
     /// Bitwise OR of all active `transient_decl_blooms` masks so permanent-scope lookups
     /// skip `transient_decl_blooms` and `transient_buckets` in one register test.
     transient_decl_bloom_union: u64,
-    /// Sorted `(overload_group, member_symbol)` pairs for O(log M + group_size) arity selection.
-    overload_group_members: Vec<(SymbolId, SymbolId)>,
-    /// Direct `(trait_symbol, parent_trait_symbol)` inheritance edges from `refines` and `parents`.
-    trait_parents: Vec<(SymbolId, SymbolId)>,
-    /// Direct O(1) lookup for dense `SourceId`s (`< DENSE_SOURCE_MODULE_LIMIT`); `0` = absent.
-    source_modules_dense: Vec<u32>,
-    /// Sorted by `SourceId.0` for O(log F) lookup of sparse `SourceId`s.
-    source_modules: Vec<(SourceId, SymbolId)>,
-    /// Sorted list of toolchain `SourceId`s (for compiler-supplied core namespaces).
-    toolchain_sources: Vec<SourceId>,
     /// Module scope of `<build-prelude>` when admitted in `SourceMap`.
     build_prelude_module: Option<SymbolId>,
-    /// Installed namespace name and source for each toolchain Build module.
-    pub(super) build_prelude_namespaces: Vec<(u32, SourceId)>,
-    pub(crate) build_members: Vec<(SymbolId, symbol_resolved_trees::side_table::BuildCall)>,
-    /// Sorted list of `SourceId`s in `DependencyScope::Build` that can see `<build-prelude>` unqualified.
-    build_scope_sources: Vec<SourceId>,
     /// Module scope of toolchain `core/math/nat.omg` when admitted in `SourceMap`
     /// (exposes core proof natural `Nat` unqualified).
     core_nat_module: Option<SymbolId>,
-    /// Sorted `(build_source_id, group_index)` pairs mapping each `DependencyScope::Build`
-    /// source to its package's slice inside `product_module_groups`.
-    build_package_product_groups: Vec<(SourceId, u32)>,
-    /// Per-package sorted, deduplicated lists of product module scopes visible to Build files
-    /// in that `(package_identity, package_root)` group.
-    product_module_groups: Vec<Vec<SymbolId>>,
-    /// Admitted toolchain `core` authority/service module scopes (`authority/*.omg`,
-    /// `memory/unsafe.omg`, `process/process_exit.omg`) for `reaches` service lookup.
-    core_service_modules: Vec<SymbolId>,
-    /// Selected modules whose complete source matches the installed core reflection library.
-    pub(super) build_reflection_modules: Vec<SymbolId>,
     // Arbitrary-width builtins can first appear after the declaration pass.
     transient_builtin_types: Vec<SymbolId>,
-    pub(super) builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
-    /// Selected modules authenticated against the installed core layout library.
-    pub(super) layout_modules: Vec<SymbolId>,
     /// Selected modules authenticated against the installed core code-layout library.
     pub(super) code_layout_modules: Vec<SymbolId>,
-    /// Selected hardware modules authenticated against the installed core sources.
-    pub(super) cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
@@ -701,29 +723,6 @@ const STANDARD_BUILTIN_ORDERINGS: &[&str] = &[
 
 const EXTRA_BUILTIN_FUNCTIONS: &[&str] = &["size_of", "align_of", "no_wrap"];
 
-#[derive(Clone)]
-struct InstalledDeclarations {
-    records: Vec<SymbolRecord>,
-    decl_meta: Vec<DeclMeta>,
-    previous: Vec<u32>,
-    buckets: Vec<ParentNameBucket>,
-    overload_group_members: Vec<(SymbolId, SymbolId)>,
-    trait_parents: Vec<(SymbolId, SymbolId)>,
-    source_modules_dense: Vec<u32>,
-    source_modules: Vec<(SourceId, SymbolId)>,
-    toolchain_sources: Vec<SourceId>,
-    build_prelude_namespaces: Vec<(u32, SourceId)>,
-    build_members: Vec<(SymbolId, symbol_resolved_trees::side_table::BuildCall)>,
-    build_scope_sources: Vec<SourceId>,
-    build_package_product_groups: Vec<(SourceId, u32)>,
-    product_module_groups: Vec<Vec<SymbolId>>,
-    core_service_modules: Vec<SymbolId>,
-    build_reflection_modules: Vec<SymbolId>,
-    builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
-    layout_modules: Vec<SymbolId>,
-    cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
-}
-
 impl SideTableSymbolIndex {
     pub(super) fn freeze_declarations(&mut self) {
         assert!(self.installed.is_none() && !self.transient_active);
@@ -731,34 +730,13 @@ impl SideTableSymbolIndex {
         // Already published in the resolved prefix. Only subsequent body
         // scopes can contribute more builtin IDs when appending a script.
         self.transient_builtin_types.clear();
-        self.installed = Some(Arc::new(InstalledDeclarations {
-            records: std::mem::take(&mut self.records),
-            decl_meta: std::mem::take(&mut self.decl_meta),
-            previous: std::mem::take(&mut self.parent_name_prev),
-            buckets: std::mem::take(&mut self.parent_name_buckets),
-            overload_group_members: std::mem::take(&mut self.overload_group_members),
-            trait_parents: std::mem::take(&mut self.trait_parents),
-            source_modules_dense: std::mem::take(&mut self.source_modules_dense),
-            source_modules: std::mem::take(&mut self.source_modules),
-            toolchain_sources: std::mem::take(&mut self.toolchain_sources),
-            build_prelude_namespaces: std::mem::take(&mut self.build_prelude_namespaces),
-            build_members: std::mem::take(&mut self.build_members),
-            build_scope_sources: std::mem::take(&mut self.build_scope_sources),
-            build_package_product_groups: std::mem::take(&mut self.build_package_product_groups),
-            product_module_groups: std::mem::take(&mut self.product_module_groups),
-            core_service_modules: std::mem::take(&mut self.core_service_modules),
-            build_reflection_modules: std::mem::take(&mut self.build_reflection_modules),
-            builtin_modules: std::mem::take(&mut self.builtin_modules),
-            layout_modules: std::mem::take(&mut self.layout_modules),
-            cpu_feature_modules: std::mem::take(&mut self.cpu_feature_modules),
-        }));
+        self.installed = Some(Arc::new(std::mem::take(&mut self.local)));
         self.parent_name_key_count = 0;
         self.code_layout_modules.clear();
         let installed = Arc::new(std::mem::take(&mut self.names));
         self.names.installed = Some(installed);
         self.transient_buckets = Vec::new();
         self.transient_records = Vec::new();
-        self.transient_parent_name_prev = Vec::new();
         self.dirty_transient_buckets = Vec::new();
         self.transient_decl_blooms = Vec::new();
         self.transient_decl_bloom_union = 0;
@@ -773,14 +751,14 @@ impl SideTableSymbolIndex {
 
     #[inline]
     pub(super) fn declaration_count(&self) -> usize {
-        self.installed_count() + self.records.len()
+        self.installed_count() + self.local.records.len()
     }
 
     pub(super) fn declarations(&self) -> impl Iterator<Item = &SymbolRecord> {
         self.installed
             .iter()
             .flat_map(|prefix| &prefix.records)
-            .chain(&self.records)
+            .chain(&self.local.records)
     }
 
     #[cfg(test)]
@@ -807,40 +785,26 @@ impl SideTableSymbolIndex {
             self_name_id,
             nat_name_id,
             installed: None,
-            records: Vec::with_capacity(estimated_symbols),
-            decl_meta: Vec::with_capacity(estimated_symbols),
-            parent_name_buckets: vec![ParentNameBucket::default(); bucket_capacity],
+            local: DeclarationTables {
+                records: Vec::with_capacity(estimated_symbols),
+                decl_meta: Vec::with_capacity(estimated_symbols),
+                parent_name_buckets: vec![ParentNameBucket::default(); bucket_capacity],
+                ..DeclarationTables::default()
+            },
             parent_name_key_count: 0,
-            parent_name_prev: Vec::with_capacity(estimated_symbols),
             transient_active: false,
             next_transient_symbol_index: 0,
             transient_base_index: 0,
             transient_records: Vec::new(),
-            transient_parent_name_prev: Vec::new(),
             transient_buckets: Vec::new(),
             transient_key_count: 0,
             dirty_transient_buckets: Vec::new(),
             transient_decl_blooms: Vec::new(),
             transient_decl_bloom_union: 0,
-            overload_group_members: Vec::new(),
-            trait_parents: Vec::new(),
-            source_modules_dense: Vec::new(),
-            source_modules: Vec::new(),
-            toolchain_sources: Vec::new(),
             build_prelude_module: None,
-            build_prelude_namespaces: Vec::new(),
-            build_members: Vec::new(),
-            build_scope_sources: Vec::new(),
             core_nat_module: None,
-            build_package_product_groups: Vec::new(),
-            product_module_groups: Vec::new(),
-            core_service_modules: Vec::new(),
-            build_reflection_modules: Vec::new(),
             transient_builtin_types: Vec::new(),
-            builtin_modules: Vec::new(),
-            layout_modules: Vec::new(),
             code_layout_modules: Vec::new(),
-            cpu_feature_modules: Vec::new(),
         };
         let root = index.insert_symbol(
             SideTableSymbolKind::Root,
@@ -1008,7 +972,6 @@ impl SideTableSymbolIndex {
             self.transient_decl_bloom_union = 0;
         }
         self.transient_records.clear();
-        self.transient_parent_name_prev.clear();
         self.transient_key_count = 0;
         self.transient_base_index = self.next_transient_symbol_index;
         self.transient_active = false;
@@ -1019,8 +982,8 @@ impl SideTableSymbolIndex {
         let installed = self.installed_count();
         if slot < installed {
             self.installed.as_ref()?.records.get(slot)
-        } else if slot < installed + self.records.len() {
-            self.records.get(slot - installed)
+        } else if slot < installed + self.local.records.len() {
+            self.local.records.get(slot - installed)
         } else {
             slot.checked_sub(self.transient_base_index)
                 .and_then(|offset| self.transient_records.get(offset))
@@ -1035,8 +998,8 @@ impl SideTableSymbolIndex {
             Arc::make_mut(self.installed.as_mut()?)
                 .records
                 .get_mut(slot)
-        } else if slot < installed + self.records.len() {
-            self.records.get_mut(slot - installed)
+        } else if slot < installed + self.local.records.len() {
+            self.local.records.get_mut(slot - installed)
         } else {
             slot.checked_sub(self.transient_base_index)
                 .and_then(|offset| self.transient_records.get_mut(offset))
@@ -1048,8 +1011,8 @@ impl SideTableSymbolIndex {
         let installed = self.installed_count();
         if slot < installed {
             self.installed.as_ref()?.decl_meta.get(slot)
-        } else if slot < installed + self.decl_meta.len() {
-            self.decl_meta.get(slot - installed)
+        } else if slot < installed + self.local.decl_meta.len() {
+            self.local.decl_meta.get(slot - installed)
         } else {
             None
         }
@@ -1062,8 +1025,8 @@ impl SideTableSymbolIndex {
             Arc::make_mut(self.installed.as_mut()?)
                 .decl_meta
                 .get_mut(slot)
-        } else if slot < installed + self.decl_meta.len() {
-            self.decl_meta.get_mut(slot - installed)
+        } else if slot < installed + self.local.decl_meta.len() {
+            self.local.decl_meta.get_mut(slot - installed)
         } else {
             None
         }
@@ -1115,18 +1078,6 @@ impl SideTableSymbolIndex {
     }
 
     #[inline]
-    pub(super) fn parent_name_prev_slot(&self, slot: usize) -> u32 {
-        let installed = self.installed_count();
-        if slot < installed {
-            self.installed.as_ref().unwrap().previous[slot]
-        } else if slot < installed + self.records.len() {
-            self.parent_name_prev[slot - installed]
-        } else {
-            self.transient_parent_name_prev[slot - self.transient_base_index]
-        }
-    }
-
-    #[inline]
     pub(super) fn transient_decl_bloom(&self, decl_slot: usize) -> u64 {
         if !self.transient_active || self.transient_decl_blooms.is_empty() {
             return 0;
@@ -1154,7 +1105,7 @@ impl SideTableSymbolIndex {
         let capacity = new_capacity.next_power_of_two().max(128);
         let mask = capacity - 1;
         let mut buckets = vec![ParentNameBucket::default(); capacity];
-        for &entry in &self.parent_name_buckets {
+        for &entry in &self.local.parent_name_buckets {
             if entry.last == 0 {
                 continue;
             }
@@ -1167,7 +1118,7 @@ impl SideTableSymbolIndex {
             }
             buckets[bucket] = entry;
         }
-        self.parent_name_buckets = buckets;
+        self.local.parent_name_buckets = buckets;
     }
 
     pub(super) fn grow_transient_buckets(&mut self, new_capacity: usize) {
@@ -1199,15 +1150,24 @@ impl SideTableSymbolIndex {
         name_id: u32,
         hash: usize,
     ) -> u32 {
-        if !self.parent_name_buckets.is_empty() {
-            let local =
-                Self::lookup_bucket_hashed(&self.parent_name_buckets, parent_raw, name_id, hash);
+        if !self.local.parent_name_buckets.is_empty() {
+            let local = Self::lookup_bucket_hashed(
+                &self.local.parent_name_buckets,
+                parent_raw,
+                name_id,
+                hash,
+            );
             if local != 0 {
                 return local;
             }
         }
         if let Some(prefix) = &self.installed {
-            return Self::lookup_bucket_hashed(&prefix.buckets, parent_raw, name_id, hash);
+            return Self::lookup_bucket_hashed(
+                &prefix.parent_name_buckets,
+                parent_raw,
+                name_id,
+                hash,
+            );
         }
         0
     }
@@ -1334,20 +1294,22 @@ impl SideTableSymbolIndex {
         is_public: bool,
         item_handle: Option<ItemHandle>,
     ) -> SymbolId {
+        let source_id_raw = u32::try_from(source_id.0).expect("source ID fits in u32");
         let record = SymbolRecord {
             child_name_bloom: 0,
-            source_id,
+            source_id_raw,
             parent_raw: parent.map_or(0, SymbolId::raw),
             name_id,
             alias_target_raw: 0,
+            parent_name_prev: 0,
             kind,
             flags: if is_public { SYMBOL_FLAG_PUBLIC } else { 0 },
         };
         if !self.transient_active {
-            let local_slot = self.records.len();
+            let local_slot = self.local.records.len();
             let slot_index = self.declaration_count();
-            self.records.push(record);
-            self.decl_meta.push(DeclMeta {
+            self.local.records.push(record);
+            self.local.decl_meta.push(DeclMeta {
                 item_handle,
                 overload_group: None,
                 parameter_count: 0,
@@ -1355,7 +1317,6 @@ impl SideTableSymbolIndex {
                 domain_carrier_name_id: 0,
                 domain_path_name_id: name_id,
             });
-            self.parent_name_prev.push(0);
             if let Some(parent_id) = parent
                 && name_id != 0
             {
@@ -1371,23 +1332,29 @@ impl SideTableSymbolIndex {
                 {
                     parent_record.child_name_bloom |= bloom_mask;
                 }
-                if self.parent_name_buckets.is_empty()
-                    || (self.parent_name_key_count + 1) * 10 >= self.parent_name_buckets.len() * 7
+                if self.local.parent_name_buckets.is_empty()
+                    || (self.parent_name_key_count + 1) * 10
+                        >= self.local.parent_name_buckets.len() * 7
                 {
-                    let next_capacity = self.parent_name_buckets.len().saturating_mul(2).max(128);
+                    let next_capacity = self
+                        .local
+                        .parent_name_buckets
+                        .len()
+                        .saturating_mul(2)
+                        .max(128);
                     self.grow_parent_name_buckets(next_capacity);
                 }
                 if let Some(prefix) = &self.installed {
-                    self.parent_name_prev[local_slot] =
-                        Self::lookup_bucket(&prefix.buckets, parent_id, name_id);
+                    self.local.records[local_slot].parent_name_prev =
+                        Self::lookup_bucket(&prefix.parent_name_buckets, parent_id, name_id);
                 }
                 let parent_raw = parent_id.raw();
                 let one_based =
                     u32::try_from(slot_index + 1).expect("side-table symbol count exceeds u32");
-                let mask = self.parent_name_buckets.len() - 1;
+                let mask = self.local.parent_name_buckets.len() - 1;
                 let mut bucket = (hash_parent_name(parent_id, name_id) as usize) & mask;
                 loop {
-                    let entry = &mut self.parent_name_buckets[bucket];
+                    let entry = &mut self.local.parent_name_buckets[bucket];
                     if entry.last == 0 {
                         *entry = ParentNameBucket {
                             parent_raw,
@@ -1398,7 +1365,7 @@ impl SideTableSymbolIndex {
                         break;
                     }
                     if entry.parent_raw == parent_raw && entry.name_id == name_id {
-                        self.parent_name_prev[local_slot] = entry.last;
+                        self.local.records[local_slot].parent_name_prev = entry.last;
                         entry.last = one_based;
                         break;
                     }
@@ -1416,7 +1383,6 @@ impl SideTableSymbolIndex {
                 .push(SymbolId::from_zero_based(slot_index));
         }
         self.transient_records.push(record);
-        self.transient_parent_name_prev.push(0);
         if let Some(parent_id) = parent
             && name_id != 0
         {
@@ -1455,7 +1421,7 @@ impl SideTableSymbolIndex {
                     } else {
                         0
                     };
-                    self.transient_parent_name_prev[local_offset] = decl_prev;
+                    self.transient_records[local_offset].parent_name_prev = decl_prev;
                     self.transient_buckets[bucket] = ParentNameBucket {
                         parent_raw,
                         name_id,
@@ -1468,7 +1434,7 @@ impl SideTableSymbolIndex {
                 if self.transient_buckets[bucket].parent_raw == parent_raw
                     && self.transient_buckets[bucket].name_id == name_id
                 {
-                    self.transient_parent_name_prev[local_offset] = entry_last;
+                    self.transient_records[local_offset].parent_name_prev = entry_last;
                     self.transient_buckets[bucket].last = one_based;
                     break;
                 }
@@ -1484,12 +1450,14 @@ impl SideTableSymbolIndex {
         // bindings. Keep these slots nameless and out of the lookup buckets.
         debug_assert!(!self.transient_active);
         if self.next_transient_symbol_index > self.declaration_count() {
-            self.records
-                .resize(self.next_transient_symbol_index, self.records[0]);
-            self.decl_meta
+            let mut filler = self.local.records[0];
+            filler.parent_name_prev = 0;
+            self.local
+                .records
+                .resize(self.next_transient_symbol_index, filler);
+            self.local
+                .decl_meta
                 .resize(self.next_transient_symbol_index, DeclMeta::default());
-            self.parent_name_prev
-                .resize(self.next_transient_symbol_index, 0);
         }
     }
 }

@@ -571,7 +571,7 @@ fn resolve_reference_inner(
                         });
                     if let Some(domain_sym) = candidate
                         && let Some(domain_rec) = symbols.record(domain_sym)
-                        && (domain_rec.source_id == source_id || domain_rec.is_public())
+                        && (domain_rec.source_id() == source_id || domain_rec.is_public())
                     {
                         domain_lookup = QualifiedNameLookup::Resolved {
                             symbol: domain_sym,

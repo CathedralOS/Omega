@@ -31,8 +31,8 @@ impl SideTableSymbolIndex {
             .as_ref()
             .map_or(&[][..], |prefix| prefix.builtin_modules.as_slice());
         let mut modules = Vec::new();
-        if first == 0 || !self.builtin_modules.is_empty() {
-            for &(owner, file) in installed_builtins.iter().chain(&self.builtin_modules) {
+        if first == 0 || !self.local.builtin_modules.is_empty() {
+            for &(owner, file) in installed_builtins.iter().chain(&self.local.builtin_modules) {
                 let slot = owner.zero_based_index();
                 if slot >= modules.len() {
                     modules.resize(slot + 1, None);
@@ -119,7 +119,7 @@ impl SideTableSymbolIndex {
                 SideTableSymbolKind::Data
                     if record.parent().is_some()
                         && record.parent() == self.build_prelude_module
-                        && self.is_toolchain_source(record.source_id) =>
+                        && self.is_toolchain_source(record.source_id()) =>
                 {
                     if name == "CompositionMode" {
                         Intrinsic::CompositionMode
@@ -139,16 +139,17 @@ impl SideTableSymbolIndex {
                 }
                 SideTableSymbolKind::Machine
                     if record.is_public()
-                        && self.is_toolchain_source(record.source_id)
+                        && self.is_toolchain_source(record.source_id())
                         && record
                             .parent()
                             .and_then(|parent| self.record(parent))
                             .is_some_and(|owner| owner.kind == SideTableSymbolKind::Module)
                         && let Some(namespace) = self
+                            .local
                             .build_prelude_namespaces
                             .iter()
                             .find_map(|&(namespace_name, source_id)| {
-                                (source_id == record.source_id).then_some(namespace_name)
+                                (source_id == record.source_id()).then_some(namespace_name)
                             })
                             .and_then(|namespace_name| self.names.spelling(namespace_name))
                         && let Some(method) = match namespace {
@@ -253,7 +254,7 @@ impl SideTableSymbolIndex {
                     if name == "FloatMeaning"
                         && resolved
                             .core_float_meaning_sources
-                            .contains(&record.source_id) =>
+                            .contains(&record.source_id()) =>
                 {
                     Intrinsic::FloatMeaning
                 }
@@ -261,14 +262,14 @@ impl SideTableSymbolIndex {
                     if name == "FloatClass"
                         && resolved
                             .core_float_operation_sources
-                            .contains(&record.source_id) =>
+                            .contains(&record.source_id()) =>
                 {
                     Intrinsic::FloatClass
                 }
                 SideTableSymbolKind::Machine
                     if resolved
                         .core_float_operation_sources
-                        .contains(&record.source_id) =>
+                        .contains(&record.source_id()) =>
                 {
                     let owner = record
                         .parent()
@@ -301,7 +302,7 @@ impl SideTableSymbolIndex {
                 SideTableSymbolKind::Data
                     if record
                         .parent()
-                        .is_some_and(|scope| self.layout_modules.contains(&scope)) =>
+                        .is_some_and(|scope| self.local.layout_modules.contains(&scope)) =>
                 {
                     let Some(kind) = Intrinsic::layout_data(name) else {
                         continue;
@@ -337,7 +338,7 @@ impl SideTableSymbolIndex {
                 },
                 SideTableSymbolKind::BuiltinFunction | SideTableSymbolKind::Machine
                     if record.kind == SideTableSymbolKind::BuiltinFunction
-                        || self.is_toolchain_source(record.source_id) =>
+                        || self.is_toolchain_source(record.source_id()) =>
                 {
                     match name {
                         "code_layout" => Intrinsic::CodeLayout,
@@ -442,10 +443,11 @@ impl SideTableSymbolIndex {
 
     pub(crate) fn mark_toolchain_source(&mut self, source_id: SourceId) {
         if let Err(position) = self
+            .local
             .toolchain_sources
             .binary_search_by_key(&source_id.0, |existing| existing.0)
         {
-            self.toolchain_sources.insert(position, source_id);
+            self.local.toolchain_sources.insert(position, source_id);
         }
     }
 
@@ -458,14 +460,15 @@ impl SideTableSymbolIndex {
         {
             return true;
         }
-        self.toolchain_sources
+        self.local
+            .toolchain_sources
             .binary_search_by_key(&source_id.0, |existing| existing.0)
             .is_ok()
     }
 
     #[inline]
     pub(crate) fn has_build_members(&self) -> bool {
-        !self.build_members.is_empty()
+        !self.local.build_members.is_empty()
             || self
                 .installed
                 .as_ref()
@@ -478,6 +481,7 @@ impl SideTableSymbolIndex {
         selected: SymbolId,
     ) -> Option<symbol_resolved_trees::side_table::BuildCall> {
         if let Some(operation) = self
+            .local
             .build_members
             .iter()
             .find_map(|&(symbol, operation)| (symbol == selected).then_some(operation))
@@ -505,7 +509,7 @@ impl SideTableSymbolIndex {
                     .then_some(operation)
             })
         };
-        lookup(&self.build_members).or_else(|| {
+        lookup(&self.local.build_members).or_else(|| {
             self.installed
                 .as_ref()
                 .and_then(|prefix| lookup(&prefix.build_members))
@@ -514,7 +518,7 @@ impl SideTableSymbolIndex {
 
     #[inline]
     pub(crate) fn has_build_reflection_modules(&self) -> bool {
-        !self.build_reflection_modules.is_empty()
+        !self.local.build_reflection_modules.is_empty()
             || self
                 .installed
                 .as_ref()
@@ -523,7 +527,7 @@ impl SideTableSymbolIndex {
 
     #[inline]
     pub(crate) fn is_build_reflection_module(&self, module: SymbolId) -> bool {
-        self.build_reflection_modules.contains(&module)
+        self.local.build_reflection_modules.contains(&module)
             || self
                 .installed
                 .as_ref()
@@ -532,7 +536,7 @@ impl SideTableSymbolIndex {
 
     #[inline]
     pub(crate) fn has_cpu_feature_modules(&self) -> bool {
-        !self.cpu_feature_modules.is_empty()
+        !self.local.cpu_feature_modules.is_empty()
             || self
                 .installed
                 .as_ref()
@@ -545,6 +549,7 @@ impl SideTableSymbolIndex {
         module: SymbolId,
     ) -> Option<language_core::bundled_files::BundledFile> {
         if let Some(&(_, hardware)) = self
+            .local
             .cpu_feature_modules
             .iter()
             .find(|(registered, _)| *registered == module)
@@ -562,7 +567,7 @@ impl SideTableSymbolIndex {
 
     #[inline]
     pub(crate) fn is_layout_module(&self, module: SymbolId) -> bool {
-        self.layout_modules.contains(&module)
+        self.local.layout_modules.contains(&module)
             || self
                 .installed
                 .as_ref()
@@ -585,7 +590,7 @@ impl SideTableSymbolIndex {
             None,
         );
         if let Some(operation) = symbol_resolved_trees::side_table::BuildCall::from_member(name) {
-            self.build_members.push((member, operation));
+            self.local.build_members.push((member, operation));
         }
     }
 
@@ -599,6 +604,7 @@ impl SideTableSymbolIndex {
 
     pub(in crate::side_table) fn build_namespace_source(&self, name: u32) -> Option<SourceId> {
         if let Some(source) = self
+            .local
             .build_prelude_namespaces
             .iter()
             .find_map(|&(namespace, source)| (namespace == name).then_some(source))
@@ -615,16 +621,17 @@ impl SideTableSymbolIndex {
 
     pub(crate) fn mark_build_scope_source(&mut self, source_id: SourceId) {
         if let Err(position) = self
+            .local
             .build_scope_sources
             .binary_search_by_key(&source_id.0, |existing| existing.0)
         {
-            self.build_scope_sources.insert(position, source_id);
+            self.local.build_scope_sources.insert(position, source_id);
         }
     }
 
     #[inline]
     pub(crate) fn has_build_scope_sources(&self) -> bool {
-        !self.build_scope_sources.is_empty()
+        !self.local.build_scope_sources.is_empty()
             || self
                 .installed
                 .as_ref()
@@ -632,8 +639,9 @@ impl SideTableSymbolIndex {
     }
 
     pub(crate) fn is_build_scope_source(&self, source_id: SourceId) -> bool {
-        if !self.build_scope_sources.is_empty()
+        if !self.local.build_scope_sources.is_empty()
             && self
+                .local
                 .build_scope_sources
                 .binary_search_by_key(&source_id.0, |existing| existing.0)
                 .is_ok()
@@ -664,27 +672,37 @@ impl SideTableSymbolIndex {
             }
             product_modules.sort_unstable_by_key(|scope| scope.raw());
             product_modules.dedup();
-            let group_index = u32::try_from(self.product_module_groups.len())
+            let group_index = u32::try_from(self.local.product_module_group_ranges.len())
                 .expect("product module group count fits in u32");
-            self.product_module_groups.push(product_modules);
-            self.build_package_product_groups
+            let start = u32::try_from(self.local.product_module_group_items.len())
+                .expect("product module group items fit in u32");
+            self.local
+                .product_module_group_items
+                .extend_from_slice(&product_modules);
+            let end = u32::try_from(self.local.product_module_group_items.len())
+                .expect("product module group items fit in u32");
+            self.local.product_module_group_ranges.push((start, end));
+            self.local
+                .build_package_product_groups
                 .reserve(build_sources.len());
             for build_source_id in build_sources {
-                self.build_package_product_groups
+                self.local
+                    .build_package_product_groups
                     .push((build_source_id, group_index));
             }
             added = true;
         }
         if added {
-            self.build_package_product_groups
+            self.local
+                .build_package_product_groups
                 .sort_unstable_by_key(|&(source_id, group_index)| (source_id.0, group_index));
-            self.build_package_product_groups.dedup();
+            self.local.build_package_product_groups.dedup();
         }
     }
 
     pub(crate) fn add_core_service_module(&mut self, module_scope: SymbolId) {
-        if !self.core_service_modules.contains(&module_scope) {
-            self.core_service_modules.push(module_scope);
+        if !self.local.core_service_modules.contains(&module_scope) {
+            self.local.core_service_modules.push(module_scope);
         }
     }
 
@@ -699,7 +717,7 @@ impl SideTableSymbolIndex {
                 }
             }
         }
-        for &module_scope in &self.core_service_modules {
+        for &module_scope in &self.local.core_service_modules {
             if let Some(found) =
                 self.find_public_direct_child_in_namespace(module_scope, name_id, NS_TYPE)
             {
