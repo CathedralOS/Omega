@@ -6,25 +6,21 @@ const INLINE_LOCAL_WORDS: usize = 16;
 const INLINE_PREFIX_CAP: usize = 16;
 
 // Prefix-offset index set over `TermArena` handles: local delta handles
-// (`index > base_len`) use an inline bitmask for the first 1024 slots and a
-// `u32` epoch-stamped overflow table beyond that; frozen-prefix handles
-// (`index <= base_len`) stay inline until spilling to an epoch-stamped
-// open-addressed table. `clear()` and `reset_for_arena()` never `memset`
-// or reallocate spilled tables in steady state.
+// (`index > base_len`) use an inline bitmask for the first 1024 slots and an
+// epoch-stamped `DirectProbeTable` beyond that; frozen-prefix handles
+// (`index <= base_len`) stay inline until spilling to `DirectProbeTable`.
+// `clear()` and `reset_for_arena()` never `memset` or reallocate spilled tables
+// in steady state.
 pub(in crate::bounded_denotation) struct DenseIndexSet {
     base_len: u32, // Frozen arena prefix cutoff; indices `> base_len` map into local storage.
     inline_local: [u64; INLINE_LOCAL_WORDS], // Covers the first 1024 local handles without heap allocation.
     inline_local_used: usize, // High-water word count so `clear()` zeroes only touched words.
-    local_epoch: u32,         // Never 0; bumped on `clear()` when `local_overflow_touched` is set.
     local_overflow_touched: bool,
-    local_overflow_stamps: Vec<u32>,
+    local_overflow: arena::DirectProbeTable<u32, ()>,
     inline_prefix: [u32; INLINE_PREFIX_CAP],
     inline_prefix_len: usize,
-    prefix_epoch: u32, // Never 0; bumped on `clear()` when `prefix_buckets` was used.
     prefix_touched: bool,
-    prefix_entries: Vec<u32>,
-    prefix_buckets: Vec<u32>, // Power-of-two table storing 0-based indices into `prefix_entries`.
-    prefix_bucket_epochs: Vec<u32>, // Slot is occupied iff `== prefix_epoch`.
+    prefix_table: arena::DirectProbeTable<u32, ()>,
 }
 
 impl Default for DenseIndexSet {
@@ -34,16 +30,12 @@ impl Default for DenseIndexSet {
             base_len: 0,
             inline_local: [0; INLINE_LOCAL_WORDS],
             inline_local_used: 0,
-            local_epoch: 1,
             local_overflow_touched: false,
-            local_overflow_stamps: Vec::new(),
+            local_overflow: arena::DirectProbeTable::new(),
             inline_prefix: [0; INLINE_PREFIX_CAP],
             inline_prefix_len: 0,
-            prefix_epoch: 1,
             prefix_touched: false,
-            prefix_entries: Vec::new(),
-            prefix_buckets: Vec::new(),
-            prefix_bucket_epochs: Vec::new(),
+            prefix_table: arena::DirectProbeTable::new(),
         }
     }
 }
@@ -55,12 +47,6 @@ impl DenseIndexSet {
             base_len: arena.base_len_u32(),
             ..Self::default()
         }
-    }
-
-    #[inline]
-    fn hash_prefix(index: u32) -> usize {
-        let mixed = (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        (mixed ^ (mixed >> 32)) as usize
     }
 
     #[inline]
@@ -77,15 +63,9 @@ impl DenseIndexSet {
                 }
                 return was_unset;
             }
-            let overflow_slot = slot - (INLINE_LOCAL_WORDS * 64);
-            if overflow_slot >= self.local_overflow_stamps.len() {
-                self.local_overflow_stamps.resize(overflow_slot + 1, 0);
-            }
+            let overflow_slot = (slot - (INLINE_LOCAL_WORDS * 64)) as u32;
             self.local_overflow_touched = true;
-            let entry = &mut self.local_overflow_stamps[overflow_slot];
-            let was_unset = *entry != self.local_epoch;
-            *entry = self.local_epoch;
-            return was_unset;
+            return self.local_overflow.insert(overflow_slot, ()).is_none();
         }
         if !self.prefix_touched {
             if self.inline_prefix[..self.inline_prefix_len].contains(&index) {
@@ -96,33 +76,14 @@ impl DenseIndexSet {
                 self.inline_prefix_len += 1;
                 return true;
             }
-            self.prefix_entries.clear();
-            self.prefix_entries
-                .extend_from_slice(&self.inline_prefix[..self.inline_prefix_len]);
+            self.prefix_table.clear();
+            for &existing in &self.inline_prefix[..self.inline_prefix_len] {
+                self.prefix_table.insert(existing, ());
+            }
             self.inline_prefix_len = 0;
             self.prefix_touched = true;
-            let target_cap = self.prefix_buckets.len().max(64);
-            self.grow_prefix_buckets(target_cap);
         }
-        if (self.prefix_entries.len() + 1) * 2 > self.prefix_buckets.len() {
-            let new_len = (self.prefix_buckets.len() * 2).max(64);
-            self.grow_prefix_buckets(new_len);
-        }
-        let mask = self.prefix_buckets.len() - 1;
-        let mut slot = Self::hash_prefix(index) & mask;
-        loop {
-            if self.prefix_bucket_epochs[slot] != self.prefix_epoch {
-                let entry_index = self.prefix_entries.len() as u32;
-                self.prefix_entries.push(index);
-                self.prefix_buckets[slot] = entry_index;
-                self.prefix_bucket_epochs[slot] = self.prefix_epoch;
-                return true;
-            }
-            if self.prefix_entries[self.prefix_buckets[slot] as usize] == index {
-                return false;
-            }
-            slot = (slot + 1) & mask;
-        }
+        self.prefix_table.insert(index, ()).is_none()
     }
 
     #[inline]
@@ -137,26 +98,13 @@ impl DenseIndexSet {
             if !self.local_overflow_touched {
                 return false;
             }
-            let overflow_slot = slot - (INLINE_LOCAL_WORDS * 64);
-            return self
-                .local_overflow_stamps
-                .get(overflow_slot)
-                .is_some_and(|&stamp| stamp == self.local_epoch);
+            let overflow_slot = (slot - (INLINE_LOCAL_WORDS * 64)) as u32;
+            return self.local_overflow.contains_key(overflow_slot);
         }
         if !self.prefix_touched {
             return self.inline_prefix[..self.inline_prefix_len].contains(&index);
         }
-        let mask = self.prefix_buckets.len() - 1;
-        let mut slot = Self::hash_prefix(index) & mask;
-        loop {
-            if self.prefix_bucket_epochs[slot] != self.prefix_epoch {
-                return false;
-            }
-            if self.prefix_entries[self.prefix_buckets[slot] as usize] == index {
-                return true;
-            }
-            slot = (slot + 1) & mask;
-        }
+        self.prefix_table.contains_key(index)
     }
 
     #[inline]
@@ -167,23 +115,12 @@ impl DenseIndexSet {
         }
         if self.local_overflow_touched {
             self.local_overflow_touched = false;
-            if self.local_epoch == u32::MAX {
-                self.local_epoch = 1;
-                self.local_overflow_stamps.fill(0);
-            } else {
-                self.local_epoch += 1;
-            }
+            self.local_overflow.clear();
         }
         self.inline_prefix_len = 0;
         if self.prefix_touched {
             self.prefix_touched = false;
-            self.prefix_entries.clear();
-            if self.prefix_epoch == u32::MAX {
-                self.prefix_epoch = 1;
-                self.prefix_bucket_epochs.fill(0);
-            } else {
-                self.prefix_epoch += 1;
-            }
+            self.prefix_table.clear();
         }
     }
 
@@ -192,29 +129,15 @@ impl DenseIndexSet {
         self.base_len = arena.base_len_u32();
         self.clear();
     }
+}
 
-    #[cold]
-    #[inline(never)]
-    fn grow_prefix_buckets(&mut self, new_len: usize) {
-        if self.prefix_buckets.len() < new_len {
-            self.prefix_buckets.resize(new_len, 0);
-            self.prefix_bucket_epochs.resize(new_len, 0);
-        }
-        if self.prefix_epoch == u32::MAX {
-            self.prefix_epoch = 1;
-            self.prefix_bucket_epochs.fill(0);
-        } else {
-            self.prefix_epoch += 1;
-        }
-        let mask = self.prefix_buckets.len() - 1;
-        for (entry_index, &key) in self.prefix_entries.iter().enumerate() {
-            let mut slot = Self::hash_prefix(key) & mask;
-            while self.prefix_bucket_epochs[slot] == self.prefix_epoch {
-                slot = (slot + 1) & mask;
-            }
-            self.prefix_buckets[slot] = entry_index as u32;
-            self.prefix_bucket_epochs[slot] = self.prefix_epoch;
-        }
+#[derive(Clone, Copy)]
+struct TermPair(TermHandle, TermHandle);
+
+impl Default for TermPair {
+    #[inline]
+    fn default() -> Self {
+        Self(TermHandle::invalid(), TermHandle::invalid())
     }
 }
 
@@ -222,10 +145,8 @@ pub(in crate::bounded_denotation) struct ReplacementTable {
     inline: [((u32, u32), (TermHandle, TermHandle)); 8], // Linear scan up to 8 entries avoids hashing small rewrites.
     inline_len: usize,
     spilled: bool,
-    epoch: u32, // Never 0; bumped on `clear()` for O(1) reset without `memset`.
-    entries: Vec<((u32, u32), (TermHandle, TermHandle))>,
-    buckets: Vec<u32>, // Power-of-two table storing 0-based indices into `entries`.
-    bucket_epochs: Vec<u32>, // Slot is occupied iff `== epoch`.
+    spilled_table: arena::DirectProbeTable<(u32, u32), TermPair>,
+    pub(in crate::bounded_denotation) eqs: Vec<equality::Equation>, // Recycled scratch buffer for `compositional_transport`.
 }
 
 impl Default for ReplacementTable {
@@ -235,22 +156,13 @@ impl Default for ReplacementTable {
             inline: [((0, 0), (TermHandle::invalid(), TermHandle::invalid())); 8],
             inline_len: 0,
             spilled: false,
-            epoch: 1,
-            entries: Vec::new(),
-            buckets: Vec::new(),
-            bucket_epochs: Vec::new(),
+            spilled_table: arena::DirectProbeTable::new(),
+            eqs: Vec::new(),
         }
     }
 }
 
 impl ReplacementTable {
-    #[inline]
-    fn hash_slot(key: (u32, u32)) -> usize {
-        let packed = (key.0 as u64) | ((key.1 as u64) << 32);
-        let mixed = packed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        (mixed ^ (mixed >> 32)) as usize
-    }
-
     #[inline]
     fn get(&self, key: (u32, u32)) -> Option<(TermHandle, TermHandle)> {
         if !self.spilled {
@@ -261,18 +173,9 @@ impl ReplacementTable {
             }
             return None;
         }
-        let mask = self.buckets.len() - 1;
-        let mut slot = Self::hash_slot(key) & mask;
-        loop {
-            if self.bucket_epochs[slot] != self.epoch {
-                return None;
-            }
-            let (entry_key, entry_value) = self.entries[self.buckets[slot] as usize];
-            if entry_key == key {
-                return Some(entry_value);
-            }
-            slot = (slot + 1) & mask;
-        }
+        self.spilled_table
+            .get(key)
+            .map(|TermPair(left, right)| (left, right))
     }
 
     #[inline]
@@ -289,59 +192,15 @@ impl ReplacementTable {
                 self.inline_len += 1;
                 return;
             }
-            self.entries.clear();
-            self.entries
-                .extend_from_slice(&self.inline[..self.inline_len]);
+            self.spilled_table.clear();
+            for &(existing_key, (left, right)) in &self.inline[..self.inline_len] {
+                self.spilled_table
+                    .insert(existing_key, TermPair(left, right));
+            }
             self.inline_len = 0;
             self.spilled = true;
-            let target_cap = self.buckets.len().max(32);
-            self.grow_buckets(target_cap);
         }
-        if (self.entries.len() + 1) * 2 > self.buckets.len() {
-            let new_len = (self.buckets.len() * 2).max(32);
-            self.grow_buckets(new_len);
-        }
-        let mask = self.buckets.len() - 1;
-        let mut slot = Self::hash_slot(key) & mask;
-        loop {
-            if self.bucket_epochs[slot] != self.epoch {
-                let entry_index = self.entries.len() as u32;
-                self.entries.push((key, value));
-                self.buckets[slot] = entry_index;
-                self.bucket_epochs[slot] = self.epoch;
-                return;
-            }
-            let entry_index = self.buckets[slot] as usize;
-            if self.entries[entry_index].0 == key {
-                self.entries[entry_index].1 = value;
-                return;
-            }
-            slot = (slot + 1) & mask;
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn grow_buckets(&mut self, new_len: usize) {
-        if self.buckets.len() < new_len {
-            self.buckets.resize(new_len, 0);
-            self.bucket_epochs.resize(new_len, 0);
-        }
-        if self.epoch == u32::MAX {
-            self.epoch = 1;
-            self.bucket_epochs.fill(0);
-        } else {
-            self.epoch += 1;
-        }
-        let mask = self.buckets.len() - 1;
-        for (index, &(key, _)) in self.entries.iter().enumerate() {
-            let mut slot = Self::hash_slot(key) & mask;
-            while self.bucket_epochs[slot] == self.epoch {
-                slot = (slot + 1) & mask;
-            }
-            self.buckets[slot] = index as u32;
-            self.bucket_epochs[slot] = self.epoch;
-        }
+        self.spilled_table.insert(key, TermPair(value.0, value.1));
     }
 
     #[inline]
@@ -349,19 +208,14 @@ impl ReplacementTable {
         self.inline_len = 0;
         if self.spilled {
             self.spilled = false;
-            self.entries.clear();
-            if self.epoch == u32::MAX {
-                self.epoch = 1;
-                self.bucket_epochs.fill(0);
-            } else {
-                self.epoch += 1;
-            }
+            self.spilled_table.clear();
         }
     }
 
     #[inline]
     pub(in crate::bounded_denotation) fn reset_bounded(&mut self) {
         self.clear();
+        self.eqs.clear();
     }
 }
 
@@ -1586,7 +1440,7 @@ impl Denotation {
         if self.arena.structurally_equal(pt, gt) {
             return Ok(Some(ev));
         }
-        let mut eqs = std::mem::take(&mut self.transport_eqs);
+        let mut eqs = std::mem::take(&mut self.transport_replacements.eqs);
         eqs.clear();
         eqs.reserve(eq_nodes.len());
         let build_eqs = (|| -> Result<Option<()>, BoundedDenotationError> {
@@ -1721,11 +1575,11 @@ impl Denotation {
         match build_eqs {
             Ok(Some(())) => {}
             Ok(None) => {
-                self.transport_eqs = eqs;
+                self.transport_replacements.eqs = eqs;
                 return Ok(None);
             }
             Err(error) => {
-                self.transport_eqs = eqs;
+                self.transport_replacements.eqs = eqs;
                 return Err(error);
             }
         }
@@ -1750,7 +1604,7 @@ impl Denotation {
             &mut no_redex_version,
         );
         if let Err(error) = simplify_res {
-            self.transport_eqs = eqs;
+            self.transport_replacements.eqs = eqs;
             self.transport_seen = scratch_seen;
             self.transport_no_redex = scratch_no_redex;
             self.transport_no_redex_version = no_redex_version;
@@ -1821,7 +1675,7 @@ impl Denotation {
             }
             Ok(Some((next_prem, ng, fwd, bwd)))
         })();
-        self.transport_eqs = eqs;
+        self.transport_replacements.eqs = eqs;
         self.transport_seen = scratch_seen;
         self.transport_no_redex = scratch_no_redex;
         self.transport_no_redex_version = no_redex_version;

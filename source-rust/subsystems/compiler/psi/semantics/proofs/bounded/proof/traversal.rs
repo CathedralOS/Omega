@@ -10,16 +10,13 @@ use super::{
 const FLAT_SCOPE_PTR_INLINE_CAP: usize = 16;
 
 // We start inline with 16 slots so small proof DAGs never heap-allocate, and
-// spill to a `u32` epoch-stamped open-addressed table once a proof exceeds
+// spill to an epoch-stamped `arena::DirectProbeTable` once a proof exceeds
 // that threshold so `clear()` is O(1) with zero `memset` or reallocation.
 struct FlatScopePtrSet {
     inline_keys: [(u64, usize); FLAT_SCOPE_PTR_INLINE_CAP],
     inline_len: u8, // Valid entries occupy `inline_keys[..inline_len]`.
     spilled: bool,
-    epoch: u32, // Never 0; wrapped rollover clears `bucket_epochs`.
-    keys: Vec<(u64, usize)>,
-    buckets: Vec<u32>,       // Power-of-two length; stores index into `keys`.
-    bucket_epochs: Vec<u32>, // Matches `buckets.len()`; slot is occupied iff `== epoch`.
+    spilled_table: arena::DirectProbeTable<(u64, u64), ()>,
 }
 
 impl FlatScopePtrSet {
@@ -29,10 +26,7 @@ impl FlatScopePtrSet {
             inline_keys: [(0, 0); FLAT_SCOPE_PTR_INLINE_CAP],
             inline_len: 0,
             spilled: false,
-            epoch: 1,
-            keys: Vec::new(),
-            buckets: Vec::new(),
-            bucket_epochs: Vec::new(),
+            spilled_table: arena::DirectProbeTable::new(),
         }
     }
 
@@ -41,21 +35,8 @@ impl FlatScopePtrSet {
         self.inline_len = 0;
         if self.spilled {
             self.spilled = false;
-            self.keys.clear();
-            if self.epoch == u32::MAX {
-                self.epoch = 1;
-                self.bucket_epochs.fill(0);
-            } else {
-                self.epoch += 1;
-            }
+            self.spilled_table.clear();
         }
-    }
-
-    #[inline]
-    fn hash_key(key: (u64, usize)) -> usize {
-        let mixed = key.0.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-            ^ (key.1 as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
-        (mixed ^ (mixed >> 32)) as usize
     }
 
     #[inline]
@@ -63,17 +44,7 @@ impl FlatScopePtrSet {
         if !self.spilled {
             return self.inline_keys[..usize::from(self.inline_len)].contains(&key);
         }
-        let mask = self.buckets.len() - 1;
-        let mut slot = Self::hash_key(key) & mask;
-        loop {
-            if self.bucket_epochs[slot] != self.epoch {
-                return false;
-            }
-            if self.keys[self.buckets[slot] as usize] == key {
-                return true;
-            }
-            slot = (slot + 1) & mask;
-        }
+        self.spilled_table.contains_key((key.0, key.1 as u64))
     }
 
     fn insert(&mut self, key: (u64, usize)) -> bool {
@@ -87,56 +58,17 @@ impl FlatScopePtrSet {
                 self.inline_len = (count + 1) as u8;
                 return true;
             }
-            self.keys.clear();
-            self.keys.extend_from_slice(&self.inline_keys);
-            self.keys.push(key);
-            let target_cap = self.buckets.len().max(64);
-            self.rebuild_buckets(target_cap);
+            self.spilled_table.clear();
+            for &(scope, ptr) in &self.inline_keys {
+                self.spilled_table.insert((scope, ptr as u64), ());
+            }
+            self.spilled_table.insert((key.0, key.1 as u64), ());
             self.spilled = true;
             return true;
         }
-        // Grow before load crosses 3/4 so linear-probe runs stay short.
-        if (self.keys.len() + 1) * 4 >= self.buckets.len() * 3 {
-            let next_cap = self.buckets.len() * 2;
-            self.rebuild_buckets(next_cap);
-        }
-        let mask = self.buckets.len() - 1;
-        let mut slot = Self::hash_key(key) & mask;
-        loop {
-            if self.bucket_epochs[slot] != self.epoch {
-                let entry_index = self.keys.len() as u32;
-                self.keys.push(key);
-                self.buckets[slot] = entry_index;
-                self.bucket_epochs[slot] = self.epoch;
-                return true;
-            }
-            if self.keys[self.buckets[slot] as usize] == key {
-                return false;
-            }
-            slot = (slot + 1) & mask;
-        }
-    }
-
-    fn rebuild_buckets(&mut self, cap: usize) {
-        if self.buckets.len() < cap {
-            self.buckets.resize(cap, 0);
-            self.bucket_epochs.resize(cap, 0);
-        }
-        if self.epoch == u32::MAX {
-            self.epoch = 1;
-            self.bucket_epochs.fill(0);
-        } else {
-            self.epoch += 1;
-        }
-        let mask = self.buckets.len() - 1;
-        for (idx, &key) in self.keys.iter().enumerate() {
-            let mut slot = Self::hash_key(key) & mask;
-            while self.bucket_epochs[slot] == self.epoch {
-                slot = (slot + 1) & mask;
-            }
-            self.buckets[slot] = idx as u32;
-            self.bucket_epochs[slot] = self.epoch;
-        }
+        self.spilled_table
+            .insert((key.0, key.1 as u64), ())
+            .is_none()
     }
 }
 
