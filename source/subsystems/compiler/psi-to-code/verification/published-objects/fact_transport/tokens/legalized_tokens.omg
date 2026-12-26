@@ -78,13 +78,6 @@ machine constant_key_eq(
     left.machine_id == right.machine_id && left.value_id == right.value_id && left.value_hi == right.value_hi && left.value_lo == right.value_lo
 }
 
-machine constant_value_eq(
-    left: @IntegerConstantRow,
-    right: @IntegerConstantRow
-) -> bool8 {
-    left.value_hi == right.value_hi && left.value_lo == right.value_lo
-}
-
 machine sift_down_constants(
     items: @mutable [IntegerConstantRow],
     heap_count: u64,
