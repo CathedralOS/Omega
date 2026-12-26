@@ -1,0 +1,115 @@
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use typed_syntax_side_table.omg as side;
+
+public trait ClosedArgumentTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Exercise both the indexed walk and the checked prefix on the same pool.
+public machine test_closed_dependencies_and_duplicate_receivers()
+    satisfies ClosedArgumentTests::run
+    crashes? Trap {
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as initial } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move initial;
+            require_true(|symbols|::ensure_symbol_len(@mutable resolved, 2));
+            resolved.symbol_count = 2;
+            |symbols|::symbol_kind_set(@mutable resolved, 0, |symbols|::KIND_DATA);
+            |symbols|::symbol_kind_set(@mutable resolved, 1, |symbols|::KIND_TRAIT);
+            mutable parameters: |rel|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 0);
+            parameters.count = 2;
+            |symbols|::type_parameters_set(@mutable resolved, 0, parameters);
+            |symbols|::type_parameters_set(@mutable resolved, 1, parameters);
+            match |side|::type_pool_create() {
+                |side|::TypePoolCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |side|::TypePoolCreateOutcome::Ok { pool as created } -> {
+                    mutable pool: |side|::TypePool = move created;
+                    check_pool(@resolved, @mutable pool);
+                    |side|::type_pool_release(move pool);
+                }
+            };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    }
+
+    machine application(
+        pool: @mutable |side|::TypePool,
+        owner: u32,
+        first: u32,
+        second: u32
+    ) -> u32
+        crashes? Trap {
+        let start: u32 = pool.args_count;
+        require_true(|side|::append_type_arg(pool, first));
+        require_true(|side|::append_type_arg(pool, second));
+        let receiver: u32 = |side|::intern_type(pool, |side|::TY_KIND_GENERIC_INSTANCE, owner, start, 2);
+        require_true(receiver != 0);
+        receiver
+    }
+
+    machine check_pool(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @mutable |side|::TypePool
+    )
+        crashes? Trap {
+        require_true(|side|::ensure_type_buckets(pool));
+        |side|::rebuild_type_index(pool);
+        let scalar: u32 = |side|::intern_type(pool, |side|::TY_KIND_INT, 32, 0, 0);
+        let open: u32 = |side|::intern_type(pool, |side|::TY_KIND_GENERIC_PARAM, 1, 0, 0);
+        let shared: u32 = |side|::intern_type(pool, |side|::TY_KIND_REFERENCE, scalar, |side|::REF_ACCESS_SHARED, 0);
+        let valid: u32 = application(pool, 1, scalar, scalar);
+        let invalid: u32 = application(pool, 1, scalar, open);
+        let nested: u32 = application(pool, 1, valid, valid);
+        let portable: u32 = application(pool, 2, valid, scalar);
+        let local: u32 = application(pool, 2, valid, shared);
+        require_true(|side|::structured_argument(resolved, pool, nested) == nested);
+        require_true(|side|::structured_argument(resolved, pool, invalid) == |side|::TYPE_NONE);
+        require_true(|side|::portable_boundary_receiver(resolved, pool, portable));
+        require_true(!|side|::portable_boundary_receiver(resolved, pool, local));
+        require_true(|side|::structured_argument(resolved, pool, portable) == |side|::TYPE_NONE);
+        match |side|::storedargumentclosure_create() {
+            |side|::StoredArgumentClosureCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |side|::StoredArgumentClosureCreateOutcome::Ok { value as created } -> {
+                mutable closure: |side|::StoredArgumentClosure = move created;
+                require_true(|side|::closed_stored_application(resolved, pool, nested, @mutable closure));
+                require_true(!|side|::closed_stored_application(resolved, pool, invalid, @mutable closure));
+                require_true(|side|::closed_stored_application(resolved, pool, valid, @mutable closure));
+                let slot: u64 = pool.count as u64;
+                require_true(slot < |side|::MAX_TYPES && |side|::ensure_pool_rows(pool, slot + 1));
+                |side|::pool_kind_set(pool, slot, |side|::TY_KIND_GENERIC_INSTANCE);
+                |side|::pool_data_a_set(pool, slot, 1);
+                |side|::pool_data_b_set(pool, slot, 0);
+                |side|::pool_data_c_set(pool, slot, 2);
+                let duplicate: u32 = (slot + 1) as u32;
+                pool.count = duplicate;
+                require_true(|side|::structured_argument(resolved, pool, duplicate) == valid);
+                |side|::rebuild_type_index(pool);
+                require_true(!|side|::closed_stored_application(resolved, pool, duplicate, @mutable closure));
+                require_true(|side|::structured_argument(resolved, pool, duplicate) == valid);
+                |side|::storedargumentclosure_release(move closure);
+            }
+        };
+    }
+}

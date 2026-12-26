@@ -7,13 +7,16 @@ use {omega}/language/core/memory/resident.omg;
 
 // Growable, OS-page-backed typed buffer (`DynamicBuffer<T [copy]> [linear]`).
 // Starts at one 4 KiB page (or one element when `size_of::<T>() > 4096`),
-// grows geometrically on demand via `pages::allocate_zeroed::<T>`, preserves
+// then grows in multiples of 16 KiB via `pages::allocate_zeroed::<T>`, preserves
 // live elements across reallocations, retires old mappings in O(1), and keeps
 // an exact `high_water` mark so `clear()` is O(1) while `resize_zeroed()`
 // guarantees zeroed elements without touching fresh demand-zeroed OS pages.
 
 const MAX_PAGE_ROUNDED_BYTES: u64 = 18446744073709547520u64;
 const PAGE_BYTES: u64 = 4096u64;
+// A multiple of both 4 KiB and 16 KiB. Request this much backing explicitly:
+// the host's hidden rounding tail is not part of the granted region.
+const GROWTH_UNIT_BYTES: u64 = 16384u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public data DynamicBuffer<T [copy]> [linear]
@@ -165,7 +168,10 @@ machine round_capacity_to_page(
         true -> 0u64,
         false -> {
             let total_bytes: u64 = requested *% stride;
-            let rounded_bytes: u64 = |vm|::page_round_up_4k(total_bytes);
+            let rounded_bytes: u64 = match total_bytes <= PAGE_BYTES || total_bytes > MAX_U64 - (GROWTH_UNIT_BYTES - 1u64) {
+                true -> |vm|::page_round_up_4k(total_bytes),
+                false -> (total_bytes + (GROWTH_UNIT_BYTES - 1u64)) & ~(GROWTH_UNIT_BYTES - 1u64)
+            };
             transition rounded_bytes == 0u64 || rounded_bytes < total_bytes {
                 true -> 0u64,
                 false -> max_u64(requested, rounded_bytes / stride)
@@ -210,7 +216,10 @@ machine compute_growth_capacity(
                         true -> current_capacity + current_capacity,
                         false -> max_elements
                     };
-                    let target: u64 = max_u64(doubled, required_capacity);
+                    // Double from at least one growth unit on the first spill.
+                    // Subsequent growth keeps the same geometric bound.
+                    let first_growth: u64 = (2u64 * GROWTH_UNIT_BYTES) / stride;
+                    let target: u64 = max_u64(max_u64(doubled, first_growth), required_capacity);
                     round_capacity_to_page(target, stride)
                 }
             }
@@ -262,7 +271,13 @@ public machine allocate_zeroed<T [copy]>(
     ensures result in CreateOutcome::Failed || result.buffer.length == initial_length
     reaches |vm|::OsPageMemory {
     let stride: u64 = size_of::<T>();
-    let target_capacity: u64 = compute_initial_capacity(initial_length, stride);
+    // A nonempty zeroed table already needs live rows. Fill one growth
+    // unit up front so a small extension stays in the same mapping.
+    let hint: u64 = match initial_length > 0u64 && stride > 0u64 {
+        true -> max_u64(initial_length, GROWTH_UNIT_BYTES / stride),
+        false -> initial_length
+    };
+    let target_capacity: u64 = compute_initial_capacity(hint, stride);
     transition target_capacity == 0u64 || initial_length > target_capacity {
         true -> CreateOutcome::<T>::Failed,
         false -> {
@@ -297,7 +312,7 @@ machine copy_slice_into_buffer<T [copy]>(
 ) -> bool8
     reaches none {
     let destination_slice: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable destination.run);
-    |slice_ops|::copy_range::<T>(source, destination_slice, 0u64, 0u64, count)
+    count == 0u64 || |slice_ops|::copy_range::<T>(source, destination_slice, 0u64, 0u64, count)
 }
 
 machine copy_bytes_into_buffer(
@@ -307,7 +322,7 @@ machine copy_bytes_into_buffer(
 ) -> bool8
     reaches none {
     let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination.run);
-    copy_bytes_range(source, destination_slice, 0u64, 0u64, count)
+    count == 0u64 || copy_bytes_range(source, destination_slice, 0u64, 0u64, count)
 }
 
 public machine ensure_capacity<T [copy]>(

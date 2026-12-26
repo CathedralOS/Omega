@@ -13,6 +13,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
+use {omega}/language/core/numeric/integer.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -7947,46 +7948,198 @@ public machine closed_stored_application(
     let used: u64 = pool.count as u64;
     transition {
         limit == 0 || limit > used || used > MAX_TYPES || pool_kind_get(pool, limit - 1) != TY_KIND_GENERIC_INSTANCE -> false,
-        closure.checked >= limit || pool.indexed_count != pool.count -> structured_argument(resolved, pool, receiver) == receiver,
+        !canonical_argument(pool, receiver) -> structured_argument(resolved, pool, receiver) == receiver,
+        closure.checked >= limit -> clos_closed_get(closure, limit - 1),
+        !|dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable closure.closed, limit) -> structured_argument(resolved, pool, receiver) == receiver,
         _ -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable closure.closed, limit) {
-                false -> structured_argument(resolved, pool, receiver) == receiver,
-                true -> {
-                    // The ordinary scan returns the first closed equivalent row. Only
-                    // skip its prefix when the interner confirms this is the first.
-                    let slot: u64 = limit - 1;
-                    let canonical: TypeProbeResult = probe_type_row(
-                        pool,
-                        TY_KIND_GENERIC_INSTANCE,
-                        pool_data_a_get(pool, slot),
-                        pool_data_b_get(pool, slot),
-                        pool_data_c_get(pool, slot),
-                        pool_hashes_get(pool, slot),
-                        used
-                    );
-                    transition canonical.found && canonical.type_id == receiver {
-                        false -> structured_argument(resolved, pool, receiver) == receiver,
-                        true -> {
-                            let start: u64 = closure.checked;
-                            let result: u32 = scan_closed_argument(
-                                resolved,
-                                pool,
-                                pool_kind_slice(pool),
-                                pool_data_a_slice(pool),
-                                pool_data_b_slice(pool),
-                                pool_data_c_slice(pool),
-                                pool_args_slice(pool),
-                                clos_closed_mut_slice(closure),
-                                start,
-                                limit,
-                                false
-                            );
-                            closure.checked = limit;
-                            result == receiver
+            let start: u64 = closure.checked;
+            let result: u32 = scan_closed_argument(
+                resolved,
+                pool,
+                pool_kind_slice(pool),
+                pool_data_a_slice(pool),
+                pool_data_b_slice(pool),
+                pool_data_c_slice(pool),
+                pool_args_slice(pool),
+                clos_closed_mut_slice(closure),
+                start,
+                limit,
+                false
+            );
+            closure.checked = limit;
+            result == receiver
+        }
+    }
+}
+
+// The owner check differs only at a portable boundary root. Every child
+// must precede its parent, including children read through an argument span.
+data ArgumentEdges [copy] {
+    case Invalid;
+    case Leaf;
+    case Child(id: u64);
+    case Span(start: u64, count: u64);
+}
+
+machine argument_edges(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    slot: u64,
+    kind: u8,
+    left: u64,
+    right: u32,
+    count: u32,
+    root: bool8,
+    boundary: bool8
+) -> ArgumentEdges
+    requires slot < MAX_TYPES {
+    let owner: u8 = match boundary && root {
+        true -> |symbols|::KIND_TRAIT,
+        false -> |symbols|::KIND_DATA
+    };
+    transition {
+        kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER ->
+            ArgumentEdges::Leaf,
+        kind == TY_KIND_CONST_INTEGER && left == (TYPE_U64 as u64) && !root -> ArgumentEdges::Leaf,
+        kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC || (kind == TY_KIND_REFERENCE && !boundary && (right == REF_ACCESS_SHARED || right == REF_ACCESS_MUTABLE)) || (kind == TY_KIND_ARRAY && array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal) ->
+            ArgumentEdges::Child { id: left },
+        (kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE) && left > 0 && left <= |symbols|::MAX_SYMBOLS && left <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, left - 1) == owner && |symbols|::type_parameters_get(resolved, left - 1).count == count ->
+            ArgumentEdges::Span { start: right as u64, count: count as u64 },
+        _ -> ArgumentEdges::Invalid
+    }
+}
+
+// A canonical row has no earlier equivalent. Walk only its dependencies
+// from high IDs to low IDs. Visiting the highest pending bit first coalesces
+// shared children before we check them, even for a diamond-shaped graph.
+machine closed_dependencies(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    limit: u64,
+    boundary: bool8
+) -> bool8
+    requires limit > 0 && limit <= MAX_TYPES {
+    mutable pending: [u64; (MAX_TYPES + 63u64) / 64u64];
+    enqueue(@mutable pending[..], limit, limit) && visit(resolved, pool, @mutable pending[..], limit, limit, boundary)
+
+    machine enqueue(
+        pending: @mutable [u64],
+        id: u64,
+        parent_slot: u64
+    ) -> bool8 {
+        transition id == 0 || id > parent_slot {
+            true -> false,
+            false -> {
+                let slot: u64 = id - 1;
+                let word: u64 = slot / 64u64;
+                transition word < pending.length {
+                    false -> false,
+                    true -> {
+                        pending[word] = pending[word] | (1u64 << (slot % 64u64));
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_span(
+        pending: @mutable [u64],
+        args: @[u32],
+        index: u64,
+        count: u64,
+        parent_slot: u64
+    ) -> bool8
+        terminates by count {
+        transition {
+            count == 0 -> true,
+            index >= args.length || !enqueue(pending, args[index] as u64, parent_slot) -> false,
+            _ -> enqueue_span(pending, args, index + 1, count - 1, parent_slot)
+        }
+    }
+
+    machine visit(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @TypePool,
+        pending: @mutable [u64],
+        limit: u64,
+        end: u64,
+        boundary: bool8
+    ) -> bool8
+        requires end <= limit && limit <= MAX_TYPES
+        terminates by end {
+        transition end == 0 {
+            true -> true,
+            false -> {
+                let word: u64 = (end - 1) / 64u64;
+                let base: u64 = (end - 1) & 18446744073709551552u64;
+                transition {
+                    word >= pending.length || base >= end -> false,
+                    pending[word] == 0 -> visit(resolved, pool, pending, limit, base, boundary),
+                    _ -> {
+                        let bit: u64 = 63u64 - (|integer|::leading_zeros_u64(pending[word]) % 64u64);
+                        let slot: u64 = base | bit;
+                        transition slot >= end || slot >= MAX_TYPES {
+                            true -> false,
+                            false -> {
+                                pending[word] = pending[word] & ~(1u64 << bit);
+                                let edges: ArgumentEdges = argument_edges(
+                                    resolved,
+                                    pool,
+                                    slot,
+                                    pool_kind_get(pool, slot),
+                                    pool_data_a_get(pool, slot) as u64,
+                                    pool_data_b_get(pool, slot),
+                                    pool_data_c_get(pool, slot),
+                                    slot + 1 == limit,
+                                    boundary
+                                );
+                                let valid: bool8 = match edges {
+                                    ArgumentEdges::Invalid -> false,
+                                    ArgumentEdges::Leaf -> true,
+                                    ArgumentEdges::Child { id } -> enqueue(pending, id, slot),
+                                    ArgumentEdges::Span { start, count } ->
+                                        (count == 0 || (start <= (pool.args_count as u64) && count <= (pool.args_count as u64) - start)) && enqueue_span(
+                                            pending,
+                                            pool_args_slice(pool),
+                                            start,
+                                            count,
+                                            slot
+                                        )
+                                };
+                                transition valid {
+                                    false -> false,
+                                    true -> visit(resolved, pool, pending, limit, slot, boundary)
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+machine canonical_argument(
+    pool: @TypePool,
+    receiver: u32
+) -> bool8 {
+    let limit: u64 = receiver as u64;
+    let used: u64 = pool.count as u64;
+    transition limit > 0 && limit <= used && used <= MAX_TYPES && pool.indexed_count == pool.count {
+        false -> false,
+        true -> {
+            let slot: u64 = limit - 1;
+            let canonical: TypeProbeResult = probe_type_row(
+                pool,
+                pool_kind_get(pool, slot),
+                pool_data_a_get(pool, slot),
+                pool_data_b_get(pool, slot),
+                pool_data_c_get(pool, slot),
+                pool_hashes_get(pool, slot),
+                used
+            );
+            canonical.found && canonical.type_id == receiver
         }
     }
 }
@@ -8008,6 +8161,11 @@ machine closed_argument(
     transition {
         limit == 0 || limit > MAX_TYPES || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_ATOMIC && kind != TY_KIND_GENERIC_INSTANCE) ->
             TYPE_NONE,
+        canonical_argument(pool, ty) ->
+            match closed_dependencies(resolved, pool, limit, boundary) {
+                true -> ty,
+                false -> TYPE_NONE
+            },
         limit <= 256u64 -> {
             mutable closed_small: [bool8; 256];
             scan_closed_argument(resolved, pool, kinds, data_a, data_b, data_c, args, @mutable closed_small[..], 0, limit, boundary)
@@ -8073,26 +8231,11 @@ machine scan_closed_argument(
         true -> data_c[slot],
         false -> 0u32
     };
-    let child: bool8 = left > 0 && left <= slot && closed[left - 1];
-    let owner: u8 = match boundary && slot + 1 == limit {
-        true -> |symbols|::KIND_TRAIT,
-        false -> |symbols|::KIND_DATA
-    };
-    let valid: bool8 = match {
-        kind == TY_KIND_REFERENCE -> !boundary && child && (right == REF_ACCESS_SHARED || right == REF_ACCESS_MUTABLE),
-        kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC -> child,
-        kind == TY_KIND_CONST_INTEGER -> left == (TYPE_U64 as u64) && slot + 1 < limit,
-        kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
-        kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
-            left > 0 && left <= |symbols|::MAX_SYMBOLS && left <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, left - 1) == owner
-                && |symbols|::type_parameters_get(resolved, left - 1).count == count && arguments(
-                args,
-                pool.args_count as u64,
-                @closed[..slot],
-                right as u64,
-                count as u64
-            ),
-        _ -> kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER
+    let valid: bool8 = match argument_edges(resolved, pool, slot, kind, left, right, count, slot + 1 == limit, boundary) {
+        ArgumentEdges::Invalid -> false,
+        ArgumentEdges::Leaf -> true,
+        ArgumentEdges::Child { id } -> id > 0 && id <= slot && closed[id - 1],
+        ArgumentEdges::Span { start, count as size } -> arguments(args, pool.args_count as u64, @closed[..slot], start, size)
     };
     closed[slot] = valid;
     let target: u64 = limit - 1;

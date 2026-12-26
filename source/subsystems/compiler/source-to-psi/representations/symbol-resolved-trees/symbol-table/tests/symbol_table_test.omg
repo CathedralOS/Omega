@@ -1,4 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/collections/slice.omg;
 // Unit & parity tests for `owner_rows.omg` and `source_tables.omg`.
 
 use resolved_syntax_side_table.omg as side;
@@ -492,7 +493,19 @@ public machine test_resolved_reset_clears_the_active_page(
             require_true(|side|::expr_syms_get(@symbols, 3) == 0 && |side|::expr_syms_get(@symbols, last) == 0 && |side|::static_syms_get(@symbols, 2) == 0
                 && |side|::fact_syms_get(@symbols, 5) == 0);
 
-            // So does a page that claims more rows than the columns hold.
+            // A bulk restore can write past the last setter. Both kinds of
+            // write must disappear even if a page ends before resolution.
+            |side|::begin_page(@mutable symbols, 0, |side|::SyntaxExtent::Rows { rows: rows });
+            |side|::type_syms_set(@mutable symbols, 0, 7);
+            let restored: [u32; 3] = [7, 0, 11];
+            require_true(|slice|::copy_range::<u32>(@restored[..], |side|::type_syms_mut_slice(@mutable symbols), 0, 0, 3));
+            require_true(|side|::type_syms_get(@symbols, 2) == 11);
+            |side|::scalar_guarantee_owner_set(@mutable symbols, 4, 9);
+            |side|::clear_syntax(@mutable symbols);
+            require_true(|side|::type_syms_get(@symbols, 0) == 0 && |side|::type_syms_get(@symbols, 2) == 0);
+            require_true(|side|::scalar_guarantee_owner_get(@symbols, 4) == 0);
+
+            // An oversized expression extent must still clear every row.
             |side|::begin_page(@mutable symbols, |side|::MAX_EXPR_SYMS + 1, |side|::SyntaxExtent::Rows { rows: rows });
             |side|::expr_syms_set(@mutable symbols, last, 7);
             |side|::init_side_table(@mutable symbols);
