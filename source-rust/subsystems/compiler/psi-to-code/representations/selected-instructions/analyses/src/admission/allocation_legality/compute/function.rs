@@ -151,10 +151,26 @@ fn unchanged_point_limit(
 /// Caller-owned reusable workspace for `compute_reusing_with_scratch`.
 #[derive(Default)]
 pub struct LegalityScratch {
-    write_points: Vec<LiveRangePoint>,
-    boundaries: Vec<LiveRangePoint>,
-    spans: Vec<VirtualLegalitySpan>,
-    views_pool: Vec<CandidateViewsScratch>,
+    views_pool: selected_instructions::scratch::StampMap<CandidateViewsScratch>,
+    views_pool_len: u32,
+}
+
+impl LegalityScratch {
+    fn pop_views(&mut self) -> CandidateViewsScratch {
+        if self.views_pool_len == 0 {
+            return CandidateViewsScratch::default();
+        }
+        self.views_pool_len -= 1;
+        self.views_pool
+            .remove(self.views_pool_len)
+            .unwrap_or_default()
+    }
+
+    fn push_views(&mut self, recycled: CandidateViewsScratch) {
+        let slot = self.views_pool_len;
+        self.views_pool_len += 1;
+        self.views_pool.insert(slot, recycled);
+    }
 }
 
 pub(crate) fn compute_reusing(
@@ -269,13 +285,12 @@ pub(crate) fn compute_reusing_with_scratch(
                 .get((offset / 2) as usize)
                 .is_some_and(|instruction| instruction.kind.machine_callee().is_some())
     };
-    let write_points = &mut scratch.write_points;
-    let boundaries = &mut scratch.boundaries;
-    let spans_buf = &mut scratch.spans;
-    let views_pool = &mut scratch.views_pool;
-    write_points.clear();
-    boundaries.clear();
-    spans_buf.clear();
+    let mut write_points_buf: Vec<LiveRangePoint> = Vec::new();
+    let mut boundaries_buf: Vec<LiveRangePoint> = Vec::new();
+    let mut spans_local: Vec<VirtualLegalitySpan> = Vec::new();
+    let write_points = &mut write_points_buf;
+    let boundaries = &mut boundaries_buf;
+    let spans_buf = &mut spans_local;
     let mut candidate_sets: Vec<std::sync::Arc<[register_model::RegisterViewId]>> = Vec::new();
     let result = (|| -> Result<FunctionAllocationLegality, AllocationLegalityError> {
         let mut register_legality =
@@ -360,7 +375,7 @@ pub(crate) fn compute_reusing_with_scratch(
                 }
                 let candidates =
                     banks[class_index][usize::from(allow_vl)].get_or_insert_with(|| {
-                        let recycled = views_pool.pop().unwrap_or_default();
+                        let recycled = scratch.pop_views();
                         Box::new(CandidateViews::new_reusing(
                             function,
                             prepared.get(allow_vl),
@@ -414,7 +429,7 @@ pub(crate) fn compute_reusing_with_scratch(
     })();
     for pair in banks {
         for slot in pair.into_iter().flatten() {
-            views_pool.push(slot.into_scratch());
+            scratch.push_views(slot.into_scratch());
         }
     }
     result
