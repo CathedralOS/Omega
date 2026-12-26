@@ -38,9 +38,9 @@ pub(in super::super) fn ceiling_applications(
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) struct TargetDependencyReachOutcome {
     pub closed: psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
-    pub admitted_paths: Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
-    pub demand_roots: Vec<semantic_vocabulary::MachineId>,
-    pub selected_requirements: Vec<semantic_vocabulary::BoundaryMachineId>,
+    pub admitted_paths: Arc<[psi_provider_selections::dependency_reach::AdmittedUnsafeCall]>,
+    pub demand_roots: Arc<[semantic_vocabulary::MachineId]>,
+    pub selected_requirements: Arc<[semantic_vocabulary::BoundaryMachineId]>,
     pub selected_covered_by_entries: bool,
     pub numeric_support: Option<language_core::float_operations::NumericTargetCapabilities>,
     pub analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
@@ -221,9 +221,9 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
     let analyses = provider_reach.into_reusable_analyses();
     Ok(TargetDependencyReachOutcome {
         closed,
-        admitted_paths,
-        demand_roots: normalized_demand_roots,
-        selected_requirements: selected,
+        admitted_paths: Arc::from(admitted_paths),
+        demand_roots: Arc::from(normalized_demand_roots),
+        selected_requirements: Arc::from(selected),
         selected_covered_by_entries,
         numeric_support: numeric_support.cloned(),
         analyses,

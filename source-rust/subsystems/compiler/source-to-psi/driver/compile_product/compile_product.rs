@@ -208,8 +208,8 @@ pub struct SideTableCompiledProduct {
     pub test_entries: Vec<semantic_vocabulary::MachineId>,
     reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     pub prepared: SideTablePreparedProduct,
-    exports: Vec<LoweredExport>,
-    lowered_requirements: Vec<LoweredRequirement>,
+    exports: Arc<[LoweredExport]>,
+    lowered_requirements: Arc<[LoweredRequirement]>,
     native_supplies: Vec<CompletedNativeSupply>,
     pub runtime_declarations: crate::RuntimePermissionDeclarations,
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
@@ -261,7 +261,7 @@ enum DependencyAdmission {
 pub struct ReviewedProduct {
     // Checked declarations retained for package inventory only. These rows
     // cannot materialize a native binding for the selected deployment.
-    other_target_declarations: Vec<semantic_vocabulary::BoundaryMachineId>,
+    other_target_declarations: Arc<[semantic_vocabulary::BoundaryMachineId]>,
     pub prepared: SideTablePreparedProduct,
     pub psi: crate::PublishedPsi,
     pub summary: Arc<crate::publication::AcceptedTerminalSummary>,
@@ -463,7 +463,7 @@ pub fn compile_product_for_review(
     let summary = Arc::clone(&completed.summary);
     Ok((
         ReviewedProduct {
-            other_target_declarations,
+            other_target_declarations: Arc::from(other_target_declarations),
             subject,
             prepared,
             psi,
@@ -502,7 +502,7 @@ pub(crate) struct CompletedNativeSupply {
 }
 
 pub(crate) struct CompletedProductSource {
-    lowered_requirements: Vec<LoweredRequirement>,
+    lowered_requirements: Arc<[LoweredRequirement]>,
     pub(crate) native_supplies: Vec<CompletedNativeSupply>,
     pub(crate) runtime_declarations: crate::RuntimePermissionDeclarations,
     pub(crate) exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
@@ -513,7 +513,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) review_package: bool,
     pub(crate) requires_dependency_check: bool,
     pub(crate) explicit_providers: Vec<SideTableProviderSelection>,
-    exports: Vec<LoweredExport>,
+    exports: Arc<[LoweredExport]>,
     pub(crate) summary: Arc<crate::publication::AcceptedTerminalSummary>,
 }
 

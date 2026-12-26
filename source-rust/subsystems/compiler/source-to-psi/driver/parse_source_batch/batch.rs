@@ -232,7 +232,7 @@ pub(super) fn parse(
 // Only interrupted fresh runs need a directory of explicit boundaries.
 enum PageEnds {
     Uniform { count: usize, files_per_page: usize },
-    Split(Vec<usize>),
+    Split(std::sync::Arc<[usize]>),
 }
 
 impl PageEnds {
@@ -304,7 +304,7 @@ fn page_ends(count: usize, layout: &Layout<'_, '_>) -> PageEnds {
     if page_start < count {
         ends.push(count);
     }
-    PageEnds::Split(ends)
+    PageEnds::Split(std::sync::Arc::from(ends))
 }
 
 #[cold]
