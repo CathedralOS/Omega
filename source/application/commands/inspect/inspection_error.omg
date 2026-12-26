@@ -41,14 +41,20 @@ public machine report(
 )
     reaches |process|::StandardError {
     let refusal_kind: |diag_policy|::InspectionRefusalKind = match refusal {
+        |mi|::ModuleInspection::Module { summary as _ } -> |diag_policy|::InspectionRefusalKind::MalformedModule,
+        |mi|::ModuleInspection::InvalidCatalog { status as _, failed_section as _, failed_offset as _ } -> |diag_policy|::InspectionRefusalKind::MalformedModule,
         |mi|::ModuleInspection::UnsupportedDebugSection -> |diag_policy|::InspectionRefusalKind::UnsupportedDebugSection,
         |mi|::ModuleInspection::RecordRefusal { reason } ->
             match reason {
+                |records|::InspectionRecords::PendingModuleValidation { layout as _ } -> |diag_policy|::InspectionRefusalKind::MalformedModule,
                 |records|::InspectionRecords::InvalidEnvelope { reason as _ } -> |diag_policy|::InspectionRefusalKind::InvalidEnvelope,
                 |records|::InspectionRecords::InvalidSemanticHeader { reason as _ } -> |diag_policy|::InspectionRefusalKind::InvalidSemanticHeader,
-                _ -> |diag_policy|::InspectionRefusalKind::MalformedModule
-            },
-        _ -> |diag_policy|::InspectionRefusalKind::MalformedModule
+                |records|::InspectionRecords::InvalidSemanticPrefix -> |diag_policy|::InspectionRefusalKind::MalformedModule,
+                |records|::InspectionRecords::InvalidOptimization -> |diag_policy|::InspectionRefusalKind::MalformedModule,
+                |records|::InspectionRecords::InvalidDeclarations -> |diag_policy|::InspectionRefusalKind::MalformedModule,
+                |records|::InspectionRecords::InvalidEvidence -> |diag_policy|::InspectionRefusalKind::MalformedModule,
+                |records|::InspectionRecords::ResourceLimit -> |diag_policy|::InspectionRefusalKind::MalformedModule
+            }
     };
     let diagnostic_summary: |diag_policy|::InspectionDiagnosticSummary = |diag_policy|::classify_inspection_failure(
         refusal_kind,
@@ -62,16 +68,42 @@ public machine report(
         false -> {}
     };
     match refusal {
+        |mi|::ModuleInspection::Module { summary as _ } -> |err|::ErrorConsole::write_line("unexpected valid module state"),
+        |mi|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } -> report_catalog_error(status, failed_section, failed_offset),
         |mi|::ModuleInspection::UnsupportedDebugSection -> |err|::ErrorConsole::write_line("unsupported debug section"),
         |mi|::ModuleInspection::RecordRefusal { reason } ->
             match reason {
+                |records|::InspectionRecords::PendingModuleValidation { layout as _ } ->
+                    |err|::ErrorConsole::write_line("PSIART module validation did not complete"),
                 |records|::InspectionRecords::InvalidEnvelope { reason as detail } -> report_envelope(detail),
                 |records|::InspectionRecords::InvalidSemanticHeader { reason as header } -> report_header(header),
-                |records|::InspectionRecords::ResourceLimit -> |err|::ErrorConsole::write_line("PSIART inspection exceeded a decoder resource limit"),
-                _ -> |err|::ErrorConsole::write_line("invalid or rejected PSIART module")
-            },
-        _ -> |err|::ErrorConsole::write_line("invalid or rejected PSIART module")
+                |records|::InspectionRecords::InvalidSemanticPrefix -> |err|::ErrorConsole::write_line("invalid PSIART semantic prefix"),
+                |records|::InspectionRecords::InvalidOptimization -> |err|::ErrorConsole::write_line("invalid PSIART optimization record"),
+                |records|::InspectionRecords::InvalidDeclarations -> |err|::ErrorConsole::write_line("invalid PSIART declaration record"),
+                |records|::InspectionRecords::InvalidEvidence -> |err|::ErrorConsole::write_line("invalid PSIART evidence seal"),
+                |records|::InspectionRecords::ResourceLimit -> |err|::ErrorConsole::write_line("PSIART inspection exceeded a decoder resource limit")
+            }
     }
+}
+
+machine report_catalog_error(
+    status: u8,
+    failed_section: u8,
+    failed_offset: u64
+)
+    reaches |process|::StandardError {
+    mutable section_digits: [u8; 20];
+    mutable status_digits: [u8; 20];
+    mutable offset_digits: [u8; 20];
+    let section_length: u64 = |src|::append_u64_decimal(@mutable section_digits[..], 0u64, failed_section as u64);
+    let status_length: u64 = |src|::append_u64_decimal(@mutable status_digits[..], 0u64, status as u64);
+    let offset_length: u64 = |src|::append_u64_decimal(@mutable offset_digits[..], 0u64, failed_offset);
+    |err|::ErrorConsole::write("invalid PSIART catalog section ");
+    |err|::ErrorConsole::write(@section_digits[..section_length]);
+    |err|::ErrorConsole::write(" status ");
+    |err|::ErrorConsole::write(@status_digits[..status_length]);
+    |err|::ErrorConsole::write(" at offset ");
+    |err|::ErrorConsole::write_line(@offset_digits[..offset_length]);
 }
 
 machine report_envelope(
