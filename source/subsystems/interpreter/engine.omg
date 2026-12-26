@@ -1,3 +1,5 @@
+use numeric_boundaries.omg as numeric;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 // Interpreter execution engine entry point (`engine`).
 //
 // Directory map (`engine/`):
@@ -1895,6 +1897,16 @@ machine exec_boundary_call_op(
                             let tmp_id_ro: @[u64] = |st|::opt_as_slice::<u64>(@vm.tmp_ids);
                             let tmp_sc_ro: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
                             transition {
+                                !slot.found && vm.provider_count == bcount && bl.index < providers_ro.length && row.execution.tag == |execution|::NUMERIC_PRIMITIVE -> {
+                                    transition counts.scalars == 2 && counts.structural == 0 && !has_pres {
+                                        false -> yield_op(RunEvent::Malformed { code: 104u8 }),
+                                        true -> match |numeric|::bind(semantic, @row) {
+                                            |numeric|::Binding::Invalid -> yield_op(RunEvent::SynchronizationRefused),
+                                            |numeric|::Binding::Binary { realization } ->
+                                                |scalar_ops|::exec_numeric_boundary(vm, realization, counts.scalars, counts.structural, has_sres, sres_id, sres_ty)
+                                        }
+                                    }
+                                },
                                 !slot.found || slot.index >= adapters_ro.length -> yield_op(RunEvent::Unavailable),
                                 vm.contained && !adapters_ro[slot.index].contained_ok -> yield_op(RunEvent::SynchronizationRefused),
                                 _ -> {
