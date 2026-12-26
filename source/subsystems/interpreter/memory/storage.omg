@@ -188,7 +188,7 @@ public data LeafCell [copy] {
 // Indexed by structural catalog slot. Only the first alternative's payload
 // participates in zero initialization of an ordinary sum or mixed record.
 public data ZeroShape [copy] {
-    shared_bytes: bool8;
+    borrowed_byte_access: u8;
     readable_byte_home: bool8;
     is_bounded_owned_bytes: bool8;
     is_byte_view: bool8;
@@ -943,6 +943,16 @@ public data PendingPrivateFsBoundary [copy] {
     sres_ty: |places|::ScalarTypeWire;
 }
 
+// Only a reviewed descriptor call can suspend with a nonzero byte count.
+// Retain the original guest destination until that read has been answered.
+public data DescriptorRead [copy] {
+    count: u64;
+    destination: PlaceBinding;
+    has_result: bool8;
+    result_id: u64;
+    result_type: |places|::ScalarTypeWire;
+}
+
 public data InterpreterState [linear] {
     entry_result: EntryResult;
     prepared_record: PreparedRecord;
@@ -984,6 +994,8 @@ public data InterpreterState [linear] {
     external_completion: ExternalCompletionRecord;
 
     // Host-supplied stdin stream for Console::read_line.
+    live_stdin: bool8;
+    pending_read: DescriptorRead;
     stdin_buf: OptionalBuffer<u8>;
     stdin_len: u64;
     stdin_pos: u64;
@@ -1146,6 +1158,8 @@ public machine create_interpreter_state(
                             has_process_domain: false,
                             process_domain_id: 0u64,
                             external_completion: ExternalCompletionRecord { .. },
+                            live_stdin: false,
+                            pending_read: DescriptorRead { .. },
                             stdin_len: 0u64,
                             stdin_pos: 0u64,
                             owned_provider_candidate_count: 0u64,
@@ -1272,6 +1286,8 @@ public machine release_interpreter_state(
         has_process_domain as _,
         process_domain_id as _,
         external_completion as _,
+        live_stdin as _,
+        pending_read as _,
         stdin_len as _,
         stdin_pos as _,
         owned_provider_candidate_count as _,
@@ -1592,6 +1608,8 @@ public machine reset_interpreter_state(
     vm.host_adapter_count = 0u64;
     vm.scalar_app_count = 0u64;
     retire_process(vm);
+    vm.live_stdin = false;
+    vm.pending_read.count = 0;
     vm.stdin_len = 0u64;
     vm.stdin_pos = 0u64;
     vm.provider_count = 0u64;

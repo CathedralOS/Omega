@@ -465,11 +465,13 @@ machine binding_matches_type(
             transition {
                 !row.found || row.index >= stypes.length -> false,
                 // Fixed byte arrays retain their scalar cells. The byte
-                // descriptor has an implicit u8 element and shared access.
+                // descriptor has an implicit u8 element and an exact loan mode.
                 stypes[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE -> {
                     let element: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, vm, binding.type_id);
                     let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
-                    row.index < shapes_ro.length && shapes_ro[row.index].shared_bytes && binding.access == |tags|::ACCESS_SHARED_BORROW && element.tag == |places|::SCALAR_INTEGER
+                    row.index < shapes_ro.length && shapes_ro[row.index].borrowed_byte_access == binding.access
+                        && (binding.access == |tags|::ACCESS_SHARED_BORROW || binding.access == |tags|::ACCESS_MUTABLE_BORROW)
+                        && element.tag == |places|::SCALAR_INTEGER
                         && element.sub_tag == |places|::INT_WIRE_UNSIGNED && element.element_bytes == 1u8
                 },
                 _ ->
@@ -487,7 +489,7 @@ machine is_shared_byte_view_type(
 ) -> bool8 {
     let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, type_id, 0u64);
     let shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
-    row.found && row.index < shapes.length && shapes[row.index].shared_bytes
+    row.found && row.index < shapes.length && shapes[row.index].borrowed_byte_access == |tags|::ACCESS_SHARED_BORROW
 }
 
 // A shared reference is a value with its own type. Retain the borrowed

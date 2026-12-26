@@ -235,7 +235,7 @@ machine establish_literal(
             };
             let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
             transition {
-                ty == 0 || !row.found || row.index >= shapes_ro.length || !shapes_ro[row.index].shared_bytes ->
+                ty == 0 || !row.found || row.index >= shapes_ro.length || shapes_ro[row.index].borrowed_byte_access != |tags|::ACCESS_SHARED_BORROW ->
                     |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
                 existing_slot.found -> {
                     let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);

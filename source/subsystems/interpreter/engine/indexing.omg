@@ -3175,8 +3175,12 @@ machine index_one_structural_type(
                             transition slot < shapes_mut.length {
                                 false -> |eng|::INIT_ERR_CAPACITY,
                                 true -> {
-                                    shapes_mut[slot].shared_bytes = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
-                                        && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && is_shared_bytes(view.value);
+                                    shapes_mut[slot].borrowed_byte_access = match view.offset == row.payload_end && !row.header.shape.declares_requires
+                                            && !row.header.owns_linear_claim && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup
+                                            && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW {
+                                        true -> view.value.access,
+                                        false -> 0u8
+                                    };
                                     shapes_mut[slot].readable_byte_home = view.offset == row.payload_end && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW
                                         && (view.value.access == |sfield|::TAG_ACCESS_NONE || view.value.access == |sfield|::TAG_ACCESS_SHARED_BORROW);
                                     shapes_mut[slot].is_bounded_owned_bytes = view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED;
@@ -3419,7 +3423,7 @@ machine establish_empty_view(
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0);
     let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     transition {
-        !row.found || row.index >= shapes_ro.length || !shapes_ro[row.index].shared_bytes -> ZeroStep::Invalid,
+        !row.found || row.index >= shapes_ro.length || shapes_ro[row.index].borrowed_byte_access != |tags|::ACCESS_SHARED_BORROW -> ZeroStep::Invalid,
         parent.len as u64 >= |st|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
         _ -> {
             let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, identity as u64);
