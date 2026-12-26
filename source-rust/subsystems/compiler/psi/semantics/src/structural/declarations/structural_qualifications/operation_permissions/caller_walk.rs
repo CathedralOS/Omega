@@ -189,7 +189,7 @@ impl<'a> CallerWalk<'a> {
     fn finish(&mut self, index: usize) {
         // Recursion through an owner is forbidden only while that owner's
         // frame is on the DFS path, even if its component is still open.
-        self.visited.rows[index].2 = State::Active(index);
+        self.visited.rows.as_mut_slice()[index].1 = State::Active(index);
         let &(root, start) = self.roots.last().expect("open caller component");
         if root != index {
             return;
@@ -197,7 +197,7 @@ impl<'a> CallerWalk<'a> {
         self.roots.pop();
         let unrestricted = start == self.barriers;
         while let Some(member) = self.active.pop() {
-            let (_, subject, state) = &mut self.visited.rows[member];
+            let (subject, state) = &mut self.visited.rows.as_mut_slice()[member];
             *state = State::Complete { unrestricted };
             if unrestricted && (member != 0 || self.branches.parameters.get(subject).is_some()) {
                 let key = self.branches.key(subject.clone(), self.check);

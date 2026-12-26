@@ -1622,7 +1622,7 @@ mod rank_tests {
             };
             table.insert_or_replace(key, initial);
         }
-        assert!(table.slots.is_some());
+        assert!(table.entries.is_promoted());
         let target_key = ((BlockId::new(5).unwrap(), 5), 2usize);
         table.insert_or_replace(
             target_key,
@@ -1641,21 +1641,16 @@ mod rank_tests {
     }
 }
 
-const PRUNED_EDGE_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
-
 fn hash_pruned_edge_key(key: (DescriptorPosition, usize)) -> u64 {
     use std::hash::BuildHasher as _;
     arena::BuildIndexHasher.hash_one(key)
 }
 
 // Small-table map from pruned `(position, successor_ordinal)` edges to their incoming
-// state; scans `entries` linearly up to `PRUNED_EDGE_INLINE_LIMIT` before building an
-// open-addressed index in `slots` (rehashed above 70% load).
+// state; backed by `arena::InlineProbeTable`.
 #[derive(Default)]
 struct PrunedEdgeTable {
-    entries: Vec<((DescriptorPosition, usize), State)>, // Insertion-ordered storage; index into this Vec is stored in `slots`.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing index into `entries` (`EMPTY_SLOT` = vacant).
+    entries: arena::InlineProbeTable<((DescriptorPosition, usize), State)>,
 }
 
 impl PrunedEdgeTable {
@@ -1664,73 +1659,18 @@ impl PrunedEdgeTable {
     }
 
     fn into_entries(self) -> Vec<((DescriptorPosition, usize), State)> {
-        self.entries
+        self.entries.into_vec()
     }
 
     fn insert_or_replace(&mut self, key: (DescriptorPosition, usize), state: State) {
-        if self.slots.is_none() {
-            if let Some((_, existing)) = self
-                .entries
-                .iter_mut()
-                .find(|(entry_key, _)| *entry_key == key)
-            {
-                *existing = state;
-                return;
-            }
-            self.entries.push((key, state));
-            if self.entries.len() > PRUNED_EDGE_INLINE_LIMIT {
-                self.rebuild_slots((PRUNED_EDGE_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return;
-        }
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        let hash = hash_pruned_edge_key(key);
+        if let Some((_, existing)) = self
+            .entries
+            .get_mut(hash, |&(entry_key, _)| entry_key == key)
         {
-            self.rebuild_slots(slots.len() * 2);
+            *existing = state;
+        } else {
+            let _ = self.entries.push_unchecked(hash, (key, state));
         }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("pruned edge slots are uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_pruned_edge_key(key) as usize) & mask;
-        loop {
-            let entry_slot = slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                let next_slot =
-                    u32::try_from(entry_index).expect("pruned edge table exceeded u32 limit");
-                assert!(
-                    next_slot != EMPTY_SLOT,
-                    "pruned edge table exceeded u32 limit"
-                );
-                self.entries.push((key, state));
-                slots[slot_position] = next_slot;
-                return;
-            }
-            let entry_index = entry_slot as usize;
-            if self.entries[entry_index].0 == key {
-                self.entries[entry_index].1 = state;
-                return;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("pruned edge table exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "pruned edge table exceeded u32 limit"
-            );
-            let mut slot_position = (hash_pruned_edge_key(entry_key) as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_slot;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
     }
 }

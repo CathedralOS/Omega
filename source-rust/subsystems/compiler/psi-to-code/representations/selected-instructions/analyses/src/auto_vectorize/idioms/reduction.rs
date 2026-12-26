@@ -70,7 +70,7 @@ impl ForwardedBases {
         register: VirtualRegisterId,
     ) -> Option<LocalStorageSlotId> {
         let mut found = None;
-        for &(_, slot, loaded) in &self.0.entries {
+        for &(slot, loaded) in self.0.entries.as_slice() {
             if loaded == register && found.replace(slot).is_some() {
                 return None;
             }

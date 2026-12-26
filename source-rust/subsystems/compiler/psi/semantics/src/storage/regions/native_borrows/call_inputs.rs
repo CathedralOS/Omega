@@ -169,9 +169,6 @@ fn necessary_block_matches_forward_fixed_point_on_three_blocks() {
     }
 }
 
-const VISITED_CALL_INPUT_INLINE_LIMIT: usize = 16;
-const EMPTY_VISITED_CALL_INPUT_SLOT: u32 = u32::MAX;
-
 fn hash_call_input_key(key: (MachineId, ValueId)) -> u64 {
     use std::hash::BuildHasher as _;
     arena::BuildIndexHasher.hash_one(key)
@@ -179,64 +176,14 @@ fn hash_call_input_key(key: (MachineId, ValueId)) -> u64 {
 
 #[derive(Default)]
 struct VisitedCallInputSet {
-    entries: Vec<(MachineId, ValueId)>,
-    slots: Option<std::sync::Arc<[u32]>>,
+    entries: arena::InlineProbeTable<(MachineId, ValueId)>,
 }
 
 impl VisitedCallInputSet {
-    fn encode_slot(entry_index: usize) -> u32 {
-        u32::try_from(entry_index)
-            .ok()
-            .filter(|&slot| slot != EMPTY_VISITED_CALL_INPUT_SLOT)
-            .expect("VisitedCallInputSet entry index fits in u32 slot")
-    }
-
     fn insert(&mut self, key: (MachineId, ValueId)) -> bool {
-        if self.slots.is_none() {
-            if self.entries.contains(&key) {
-                return false;
-            }
-            self.entries.push(key);
-            if self.entries.len() > VISITED_CALL_INPUT_INLINE_LIMIT {
-                self.rebuild_slots((VISITED_CALL_INPUT_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return true;
-        }
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("VisitedCallInputSet slots uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_call_input_key(key) as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_VISITED_CALL_INPUT_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push(key);
-                slots[slot_position] = Self::encode_slot(entry_index);
-                return true;
-            }
-            if self.entries[slot_value as usize] == key {
-                return false;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_VISITED_CALL_INPUT_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
-            let mut slot_position = (hash_call_input_key(entry_key) as usize) & mask;
-            while slots[slot_position] != EMPTY_VISITED_CALL_INPUT_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = Self::encode_slot(entry_index);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        let hash = hash_call_input_key(key);
+        self.entries
+            .insert_unique(hash, |existing| *existing == key, key)
     }
 }
 
@@ -251,7 +198,7 @@ fn visited_call_input_set_promotes_past_inline_threshold() {
         assert!(visited.insert(key));
         assert!(!visited.insert(key));
     }
-    assert!(visited.slots.is_some());
+    assert!(visited.entries.is_promoted());
     for step in 1..=48u64 {
         let key = (
             MachineId::new((step / 3) + 1).unwrap(),

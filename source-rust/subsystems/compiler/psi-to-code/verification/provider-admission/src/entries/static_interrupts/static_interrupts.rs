@@ -41,8 +41,6 @@ mod arrival_helpers;
 mod scopes;
 
 const ORDINAL_INLINE_BITS: usize = 256;
-const ORDINAL_OVERFLOW_INLINE_LIMIT: usize = 16;
-const ORDINAL_EMPTY_SLOT: u32 = u32::MAX;
 
 #[inline]
 fn hash_ordinal(value: u64) -> u64 {
@@ -52,8 +50,7 @@ fn hash_ordinal(value: u64) -> u64 {
 #[derive(Default)]
 struct DenseOrdinalSet {
     inline_words: [u64; 4], // Bitset covering ordinals 0..256 without heap allocation.
-    overflow_entries: Vec<u64>, // Ordinals >= 256 in insertion order.
-    overflow_slots: Option<std::sync::Arc<[u32]>>, // Open-addressed index into `overflow_entries`; allocated once length exceeds `ORDINAL_OVERFLOW_INLINE_LIMIT`, using `ORDINAL_EMPTY_SLOT` as empty sentinel.
+    overflow: arena::InlineProbeTable<u64>, // Ordinals >= 256 in insertion order.
 }
 
 impl DenseOrdinalSet {
@@ -62,21 +59,8 @@ impl DenseOrdinalSet {
             let bit_index = value as usize;
             return (self.inline_words[bit_index >> 6] & (1u64 << (bit_index & 63))) != 0;
         }
-        let Some(slots) = self.overflow_slots.as_deref() else {
-            return self.overflow_entries.contains(&value);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (hash_ordinal(value) as usize) & slot_mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == ORDINAL_EMPTY_SLOT {
-                return false;
-            }
-            if self.overflow_entries[slot_value as usize] == value {
-                return true;
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+        self.overflow
+            .contains(hash_ordinal(value), |&existing| existing == value)
     }
 
     fn insert(&mut self, value: u64) -> bool {
@@ -91,61 +75,8 @@ impl DenseOrdinalSet {
             self.inline_words[word_index] = prior | bit_mask;
             return true;
         }
-        if self.contains(value) {
-            return false;
-        }
-        let entry_index = self.overflow_entries.len();
-        self.overflow_entries.push(value);
-        if self.overflow_slots.is_some() {
-            if self.overflow_entries.len() * 2
-                > self.overflow_slots.as_ref().map_or(0, |slots| slots.len())
-            {
-                self.rehash_overflow();
-            } else {
-                self.place_overflow_slot(entry_index);
-            }
-        } else if self.overflow_entries.len() > ORDINAL_OVERFLOW_INLINE_LIMIT {
-            self.rehash_overflow();
-        }
-        true
-    }
-
-    fn rehash_overflow(&mut self) {
-        let slot_count = (self.overflow_entries.len() * 2)
-            .next_power_of_two()
-            .max(32);
-        let mut slots = vec![ORDINAL_EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, &entry_value) in self.overflow_entries.iter().enumerate() {
-            let compact_index =
-                u32::try_from(entry_index).expect("ordinal overflow count fits in u32");
-            debug_assert_ne!(compact_index, ORDINAL_EMPTY_SLOT);
-            let mut slot_position = (hash_ordinal(entry_value) as usize) & slot_mask;
-            while slots[slot_position] != ORDINAL_EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = compact_index;
-        }
-        self.overflow_slots = Some(std::sync::Arc::from(slots));
-    }
-
-    fn place_overflow_slot(&mut self, entry_index: usize) {
-        let value_hash = hash_ordinal(self.overflow_entries[entry_index]);
-        let compact_index = u32::try_from(entry_index).expect("ordinal overflow count fits in u32");
-        debug_assert_ne!(compact_index, ORDINAL_EMPTY_SLOT);
-        let Some(slots) = self
-            .overflow_slots
-            .as_mut()
-            .and_then(std::sync::Arc::get_mut)
-        else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (value_hash as usize) & slot_mask;
-        while slots[slot_position] != ORDINAL_EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = compact_index;
+        self.overflow
+            .insert_unique(hash_ordinal(value), |&existing| existing == value, value)
     }
 }
 
@@ -860,7 +791,7 @@ mod tests {
             assert!(set.insert(ordinal));
             assert!(!set.insert(ordinal));
         }
-        assert!(set.overflow_slots.is_some());
+        assert!(set.overflow.is_promoted());
         for step in 0u64..36 {
             assert!(set.contains(300 + step * 7));
         }

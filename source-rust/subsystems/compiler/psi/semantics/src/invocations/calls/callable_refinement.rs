@@ -61,16 +61,6 @@ fn implication(premise: Proposition, conclusion: Proposition) -> Proposition {
     }
 }
 
-const ATOM_CORRESPONDENCE_INLINE_LIMIT: usize = 16;
-const EMPTY_REFINEMENT_SLOT: u32 = u32::MAX;
-
-fn encode_refinement_slot(entry_index: usize) -> u32 {
-    u32::try_from(entry_index)
-        .ok()
-        .filter(|&slot| slot != EMPTY_REFINEMENT_SLOT)
-        .expect("refinement table entry index fits in u32 slot")
-}
-
 fn hash_proposition_id(id: PropositionId) -> u64 {
     use std::hash::BuildHasher as _;
     arena::BuildIndexHasher.hash_one(id)
@@ -78,8 +68,7 @@ fn hash_proposition_id(id: PropositionId) -> u64 {
 
 #[derive(Default)]
 struct AtomCorrespondenceTable {
-    entries: Vec<(PropositionId, PropositionId)>, // `(source_atom, target_atom)` pairs; scanned linearly up to `ATOM_CORRESPONDENCE_INLINE_LIMIT`.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index into `entries`; `EMPTY_REFINEMENT_SLOT` marks empty slots, grows at > 70% load (`(n + 1) * 10 > slots * 7`).
+    entries: arena::InlineProbeTable<(PropositionId, PropositionId)>, // `(source_atom, target_atom)` pairs.
 }
 
 impl AtomCorrespondenceTable {
@@ -88,26 +77,10 @@ impl AtomCorrespondenceTable {
     }
 
     fn get(&self, source: PropositionId) -> Option<PropositionId> {
-        let Some(slots) = &self.slots else {
-            return self
-                .entries
-                .iter()
-                .find(|&&(entry_source, _)| entry_source == source)
-                .map(|&(_, target)| target);
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_proposition_id(source) as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_REFINEMENT_SLOT {
-                return None;
-            }
-            let (entry_source, target) = self.entries[slot_value as usize];
-            if entry_source == source {
-                return Some(target);
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
+        let hash = hash_proposition_id(source);
+        self.entries
+            .get(hash, |&(entry_source, _)| entry_source == source)
+            .map(|&(_, target)| target)
     }
 
     fn insert_consistent(
@@ -115,66 +88,20 @@ impl AtomCorrespondenceTable {
         source: PropositionId,
         target: PropositionId,
     ) -> Result<(), &'static str> {
-        if self.slots.is_none() {
-            if let Some(&(_, existing_target)) = self
-                .entries
-                .iter()
-                .find(|&&(entry_source, _)| entry_source == source)
-            {
-                if existing_target != target {
-                    return Err("refinement evidence correspondence is ambiguous");
-                }
-                return Ok(());
-            }
-            self.entries.push((source, target));
-            if self.entries.len() > ATOM_CORRESPONDENCE_INLINE_LIMIT {
-                self.rebuild_slots((ATOM_CORRESPONDENCE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+        let hash = hash_proposition_id(source);
+        if let Some(&(_, existing_target)) = self
+            .entries
+            .get(hash, |&(entry_source, _)| entry_source == source)
+        {
+            if existing_target != target {
+                return Err("refinement evidence correspondence is ambiguous");
             }
             return Ok(());
         }
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("AtomCorrespondenceTable slots uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_proposition_id(source) as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_REFINEMENT_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push((source, target));
-                slots[slot_position] = encode_refinement_slot(entry_index);
-                return Ok(());
-            }
-            let entry_index = slot_value as usize;
-            if self.entries[entry_index].0 == source {
-                if self.entries[entry_index].1 != target {
-                    return Err("refinement evidence correspondence is ambiguous");
-                }
-                return Ok(());
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_REFINEMENT_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, &(entry_source, _)) in self.entries.iter().enumerate() {
-            let mut slot_position = (hash_proposition_id(entry_source) as usize) & mask;
-            while slots[slot_position] != EMPTY_REFINEMENT_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = encode_refinement_slot(entry_index);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        let _ = self.entries.push_unchecked(hash, (source, target));
+        Ok(())
     }
 }
-
-const RETAINED_OBLIGATION_INLINE_LIMIT: usize = 16;
 
 fn hash_obligation_id(id: semantic_vocabulary::ObligationId) -> u64 {
     use std::hash::BuildHasher as _;
@@ -183,57 +110,14 @@ fn hash_obligation_id(id: semantic_vocabulary::ObligationId) -> u64 {
 
 #[derive(Default)]
 struct RetainedObligationSet {
-    entries: Vec<semantic_vocabulary::ObligationId>, // Seen obligation IDs; scanned linearly up to `RETAINED_OBLIGATION_INLINE_LIMIT`.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index into `entries`; `EMPTY_REFINEMENT_SLOT` marks empty slots, grows at > 70% load.
+    entries: arena::InlineProbeTable<semantic_vocabulary::ObligationId>,
 }
 
 impl RetainedObligationSet {
     fn insert(&mut self, id: semantic_vocabulary::ObligationId) -> bool {
-        if self.slots.is_none() {
-            if self.entries.contains(&id) {
-                return false;
-            }
-            self.entries.push(id);
-            if self.entries.len() > RETAINED_OBLIGATION_INLINE_LIMIT {
-                self.rebuild_slots((RETAINED_OBLIGATION_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return true;
-        }
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("RetainedObligationSet slots uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_obligation_id(id) as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_REFINEMENT_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push(id);
-                slots[slot_position] = encode_refinement_slot(entry_index);
-                return true;
-            }
-            if self.entries[slot_value as usize] == id {
-                return false;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_REFINEMENT_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, &entry_id) in self.entries.iter().enumerate() {
-            let mut slot_position = (hash_obligation_id(entry_id) as usize) & mask;
-            while slots[slot_position] != EMPTY_REFINEMENT_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = encode_refinement_slot(entry_index);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        let hash = hash_obligation_id(id);
+        self.entries
+            .insert_unique(hash, |&entry_id| entry_id == id, id)
     }
 }
 
@@ -1259,7 +1143,7 @@ mod correspondence_and_obligation_tests {
             assert!(table.insert_consistent(source, target).is_ok());
             assert!(table.insert_consistent(source, target).is_ok());
         }
-        assert!(table.slots.is_some());
+        assert!(table.entries.is_promoted());
         for step in 1..=36u64 {
             assert_eq!(
                 table.get(PropositionId::new(step).unwrap()),
@@ -1285,7 +1169,7 @@ mod correspondence_and_obligation_tests {
             assert!(retained.insert(id));
             assert!(!retained.insert(id));
         }
-        assert!(retained.slots.is_some());
+        assert!(retained.entries.is_promoted());
         assert!(!retained.insert(ObligationId::new(7).unwrap()));
         assert!(retained.insert(ObligationId::new(9999).unwrap()));
     }

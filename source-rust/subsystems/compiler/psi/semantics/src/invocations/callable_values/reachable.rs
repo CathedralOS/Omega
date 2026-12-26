@@ -145,7 +145,6 @@ impl CallableValueView<'_> {
 }
 
 const NO_INCOMING_EDGE: u32 = u32::MAX;
-const FORMAL_INPUT_INLINE_LIMIT: usize = 16;
 
 fn hash_formal_input(input: &CallableFormalInput) -> u64 {
     use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
@@ -168,105 +167,48 @@ fn hash_formal_input(input: &CallableFormalInput) -> u64 {
 
 struct FormalInputEntry {
     input: CallableFormalInput,
-    hash: u64,
     value: CallableValuePossibilities,
     dependent_site_head: u32, // Head in `ReachedSolver::dependent_site_nodes`, or `NO_INCOMING_EDGE`.
     dependent_input_head: u32, // Head in `ReachedSolver::dependent_input_nodes`, or `NO_INCOMING_EDGE`.
     in_dirty_queue: bool,      // Prevents duplicate pushes onto `ReachedSolver::dirty_inputs`.
 }
 
-const EMPTY_FORMAL_INPUT_SLOT: u32 = u32::MAX;
-
 /// Inline-16 -> open-addressed formal-input table storing each
 /// `CallableFormalInput` once with stable dense IDs and O(1) lookup/insertion.
 #[derive(Default)]
 pub(super) struct FormalInputTable {
-    entries: Vec<FormalInputEntry>,
-    slots: Option<std::sync::Arc<[u32]>>,
+    entries: arena::InlineProbeTable<FormalInputEntry>,
 }
 
 impl FormalInputTable {
-    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
-        let slot_value = u32::try_from(entry_index)
-            .ok()
-            .filter(|&slot| slot != EMPTY_FORMAL_INPUT_SLOT)
-            .expect("FormalInputTable entry index fits in u32 slot");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash as usize) & mask;
-        while slots[slot_position] != EMPTY_FORMAL_INPUT_SLOT {
-            slot_position = (slot_position + 1) & mask;
-        }
-        slots[slot_position] = slot_value;
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_FORMAL_INPUT_SLOT; capacity];
-        for (entry_index, entry) in self.entries.iter().enumerate() {
-            Self::place_slot(&mut slots, entry.hash, entry_index);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
     pub(super) fn lookup(
         &self,
         input: &CallableFormalInput,
     ) -> Option<(usize, &CallableValuePossibilities)> {
         let hash = hash_formal_input(input);
-        let Some(slots) = &self.slots else {
-            return self
-                .entries
-                .iter()
-                .enumerate()
-                .find(|(_, entry)| entry.hash == hash && entry.input == *input)
-                .map(|(entry_index, entry)| (entry_index, &entry.value));
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_FORMAL_INPUT_SLOT {
-                return None;
-            }
-            let entry_index = slot_value as usize;
-            let entry = &self.entries[entry_index];
-            if entry.hash == hash && entry.input == *input {
-                return Some((entry_index, &entry.value));
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
+        self.entries
+            .get_index(hash, |entry| entry.input == *input)
+            .map(|entry_index| (entry_index, &self.entries.as_slice()[entry_index].value))
     }
 
     fn insert(&mut self, input: CallableFormalInput, value: CallableValuePossibilities) -> usize {
         let hash = hash_formal_input(&input);
-        let entry_index = self.entries.len();
-        self.entries.push(FormalInputEntry {
-            input,
+        self.entries.push_unchecked(
             hash,
-            value,
-            dependent_site_head: NO_INCOMING_EDGE,
-            dependent_input_head: NO_INCOMING_EDGE,
-            in_dirty_queue: false,
-        });
-        let Some(slots) = &mut self.slots else {
-            if self.entries.len() > FORMAL_INPUT_INLINE_LIMIT {
-                self.rebuild_slots((FORMAL_INPUT_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return entry_index;
-        };
-        if self.entries.len().saturating_mul(4) >= slots.len().saturating_mul(3) {
-            let new_capacity = slots.len().saturating_mul(2);
-            self.rebuild_slots(new_capacity);
-        } else {
-            let slots =
-                std::sync::Arc::get_mut(slots).expect("FormalInputTable slots uniquely owned");
-            Self::place_slot(slots, hash, entry_index);
-        }
-        entry_index
+            FormalInputEntry {
+                input,
+                value,
+                dependent_site_head: NO_INCOMING_EDGE,
+                dependent_input_head: NO_INCOMING_EDGE,
+                in_dirty_queue: false,
+            },
+        )
     }
 
     fn into_sorted_inputs(self) -> Vec<(CallableFormalInput, CallableValuePossibilities)> {
         let mut rows: Vec<_> = self
             .entries
+            .into_vec()
             .into_iter()
             .map(|entry| (entry.input, entry.value))
             .collect();
@@ -382,7 +324,7 @@ impl ReachedSolver<'_, '_> {
     }
 
     fn enqueue_dirty_input(&mut self, formal_input_id: usize) {
-        let entry = &mut self.inputs.entries[formal_input_id];
+        let entry = &mut self.inputs.entries.as_mut_slice()[formal_input_id];
         if !entry.in_dirty_queue {
             entry.in_dirty_queue = true;
             let input_u32 = u32::try_from(formal_input_id)
@@ -422,7 +364,8 @@ impl ReachedSolver<'_, '_> {
             .expect("callable reachable invocation index fits in u32");
         for &dependency_input_id in dependency_ids {
             Self::push_unique_dependent(
-                &mut self.inputs.entries[dependency_input_id as usize].dependent_site_head,
+                &mut self.inputs.entries.as_mut_slice()[dependency_input_id as usize]
+                    .dependent_site_head,
                 &mut self.list_nodes,
                 site_u32,
             );
@@ -434,7 +377,8 @@ impl ReachedSolver<'_, '_> {
             u32::try_from(target_input_id).expect("callable reachable formal input id fits in u32");
         for &dependency_input_id in dependency_ids {
             Self::push_unique_dependent(
-                &mut self.inputs.entries[dependency_input_id as usize].dependent_input_head,
+                &mut self.inputs.entries.as_mut_slice()[dependency_input_id as usize]
+                    .dependent_input_head,
                 &mut self.list_nodes,
                 target_u32,
             );
@@ -442,13 +386,13 @@ impl ReachedSolver<'_, '_> {
     }
 
     fn notify_input_changed(&mut self, formal_input_id: usize) {
-        let mut site_cursor = self.inputs.entries[formal_input_id].dependent_site_head;
+        let mut site_cursor = self.inputs.entries.as_slice()[formal_input_id].dependent_site_head;
         while site_cursor != NO_INCOMING_EDGE {
             let (invocation_u32, next_node) = self.list_nodes[site_cursor as usize];
             site_cursor = next_node;
             self.enqueue_dirty_site(invocation_u32 as usize);
         }
-        let mut dep_cursor = self.inputs.entries[formal_input_id].dependent_input_head;
+        let mut dep_cursor = self.inputs.entries.as_slice()[formal_input_id].dependent_input_head;
         while dep_cursor != NO_INCOMING_EDGE {
             let (dependent_input_u32, next_node) = self.list_nodes[dep_cursor as usize];
             dep_cursor = next_node;
@@ -526,7 +470,7 @@ impl ReachedSolver<'_, '_> {
             while cursor != NO_INCOMING_EDGE {
                 let (existing_id, next_node) = self.list_nodes[cursor as usize];
                 cursor = next_node;
-                let previous = &self.inputs.entries[existing_id as usize].input;
+                let previous = &self.inputs.entries.as_slice()[existing_id as usize].input;
                 if matches!(
                     &previous.parameter,
                     CallableParameter::Structural {
@@ -761,7 +705,9 @@ impl ReachedSolver<'_, '_> {
         formal_input_id: usize,
         dependency_ids: &mut Vec<u32>,
     ) -> CallableValueResult<bool> {
-        let input = self.inputs.entries[formal_input_id].input.clone();
+        let input = self.inputs.entries.as_slice()[formal_input_id]
+            .input
+            .clone();
         let mut result = CallableValuePossibilities::default();
         let callee_index = self.machine_index(input.machine)?;
         if self.machines[callee_index].is_root() {
@@ -795,7 +741,9 @@ impl ReachedSolver<'_, '_> {
         if saw_fresh_non_bottom {
             self.enqueue_dirty_input(formal_input_id);
         }
-        let changed = self.inputs.entries[formal_input_id].value.join(result);
+        let changed = self.inputs.entries.as_mut_slice()[formal_input_id]
+            .value
+            .join(result);
         if changed {
             self.queries.clear();
             self.notify_input_changed(formal_input_id);
@@ -1125,7 +1073,7 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         }
         while let Some(formal_input_u32) = solver.dirty_inputs.pop_front() {
             let formal_input_id = formal_input_u32 as usize;
-            solver.inputs.entries[formal_input_id].in_dirty_queue = false;
+            solver.inputs.entries.as_mut_slice()[formal_input_id].in_dirty_queue = false;
             solver.update_input(formal_input_id, &mut dependency_scratch)?;
         }
         if !solver.machine_queue.is_empty()
@@ -1139,9 +1087,10 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         // to its contract ceiling and re-drain so dependent sites see it.
         let mut promoted_bottom = false;
         for formal_input_id in 0..solver.inputs.entries.len() {
-            if solver.inputs.entries[formal_input_id].value.is_bottom() {
-                let contract = solver.inputs.entries[formal_input_id].input.contract;
-                solver.inputs.entries[formal_input_id]
+            let entry = &mut solver.inputs.entries.as_mut_slice()[formal_input_id];
+            if entry.value.is_bottom() {
+                let contract = entry.input.contract;
+                entry
                     .value
                     .join(CallableValuePossibilities::ceiling(contract));
                 solver.notify_input_changed(formal_input_id);
@@ -1233,13 +1182,13 @@ mod worklist_tests {
             let id = table.insert(input.clone(), CallableValuePossibilities::default());
             assert_eq!(table.lookup(&input).map(|(found, _)| found), Some(id));
         }
-        assert!(table.slots.is_none());
+        assert!(!table.entries.is_promoted());
         for ordinal in (17u64..=36u64).rev() {
             let input = make_input(ordinal);
             let id = table.insert(input.clone(), CallableValuePossibilities::default());
             assert_eq!(table.lookup(&input).map(|(found, _)| found), Some(id));
         }
-        assert!(table.slots.is_some());
+        assert!(table.entries.is_promoted());
         for ordinal in 1u64..=36u64 {
             assert!(table.lookup(&make_input(ordinal)).is_some());
         }

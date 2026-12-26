@@ -90,9 +90,6 @@ impl<T: Copy> VregTable<T> {
     }
 }
 
-pub(in crate::auto_vectorize) const SMALL_MAP_INLINE_LIMIT: usize = 16;
-pub(in crate::auto_vectorize) const EMPTY_SLOT: u32 = u32::MAX;
-
 pub(in crate::auto_vectorize) struct SplitMixHasher(u64);
 
 impl std::hash::Hasher for SplitMixHasher {
@@ -127,108 +124,33 @@ pub(in crate::auto_vectorize) fn hash_small_map_key<K: std::hash::Hash>(key: &K)
 
 /// Inline-16-to-open-addressed associative table for non-dense keys.
 pub(in crate::auto_vectorize) struct SmallMap<K, V> {
-    pub(in crate::auto_vectorize) entries: Vec<(u64, K, V)>, // `(precomputed_hash, key, value)`; scanned linearly while `slots` is `None`.
-    pub(in crate::auto_vectorize) slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing index into `entries` once `entries.len() > 16`; `EMPTY_SLOT` marks empty buckets, kept at <= 50% load.
+    pub(in crate::auto_vectorize) entries: arena::InlineProbeTable<(K, V)>,
 }
 
 impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {
     pub(in crate::auto_vectorize) fn new() -> Self {
         Self {
-            entries: Vec::new(),
-            slots: None,
-        }
-    }
-
-    pub(in crate::auto_vectorize) fn find_index_with_hash(
-        &self,
-        key_hash: u64,
-        key: &K,
-    ) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .position(|(entry_hash, existing_key, _)| {
-                    *entry_hash == key_hash && existing_key == key
-                });
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        loop {
-            let entry_slot = slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = entry_slot as usize;
-            let (entry_hash, existing_key, _) = &self.entries[entry_index];
-            if *entry_hash == key_hash && existing_key == key {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
+            entries: arena::InlineProbeTable::new(),
         }
     }
 
     pub(in crate::auto_vectorize) fn insert(&mut self, key: K, value: V) {
         let key_hash = hash_small_map_key(&key);
-        if let Some(entry_index) = self.find_index_with_hash(key_hash, &key) {
-            self.entries[entry_index].2 = value;
-            return;
-        }
-        let entry_index = self.entries.len();
-        self.entries.push((key_hash, key, value));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > SMALL_MAP_INLINE_LIMIT {
-            self.rehash();
+        if let Some((_, existing_value)) = self
+            .entries
+            .get_mut(key_hash, |(existing_key, _)| existing_key == &key)
+        {
+            *existing_value = value;
+        } else {
+            let _ = self.entries.push_unchecked(key_hash, (key, value));
         }
     }
 
     pub(in crate::auto_vectorize) fn get(&self, key: &K) -> Option<&V> {
         let key_hash = hash_small_map_key(key);
-        let entry_index = self.find_index_with_hash(key_hash, key)?;
-        Some(&self.entries[entry_index].2)
-    }
-
-    pub(in crate::auto_vectorize) fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("small map exceeded u32 index limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "small map exceeded u32 index limit"
-            );
-            let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = entry_slot;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
-    pub(in crate::auto_vectorize) fn place_slot(&mut self, entry_index: usize) {
-        let entry_slot = u32::try_from(entry_index).expect("small map exceeded u32 index limit");
-        assert!(
-            entry_slot != EMPTY_SLOT,
-            "small map exceeded u32 index limit"
-        );
-        let key_hash = self.entries[entry_index].0;
-        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position] != EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = entry_slot;
+        self.entries
+            .get(key_hash, |(existing_key, _)| existing_key == key)
+            .map(|(_, value)| value)
     }
 }
 

@@ -69,43 +69,18 @@ impl ResidenceName {
 
 type ResidenceOccurrence = (DescriptorPosition, ResidenceName);
 
-const OCCURRENCE_INLINE_LIMIT: usize = 16;
-
 #[inline]
 fn hash_residence_occurrence(occurrence: &ResidenceOccurrence) -> u64 {
     use std::hash::BuildHasher as _;
     arena::BuildIndexHasher.hash_one(occurrence)
 }
 
-const EMPTY_SLOT: u32 = u32::MAX;
-
 #[derive(Default)]
 struct OccurrenceInterner {
-    entries: Vec<(u64, ResidenceOccurrence)>, // Append-only `(hash, occurrence)` table indexed by occurrence ID.
-    slots: Option<std::sync::Arc<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two table using EMPTY_SLOT once promoted.
+    entries: arena::InlineProbeTable<ResidenceOccurrence>, // Append-only table indexed by occurrence ID.
 }
 
 impl OccurrenceInterner {
-    #[cold]
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count];
-        let mask = slot_count - 1;
-        for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("occurrence interner exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "occurrence interner exceeded u32 limit"
-            );
-            let mut slot_index = (entry_hash as usize) & mask;
-            while slots[slot_index] != EMPTY_SLOT {
-                slot_index = (slot_index + 1) & mask;
-            }
-            slots[slot_index] = entry_slot;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
     fn intern(
         &mut self,
         occurrence: ResidenceOccurrence,
@@ -113,131 +88,40 @@ impl OccurrenceInterner {
         visited: &mut Vec<bool>,
     ) -> (usize, bool) {
         let hash = hash_residence_occurrence(&occurrence);
-        if self.slots.is_none() {
-            for (entry_index, (entry_hash, existing)) in self.entries.iter().enumerate() {
-                if *entry_hash == hash && *existing == occurrence {
-                    return (entry_index, false);
-                }
-            }
-            let entry_index = self.entries.len();
-            self.entries.push((hash, occurrence));
-            pred_head.push(u32::MAX);
-            visited.push(false);
-            if self.entries.len() > OCCURRENCE_INLINE_LIMIT {
-                self.rebuild_slots((OCCURRENCE_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return (entry_index, true);
-        }
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        if let Some(entry_index) = self
+            .entries
+            .get_index(hash, |existing| *existing == occurrence)
         {
-            self.rebuild_slots(slots.len() * 2);
+            return (entry_index, false);
         }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("occurrence interner slots are uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_index = (hash as usize) & mask;
-        loop {
-            let entry_slot = slots[slot_index];
-            if entry_slot == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                let next_slot =
-                    u32::try_from(entry_index).expect("occurrence interner exceeded u32 limit");
-                assert!(
-                    next_slot != EMPTY_SLOT,
-                    "occurrence interner exceeded u32 limit"
-                );
-                self.entries.push((hash, occurrence));
-                pred_head.push(u32::MAX);
-                visited.push(false);
-                slots[slot_index] = next_slot;
-                return (entry_index, true);
-            }
-            let entry_index = entry_slot as usize;
-            let (entry_hash, existing) = &self.entries[entry_index];
-            if *entry_hash == hash && *existing == occurrence {
-                return (entry_index, false);
-            }
-            slot_index = (slot_index + 1) & mask;
-        }
+        let entry_index = self.entries.push_unchecked(hash, occurrence);
+        pred_head.push(u32::MAX);
+        visited.push(false);
+        (entry_index, true)
     }
 }
 
 #[derive(Default)]
 struct SeenEscapePositions {
-    inline: Vec<DescriptorPosition>, // Linear buffer used until INLINE_LIMIT is exceeded.
-    slots: Option<std::sync::Arc<[Option<DescriptorPosition>]>>, // Power-of-two open-addressed set once promoted.
-    occupied: usize, // Count of live entries across whichever storage is active.
+    entries: arena::InlineProbeTable<DescriptorPosition>,
 }
 
 impl SeenEscapePositions {
-    const INLINE_LIMIT: usize = 16;
-
     #[inline]
-    fn mix_position(position: DescriptorPosition) -> usize {
+    fn mix_position(position: DescriptorPosition) -> u64 {
         let mut mixed =
             position.0.get().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(position.1);
         mixed ^= mixed >> 30;
         mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        (mixed ^ (mixed >> 27)) as usize
-    }
-
-    #[cold]
-    fn promote_or_grow(&mut self, next_slot_count: usize) {
-        let mut next_slots = vec![None; next_slot_count];
-        let mask = next_slot_count - 1;
-        if let Some(previous) = self.slots.take() {
-            for entry in previous.iter().flatten().copied() {
-                let mut slot_index = Self::mix_position(entry) & mask;
-                while next_slots[slot_index].is_some() {
-                    slot_index = (slot_index + 1) & mask;
-                }
-                next_slots[slot_index] = Some(entry);
-            }
-        } else {
-            for entry in self.inline.drain(..) {
-                let mut slot_index = Self::mix_position(entry) & mask;
-                while next_slots[slot_index].is_some() {
-                    slot_index = (slot_index + 1) & mask;
-                }
-                next_slots[slot_index] = Some(entry);
-            }
-        }
-        self.slots = Some(std::sync::Arc::from(next_slots));
+        mixed ^ (mixed >> 27)
     }
 
     fn insert(&mut self, position: DescriptorPosition) -> bool {
-        if self.slots.is_none() {
-            if self.inline.contains(&position) {
-                return false;
-            }
-            self.inline.push(position);
-            self.occupied += 1;
-            if self.inline.len() > Self::INLINE_LIMIT {
-                self.promote_or_grow((Self::INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return true;
-        }
-        if let Some(slots) = &self.slots
-            && (self.occupied + 1) * 4 > slots.len() * 3
-        {
-            self.promote_or_grow(slots.len() * 2);
-        }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("escape position slots are uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_index = Self::mix_position(position) & mask;
-        loop {
-            match slots[slot_index] {
-                Some(existing) if existing == position => return false,
-                Some(_) => slot_index = (slot_index + 1) & mask,
-                None => {
-                    slots[slot_index] = Some(position);
-                    self.occupied += 1;
-                    return true;
-                }
-            }
-        }
+        self.entries.insert_unique(
+            Self::mix_position(position),
+            |&existing| existing == position,
+            position,
+        )
     }
 }
 
@@ -293,7 +177,7 @@ pub(crate) fn descriptor_residence_live_positions(
             continue;
         }
         visited[occ_id] = true;
-        let (position, name) = occurrences.entries[occ_id].1.clone();
+        let (position, name) = occurrences.entries.as_slice()[occ_id].clone();
         let Some(step) = steps.get(&position) else {
             continue;
         };
@@ -406,7 +290,7 @@ pub(crate) fn descriptor_residence_live_positions(
     while let Some(occ_id) = observations.pop() {
         if !observed[occ_id] {
             observed[occ_id] = true;
-            live.push(occurrences.entries[occ_id].1.0);
+            live.push(occurrences.entries.as_slice()[occ_id].0);
             let mut edge_idx = pred_head[occ_id];
             while edge_idx != u32::MAX {
                 let source_occurrence = pred_src[edge_idx as usize] as usize;
@@ -465,7 +349,7 @@ mod tests {
             assert!(!dup_inserted);
             assert_eq!(id, dup_id);
         }
-        assert!(interner.slots.is_some());
+        assert!(interner.entries.is_promoted());
         assert_eq!(interner.entries.len(), 32);
 
         let mut escaped = SeenEscapePositions::default();
@@ -474,7 +358,7 @@ mod tests {
             assert!(escaped.insert(pos));
             assert!(!escaped.insert(pos));
         }
-        assert!(escaped.slots.is_some());
+        assert!(escaped.entries.is_promoted());
         for step in 1u32..=32u32 {
             let pos = (BlockId::new(u64::from(step)).unwrap(), step * 2);
             assert!(!escaped.insert(pos));

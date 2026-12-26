@@ -62,8 +62,6 @@ fn validate_roots(
 // Linear scan stays faster and allocation-free for small functions; once a
 // virtual register spans more than 16 blocks we promote to a power-of-two
 // open-addressed index table keyed by a SplitMix64 block-ID hash.
-const CLOSING_HOME_INLINE_LIMIT: usize = 16;
-
 #[inline]
 fn hash_block_id(block: selected_instructions::SelectedBlockId) -> u64 {
     let mut mixed = u64::from(block.0);
@@ -72,53 +70,26 @@ fn hash_block_id(block: selected_instructions::SelectedBlockId) -> u64 {
     mixed ^ (mixed >> 31)
 }
 
-const CLOSING_HOME_EMPTY_SLOT: u32 = u32::MAX;
-
 #[derive(Default)]
 struct BlockClosingHomeTable {
-    entries: Vec<(
+    entries: arena::InlineProbeTable<(
         selected_instructions::SelectedBlockId,
         FixedPrecoloredSourceSegmentHome,
     )>,
-    slots: Option<std::sync::Arc<[u32]>>, // Open-addressed indices into `entries` (sentinel `CLOSING_HOME_EMPTY_SLOT`); `None` while `entries.len() <= 16`.
 }
 
 impl BlockClosingHomeTable {
     fn clear(&mut self) {
-        self.entries.clear();
-        if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
-            slots.fill(CLOSING_HOME_EMPTY_SLOT);
-        }
-    }
-
-    fn find_index(&self, block: selected_instructions::SelectedBlockId) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .position(|&(existing, _)| existing == block);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == CLOSING_HOME_EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = slot_value as usize;
-            if self.entries[entry_index].0 == block {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+        self.entries.clear_preserving_slots();
     }
 
     fn get(
         &self,
         block: selected_instructions::SelectedBlockId,
     ) -> Option<FixedPrecoloredSourceSegmentHome> {
-        let entry_index = self.find_index(block)?;
-        Some(self.entries[entry_index].1)
+        self.entries
+            .get(hash_block_id(block), |&(existing, _)| existing == block)
+            .map(|&(_, home)| home)
     }
 
     fn upsert(
@@ -126,54 +97,12 @@ impl BlockClosingHomeTable {
         block: selected_instructions::SelectedBlockId,
         home: FixedPrecoloredSourceSegmentHome,
     ) {
-        if let Some(entry_index) = self.find_index(block) {
-            self.entries[entry_index].1 = home;
-            return;
-        }
-        let entry_index = self.entries.len();
-        self.entries.push((block, home));
-        if self.slots.is_some() {
-            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > CLOSING_HOME_INLINE_LIMIT {
-            self.rehash();
-        }
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![CLOSING_HOME_EMPTY_SLOT; slot_count];
-        let slot_mask = slot_count - 1;
-        for (entry_index, &(entry_block, _)) in self.entries.iter().enumerate() {
-            let compact_index =
-                u32::try_from(entry_index).expect("block closing home count fits in u32");
-            debug_assert_ne!(compact_index, CLOSING_HOME_EMPTY_SLOT);
-            let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
-            while slots[slot_position] != CLOSING_HOME_EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = compact_index;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let block_hash = hash_block_id(self.entries[entry_index].0);
-        let compact_index =
-            u32::try_from(entry_index).expect("block closing home count fits in u32");
-        debug_assert_ne!(compact_index, CLOSING_HOME_EMPTY_SLOT);
-        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
-            return;
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (block_hash as usize) & slot_mask;
-        while slots[slot_position] != CLOSING_HOME_EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        slots[slot_position] = compact_index;
+        let _ = self.entries.upsert(
+            hash_block_id(block),
+            |&(existing, _)| existing == block,
+            |entry| entry.1 = home,
+            || (block, home),
+        );
     }
 }
 
@@ -390,7 +319,7 @@ mod tests {
             table.upsert(block, home_for(step));
             table.upsert(block, home_for(step + 100));
         }
-        assert!(table.slots.is_some());
+        assert!(table.entries.is_promoted());
         for step in 1u32..=36 {
             assert_eq!(
                 table

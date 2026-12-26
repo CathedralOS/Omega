@@ -498,9 +498,6 @@ fn folded_parameter_extent_matches(
     saw_actual
 }
 
-const VISITED_TYPE_PAIR_INLINE_LIMIT: usize = 16;
-const EMPTY_VISITED_TYPE_PAIR_SLOT: u32 = u32::MAX;
-
 #[inline]
 fn type_pair_hash(
     actual: semantic_vocabulary::StructuralTypeId,
@@ -512,57 +509,13 @@ fn type_pair_hash(
 
 #[derive(Default)]
 struct VisitedTypePairSet {
-    rows: Vec<(
+    entries: arena::InlineProbeTable<(
         semantic_vocabulary::StructuralTypeId,
         semantic_vocabulary::StructuralTypeId,
-    )>, // Insertion-ordered pairs; scanned linearly until `rows.len() > VISITED_TYPE_PAIR_INLINE_LIMIT`.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index into `rows`; `EMPTY_VISITED_TYPE_PAIR_SLOT` marks empty slots and grows at >= 50% load.
+    )>,
 }
 
 impl VisitedTypePairSet {
-    fn encode_slot(row_position: usize) -> u32 {
-        u32::try_from(row_position)
-            .ok()
-            .filter(|&slot| slot != EMPTY_VISITED_TYPE_PAIR_SLOT)
-            .expect("VisitedTypePairSet row index fits in u32 slot")
-    }
-
-    fn contains(
-        &self,
-        pair: (
-            semantic_vocabulary::StructuralTypeId,
-            semantic_vocabulary::StructuralTypeId,
-        ),
-    ) -> bool {
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_position = (type_pair_hash(pair.0, pair.1) as usize) & mask;
-            while slots[slot_position] != EMPTY_VISITED_TYPE_PAIR_SLOT {
-                let row_position = slots[slot_position] as usize;
-                if self.rows[row_position] == pair {
-                    return true;
-                }
-                slot_position = (slot_position + 1) & mask;
-            }
-            false
-        } else {
-            self.rows.contains(&pair)
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_VISITED_TYPE_PAIR_SLOT; slot_count];
-        let mask = slot_count - 1;
-        for (row_position, &(actual, expected)) in self.rows.iter().enumerate() {
-            let mut slot_position = (type_pair_hash(actual, expected) as usize) & mask;
-            while slots[slot_position] != EMPTY_VISITED_TYPE_PAIR_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = Self::encode_slot(row_position);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
     fn insert(
         &mut self,
         pair: (
@@ -570,30 +523,9 @@ impl VisitedTypePairSet {
             semantic_vocabulary::StructuralTypeId,
         ),
     ) -> bool {
-        if self.contains(pair) {
-            return false;
-        }
-        let row_position = self.rows.len();
-        self.rows.push(pair);
-        if let Some(slots) = &mut self.slots {
-            if self.rows.len() * 2 >= slots.len() {
-                let next_slot_count = slots.len() * 2;
-                self.rebuild_slots(next_slot_count);
-                return true;
-            }
-            let slots =
-                std::sync::Arc::get_mut(slots).expect("VisitedTypePairSet slots uniquely owned");
-            let mask = slots.len() - 1;
-            let mut slot_position = (type_pair_hash(pair.0, pair.1) as usize) & mask;
-            while slots[slot_position] != EMPTY_VISITED_TYPE_PAIR_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = Self::encode_slot(row_position);
-        } else if self.rows.len() > VISITED_TYPE_PAIR_INLINE_LIMIT {
-            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
-            self.rebuild_slots(initial_slot_count);
-        }
-        true
+        let hash = type_pair_hash(pair.0, pair.1);
+        self.entries
+            .insert_unique(hash, |existing| *existing == pair, pair)
     }
 }
 
@@ -1044,7 +976,7 @@ mod visited_type_pair_set_tests {
             assert!(visited.insert((a, b)));
             assert!(!visited.insert((a, b)));
         }
-        assert!(visited.slots.is_some());
+        assert!(visited.entries.is_promoted());
         for raw_id in 1u64..=32u64 {
             let a = StructuralTypeId::new(raw_id).unwrap();
             let b = StructuralTypeId::new(raw_id + 100).unwrap();

@@ -193,9 +193,6 @@ impl ReturnInputs {
     }
 }
 
-const RETURN_SUMMARY_INLINE_LIMIT: usize = 16;
-const EMPTY_RETURN_SUMMARY_SLOT: u32 = u32::MAX;
-
 #[inline]
 fn return_machine_hash(machine: MachineId) -> u64 {
     use std::hash::BuildHasher;
@@ -204,90 +201,30 @@ fn return_machine_hash(machine: MachineId) -> u64 {
 
 #[derive(Default)]
 pub(super) struct ReturnSources {
-    summaries: Vec<(MachineId, ReturnInputs)>,
-    slots: Option<std::sync::Arc<[u32]>>,
+    summaries: arena::InlineProbeTable<(MachineId, ReturnInputs)>,
 }
 
 impl ReturnSources {
-    fn encode_slot(row_position: usize) -> u32 {
-        u32::try_from(row_position)
-            .ok()
-            .filter(|&slot| slot != EMPTY_RETURN_SUMMARY_SLOT)
-            .expect("ReturnSources row index fits in u32 slot")
-    }
-
-    fn find_summary_position(&self, machine: MachineId) -> Option<usize> {
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_position = (return_machine_hash(machine) as usize) & mask;
-            loop {
-                let slot_value = slots[slot_position];
-                if slot_value == EMPTY_RETURN_SUMMARY_SLOT {
-                    return None;
-                }
-                let row_position = slot_value as usize;
-                if self.summaries[row_position].0 == machine {
-                    return Some(row_position);
-                }
-                slot_position = (slot_position + 1) & mask;
-            }
-        } else {
-            self.summaries
-                .iter()
-                .position(|(candidate, _)| *candidate == machine)
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_RETURN_SUMMARY_SLOT; slot_count];
-        let mask = slot_count - 1;
-        for (row_position, (candidate, _)) in self.summaries.iter().enumerate() {
-            let mut slot_position = (return_machine_hash(*candidate) as usize) & mask;
-            while slots[slot_position] != EMPTY_RETURN_SUMMARY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = Self::encode_slot(row_position);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
-    }
-
-    fn index_new_summary(&mut self, row_position: usize) {
-        if let Some(slots) = &mut self.slots {
-            if self.summaries.len() * 2 >= slots.len() {
-                let next_slot_count = slots.len() * 2;
-                self.rebuild_slots(next_slot_count);
-                return;
-            }
-            let slots = std::sync::Arc::get_mut(slots).expect("ReturnSources slots uniquely owned");
-            let mask = slots.len() - 1;
-            let mut slot_position =
-                (return_machine_hash(self.summaries[row_position].0) as usize) & mask;
-            while slots[slot_position] != EMPTY_RETURN_SUMMARY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = Self::encode_slot(row_position);
-        } else if self.summaries.len() > RETURN_SUMMARY_INLINE_LIMIT {
-            let initial_slot_count = (self.summaries.len() * 2).next_power_of_two().max(64);
-            self.rebuild_slots(initial_slot_count);
-        }
-    }
-
     fn summary(&self, machine: MachineId) -> Option<&ReturnInputs> {
-        let row_position = self.find_summary_position(machine)?;
-        Some(&self.summaries[row_position].1)
+        let hash = return_machine_hash(machine);
+        self.summaries
+            .get(hash, |(candidate, _)| *candidate == machine)
+            .map(|(_, inputs)| inputs)
     }
 
     fn upsert_summary(&mut self, machine: MachineId, summary: ReturnInputs) -> bool {
-        if let Some(row_position) = self.find_summary_position(machine) {
-            if self.summaries[row_position].1 == summary {
+        let hash = return_machine_hash(machine);
+        if let Some((_, existing)) = self
+            .summaries
+            .get_mut(hash, |(candidate, _)| *candidate == machine)
+        {
+            if *existing == summary {
                 return false;
             }
-            self.summaries[row_position].1 = summary;
+            *existing = summary;
             return true;
         }
-        let row_position = self.summaries.len();
-        self.summaries.push((machine, summary));
-        self.index_new_summary(row_position);
+        let _ = self.summaries.push_unchecked(hash, (machine, summary));
         true
     }
 }
@@ -523,7 +460,7 @@ mod tests {
             // Idempotent update reports no change.
             assert!(!sources.upsert_summary(machine, summary));
         }
-        assert!(sources.slots.is_some());
+        assert!(sources.summaries.is_promoted());
         for raw_id in 1u64..=32u64 {
             let machine = MachineId::new(raw_id).unwrap();
             let found = sources.summary(machine).expect("summary present");

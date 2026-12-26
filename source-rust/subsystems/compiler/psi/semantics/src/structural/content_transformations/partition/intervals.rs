@@ -7,10 +7,6 @@ use std::{cell::Cell, cmp::Ordering, rc::Rc};
 
 pub(super) type Interval = (Term, Term);
 
-// Small tables stay linear up to this count; beyond it we promote to an open-addressed slot array.
-const BOUNDS_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX; // Sentinel for an unoccupied slot in promoted hash tables.
-
 fn hash_term(term: &Term) -> u64 {
     use std::hash::BuildHasher as _;
     arena::BuildIndexHasher.hash_one(term)
@@ -23,8 +19,7 @@ fn hash_term_pair(left: &Term, right: &Term) -> u64 {
 
 #[derive(Clone, Default)]
 struct TermSet {
-    entries: Vec<(u64, Term)>, // (precomputed hash, term) in insertion order.
-    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index into `entries`, promoted past `BOUNDS_INLINE_LIMIT`.
+    entries: arena::InlineProbeTable<Term>,
 }
 
 impl TermSet {
@@ -33,73 +28,22 @@ impl TermSet {
     }
 
     fn iter(&self) -> impl Iterator<Item = &Term> {
-        self.entries.iter().map(|(_, term)| term)
+        self.entries.iter()
     }
 
     fn insert(&mut self, term: Term) -> bool {
         let hash = hash_term(&term);
-        if self.slots.is_none() {
-            if self
-                .entries
-                .iter()
-                .any(|(entry_hash, existing)| *entry_hash == hash && existing == &term)
-            {
-                return false;
-            }
-            self.entries.push((hash, term));
-            if self.entries.len() > BOUNDS_INLINE_LIMIT {
-                self.rebuild_slots((BOUNDS_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return true;
+        if self.entries.contains(hash, |existing| existing == &term) {
+            return false;
         }
-        // Keep load at or below 70% using integer multiplication to avoid division.
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        }
-        let slots_arc = self.slots.as_mut().expect("promoted slots exist");
-        let capacity = slots_arc.len();
-        let mask = capacity - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let slot_value = slots_arc[slot_position];
-            if slot_value == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push((hash, term));
-                if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
-                    slots[slot_position] = entry_index as u32;
-                } else {
-                    self.rebuild_slots(capacity);
-                }
-                return true;
-            }
-            let (entry_hash, existing) = &self.entries[slot_value as usize];
-            if *entry_hash == hash && existing == &term {
-                return false;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, (entry_hash, _)) in self.entries.iter().enumerate() {
-            let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_index as u32;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        let _ = self.entries.push_unchecked(hash, term);
+        true
     }
 }
 
 #[derive(Clone, Default)]
 struct TermPairSet {
-    entries: Vec<(u64, Term, Term)>,
-    slots: Option<std::sync::Arc<[u32]>>,
+    entries: arena::InlineProbeTable<(Term, Term)>,
 }
 
 impl TermPairSet {
@@ -108,100 +52,35 @@ impl TermPairSet {
     }
 
     fn iter(&self) -> impl Iterator<Item = (&Term, &Term)> {
-        self.entries.iter().map(|(_, left, right)| (left, right))
+        self.entries.iter().map(|(left, right)| (left, right))
     }
 
     fn contains(&self, left: &Term, right: &Term) -> bool {
         let hash = hash_term_pair(left, right);
-        let Some(slots) = &self.slots else {
-            return self
-                .entries
-                .iter()
-                .any(|(entry_hash, existing_left, existing_right)| {
-                    *entry_hash == hash && existing_left == left && existing_right == right
-                });
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_SLOT {
-                return false;
-            }
-            let (entry_hash, existing_left, existing_right) = &self.entries[slot_value as usize];
-            if *entry_hash == hash && existing_left == left && existing_right == right {
-                return true;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
+        self.entries
+            .contains(hash, |(existing_left, existing_right)| {
+                existing_left == left && existing_right == right
+            })
     }
 
     fn insert(&mut self, left: Term, right: Term) -> bool {
         let hash = hash_term_pair(&left, &right);
-        if self.slots.is_none() {
-            if self
-                .entries
-                .iter()
-                .any(|(entry_hash, existing_left, existing_right)| {
-                    *entry_hash == hash && existing_left == &left && existing_right == &right
-                })
-            {
-                return false;
-            }
-            self.entries.push((hash, left, right));
-            if self.entries.len() > BOUNDS_INLINE_LIMIT {
-                self.rebuild_slots((BOUNDS_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return true;
-        }
-        // Keep load at or below 70% using integer multiplication to avoid division.
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        if self
+            .entries
+            .contains(hash, |(existing_left, existing_right)| {
+                existing_left == &left && existing_right == &right
+            })
         {
-            self.rebuild_slots(slots.len() * 2);
+            return false;
         }
-        let slots_arc = self.slots.as_mut().expect("promoted slots exist");
-        let capacity = slots_arc.len();
-        let mask = capacity - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let slot_value = slots_arc[slot_position];
-            if slot_value == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push((hash, left, right));
-                if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
-                    slots[slot_position] = entry_index as u32;
-                } else {
-                    self.rebuild_slots(capacity);
-                }
-                return true;
-            }
-            let (entry_hash, existing_left, existing_right) = &self.entries[slot_value as usize];
-            if *entry_hash == hash && existing_left == &left && existing_right == &right {
-                return false;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
-            let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_index as u32;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        let _ = self.entries.push_unchecked(hash, (left, right));
+        true
     }
 }
 
 #[derive(Clone, Default)]
 struct TermMap {
-    entries: Vec<(u64, Term, Term)>,
-    slots: Option<std::sync::Arc<[u32]>>,
+    entries: arena::InlineProbeTable<(Term, Term)>,
 }
 
 impl TermMap {
@@ -211,87 +90,21 @@ impl TermMap {
 
     fn get(&self, key: &Term) -> Option<&Term> {
         let hash = hash_term(key);
-        let Some(slots) = &self.slots else {
-            return self
-                .entries
-                .iter()
-                .find(|(entry_hash, existing_key, _)| *entry_hash == hash && existing_key == key)
-                .map(|(_, _, value)| value);
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_SLOT {
-                return None;
-            }
-            let (entry_hash, existing_key, value) = &self.entries[slot_value as usize];
-            if *entry_hash == hash && existing_key == key {
-                return Some(value);
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
+        self.entries
+            .get(hash, |(existing_key, _)| existing_key == key)
+            .map(|(_, value)| value)
     }
 
     fn insert(&mut self, key: Term, value: Term) {
         let hash = hash_term(&key);
-        if self.slots.is_none() {
-            if let Some((_, _, existing_value)) = self
-                .entries
-                .iter_mut()
-                .find(|(entry_hash, existing_key, _)| *entry_hash == hash && existing_key == &key)
-            {
-                *existing_value = value;
-                return;
-            }
-            self.entries.push((hash, key, value));
-            if self.entries.len() > BOUNDS_INLINE_LIMIT {
-                self.rebuild_slots((BOUNDS_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return;
-        }
-        // Keep load at or below 70% using integer multiplication to avoid division.
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        if let Some((_, existing_value)) = self
+            .entries
+            .get_mut(hash, |(existing_key, _)| existing_key == &key)
         {
-            self.rebuild_slots(slots.len() * 2);
+            *existing_value = value;
+        } else {
+            let _ = self.entries.push_unchecked(hash, (key, value));
         }
-        let slots_arc = self.slots.as_mut().expect("promoted slots exist");
-        let capacity = slots_arc.len();
-        let mask = capacity - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let slot_value = slots_arc[slot_position];
-            if slot_value == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push((hash, key, value));
-                if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
-                    slots[slot_position] = entry_index as u32;
-                } else {
-                    self.rebuild_slots(capacity);
-                }
-                return;
-            }
-            let (entry_hash, existing_key, existing_value) = &mut self.entries[slot_value as usize];
-            if *entry_hash == hash && existing_key == &key {
-                *existing_value = value;
-                return;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
-            let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_index as u32;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -579,8 +392,8 @@ mod bounds_table_tests {
             bounds.nonnegative(lower.clone());
             bounds.order(lower, upper);
         }
-        assert!(bounds.nonnegative.slots.is_some());
-        assert!(bounds.orders.slots.is_some());
+        assert!(bounds.nonnegative.entries.is_promoted());
+        assert!(bounds.orders.entries.is_promoted());
         assert!(bounds.mutual_orders.is_empty());
 
         // Mutual compound orders populate `mutual_orders` once and allow equality derivation.
@@ -605,7 +418,7 @@ mod bounds_table_tests {
             let b = math_var(step + 100);
             bounds.order(b, a);
         }
-        assert!(bounds.equal.slots.is_some());
+        assert!(bounds.equal.entries.is_promoted());
         assert_eq!(
             bounds.compare(&math_var(105), &math_var(5)).unwrap(),
             Some(Ordering::Equal)

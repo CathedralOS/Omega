@@ -19,16 +19,6 @@ enum Stored {
     Copy(DescriptorPosition, DescriptorLocation),
 }
 
-const STORAGE_WRITE_INLINE_LIMIT: usize = 16;
-const EMPTY_STORAGE_SLOT: u32 = u32::MAX;
-
-fn encode_storage_slot(entry_index: usize) -> u32 {
-    u32::try_from(entry_index)
-        .ok()
-        .filter(|&slot| slot != EMPTY_STORAGE_SLOT)
-        .expect("storage table entry index fits in u32 slot")
-}
-
 fn hash_write_position(at: DescriptorPosition) -> u64 {
     use std::hash::BuildHasher as _;
     arena::BuildIndexHasher.hash_one(at)
@@ -36,41 +26,21 @@ fn hash_write_position(at: DescriptorPosition) -> u64 {
 
 #[derive(Default)]
 struct StorageWriteTable {
-    entries: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)>,
-    // Stays `None` up to `STORAGE_WRITE_INLINE_LIMIT` entries so small machines scan linearly
-    // without allocating a probe table; promotes to a power-of-two open-addressed index beyond that.
-    slots: Option<std::sync::Arc<[u32]>>,
+    entries: arena::InlineProbeTable<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)>,
 }
 
 impl StorageWriteTable {
     fn with_capacity(capacity: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(capacity),
-            slots: None,
+            entries: arena::InlineProbeTable::with_capacity(capacity),
         }
     }
 
     fn get(&self, at: DescriptorPosition) -> Option<&[(DescriptorLocation, Stored)]> {
-        let Some(slots) = &self.slots else {
-            return self
-                .entries
-                .iter()
-                .find(|(entry_at, _)| *entry_at == at)
-                .map(|(_, rows)| rows.as_slice());
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_write_position(at) as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_STORAGE_SLOT {
-                return None;
-            }
-            let (entry_at, rows) = &self.entries[slot_value as usize];
-            if *entry_at == at {
-                return Some(rows.as_slice());
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
+        let hash = hash_write_position(at);
+        self.entries
+            .get(hash, |(entry_at, _)| *entry_at == at)
+            .map(|(_, rows)| rows.as_slice())
     }
 
     fn extend_at(
@@ -78,63 +48,16 @@ impl StorageWriteTable {
         at: DescriptorPosition,
         rows: impl IntoIterator<Item = (DescriptorLocation, Stored)>,
     ) {
-        if self.slots.is_none() {
-            if let Some((_, existing)) = self
+        let hash = hash_write_position(at);
+        if let Some((_, existing)) = self.entries.get_mut(hash, |(entry_at, _)| *entry_at == at) {
+            existing.extend(rows);
+        } else {
+            let _ = self
                 .entries
-                .iter_mut()
-                .find(|(entry_at, _)| *entry_at == at)
-            {
-                existing.extend(rows);
-                return;
-            }
-            self.entries.push((at, rows.into_iter().collect()));
-            if self.entries.len() > STORAGE_WRITE_INLINE_LIMIT {
-                self.rebuild_slots((STORAGE_WRITE_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return;
+                .push_unchecked(hash, (at, rows.into_iter().collect()));
         }
-        // Rehash at 70% load (`(n + 1) * 10 > cap * 7` avoids floating-point division).
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("StorageWriteTable slots uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_write_position(at) as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_STORAGE_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push((at, rows.into_iter().collect()));
-                slots[slot_position] = encode_storage_slot(entry_index);
-                return;
-            }
-            let entry_index = slot_value as usize;
-            if self.entries[entry_index].0 == at {
-                self.entries[entry_index].1.extend(rows);
-                return;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_STORAGE_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, &(entry_at, _)) in self.entries.iter().enumerate() {
-            let mut slot_position = (hash_write_position(entry_at) as usize) & mask;
-            while slots[slot_position] != EMPTY_STORAGE_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = encode_storage_slot(entry_index);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
-
-const VISITED_READ_INLINE_LIMIT: usize = 16;
 
 fn hash_visited_read(at: DescriptorPosition, location: &DescriptorLocation) -> u64 {
     use std::hash::BuildHasher as _;
@@ -143,8 +66,7 @@ fn hash_visited_read(at: DescriptorPosition, location: &DescriptorLocation) -> u
 
 #[derive(Default)]
 struct VisitedReadSet {
-    entries: Vec<(u64, DescriptorPosition, DescriptorLocation)>, // Caches the 64-bit hash so rehashes and probes skip re-hashing the path.
-    slots: Option<std::sync::Arc<[u32]>>, // `None` while `entries.len() <= VISITED_READ_INLINE_LIMIT`; power-of-two open-addressed table above it.
+    entries: arena::InlineProbeTable<(DescriptorPosition, DescriptorLocation)>,
 }
 
 impl VisitedReadSet {
@@ -154,59 +76,13 @@ impl VisitedReadSet {
 
     fn insert(&mut self, at: DescriptorPosition, location: DescriptorLocation) -> bool {
         let hash = hash_visited_read(at, &location);
-        if self.slots.is_none() {
-            if self
-                .entries
-                .iter()
-                .any(|(entry_hash, entry_at, entry_loc)| {
-                    *entry_hash == hash && *entry_at == at && *entry_loc == location
-                })
-            {
-                return false;
-            }
-            self.entries.push((hash, at, location));
-            if self.entries.len() > VISITED_READ_INLINE_LIMIT {
-                self.rebuild_slots((VISITED_READ_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return true;
+        if self.entries.contains(hash, |(entry_at, entry_loc)| {
+            *entry_at == at && *entry_loc == location
+        }) {
+            return false;
         }
-        // Rehash at 70% load (`(n + 1) * 10 > cap * 7` avoids floating-point division).
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("VisitedReadSet slots uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let slot_value = slots[slot_position];
-            if slot_value == EMPTY_STORAGE_SLOT {
-                let entry_index = self.entries.len();
-                self.entries.push((hash, at, location));
-                slots[slot_position] = encode_storage_slot(entry_index);
-                return true;
-            }
-            let (entry_hash, entry_at, entry_loc) = &self.entries[slot_value as usize];
-            if *entry_hash == hash && *entry_at == at && *entry_loc == location {
-                return false;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_STORAGE_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
-            let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position] != EMPTY_STORAGE_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = encode_storage_slot(entry_index);
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
+        let _ = self.entries.push_unchecked(hash, (at, location));
+        true
     }
 }
 
@@ -382,7 +258,7 @@ mod tests {
             let loc = DescriptorLocation::whole(PlaceId::new(u64::from(step)).unwrap());
             writes.extend_at(at, [(loc.clone(), Stored::Copy(at, loc))]);
         }
-        assert!(writes.slots.is_some());
+        assert!(writes.entries.is_promoted());
         let repeat_at = (BlockId::new(5).unwrap(), 5);
         let extra = DescriptorLocation::whole(PlaceId::new(500).unwrap());
         writes.extend_at(repeat_at, [(extra.clone(), Stored::Copy(repeat_at, extra))]);
@@ -399,7 +275,7 @@ mod tests {
             assert!(visited.insert(at, loc.clone()));
             assert!(!visited.insert(at, loc));
         }
-        assert!(visited.slots.is_some());
+        assert!(visited.entries.is_promoted());
         assert_eq!(visited.len(), 40);
         let existing_at = (BlockId::new(1).unwrap(), 3);
         let existing_loc = DescriptorLocation::whole(PlaceId::new(1).unwrap());

@@ -14,9 +14,6 @@ pub(crate) struct RestoredMutableArgument {
     pub(crate) projected_qualifications: Vec<terminal_psi::StructuralPathQualification>, // Sub-path domain memberships restored on return.
 }
 
-const CALL_RESTORATION_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
-
 fn hash_descriptor_position(position: DescriptorPosition) -> u64 {
     use std::hash::BuildHasher as _;
     arena::BuildIndexHasher.hash_one(position)
@@ -24,99 +21,27 @@ fn hash_descriptor_position(position: DescriptorPosition) -> u64 {
 
 #[derive(Default)]
 pub(crate) struct CallRestorationTable {
-    entries: Vec<(DescriptorPosition, Vec<RestoredMutableArgument>)>, // Append-only per-position restoration rows.
-    slots: Option<std::sync::Arc<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two open-addressed index once promoted.
+    entries: arena::InlineProbeTable<(DescriptorPosition, Vec<RestoredMutableArgument>)>, // Append-only per-position restoration rows.
 }
 
 impl CallRestorationTable {
     fn get(&self, position: DescriptorPosition) -> Option<&[RestoredMutableArgument]> {
-        let Some(slots) = &self.slots else {
-            return self
-                .entries
-                .iter()
-                .find(|(entry_position, _)| *entry_position == position)
-                .map(|(_, rows)| rows.as_slice());
-        };
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_descriptor_position(position) as usize) & mask;
-        loop {
-            let entry_slot = slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
-                return None;
-            }
-            let (entry_position, rows) = &self.entries[entry_slot as usize];
-            if *entry_position == position {
-                return Some(rows.as_slice());
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
+        let hash = hash_descriptor_position(position);
+        self.entries
+            .get(hash, |(entry_position, _)| *entry_position == position)
+            .map(|(_, rows)| rows.as_slice())
     }
 
     fn record(&mut self, position: DescriptorPosition, rows: Vec<RestoredMutableArgument>) {
-        if self.slots.is_none() {
-            if let Some((_, existing)) = self
-                .entries
-                .iter_mut()
-                .find(|(entry_position, _)| *entry_position == position)
-            {
-                existing.extend(rows);
-                return;
-            }
-            self.entries.push((position, rows));
-            if self.entries.len() > CALL_RESTORATION_INLINE_LIMIT {
-                self.rebuild_slots((CALL_RESTORATION_INLINE_LIMIT * 2).next_power_of_two() * 2);
-            }
-            return;
-        }
-        if let Some(slots) = &self.slots
-            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        let hash = hash_descriptor_position(position);
+        if let Some((_, existing)) = self
+            .entries
+            .get_mut(hash, |(entry_position, _)| *entry_position == position)
         {
-            self.rebuild_slots(slots.len() * 2);
+            existing.extend(rows);
+        } else {
+            let _ = self.entries.push_unchecked(hash, (position, rows));
         }
-        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
-            .expect("call restoration slots are uniquely owned");
-        let mask = slots.len() - 1;
-        let mut slot_position = (hash_descriptor_position(position) as usize) & mask;
-        loop {
-            let entry_slot = slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                let next_slot =
-                    u32::try_from(entry_index).expect("call restoration table exceeded u32 limit");
-                assert!(
-                    next_slot != EMPTY_SLOT,
-                    "call restoration table exceeded u32 limit"
-                );
-                self.entries.push((position, rows));
-                slots[slot_position] = next_slot;
-                return;
-            }
-            let entry_index = entry_slot as usize;
-            if self.entries[entry_index].0 == position {
-                self.entries[entry_index].1.extend(rows);
-                return;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity];
-        let mask = capacity - 1;
-        for (entry_index, &(entry_position, _)) in self.entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("call restoration table exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "call restoration table exceeded u32 limit"
-            );
-            let mut slot_position = (hash_descriptor_position(entry_position) as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_slot;
-        }
-        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 
@@ -467,7 +392,7 @@ mod tests {
             let position = (BlockId::new(u64::from(step)).unwrap(), step * 2);
             storage.record_call_restorations(position, vec![make_arg(u64::from(step))]);
         }
-        assert!(storage.call_restorations.slots.is_some());
+        assert!(storage.call_restorations.entries.is_promoted());
         let repeat_position = (BlockId::new(7).unwrap(), 14);
         storage.record_call_restorations(repeat_position, vec![make_arg(700)]);
         let merged = storage
