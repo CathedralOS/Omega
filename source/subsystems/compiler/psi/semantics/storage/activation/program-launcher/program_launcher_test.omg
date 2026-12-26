@@ -31,11 +31,11 @@ public machine test_hosted_program_launcher_recognition()
     // 2: ElementView(shared, elem=1)
     // 3: Sum RunResult (5 cases at cases[0..5])
     // 4: Record CapturedRunResult (8 fields at fields[1..9])
-    let types: [|pl|::LauncherTypeRow; 4] = [
+    mutable types: [|pl|::LauncherTypeRow; 4] = [
         |pl|::LauncherTypeRow {
             id: 1u64,
             shape: |pl|::SHAPE_BORROWED_BYTE_VIEW,
-            access: |pl|::ACCESS_SHARED,
+            access: |pl|::ACCESS_NONE,
             element_type: 0u64,
             member_start: 0u64,
             member_len: 0u64
@@ -173,19 +173,26 @@ public machine test_hosted_program_launcher_recognition()
             has_qualifications: false
         }
     ];
+    let timeout: [u64; 1] = [|pl|::SCALAR_U64];
     let b_prog: |pl|::BoundaryLauncherRow = |pl|::BoundaryLauncherRow {
         is_callable_trait_normal: true,
         is_provider_execution: true,
         has_extra_effects_or_routes: false,
         has_exact_program_launch_service: true,
         display_kind: |pl|::DISPLAY_LAUNCH_PROGRAM,
-        scalar_param_count: 1u64,
-        scalar_param0: |pl|::SCALAR_U64,
         has_structural_result: true,
         result_type: 3u64,
         result_unrestricted_plain: true
     };
-    let r_prog: |pl|::HostedLauncherResult = |pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], b_prog, @order_prog[..], @params_prog[..]);
+    let r_prog: |pl|::HostedLauncherResult = |pl|::hosted_program_launcher(
+        @types[..],
+        @cases[..],
+        @fields[..],
+        b_prog,
+        @order_prog[..],
+        @timeout[..],
+        @params_prog[..]
+    );
     require_true(r_prog.kind == |pl|::HOSTED_LAUNCH_PROGRAM);
     require_true(r_prog.run_shape.exited == 102u64);
     require_true(r_prog.run_shape.exited_status == 200u64);
@@ -229,16 +236,74 @@ public machine test_hosted_program_launcher_recognition()
         has_extra_effects_or_routes: false,
         has_exact_program_launch_service: true,
         display_kind: |pl|::DISPLAY_LAUNCH_CAPTURED,
-        scalar_param_count: 1u64,
-        scalar_param0: |pl|::SCALAR_U64,
         has_structural_result: true,
         result_type: 4u64,
         result_unrestricted_plain: true
     };
-    let r_cap: |pl|::HostedLauncherResult = |pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], b_cap, @order_cap[..], @params_cap[..]);
+    let r_cap: |pl|::HostedLauncherResult = |pl|::hosted_program_launcher(
+        @types[..],
+        @cases[..],
+        @fields[..],
+        b_cap,
+        @order_cap[..],
+        @timeout[..],
+        @params_cap[..]
+    );
     require_true(r_cap.kind == |pl|::HOSTED_LAUNCH_CAPTURED);
     require_true(r_cap.captured_shape.outcome_field == 202u64);
     require_true(r_cap.captured_shape.peak_rss_bytes == 201u64);
+
+    mutable extended: |pl|::BoundaryLauncherRow = b_cap;
+    extended.display_kind = |pl|::DISPLAY_LAUNCH_CAPTURED_WITH_ENV;
+    mutable order: [u64; 8] = [
+        |pl|::PARAM_STRUCTURAL,
+        |pl|::PARAM_STRUCTURAL,
+        |pl|::PARAM_STRUCTURAL,
+        |pl|::PARAM_STRUCTURAL,
+        |pl|::PARAM_SCALAR,
+        |pl|::PARAM_SCALAR,
+        |pl|::PARAM_STRUCTURAL,
+        |pl|::PARAM_STRUCTURAL
+    ];
+    mutable scalars: [u64; 2] = [|pl|::SCALAR_BOOL, |pl|::SCALAR_U64];
+    mutable params: [|pl|::StructuralParamRow; 6] = [
+        params_cap[0],
+        params_cap[1],
+        params_cap[1],
+        params_cap[0],
+        params_cap[2],
+        params_cap[3]
+    ];
+    let captured: |pl|::HostedLauncherResult = |pl|::hosted_program_launcher(
+        @types[..],
+        @cases[..],
+        @fields[..],
+        extended,
+        @order[..],
+        @scalars[..],
+        @params[..]
+    );
+    require_true(captured.kind == |pl|::HOSTED_LAUNCH_CAPTURED_WITH_ENV && captured.captured_shape.outcome_field == 202);
+    scalars[0] = |pl|::SCALAR_U64;
+    require_true(|pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], extended, @order[..], @scalars[..], @params[..]).kind == |pl|::HOSTED_NONE);
+    scalars[0] = |pl|::SCALAR_BOOL;
+    order[4] = |pl|::PARAM_STRUCTURAL;
+    require_true(|pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], extended, @order[..], @scalars[..], @params[..]).kind == |pl|::HOSTED_NONE);
+    order[4] = |pl|::PARAM_SCALAR;
+    params[2].structural_type = 1;
+    require_true(|pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], extended, @order[..], @scalars[..], @params[..]).kind == |pl|::HOSTED_NONE);
+    params[2] = params_cap[1];
+    params[3].has_qualifications = true;
+    require_true(|pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], extended, @order[..], @scalars[..], @params[..]).kind == |pl|::HOSTED_NONE);
+    params[3] = params_cap[0];
+    // A parameter's access cannot override its byte carrier, even for
+    // the inner bytes in an environment or argument list.
+    types[0].access = |pl|::ACCESS_SHARED;
+    require_true(|pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], extended, @order[..], @scalars[..], @params[..]).kind == |pl|::HOSTED_NONE);
+    types[0].access = |pl|::ACCESS_MUTABLE;
+    require_true(!|pl|::is_byte_view_slice(@types[..], 2));
+    require_true(|pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], extended, @order[..], @scalars[..], @params[..]).kind == |pl|::HOSTED_NONE);
+    types[0].access = |pl|::ACCESS_NONE;
 
     // Missing service reach is rejected.
     let b_no_svc: |pl|::BoundaryLauncherRow = |pl|::BoundaryLauncherRow {
@@ -247,13 +312,19 @@ public machine test_hosted_program_launcher_recognition()
         has_extra_effects_or_routes: false,
         has_exact_program_launch_service: false,
         display_kind: |pl|::DISPLAY_LAUNCH_CAPTURED,
-        scalar_param_count: 1u64,
-        scalar_param0: |pl|::SCALAR_U64,
         has_structural_result: true,
         result_type: 4u64,
         result_unrestricted_plain: true
     };
-    let r_none: |pl|::HostedLauncherResult = |pl|::hosted_program_launcher(@types[..], @cases[..], @fields[..], b_no_svc, @order_cap[..], @params_cap[..]);
+    let r_none: |pl|::HostedLauncherResult = |pl|::hosted_program_launcher(
+        @types[..],
+        @cases[..],
+        @fields[..],
+        b_no_svc,
+        @order_cap[..],
+        @timeout[..],
+        @params_cap[..]
+    );
     require_true(r_none.kind == |pl|::HOSTED_NONE);
 }
 
