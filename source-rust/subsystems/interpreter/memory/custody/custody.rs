@@ -406,12 +406,14 @@ pub(crate) fn require_owned_value_claims<'claims>(
 }
 
 impl crate::engine::execution::TerminalExecution<'_> {
+    /// Return the selected multiplicity only for an owned inline value whose
+    /// active claims and affine regions have been checked.
     pub(crate) fn require_owned_value_claims(
         &self,
         argument: &StructuralArgument,
-    ) -> Result<(), TerminalInterpretError> {
+    ) -> Result<Option<StructuralMultiplicity>, TerminalInterpretError> {
         if argument.access != StructuralAccess::Owned {
-            return Ok(());
+            return Ok(None);
         }
         if let Some(home) = self.linear_homes.get(&argument.place) {
             return Err(TerminalInterpretError::OwnedValueCustodyMismatch {
@@ -435,7 +437,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
                 &argument.path,
             )
         {
-            return Ok(());
+            return Ok(None);
         }
         let selected = terminal_semantics::runtime_structural_path_tip(
             self.structural_types(),
@@ -573,7 +575,8 @@ impl crate::engine::execution::TerminalExecution<'_> {
                     .get(&argument.place)
                     .is_some_and(|value| self.stored_case_at_value(value, path) == Some(case))
             },
-        )
+        )?;
+        Ok(Some(selected.multiplicity))
     }
 }
 

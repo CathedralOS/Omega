@@ -376,19 +376,10 @@ impl TerminalExecution<'_> {
         let mut value = child.clone();
         let owned_claims =
             crate::engine::custody::projected_ownership_claims(&self.live_claims, source)?;
-        let frontier_start = terminal_psi::StructuralAffineDiscard {
-            place: source.place,
-            path: Vec::new(),
-            structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
-        };
-        let transfers_custody = !owned_claims.is_empty()
-            || self
-                .live_affine_frontier
-                .range(frontier_start..)
-                .take_while(|region| region.place == source.place)
-                .any(|region| {
-                    terminal_semantics::structural_paths_may_overlap(&region.path, &source.path)
-                });
+        let mut frontier = self.live_affine_frontier.clone();
+        let mut consumed = Vec::new();
+        let transfers_custody =
+            self.stage_constructor_operand(source, &mut frontier, &mut consumed)?;
         if !transfers_custody {
             return Err(TerminalInterpretError::AffineFrontierMismatch);
         }
@@ -473,13 +464,6 @@ impl TerminalExecution<'_> {
                     return Err(malformed());
                 }
             }
-        }
-        let mut frontier = self.live_affine_frontier.clone();
-        let mut consumed = Vec::new();
-        let transfers_custody =
-            self.stage_constructor_operand(source, &mut frontier, &mut consumed)?;
-        if !transfers_custody {
-            return Err(TerminalInterpretError::AffineFrontierMismatch);
         }
         let mut claims = self.stage_constructor_claims(
             crate::storage::record::ResultClaimOrigin::Transfer,
