@@ -1,0 +1,193 @@
+// A selected argument inherits the domains on that exact path and the
+// domains below it, relative to the selection. Read both lists in place.
+// A storage path cannot stand in for the selection. It can lose referents
+// and resolve runtime indices while evaluating the argument.
+use memory/storage.omg as st;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling/wire_helpers_and_encoder.omg as paths;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {wire}/record_views.omg as views;
+
+// The caller has already walked this list to find its end. Empty
+// declarations are common enough to skip the second read entirely.
+public machine covers(
+    semantic: @[u8],
+    input: |st|::ArgumentQualifications,
+    start: u64,
+    end: u64,
+    projected: bool8
+) -> bool8 {
+    transition {
+        start > end || end > semantic.length -> false,
+        end - start == 4 -> true,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let rows: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..end], 8);
+            rows.status == |codec|::CODEC_OK && required_rows(semantic, @mutable reader, input, projected, rows.value) && reader.offset == end
+        }
+    }
+}
+
+machine required_rows(
+    semantic: @[u8],
+    reader: @mutable |wire|::WireReader,
+    input: |st|::ArgumentQualifications,
+    projected: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        !satisfies(semantic, reader, input, projected) -> false,
+        _ -> required_rows(semantic, reader, input, projected, remaining - 1)
+    }
+}
+
+// Read one requirement, shared by ordinary parameters and installed
+// providers. The path slice excludes its segment count.
+public machine satisfies(
+    semantic: @[u8],
+    reader: @mutable |wire|::WireReader,
+    input: |st|::ArgumentQualifications,
+    projected: bool8
+) -> bool8 {
+    let start: u64 = reader.offset;
+    let status: u8 = skip_path(reader, semantic, projected);
+    let end: u64 = reader.offset;
+    let domain: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    transition {
+        status != |codec|::CODEC_OK || domain.status != |codec|::CODEC_OK || end > semantic.length -> false,
+        !projected -> contains(semantic, input, @semantic[..0], domain.value),
+        start > end || 4 > end - start -> false,
+        _ -> contains(semantic, input, @semantic[start + 4..end], domain.value)
+    }
+}
+
+machine skip_path(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    projected: bool8
+) -> u8 {
+    match projected {
+        false -> |codec|::CODEC_OK,
+        true -> |paths|::skip_structural_path(reader, bytes, |calling|::PathKindMode { mode: |calling|::PATH_MODE_QUALIFICATION })
+    }
+}
+
+machine contains(
+    semantic: @[u8],
+    input: |st|::ArgumentQualifications,
+    suffix: @[u8],
+    domain: u64
+) -> bool8 {
+    let projected: bool8 = input.selection_start != 0 || suffix.length != 0;
+    let start: u64 = match projected {
+        true -> input.carried.proj_qual_start,
+        false -> input.carried.qual_start
+    };
+    let end: u64 = match projected {
+        true -> input.carried.proj_qual_end,
+        false -> input.carried.qual_end
+    };
+    transition {
+        start >= end || end > semantic.length -> false,
+        _ -> {
+            mutable roster: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let rows: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable roster, @semantic[..end], 8);
+            rows.status == |codec|::CODEC_OK && search(semantic, @mutable roster, end, input.selection_start, suffix, domain, rows.value)
+        }
+    }
+}
+
+machine search(
+    semantic: @[u8],
+    reader: @mutable |wire|::WireReader,
+    end: u64,
+    selection: u64,
+    suffix: @[u8],
+    domain: u64,
+    remaining: u64
+) -> bool8
+    requires end <= semantic.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> false,
+        _ -> {
+            let projected: bool8 = selection != 0 || suffix.length != 0;
+            let start: u64 = reader.offset;
+            let status: u8 = skip_path(reader, @semantic[..end], projected);
+            let stop: u64 = reader.offset;
+            let actual: |wire|::ReadU64Result = |wire|::read_id(reader, @semantic[..end]);
+            transition {
+                status != |codec|::CODEC_OK || actual.status != |codec|::CODEC_OK -> false,
+                actual.value == domain && (!projected || selected(semantic, start, stop, selection, suffix)) -> true,
+                _ -> search(semantic, reader, end, selection, suffix, domain, remaining - 1)
+            }
+        }
+    }
+}
+
+machine selected(
+    semantic: @[u8],
+    start: u64,
+    end: u64,
+    selection: u64,
+    suffix: @[u8]
+) -> bool8 {
+    transition {
+        start > end || end > semantic.length || 4 > end - start -> false,
+        _ -> {
+            mutable declared: |wire|::WireReader = |wire|::WireReader { offset: start + 4 };
+            mutable argument: |wire|::WireReader = |wire|::WireReader { offset: selection };
+            let matches: bool8 = match selection == 0 {
+                true -> true,
+                false -> {
+                    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable argument, semantic, 1);
+                    count.status == |codec|::CODEC_OK && count.value != 0 && prefix(
+                        @semantic[..end], @mutable declared, semantic, @mutable argument, count.value
+                    )
+                }
+            };
+            matches && declared.offset <= end && |views|::view_bytes_equal(
+                semantic, |views|::FieldSpan { offset: declared.offset, length: end - declared.offset }, suffix
+            )
+        }
+    }
+}
+
+// AllElements can discharge an index only in the consumed prefix. A
+// descendant requirement must still match the remaining path exactly.
+machine prefix(
+    bytes: @[u8],
+    declared: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    argument: @mutable |wire|::WireReader,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        _ -> {
+            let left: u64 = declared.offset;
+            let right: u64 = argument.offset;
+            let a: |wire|::ReadU8Result = |wire|::read_u8(declared, bytes);
+            let b: |wire|::ReadU8Result = |wire|::read_u8(argument, semantic);
+            transition {
+                a.status != |codec|::CODEC_OK || b.status != |codec|::CODEC_OK -> false,
+                |places|::decode_path_segment_with_tag(declared, bytes, a.value).status != |codec|::CODEC_OK -> false,
+                |places|::decode_path_segment_with_tag(argument, semantic, b.value).status != |codec|::CODEC_OK -> false,
+                right > argument.offset || argument.offset > semantic.length -> false,
+                _ -> {
+                    let element: bool8 = a.value == |places|::SEG_ALL_ELEMENTS && (b.value == |places|::SEG_FIXED_INDEX || b.value == |places|::SEG_RUNTIME_INDEX);
+                    let span: |views|::FieldSpan = |views|::FieldSpan { offset: left, length: declared.offset -| left };
+                    match element || |views|::view_bytes_equal(bytes, span, @semantic[right..argument.offset]) {
+                        false -> false,
+                        true -> prefix(bytes, declared, semantic, argument, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}

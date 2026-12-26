@@ -536,6 +536,7 @@ machine permits_argument(
 }
 
 data ArgumentSource [copy] {
+    path_start: u64;
     place: u64;
     path_length: u64;
 }
@@ -619,6 +620,7 @@ machine read_argument_into(
             $result = places[slot.index].binding;
             let direct: bool8 = permits_argument(result.access, request.value);
             let copy_descriptor: bool8 = policy.constructor && request.value == |tags|::ACCESS_OWNED;
+            source.path_start = reader.offset;
             let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
             source.place = pid.value;
             source.path_length = count.value as u64;
@@ -791,11 +793,15 @@ machine eval_arguments(
                             true -> |arrivals|::Arrival { ok: true, destination: 0 },
                             false -> |arrivals|::arrival(changes, machine_id, edge_id, index, source.place, source.path_length)
                         };
-                        let carried: |st|::PlaceQualificationSpans = match has_quals && source.place != 0u64 && source.path_length == 0 {
+                        let carried: |st|::PlaceQualificationSpans = match has_quals && source.place != 0u64 {
                             true -> |st|::frame_get_place_quals(vm, source.place),
                             false -> |st|::PlaceQualificationSpans { .. }
                         };
-                        let input: |st|::ArgumentQualifications = |st|::ArgumentQualifications { carried: carried, cast_destination: change.destination };
+                        let input: |st|::ArgumentQualifications = |st|::ArgumentQualifications {
+                            carried: carried,
+                            selection_start: match source.path_length == 0 { true -> 0, false -> source.path_start },
+                            cast_destination: change.destination
+                        };
                         let saved: bool8 = match has_quals {
                             true -> |st|::opt_set_at::<|st|::ArgumentQualifications>(@mutable vm.tmp_place_quals, index, input),
                             false -> change.destination == 0

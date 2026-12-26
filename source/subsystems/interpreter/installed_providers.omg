@@ -16,7 +16,7 @@ use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.om
 use {wire}/record_views.omg as views;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_artifact_wire}/codecs/sections/calling/access_and_calling/wire_helpers_and_encoder.omg as paths;
+use engine/argument_memberships.omg as domains;
 
 // The public provider catalog stores the Psi wire composition byte.
 // See source-rust/subsystems/compiler/psi/artifact/wire/encoding.md.
@@ -207,70 +207,10 @@ machine check_requirements(
         _ -> {
             let arg: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
             let index: u64 = arg.value as u64;
-            let path: u64 = reader.offset;
-            let status: u8 = |paths|::skip_structural_path(reader, semantic, |calling|::PathKindMode { mode: |calling|::PATH_MODE_QUALIFICATION });
-            let domain_start: u64 = reader.offset;
-            let domain: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             transition {
                 arg.status != |codec|::CODEC_OK || index >= count || index >= arguments.length -> false,
-                status != |codec|::CODEC_OK || domain.status != |codec|::CODEC_OK || arguments[index].cast_destination != 0 -> false,
-                _ -> {
-                    let spans: |st|::PlaceQualificationSpans = arguments[index].carried;
-                    let projected: bool8 = domain_start -| path != 4;
-                    let start: u64 = match projected {
-                        true -> spans.proj_qual_start,
-                        false -> spans.qual_start
-                    };
-                    let end: u64 = match projected {
-                        true -> spans.proj_qual_end,
-                        false -> spans.qual_end
-                    };
-                    transition {
-                        path > domain_start || domain_start > semantic.length || start >= end || end > semantic.length -> false,
-                        _ -> {
-                            mutable roster: |wire|::WireReader = |wire|::WireReader { offset: start };
-                            let entries: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable roster, @semantic[..end], 8);
-                            match entries.status == |codec|::CODEC_OK && roster_contains(
-                                    @semantic[..end],
-                                    @mutable roster,
-                                    @semantic[path..domain_start],
-                                    domain.value,
-                                    entries.value
-                                ) {
-                                false -> false,
-                                true -> check_requirements(semantic, reader, arguments, count, remaining - 1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine roster_contains(
-    bytes: @[u8],
-    reader: @mutable |wire|::WireReader,
-    path: @[u8],
-    domain: u64,
-    remaining: u64
-) -> bool8
-    terminates by remaining {
-    transition {
-        remaining == 0 -> false,
-        _ -> {
-            let start: u64 = reader.offset;
-            let root: bool8 = path.length == 4;
-            let status: u8 = match root {
-                true -> |codec|::CODEC_OK,
-                false -> |paths|::skip_structural_path(reader, bytes, |calling|::PathKindMode { mode: |calling|::PATH_MODE_QUALIFICATION })
-            };
-            let span: |views|::FieldSpan = |views|::FieldSpan { offset: start, length: reader.offset -| start };
-            let actual: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            transition {
-                status != |codec|::CODEC_OK || actual.status != |codec|::CODEC_OK -> false,
-                actual.value == domain && (root || |views|::view_bytes_equal(bytes, span, path)) -> true,
-                _ -> roster_contains(bytes, reader, path, domain, remaining - 1)
+                arguments[index].cast_destination != 0 || !|domains|::satisfies(semantic, reader, arguments[index], true) -> false,
+                _ -> check_requirements(semantic, reader, arguments, count, remaining - 1)
             }
         }
     }

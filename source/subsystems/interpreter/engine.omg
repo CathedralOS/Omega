@@ -1,3 +1,4 @@
+use engine/argument_memberships.omg as domains;
 use {compiler_build_model}/native_bindings.omg as native;
 use descriptor_bindings.omg as hosted;
 use numeric_boundaries.omg as numeric;
@@ -6,6 +7,7 @@ use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execut
 //
 // Directory map (`engine/`):
 // - `engine/indexing.omg`: module indexing, structural type layout tables, catalog_bufs, and zero-value establishment
+// - `engine/argument_memberships.omg`: domain requirements on selected structural arguments
 // - `engine/paths_and_views.omg`: structural path evaluation, argument projection, and view layouts
 // - `engine/scalar_and_atomic_ops.omg`: scalar arithmetic, literals, floats, atomics, and numeric boundaries
 // - `engine/byte_and_elem_ops.omg`: byte-sequence ops, structural byte-field ops, and element views
@@ -156,65 +158,6 @@ machine private_fs_boundary_op(
 // Wire helpers
 // ============================================================================
 
-machine bytes_span_equal_loop(
-    semantic: @[u8],
-    left_start: u64,
-    right_start: u64,
-    byte_length: u64,
-    cursor: u64
-) -> bool8
-    requires left_start <= semantic.length && byte_length <= semantic.length - left_start
-    requires right_start <= semantic.length && byte_length <= semantic.length - right_start
-    requires cursor <= byte_length
-    terminates by byte_length - cursor {
-    transition cursor >= byte_length {
-        true -> true,
-        false ->
-            match semantic[left_start + cursor] == semantic[right_start + cursor] {
-                false -> false,
-                true -> bytes_span_equal_loop(semantic, left_start, right_start, byte_length, cursor + 1u64)
-            }
-    }
-}
-
-machine carried_qual_span_covers(
-    semantic: @[u8],
-    required_start: u64,
-    required_end: u64,
-    carried_start: u64,
-    carried_end: u64
-) -> bool8 {
-    transition required_start > required_end || required_end > semantic.length {
-        true -> false,
-        false -> {
-            let req_len: u64 = required_end - required_start;
-            transition req_len == 4u64 {
-                // `skip_counted_ids` and `skip_path_qualifications_pub` advance by exactly
-                // 4 bytes if and only if the u32 count is 0, so zero required qualifications
-                // are covered without re-reading the wire buffer.
-                true -> true,
-                false -> {
-                    mutable req_reader: |wire|::WireReader = |wire|::WireReader { offset: required_start };
-                    let req_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable req_reader, semantic);
-                    transition {
-                        req_count.status != |codec|::CODEC_OK -> false,
-                        req_count.value == 0u32 -> true,
-                        carried_start >= carried_end || carried_end > semantic.length -> false,
-                        _ -> {
-                            let carried_len: u64 = carried_end - carried_start;
-                            transition req_len == carried_len && required_start <= semantic.length && req_len <= semantic.length - required_start
-                                    && carried_start <= semantic.length && req_len <= semantic.length - carried_start {
-                                false -> false,
-                                true -> bytes_span_equal_loop(semantic, required_start, carried_start, req_len, 0u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine bind_value_decl_params_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -310,7 +253,6 @@ machine bind_struct_param_rows_loop(
                     }
                 }
             };
-            let carried: |st|::PlaceQualificationSpans = input.carried;
             transition s2 == |codec|::CODEC_OK && index < tmp_pl.length {
                 false -> false,
                 true -> {
@@ -321,15 +263,10 @@ machine bind_struct_param_rows_loop(
                     let memberships: bool8 = match input.cast_destination != 0 {
                         true -> !call && input.cast_destination == place_id.value,
                         false ->
-                            carried_qual_span_covers(semantic, qual_start, qual_end, carried.qual_start, carried.qual_end) && carried_qual_span_covers(
-                                semantic,
-                                proj_start,
-                                proj_end,
-                                carried.proj_qual_start,
-                                carried.proj_qual_end
-                            )
+                            |domains|::covers(semantic, input, qual_start, qual_end, false)
+                                && |domains|::covers(semantic, input, proj_start, proj_end, true)
                     };
-                    let add_ok: bool8 = carried_qual_span_covers(semantic, add_start, add_end, carried.proj_qual_start, carried.proj_qual_end);
+                    let add_ok: bool8 = |domains|::covers(semantic, input, add_start, add_end, true);
                     let fresh_param_id: bool8 = !call || !|st|::frame_get_place_slot(vm, place_id.value).found;
                     let arg_binding: |st|::PlaceBinding = tmp_pl[index];
                     let matches: bool8 = (position.value as u64) == index && arg_binding.access == accumulator.value && |paths|::binding_matches_type(
