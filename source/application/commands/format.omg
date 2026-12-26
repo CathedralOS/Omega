@@ -366,20 +366,8 @@ machine report_fs_error(
 )
     reaches |process|::StandardError {
     |err|::ErrorConsole::write(path);
-    match kind {
-        |fs|::ErrorKind::NotFound -> {
-            |err|::ErrorConsole::write_line(": No such file or directory");
-        },
-        |fs|::ErrorKind::PermissionDenied -> {
-            |err|::ErrorConsole::write_line(": Permission denied");
-        },
-        |fs|::ErrorKind::IsADirectory -> {
-            |err|::ErrorConsole::write_line(": Is a directory");
-        },
-        _ -> {
-            |err|::ErrorConsole::write_line(": filesystem error");
-        }
-    };
+    |err|::ErrorConsole::write(": ");
+    |err|::ErrorConsole::write_line(|errors|::message(kind, "filesystem error"));
 }
 
 machine has_omg_extension(
@@ -538,6 +526,7 @@ machine format_error(
     reaches |process|::StandardError {
     |err|::ErrorConsole::write(path);
     let message: @[u8] = match code {
+        |fmt|::FMT_ERR_UTF8 -> ": source is not valid UTF-8",
         |fmt|::FMT_ERR_TOKEN_CAP -> ": source exceeds hosted formatter token capacity",
         |fmt|::FMT_ERR_COMMENT_CAP -> ": source exceeds hosted formatter comment capacity",
         |fmt|::FMT_ERR_OUT_CAP -> ": formatted output exceeds hosted buffer capacity",
@@ -851,22 +840,26 @@ machine format_child_by_metadata_valid(
     crashes? Trap
     crashes? Abort
     requires |bytes|::no_nul(path) {
-    match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
+    match blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path) {
         |fs|::MetadataResult::Error { kind } -> {
             report_fs_error(path, kind);
             PathFormatStatus::Error
         },
         |fs|::MetadataResult::Ok { meta } ->
-            match |fs|::metadata_is_dir(@meta) {
-                true ->
-                    match enqueue_dir(path, buffers) {
-                        true -> PathFormatStatus::Ok { any_changed: any_changed },
-                        false -> PathFormatStatus::Error
-                    },
+            match |fs|::metadata_is_symlink(@meta) {
+                true -> PathFormatStatus::Ok { any_changed: any_changed },
                 false ->
-                    match |fs|::metadata_is_file(@meta) && has_omg_extension(name) {
-                        true -> blocks? format_single_file(path, check, scratch, buffers, any_changed),
-                        false -> PathFormatStatus::Ok { any_changed: any_changed }
+                    match |fs|::metadata_is_dir(@meta) {
+                        true ->
+                            match enqueue_dir(path, buffers) {
+                                true -> PathFormatStatus::Ok { any_changed: any_changed },
+                                false -> PathFormatStatus::Error
+                            },
+                        false ->
+                            match |fs|::metadata_is_file(@meta) && has_omg_extension(name) {
+                                true -> blocks? format_single_file(path, check, scratch, buffers, any_changed),
+                                false -> PathFormatStatus::Ok { any_changed: any_changed }
+                            }
                     }
             }
     }
