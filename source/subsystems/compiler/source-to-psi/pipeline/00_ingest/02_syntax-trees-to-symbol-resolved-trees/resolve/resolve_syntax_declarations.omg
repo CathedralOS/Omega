@@ -760,31 +760,7 @@ public machine index_domain_declaration(
                                         |primitives|::SYMBOL_NONE
                                     ),
                                 true -> {
-                                    let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner.file.scope, owner.name, |rside|::KIND_DATA);
-                                    let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, leaf, |primitives|::KIND_VARIANT);
-                                    match (leaf == 0) {
-                                        true ->
-                                            |rside|::record_name_capacity(
-                                                resolved,
-                                                span.start as u64,
-                                                span.end as u64,
-                                                |primitives|::SYMBOL_NONE,
-                                                |primitives|::SYMBOL_NONE
-                                            ),
-                                        false ->
-                                            match (prior != |primitives|::SYMBOL_NONE) {
-                                                true ->
-                                                    |primitives|::record_refusal(
-                                                        resolved,
-                                                        |primitives|::REFUSAL_DUPLICATE_MEMBER,
-                                                        span.start as u64,
-                                                        span.end as u64,
-                                                        prior,
-                                                        sym
-                                                    ),
-                                                false -> {}
-                                            }
-                                    };
+                                    check_domain_member(resolved, entry, span);
                                 }
                             };
                         },
@@ -805,6 +781,23 @@ public machine index_domain_declaration(
             }
         }
     }
+}
+
+machine check_domain_member(
+    resolved: @mutable |primitives|::ResolvedSyntaxSideTable,
+    domain: |rside|::MembershipDomain,
+    span: |rel|::SyntaxSpan
+) {
+    let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, domain.owner_scope, domain.owner_name, |rside|::KIND_DATA);
+    let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, domain.leaf_name, |primitives|::KIND_VARIANT);
+    match (domain.leaf_name == 0) {
+        true -> |rside|::record_name_capacity(resolved, span.start as u64, span.end as u64, |primitives|::SYMBOL_NONE, |primitives|::SYMBOL_NONE),
+        false ->
+            match (prior != |primitives|::SYMBOL_NONE) {
+                true -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_DUPLICATE_MEMBER, span.start as u64, span.end as u64, prior, domain.symbol),
+                false -> {}
+            }
+    };
 }
 
 machine index_mathematical_owner(

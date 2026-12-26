@@ -5087,16 +5087,20 @@ public machine ensure_file_alias_len(
     needed: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition {
-        needed > MAX_FILE_ALIASES || !|dyn|::ensure_len_zeroed_in_place::<FileAlias>(@mutable resolved.file_aliases, needed) -> {
+    transition needed <= MAX_FILE_ALIASES && |dyn|::ensure_len_zeroed_in_place::<FileAlias>(@mutable resolved.file_aliases, needed) {
+        false -> {
             record_capacity(resolved, CapacityTable::FileAliases, resolved.file_alias_count, needed, 0, 0, 0, 0);
             false
         },
-        !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.next_file_alias, needed) -> {
-            record_capacity(resolved, CapacityTable::NextFileAlias, resolved.next_file_alias.length, needed, 0, 0, 0, 0);
-            false
-        },
-        _ -> true
+        true -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.next_file_alias, needed) {
+                false -> {
+                    record_capacity(resolved, CapacityTable::NextFileAlias, resolved.next_file_alias.length, needed, 0, 0, 0, 0);
+                    false
+                },
+                true -> true
+            }
+        }
     }
 }
 

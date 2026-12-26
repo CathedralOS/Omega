@@ -211,7 +211,7 @@ public machine source_selection_includes_slice(
         true -> true,
         false -> {
             let index: u64 = source_id as u64;
-            match flag_len <= flags.length && index < flag_len {
+            match selection_kind == SEL_EXPLICIT && flag_len <= flags.length && index < flag_len {
                 true -> flags[index],
                 false -> false
             }
@@ -229,7 +229,7 @@ public machine source_map_push_file_slices(
     selected: bool8
 ) -> bool8 {
     let index: u64 = meta.file_len;
-    let flags_ok: bool8 = meta.selection_kind != SEL_EXPLICIT || index < flags.length;
+    let flags_ok: bool8 = meta.selection_kind == SEL_ALL || (meta.selection_kind == SEL_EXPLICIT && index < flags.length);
     match index < files.length && index <= 4294967295u64 && flags_ok {
         false -> false,
         true -> {
@@ -298,7 +298,7 @@ public machine build_selected_toolchain_identities_slices(
     out_entries: @mutable [SelectedToolchainEntry]
 ) -> ToolchainBuildSliceResult
     ensures result.len <= out_entries.length {
-    match file_len <= files.length && (selection_kind != SEL_EXPLICIT || flag_len <= flags.length) {
+    match file_len <= files.length && (selection_kind == SEL_ALL || (selection_kind == SEL_EXPLICIT && flag_len <= flags.length)) {
         false -> ToolchainBuildSliceResult { ok: false, len: 0u64 },
         true -> scan(files, file_len, selection_kind, flags, flag_len, 0u64, 0u64, out_entries)
     }
