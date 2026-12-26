@@ -2412,6 +2412,8 @@ machine source_check_error(
                 |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_TRANSITION)",
                 |ir|::LOWER_REFUSAL_INVALID_POLICY -> "omega: source lowering failed (LOWER_REFUSAL_INVALID_POLICY)",
                 |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "omega: source lowering failed (LOWER_REFUSAL_MACHINE_SUPPLY)",
+                |ir|::LOWER_REFUSAL_INTEGER_LANDING -> "omega: source lowering failed (LOWER_REFUSAL_INTEGER_LANDING)",
+                |ir|::LOWER_REFUSAL_MATHEMATICAL_BINDING -> "omega: source lowering failed (LOWER_REFUSAL_MATHEMATICAL_BINDING)",
                 _ -> "omega: source lowering failed"
             },
         |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
@@ -3656,6 +3658,8 @@ machine build_lowering_error(
         |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "unsupported machine supply in Build",
         |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
             "a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
+        |ir|::LOWER_REFUSAL_INTEGER_LANDING -> "integer literal does not fit its target type in Build lowering",
+        |ir|::LOWER_REFUSAL_MATHEMATICAL_BINDING -> "mathematical binding cannot be executed in Build lowering",
         _ -> "could not lower the selected Build program"
     }
 }
@@ -3761,6 +3765,12 @@ machine build_input_error(
                         refusal.kind == |prep|::PREP_REFUSAL_CONST_OVERFLOW -> "constant overflow during Build preparation",
                         refusal.kind == |prep|::PREP_REFUSAL_DIV_BY_ZERO -> "division by zero during Build preparation",
                         refusal.kind == |prep|::PREP_REFUSAL_CONST_CYCLE -> "cyclic Build constant",
+                        refusal.kind == |prep|::PREP_REFUSAL_NON_CONST_EXPR -> "non-constant expression during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_COPY_CONSTRAINT -> "Build specialization does not satisfy copy constraint",
+                        refusal.kind == |prep|::PREP_REFUSAL_CONFORMANCE_MISMATCH -> "Build conformance mismatch during preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_DOMAIN_APPLICATION -> "invalid domain application during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_PROVIDER_BINDING -> "unresolved provider binding during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_SPECIALIZATION_DEPTH_LIMIT -> "Build specialization exceeded recursion depth limit",
                         !installed -> "could not prepare the authored Build",
                         _ -> "could not prepare installed Build declarations"
                     },

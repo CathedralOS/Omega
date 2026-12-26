@@ -126,6 +126,7 @@ public machine target_resolve_error_message(
         status == |tx_life|::TARGET_RESOLVE_ERR_DUPLICATE -> "omega packages: duplicate target profile requested",
         status == |tx_life|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE -> "omega packages: host target profile is unavailable; pass --target explicitly",
         status == |tx_life|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED -> "omega packages: accepted omega.lock targets are not canonically ordered",
+        status == |tx_life|::TARGET_RESOLVE_ERR_CAPACITY -> "omega packages: target profile resolution exceeds hosted storage",
         _ -> "omega packages: failed to resolve package transaction target set"
     }
 }
@@ -807,7 +808,11 @@ machine build_lock_targets_loop(
                             let acc_off: u64 = src_off + src_len;
                             let empty: [|acceptance|::CanonicalAcceptanceRow; 0] = [];
                             let section: |acceptance|::AcceptanceEncodeResult = |acceptance|::encode_acceptance_section(
-                                @empty[..], 0u64, "", pool.length - acc_off, @mutable pool[acc_off..]
+                                @empty[..],
+                                0u64,
+                                "",
+                                pool.length - acc_off,
+                                @mutable pool[acc_off..]
                             );
                             transition section.status == |budget|::TEXT_OK && section.written <= pool.length - acc_off {
                                 false -> false,

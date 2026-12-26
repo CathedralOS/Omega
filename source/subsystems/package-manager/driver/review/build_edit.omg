@@ -123,7 +123,8 @@ public machine projection_error_message(
         |projection|::ERR_ALIAS_NOT_STRING -> "dependency alias must be a direct string literal",
         |projection|::ERR_ALIAS_NOT_UTF8 -> "dependency alias must contain UTF-8 bytes",
         |projection|::ERR_INVALID_ALIAS -> "dependency alias must use snake_case Omega identifier spelling",
-        _ -> "package build exceeds hosted declaration projection capacity"
+        |projection|::ERR_CAPACITY_EXCEEDED -> "package build exceeds hosted declaration projection capacity",
+        _ -> "package build declaration projection failed"
     }
 }
 

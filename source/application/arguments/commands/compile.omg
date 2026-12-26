@@ -131,40 +131,20 @@ machine build_arguments(
                                         |filters|::Result::Capacity -> |request|::Invocation::ReadError
                                     }
                                 },
-                                BuildStep::Section { short } -> {
-                                    transition {
-                                        options.root_arg_index == 0 ->
-                                            |request|::Invocation::SectionUsage {
+                                BuildStep::Section { short } ->
+                                    match options.root_arg_index == 0 {
+                                        true -> |request|::Invocation::SectionUsage {
                                                 issue: |section|::Issue::BeforeRoot { short: short },
                                                 run: false
                                             },
-                                        _ ->
-                                            match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
-                                                |cursor|::SectionRead::Failed { command } -> command,
-                                                |cursor|::SectionRead::Complete { guest_first as _ } ->
-                                                    blocks? finish_build(args.verbose, output, inputs, options)
-                                            }
-                                    }
-                                },
-                                BuildStep::Value { kind } -> {
-                                    let value_index: u64 = args.index;
-                                    transition |cursor|::next_value(args, output) {
-                                        |argv|::ArgumentRead::End -> missing_build_value(kind, false),
-                                        |argv|::ArgumentRead::Ok { length as count } -> {
-                                            transition count <= output.length {
-                                                false -> |request|::Invocation::ReadError,
-                                                true -> {
-                                                    transition accept_build_value(kind, @output[..count], value_index, options, names, inputs, @mutable args.build_directories) {
-                                                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
-                                                        BuildStep::Stop { command } -> command,
-                                                        _ -> |request|::Invocation::ReadError
-                                                    }
-                                                }
-                                            }
-                                        },
+                                        false -> blocks? finish_build_section(args, output, inputs, options)
+                                    },
+                                BuildStep::Value { kind } ->
+                                    match take_build_value(kind, args, output, names, inputs, options) {
+                                        BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
+                                        BuildStep::Stop { command } -> command,
                                         _ -> |request|::Invocation::ReadError
                                     }
-                                }
                             }
                         }
                     }
@@ -172,6 +152,43 @@ machine build_arguments(
             }
         },
         _ -> |request|::Invocation::ReadError
+    }
+}
+
+machine finish_build_section(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    options: @mutable |compile|::BuildOptions
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
+        |cursor|::SectionRead::Failed { command } -> command,
+        |cursor|::SectionRead::Complete { guest_first as _ } -> blocks? finish_build(args.verbose, output, inputs, options)
+    }
+}
+
+machine take_build_value(
+    kind: BuildValue,
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    names: @mutable |compile|::TargetNames,
+    inputs: @mutable |capture|::Inventory,
+    options: @mutable |compile|::BuildOptions
+) -> BuildStep
+    reaches |process|::ProcessArguments + |vm|::OsPageMemory
+    terminates? {
+    let value_index: u64 = args.index;
+    transition |cursor|::next_value(args, output) {
+        |argv|::ArgumentRead::End -> BuildStep::Stop { command: missing_build_value(kind, false) },
+        |argv|::ArgumentRead::Ok { length as count } ->
+            match count <= output.length {
+                false -> BuildStep::Stop { command: |request|::Invocation::ReadError },
+                true -> accept_build_value(kind, @output[..count], value_index, options, names, inputs, @mutable args.build_directories)
+            },
+        _ -> BuildStep::Stop { command: |request|::Invocation::ReadError }
     }
 }
 
@@ -201,64 +218,79 @@ machine missing_build_value(
                 run: false,
                 issue: |capture|::Issue::Missing { optional: optional }
             },
-        _ ->
+        BuildValue::Target ->
             |request|::Invocation::BuildUsage {
-                reason: match kind {
-                    BuildValue::Target ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidTarget,
-                            false -> |compile|::BuildRefusal::MissingTarget
-                        },
-                    BuildValue::Psi ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidPsi,
-                            false -> |compile|::BuildRefusal::MissingPsi
-                        },
-                    BuildValue::Trust ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidTrust,
-                            false -> |compile|::BuildRefusal::MissingTrust
-                        },
-                    BuildValue::InputLimit ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidInputLimit,
-                            false -> |compile|::BuildRefusal::MissingInputLimit
-                        },
-                    BuildValue::Quota ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidQuota,
-                            false -> |compile|::BuildRefusal::MissingQuota
-                        },
-                    BuildValue::DisableOptimization ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidDisableOptimization,
-                            false -> |compile|::BuildRefusal::MissingDisableOptimization
-                        },
-                    BuildValue::Validator ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidValidator,
-                            false -> |compile|::BuildRefusal::MissingValidator
-                        },
-                    BuildValue::Profile ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidProfile,
-                            false -> |compile|::BuildRefusal::MissingProfile
-                        },
-                    BuildValue::WorkBudget ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidWorkBudget,
-                            false -> |compile|::BuildRefusal::MissingWorkBudget
-                        },
-                    BuildValue::BuildDirectoryMapping { .. } ->
-                        match invalid {
-                            true -> |compile|::BuildRefusal::InvalidBuildDirectoryMapping,
-                            false -> |compile|::BuildRefusal::MissingBuildDirectoryMapping
-                        },
-                    BuildValue::AllowService -> |compile|::BuildRefusal::MissingGrantValue,
-                    BuildValue::Report -> |compile|::BuildRefusal::MissingReport,
-                    _ -> |compile|::BuildRefusal::MissingDirectory
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidTarget,
+                    false -> |compile|::BuildRefusal::MissingTarget
                 }
-            }
+            },
+        BuildValue::Psi ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidPsi,
+                    false -> |compile|::BuildRefusal::MissingPsi
+                }
+            },
+        BuildValue::Trust ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidTrust,
+                    false -> |compile|::BuildRefusal::MissingTrust
+                }
+            },
+        BuildValue::InputLimit ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidInputLimit,
+                    false -> |compile|::BuildRefusal::MissingInputLimit
+                }
+            },
+        BuildValue::Quota ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidQuota,
+                    false -> |compile|::BuildRefusal::MissingQuota
+                }
+            },
+        BuildValue::DisableOptimization ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidDisableOptimization,
+                    false -> |compile|::BuildRefusal::MissingDisableOptimization
+                }
+            },
+        BuildValue::Validator ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidValidator,
+                    false -> |compile|::BuildRefusal::MissingValidator
+                }
+            },
+        BuildValue::Profile ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidProfile,
+                    false -> |compile|::BuildRefusal::MissingProfile
+                }
+            },
+        BuildValue::WorkBudget ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidWorkBudget,
+                    false -> |compile|::BuildRefusal::MissingWorkBudget
+                }
+            },
+        BuildValue::BuildDirectoryMapping { .. } ->
+            |request|::Invocation::BuildUsage {
+                reason: match invalid {
+                    true -> |compile|::BuildRefusal::InvalidBuildDirectoryMapping,
+                    false -> |compile|::BuildRefusal::MissingBuildDirectoryMapping
+                }
+            },
+        BuildValue::AllowService -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue },
+        BuildValue::Report -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingReport },
+        BuildValue::Directory -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingDirectory }
     }
 }
 
@@ -485,7 +517,11 @@ machine build_option(
                 |tokens|::bytes_equal(token, "--exclude-tag") -> BuildStep::TestSelector { kind: |filters|::Kind::ExcludeTag },
                 |tokens|::bytes_equal(token, "--psi-work-budget") -> build_value(BuildValue::WorkBudget, options.has_psi_work_budget, token.length),
                 |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
-                    BuildStep::Value { kind: BuildValue::BuildDirectoryMapping { writable: |tokens|::bytes_equal(token, "--build-directories-readwrite") } },
+                    BuildStep::Value {
+                        kind: BuildValue::BuildDirectoryMapping {
+                            writable: |tokens|::bytes_equal(token, "--build-directories-readwrite")
+                        }
+                    },
                 |tokens|::bytes_equal(token, "--allow") -> BuildStep::Value { kind: BuildValue::AllowService },
                 |tokens|::bytes_equal(token, "--build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
                 |tokens|::bytes_equal(token, "--optional-build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: true } },
