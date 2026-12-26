@@ -202,6 +202,46 @@ machine read(
     }
 }
 
+// The mount resolver accepts canonical components only. Validate the
+// leaf on its held root and return guest bytes, including the final NUL.
+machine realpath(roots: @|roots|::Roots, state: @mutable |st|::InterpreterState) -> i64
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks? {
+    let path: @[u8] = |st|::opt_slice_prefix::<u8>(@state.out_buf, state.out_len);
+    let length: u64 = terminated(path, 0);
+    transition {
+        length == 0 -> (-2),
+        length >= path.length || length >= 4096 -> (-36),
+        _ -> {
+            let prefix: u64 = match path[0] == 47 { true -> 0u64, false -> 1u64 };
+            let count: u64 = length + prefix;
+            mutable guest: [u8; 4096];
+            guest[0] = 47;
+            transition count < guest.length && |db|::copy_bytes_range(path, @mutable guest[..], 0, prefix, length) {
+                false -> (-36),
+                true -> {
+                    guest[count] = 0;
+                    let status: i32 = blocks? |roots|::inspect(roots, @guest[..count]);
+                    transition {
+                        status < 0 -> status as i64,
+                        !|st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable state.out_buf, count + 1) -> (-12),
+                        _ -> {
+                            transition @mutable state.out_buf.inner {
+                                |st|::OptionalBufferInner::Empty -> (-12),
+                                |st|::OptionalBufferInner::Live { buffer } ->
+                                    match |db|::copy_bytes_range(@guest[..], |db|::as_mut_slice::<u8>(@mutable buffer), 0, 0, count + 1) {
+                                        true -> (count + 1) as i64,
+                                        false -> (-12)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine answer(
     active: @|roots|::Installation,
     table: @mutable Table,
@@ -215,6 +255,10 @@ public machine answer(
         |roots|::Installation::Ready { roots as mounted } -> {
             transition |io|::prepare(artifact, state) {
                 |io|::Operation::Refused -> false,
+                |io|::Operation::Realpath -> {
+                    let result: i64 = blocks? realpath(mounted, state);
+                    |io|::complete(state, result)
+                },
                 |io|::Operation::Open { directory, flags, mode } -> {
                     let result: i64 = blocks? open(table, mounted, directory, |st|::opt_slice_prefix::<u8>(@state.out_buf, state.out_len), flags, mode);
                     |io|::complete(state, result)

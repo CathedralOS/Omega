@@ -105,6 +105,18 @@ machine close_prefix(entries: @[|mounts|::MountEntry], count: u64)
 public machine open(roots: @Roots, guest: @[u8], flags: u32, mode: u32) -> i32
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks? {
+    blocks? resolve(roots, guest, false, flags, mode)
+}
+
+public machine inspect(roots: @Roots, guest: @[u8]) -> i32
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks? {
+    blocks? resolve(roots, guest, true, 0, 0)
+}
+
+machine resolve(roots: @Roots, guest: @[u8], probe: bool8, flags: u32, mode: u32) -> i32
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
+    blocks? {
     let path: |mounts|::ResolveResult = |mounts|::mappings_resolve_entry_slice(
         @roots.header, |db|::as_slice::<|mounts|::MountEntry>(@roots.entries), |db|::as_slice::<u8>(@roots.paths), guest, false
     );
@@ -115,6 +127,8 @@ public machine open(roots: @Roots, guest: @[u8], flags: u32, mode: u32) -> i32
         path.status != |mounts|::MAP_OK || path.backing_id > 2147483647 -> (-13),
         writes && path.access != |mounts|::ACCESS_READ_WRITE -> (-13),
         path.rel_start > guest.length || path.rel_len > guest.length - path.rel_start -> (-22),
+        probe && path.rel_len == 0 -> blocks? |live|::DirectoryHost::inspect(path.backing_id as i32, "."),
+        probe -> blocks? |live|::DirectoryHost::inspect(path.backing_id as i32, @guest[path.rel_start..path.rel_start + path.rel_len]),
         path.rel_len == 0 -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, ".", flags, mode),
         _ -> blocks? |live|::DirectoryHost::open(path.backing_id as i32, @guest[path.rel_start..path.rel_start + path.rel_len], flags, mode)
     }

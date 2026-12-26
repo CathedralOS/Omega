@@ -988,6 +988,7 @@ public data InterpreterState [linear] {
     // Private snapshots and live Product roots cannot coexist.
     filesystem: FilesystemMode;
     pending_file: PendingFilesystem;
+    posix_errno_root: u64;
 
     // Host-installed boundary adapter slots keyed by canonical BoundaryMachineId.
     // Configured by the embedding before launch; never matched by name substring.
@@ -1152,6 +1153,7 @@ public machine create_interpreter_state(
                             byte_field_compaction_epoch: 0u64,
                             byte_field_mutation_epoch: 0u64,
                             filesystem: FilesystemMode::Disabled,
+                            posix_errno_root: 0,
                             pending_file: PendingFilesystem {
                                 host_kind: 0u8,
                                 scalar_count: 0u64,
@@ -1294,6 +1296,7 @@ public machine release_interpreter_state(
         byte_field_mutation_epoch as _,
         filesystem as _,
         pending_file as _,
+        posix_errno_root as _,
         host_adapter_count as _,
         scalar_app_count as _,
         external_grant_count as _,
@@ -1631,6 +1634,7 @@ public machine reset_interpreter_state(
     vm.live_stdin = false;
     vm.pending_read.count = 0;
     vm.pending_file.host_kind = 0;
+    vm.posix_errno_root = 0;
     vm.filesystem = FilesystemMode::Disabled;
     vm.stdin_len = 0u64;
     vm.stdin_pos = 0u64;

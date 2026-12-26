@@ -151,24 +151,63 @@ public machine store_fs_result(
 public data Operation [copy] {
     case Refused;
     case Open(directory: i32, flags: u32, mode: u32);
+    case Realpath;
     case Close(fd: i32);
     case Read(fd: i32, length: u64);
     case Write(fd: i32);
 }
 
+// An errno reference can outlive the frame that asked for it. Allocate
+// its one cell before the first frame establishes its storage watermark.
+public machine begin(vm: @mutable |st|::InterpreterState) -> bool8
+    reaches |vmem|::OsPageMemory {
+    vm.posix_errno_root = 0;
+    transition vm.filesystem in |st|::FilesystemMode::Product {
+        false -> true,
+        true -> {
+            let root: u64 = |st|::fresh_root_id(vm);
+            vm.posix_errno_root = root;
+            set_errno(vm, 0)
+        }
+    }
+}
+
+machine set_errno(vm: @mutable |st|::InterpreterState, code: u64) -> bool8
+    reaches |vmem|::OsPageMemory {
+    mutable value: |vals|::ScalarVal = |vals|::i64_val(code, false);
+    value.width_bits = 32;
+    let root: u64 = vm.posix_errno_root;
+    root != 0 && code <= 2147483647 && |st|::cell_set(vm, root, |st|::empty_path(), value)
+}
+
+public machine borrow_errno(vm: @mutable |st|::InterpreterState, id: u64, target: u64) -> bool8
+    reaches |vmem|::OsPageMemory {
+    mutable place: |st|::PlaceBinding = |st|::empty_place();
+    place.kind = |st|::PLACE_HOME;
+    place.access = |tags|::ACCESS_SHARED_BORROW;
+    place.type_id = target;
+    place.root_id = vm.posix_errno_root;
+    vm.filesystem in |st|::FilesystemMode::Product && target != 0 && place.root_id != 0 && |st|::frame_set_place(vm, id, place)
+}
+
 // A fixed array carries its extent on the declaration. A byte slice
 // already carries the caller's window, even if the underlying array is larger.
-machine transfer_place(
-    vm: @|st|::InterpreterState,
-    pending: |st|::PendingFilesystem
-) -> |st|::PlaceBinding {
-    mutable place: |st|::PlaceBinding = place_at(vm, 0);
+machine bytes_at(vm: @|st|::InterpreterState, index: u64) -> |st|::PlaceBinding {
+    mutable place: |st|::PlaceBinding = place_at(vm, index);
     match place.kind == |st|::PLACE_HOME && place.len == 0 {
         true -> {
             place.len = |st|::lookup_array_extent(vm, place.type_id);
         },
         false -> {}
     };
+    place
+}
+
+machine transfer_place(
+    vm: @|st|::InterpreterState,
+    pending: |st|::PendingFilesystem
+) -> |st|::PlaceBinding {
+    mutable place: |st|::PlaceBinding = bytes_at(vm, 0);
     transition pending.scalar_count == 2 {
         true -> {
             let count: u64 = scalar_lo(vm, 1);
@@ -199,6 +238,14 @@ public machine prepare(
         !(vm.filesystem in |st|::FilesystemMode::Product) || !vm.waiting.process_stream -> Operation::Refused,
         start > artifact.length || length > artifact.length - start -> Operation::Refused,
         kind == |bounds|::HOST_BOUNDARY_FS_CLOSE && pending.scalar_count == 1 && pending.structural_count == 0 -> Operation::Close { fd: fd },
+        kind == |bounds|::HOST_BOUNDARY_FS_REALPATH && pending.structural_count == 2 && pending.scalar_count == 0 -> {
+            let dest: |st|::PlaceBinding = bytes_at(vm, 1);
+            match place.kind == |st|::PLACE_HOME && dest.kind == |st|::PLACE_HOME && dest.access == |tags|::ACCESS_MUTABLE_BORROW
+                && |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) {
+                true -> Operation::Realpath,
+                false -> Operation::Refused
+            }
+        },
         pending.structural_count != 1 -> Operation::Refused,
         kind == |bounds|::HOST_BOUNDARY_FS_OPENAT && pending.scalar_count == 3 -> {
             transition |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) {
@@ -231,6 +278,18 @@ public machine complete(
     vm.pending_file.host_kind = 0;
     transition {
         pending.host_kind == 0 || !(vm.filesystem in |st|::FilesystemMode::Product) || !vm.waiting.process_stream -> false,
+        pending.host_kind == |bounds|::HOST_BOUNDARY_FS_REALPATH -> {
+            let output: |st|::PlaceBinding = bytes_at(vm, 1);
+            transition {
+                result == 0 || result < -2147483647 -> false,
+                result < 0 -> set_errno(vm, (0i64 - result) as u64)
+                    && (!pending.has_sres || |st|::frame_set_scalar(vm, pending.sres_id, |vals|::u64_val(0))),
+                result as u64 > output.len -> set_errno(vm, 36)
+                    && (!pending.has_sres || |st|::frame_set_scalar(vm, pending.sres_id, |vals|::u64_val(0))),
+                _ -> commit_bytes(vm, output, result as u64, 0)
+                    && (!pending.has_sres || |st|::frame_set_scalar(vm, pending.sres_id, |vals|::u64_val(1)))
+            }
+        },
         pending.host_kind == |bounds|::HOST_BOUNDARY_FS_READ && result > 0 && !commit_bytes(vm, destination, result as u64, 0) -> false,
         pending.host_kind == |bounds|::HOST_BOUNDARY_FS_WRITE && result > 0 && result as u64 > vm.out_len -> false,
         _ -> store_fs_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, result).kind == 0

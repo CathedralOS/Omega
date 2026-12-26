@@ -80,10 +80,9 @@ public Arm64 satisfies OpenBeneath {
     }
 }
 
-// Inspect the held object before any potentially blocking open or truncation.
-// Reopen the checked descriptor through procfs, never the guest's name.
-public machine reopen_checked(fd: i32, flags: u32) -> i32
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+// Only regular files and directories may enter the mapped namespace.
+public machine check_pinned(fd: i32, flags: u32) -> i32
+    reaches |auth|::FilesystemMetadataQuery {
     mutable context: |adapter|::PosixFilesystem;
     let status: i32 = |posix|::PosixFilesystemHost::read_file_metadata(fd, @mutable context.stat_buf);
     transition {
@@ -94,22 +93,33 @@ public machine reopen_checked(fd: i32, flags: u32) -> i32
             transition {
                 kind in |adapter|::PosixDirectoryKind::Other -> (-13),
                 (flags & 65536u32) != 0 && !(kind in |adapter|::PosixDirectoryKind::Directory) -> (-20),
-                _ -> {
-                    let directory: i32 = |posix|::PosixFilesystemHost::open("/proc/self/fd", 2686976);
-                    transition directory < 0 {
-                        true -> directory,
-                        false -> {
-                            mutable name: [u8; 10];
-                            let end: u64 = name.length;
-                            let start: u64 = decimal(@mutable name[..], fd as u32, end);
-                            let result: i32 = match start < name.length {
-                                false -> (-22),
-                                true -> |posix|::PosixFilesystemHost::open_at(directory, @name[start..], flags as i32)
-                            };
-                            _ = |posix|::PosixFilesystemHost::close(directory);
-                            result
-                        }
-                    }
+                _ -> 0
+            }
+        }
+    }
+}
+
+// Inspect the held object before any potentially blocking open or truncation.
+// Reopen the checked descriptor through procfs, never the guest's name.
+public machine reopen_checked(fd: i32, flags: u32) -> i32
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+    let status: i32 = check_pinned(fd, flags);
+    transition status < 0 || fd < 0 || flags > 2147483647 {
+        true -> status,
+        false -> {
+            let directory: i32 = |posix|::PosixFilesystemHost::open("/proc/self/fd", 2686976);
+            transition directory < 0 {
+                true -> directory,
+                false -> {
+                    mutable name: [u8; 10];
+                    let end: u64 = name.length;
+                    let start: u64 = decimal(@mutable name[..], fd as u32, end);
+                    let result: i32 = match start < name.length {
+                        false -> (-22),
+                        true -> |posix|::PosixFilesystemHost::open_at(directory, @name[start..], flags as i32)
+                    };
+                    _ = |posix|::PosixFilesystemHost::close(directory);
+                    result
                 }
             }
         }

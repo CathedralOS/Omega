@@ -1308,8 +1308,8 @@ public machine test_aud3_02_exact_boundary_slots_stdin_and_crash_routes(
     expect_true(run_program(bufs, w.offset, 1u64, 1u64, 0u64) in |eng|::RunEvent::Malformed);
     // Internal numeric adapter kinds must stay disjoint from private-fs kinds and
     // must be rejected by the generic boundary slot installer.
-    expect_true(!|bounds|::is_private_fs_host_kind(|st|::HOST_ADAPTER_KIND_NUMERIC));
-    expect_true(!|bounds|::is_private_fs_host_kind(|st|::HOST_ADAPTER_KIND_C_NUMERIC));
+    expect_true(!|bounds|::is_filesystem_host_kind(|st|::HOST_ADAPTER_KIND_NUMERIC));
+    expect_true(!|bounds|::is_filesystem_host_kind(|st|::HOST_ADAPTER_KIND_C_NUMERIC));
     expect_true(!|st|::install_host_boundary_slot(@mutable bufs.vm, 799u64, |st|::HOST_ADAPTER_KIND_NUMERIC, true));
     expect_true(!|st|::install_host_boundary_slot(@mutable bufs.vm, 799u64, |st|::HOST_ADAPTER_KIND_C_NUMERIC, true));
     |st|::clear_host_boundary_slots(@mutable bufs.vm);

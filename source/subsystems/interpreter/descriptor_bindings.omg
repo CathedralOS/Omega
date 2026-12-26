@@ -1,3 +1,4 @@
+use filesystem_bindings.omg as file;
 use {interpreter_host_filesystem}/model.omg as fs;
 use {interpreter_host_filesystem}/posix/linux.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
@@ -62,7 +63,24 @@ public machine bind(
                         storage,
                         supplies
                     );
-                    from_plan(semantic, types, row, target, plan)
+                    // Saved spans are relative to the receipt's own frame.
+                    // Published spans already borrow their complete owner.
+                    match plan {
+                        |plans|::Resolution::Import { index,.. } ->
+                            match index < supplies.length {
+                                false -> Binding::Refused,
+                                true -> {
+                                    let source: |native|::Binding = supplies[index];
+                                    let start: u64 = source.frame_offset;
+                                    let size: u64 = source.frame_length;
+                                    match start <= storage.length && size <= storage.length - start {
+                                        false -> Binding::Refused,
+                                        true -> from_plan(semantic, types, row, target, @storage[start..start + size], source.locator, plan)
+                                    }
+                                }
+                            },
+                        _ -> from_plan(semantic, types, row, target, "", |native|::Locator::Invalid, plan)
+                    }
                 }
             }
         }
@@ -77,6 +95,8 @@ machine from_plan(
     types: @[|structural|::StructuralRow],
     row: @|calling|::BoundaryMachineRow,
     target: u8,
+    storage: @[u8],
+    raw: |native|::Locator,
     plan: |plans|::Resolution
 ) -> Binding {
     transition {
@@ -84,7 +104,8 @@ machine from_plan(
         row.boundary_id == 0 || row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT ->
             Binding::Refused,
         row.has_numeric_intrinsic || row.has_attachment || !row.has_owning_service || row.declaration_suspends -> Binding::Refused,
-        row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.has_crash_routes || row.result_lifetime_count != 0 -> Binding::Refused,
+        row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.has_crash_routes -> Binding::Refused,
+        row.result_lifetime_count != 0 && !(plan in |plans|::Resolution::Import) -> Binding::Refused,
         // The codec exposes scalar predicates only when all domain, output
         // and content lists are empty. Do not claim an unprovided guarantee.
         row.predicates.requires_start == 0 || row.predicates.ensures_end -| row.predicates.ensures_start != 4 -> Binding::Refused,
@@ -97,7 +118,12 @@ machine from_plan(
                     },
                 |plans|::Resolution::Import { locator,.. } -> {
                     mutable encoder: |digest|::DomainDigestEncoder;
-                    validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest), false)
+                    let kind: u8 = |file|::libc(semantic, types, row, target, storage, raw);
+                    transition {
+                        kind != 0 -> Binding::Filesystem { kind: kind },
+                        row.result_lifetime_count != 0 -> Binding::Refused,
+                        _ -> validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest), false)
+                    }
                 },
                 _ -> Binding::Refused
             }
@@ -215,22 +241,7 @@ machine file_buffer(
             reader.offset = row.header.shape.offset;
             transition {
                 row.header.shape.declares_requires || row.header.owns_linear_claim -> false,
-                fixed -> {
-                    let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-                    let extent: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
-                    let size: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
-                    let cell: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, element.value, 0);
-                    transition {
-                        row.header.shape.shape_tag != |stype|::TAG_FIXED_ARRAY || element.status != |codec|::CODEC_OK -> false,
-                        extent.status != |codec|::CODEC_OK || extent.value != |stype|::EXTENT_LITERAL -> false,
-                        size.status != |codec|::CODEC_OK || size.value == 0 || reader.offset != row.payload_end -> false,
-                        !cell.found || cell.index >= types.length || types[cell.index].header.shape.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR -> false,
-                        _ -> {
-                            reader.offset = types[cell.index].header.shape.offset;
-                            integer(|places|::decode_scalar_type_wire(@mutable reader, bytes), |places|::INT_WIRE_UNSIGNED, 8)
-                        }
-                    }
-                },
+                fixed -> |file|::array(bytes, types, formal).layout_matches,
                 row.header.shape.shape_tag != |stype|::TAG_BYTE_SEQUENCE -> false,
                 _ -> {
                     let view: |sfield|::DecodeCarrier = |sfield|::decode_byte_sequence_carrier(bytes, reader.offset);
@@ -492,17 +503,21 @@ machine bind_published(
                 !row.has_declaration || row.execution.tag != |execution|::PROVIDER -> Binding::Refused,
                 source.parameter_count as u64 != row.parameter_count -> Binding::Refused,
                 _ -> {
-                    let binding: Binding = from_plan(semantic, types, row, target, |plans|::normalize(0, target, storage, locator));
+                    let binding: Binding = from_plan(semantic, types, row, target, storage, locator, |plans|::normalize(0, target, storage, locator));
+                    let paths: bool8 = match binding {
+                        Binding::Filesystem { kind } -> kind == |bounds|::HOST_BOUNDARY_FS_REALPATH,
+                        _ -> false
+                    };
                     let second: u8 = match binding {
                         Binding::Timer -> 1u8,
                         Binding::Filesystem { .. } ->
-                            match row.parameter_count != 2 {
+                            match paths || row.parameter_count != 2 {
                                 true -> 2u8,
                                 false -> 3u8
                             },
                         _ -> 2u8
                     };
-                    match published_kinds(@source.parameter_kinds[..], row.parameter_count, second, 0) {
+                    match published_kinds(@source.parameter_kinds[..], row.parameter_count, paths, second, 0) {
                         true -> binding,
                         false -> Binding::Refused
                     }
@@ -514,6 +529,7 @@ machine bind_published(
 machine published_kinds(
     kinds: @[u8],
     count: u64,
+    paths: bool8,
     second: u8,
     index: u64
 ) -> bool8
@@ -523,7 +539,7 @@ machine published_kinds(
         index == count -> true,
         index >= kinds.length -> false,
         index == 1 && kinds[index] != second -> false,
-        index != 1 && kinds[index] != 1 -> false,
-        _ -> published_kinds(kinds, count, second, index + 1)
+        index != 1 && kinds[index] != (match paths { true -> 2u8, false -> 1u8 }) -> false,
+        _ -> published_kinds(kinds, count, paths, second, index + 1)
     }
 }

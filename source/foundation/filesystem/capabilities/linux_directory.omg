@@ -16,6 +16,19 @@ public Linux satisfies |live|::DirectoryHost {
         reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
         blocks? open_file(root, relative, flags, mode)
     }
+    machine inspect(root: i32, relative: @[u8]) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        let held: i32 = blocks? open_relative(root, relative, 2097152, 0);
+        transition held < 0 {
+            true -> held,
+            false -> {
+                let result: i32 = |linux|::check_pinned(held, 0);
+                _ = |posix|::PosixFilesystemHost::close(held);
+                result
+            }
+        }
+    }
     machine read(fd: i32, bytes: @mutable [u8]) -> i64
         blocks?
         reaches |auth|::FilesystemContentRead {

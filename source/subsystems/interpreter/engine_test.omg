@@ -8965,3 +8965,43 @@ public machine test_file_read_commits_only_the_returned_prefix(
         require_ok(vm.pending_file.host_kind == 0 && vm.filesystem in |st|::FilesystemMode::Disabled);
     }
 }
+
+public machine test_realpath_errors_update_one_guest_cell(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    exercise(@mutable bufs.vm);
+
+    machine exercise(vm: @mutable |st|::InterpreterState)
+        crashes? Trap {
+        |st|::reset_interpreter_state(vm);
+        vm.filesystem = |st|::FilesystemMode::Product;
+        require_ok(|file_io|::begin(vm));
+        vm.frame_depth = 1;
+        set_vm_frame(vm, 0, |st|::CallFrame { .. });
+        vm.waiting.process_stream = true;
+        require_ok(|file_io|::borrow_errno(vm, 1, 42));
+        let slot: |st|::PlaceLookupResult = |st|::frame_get_place(vm, 1);
+        require_ok(slot.found && slot.binding.access == |tags|::ACCESS_SHARED_BORROW);
+        let root: u64 = slot.binding.root_id;
+        require_ok(root != 0 && |st|::cell_get(vm, root, |st|::empty_path()).val.lo == 0);
+        let request: |st|::PendingFilesystem = |st|::PendingFilesystem {
+            host_kind: |bounds|::HOST_BOUNDARY_FS_REALPATH, scalar_count: 0, structural_count: 2,
+            has_sres: true, sres_id: 9, sres_ty: scalar_u64_type()
+        };
+        vm.pending_file = request;
+        require_ok(|file_io|::complete(vm, -2));
+        require_ok(|st|::frame_get_scalar(vm, 9).val.lo == 0);
+        require_ok(|st|::cell_get(vm, root, |st|::empty_path()).val.lo == 2);
+        require_ok(|file_io|::borrow_errno(vm, 2, 42));
+        require_ok(|st|::frame_get_place(vm, 2).binding.root_id == root);
+        vm.pending_file = request;
+        require_ok(|file_io|::complete(vm, -13));
+        require_ok(|st|::cell_get(vm, root, |st|::empty_path()).val.lo == 13);
+        require_ok(!|file_io|::complete(vm, -2));
+        |st|::reset_interpreter_state(vm);
+        require_ok(vm.posix_errno_root == 0 && !|file_io|::borrow_errno(vm, 1, 42));
+    }
+}

@@ -1,3 +1,4 @@
+use engine/filesystem_io.omg as file_io;
 use engine/argument_memberships.omg as domains;
 use {compiler_build_model}/native_bindings.omg as native;
 use descriptor_bindings.omg as hosted;
@@ -1117,9 +1118,10 @@ machine index_entry(
     vm.decomposed_count = 0u64;
     |meter|::meter_init_budget_only(@mutable vm.work, work_budget);
     vm.next_root_id = 0u64;
+    let files_ready: bool8 = |file_io|::begin(vm);
     let mcount: u64 = summary.counts.machine_count;
     let stcount: u64 = summary.counts.structural_type_count;
-    transition mcount <= |st|::catalog_machines(catalog_bufs).length && stcount <= |st|::catalog_structural_types(catalog_bufs).length {
+    transition files_ready && mcount <= |st|::catalog_machines(catalog_bufs).length && stcount <= |st|::catalog_structural_types(catalog_bufs).length {
         false -> INIT_ERR_MALFORMED,
         true -> {
             let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines_prefix(catalog_bufs, mcount);
@@ -1854,7 +1856,13 @@ machine exec_boundary_call_op(
                                                 }
                                             }
                                         },
-                                        |bounds|::is_private_fs_host_kind(host_kind) ->
+                                        host_kind == |bounds|::HOST_BOUNDARY_FS_ERRNO ->
+                                            match counts.scalars == 0 && counts.structural == 0 && !has_sres && has_pres
+                                                && |file_io|::borrow_errno(vm, pres_id, |paths|::shared_referent(stypes, row.result_structural_type)) {
+                                                true -> cont_op(),
+                                                false -> yield_op(RunEvent::SynchronizationRefused)
+                                            },
+                                        |bounds|::is_filesystem_host_kind(host_kind) ->
                                             match !(vm.filesystem in |st|::FilesystemMode::Disabled) && vm.pending_file.host_kind == 0 {
                                                 false -> yield_op(RunEvent::SynchronizationRefused),
                                                 true -> {

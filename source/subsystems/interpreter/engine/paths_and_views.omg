@@ -549,7 +549,7 @@ machine bind_reference_type(
     }
 }
 
-machine shared_referent(
+public machine shared_referent(
     stypes: @[|structural|::StructuralRow],
     reference: u64
 ) -> u64 {
