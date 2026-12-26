@@ -958,6 +958,87 @@ public machine spec_index_in_frame_params(
     }
 }
 
+machine count_public_frame_params(
+    is_some_type: @[bool8],
+    start: u64,
+    params_len: u64,
+    offset: u64,
+    count: u64
+) -> u64
+    requires start <= is_some_type.length && params_len <= is_some_type.length - start && offset <= params_len && count <= offset
+    ensures result <= params_len
+    terminates by params_len - offset {
+    match offset == params_len {
+        true -> count,
+        false -> {
+            let next_count: u64 = match is_some_type[start + offset] {
+                true -> count,
+                false -> count + 1u64
+            };
+            count_public_frame_params(is_some_type, start, params_len, offset + 1u64, next_count)
+        }
+    }
+}
+
+machine find_public_param_pos(
+    param_symbols: @[u64],
+    is_some_type: @[bool8],
+    start: u64,
+    params_len: u64,
+    target_symbol: u64,
+    offset: u64,
+    public_offset: u64
+) -> u64
+    requires start <= param_symbols.length && params_len <= param_symbols.length - start
+    requires start <= is_some_type.length && params_len <= is_some_type.length - start
+    requires offset <= params_len && public_offset <= offset
+    ensures result == OUTER_FRAME_ABSENT || result < params_len
+    terminates by params_len - offset {
+    match offset == params_len {
+        true -> OUTER_FRAME_ABSENT,
+        false ->
+            match is_some_type[start + offset] {
+                true -> find_public_param_pos(param_symbols, is_some_type, start, params_len, target_symbol, offset + 1u64, public_offset),
+                false ->
+                    match param_symbols[start + offset] == target_symbol {
+                        true -> public_offset,
+                        false -> find_public_param_pos(param_symbols, is_some_type, start, params_len, target_symbol, offset + 1u64, public_offset + 1u64)
+                    }
+            }
+    }
+}
+
+// Mirrors `#28559` `services_and_symbols.rs::spec_index_in_params`:
+// existential `some` parameters are opened as witnesses and omitted from
+// specialization argument lists, so index only supplied public parameters.
+public machine spec_index_in_public_frame_params(
+    param_symbols: @[u64],
+    is_some_type: @[bool8],
+    params_start: u64,
+    params_len: u64,
+    frame_args_len: u64,
+    target_symbol: u64
+) -> u64 {
+    transition params_len == 0u64 || params_start > param_symbols.length || params_len > param_symbols.length - params_start || params_start > is_some_type.length
+            || params_len > is_some_type.length - params_start {
+        true -> OUTER_FRAME_ABSENT,
+        false -> {
+            let public_count: u64 = count_public_frame_params(is_some_type, params_start, params_len, 0u64, 0u64);
+            transition public_count == 0u64 || frame_args_len < public_count {
+                true -> OUTER_FRAME_ABSENT,
+                false -> {
+                    let own_pos: u64 = find_public_param_pos(param_symbols, is_some_type, params_start, params_len, target_symbol, 0u64, 0u64);
+                    let base: u64 = frame_args_len - public_count;
+                    match own_pos < public_count && own_pos <= OUTER_FRAME_ABSENT - base {
+                        true -> base + own_pos,
+                        false -> OUTER_FRAME_ABSENT
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `#24474` `type_lowering.rs::outer_frame_index_for_param` and
 // `#24497` nested-arg scope lookup: searches outer frames from innermost to
 // outermost by parameter symbol ID rather than positional index.

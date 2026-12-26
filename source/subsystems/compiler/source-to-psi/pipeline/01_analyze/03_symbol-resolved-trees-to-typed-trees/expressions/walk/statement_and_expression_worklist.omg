@@ -1169,21 +1169,7 @@ machine drain_expr_worklist(
                                             |destinations|::reject_destination(@tables.expressions, work.handle, position, work.expected_type, actual_ty, typed)
                                     };
                                 },
-                                TypeWorkKind::CheckBool -> {
-                                    let cond_ty: u32 = |queries|::get_expr_type(typed, work.handle);
-                                    match |queries|::boolean_carrier(resolved, @typed.pool, cond_ty) {
-                                        true -> {},
-                                        false ->
-                                            |tside|::record_refusal(
-                                                typed,
-                                                |tside|::TYPE_REFUSAL_NON_BOOL_CONDITION,
-                                                |queries|::expr_span_start(tables, work.handle),
-                                                |queries|::expr_span_end(tables, work.handle),
-                                                |tside|::TYPE_BOOL,
-                                                cond_ty
-                                            )
-                                    };
-                                },
+                                TypeWorkKind::CheckBool -> check_bool_condition(tables, resolved, work.handle, typed),
                                 TypeWorkKind::Other -> {}
                             }
                     };
@@ -1468,5 +1454,47 @@ machine record_assign_local_lifetimes(
     match |tside|::is_ok(typed) {
         true -> |domains|::check_binding_domain(source, tables, resolved, target_sym, rhs_value, |tside|::TypeEvidence::Assigned, typed),
         false -> {}
+    };
+}
+
+machine peel_references(
+    pool: @|tside|::TypePool,
+    type_id: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining {
+    transition remaining > 0u64 && |tside|::type_kind(pool, type_id) == |tside|::TY_KIND_REFERENCE {
+        true -> peel_references(pool, |tside|::type_data_a(pool, type_id), remaining - 1u64),
+        false -> type_id
+    }
+}
+
+// Mirrors Rust `9cfc7564`: skip `Never` and report the peeled sized boolean
+// carrier (e.g. `bool8`) instead of `TYPE_BOOL` when a reference condition is
+// missing explicit `$` dereference.
+machine check_bool_condition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let cond_ty: u32 = |queries|::get_expr_type(typed, handle);
+    match |queries|::boolean_carrier(resolved, @typed.pool, cond_ty) || |tside|::is_never_type(typed, cond_ty) {
+        true -> {},
+        false -> {
+            let peeled_ty: u32 = peel_references(@typed.pool, cond_ty, 32u64);
+            let expected_ty: u32 = match |queries|::boolean_carrier(resolved, @typed.pool, peeled_ty) {
+                true -> peeled_ty,
+                false -> |tside|::TYPE_BOOL
+            };
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_NON_BOOL_CONDITION,
+                |queries|::expr_span_start(tables, handle),
+                |queries|::expr_span_end(tables, handle),
+                expected_ty,
+                cond_ty
+            );
+        }
     };
 }
