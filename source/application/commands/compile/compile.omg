@@ -970,41 +970,13 @@ machine allocate_buffers_and_compile(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |build|::allocate_build_buffers() {
-        |build|::BuildBuffersOutcome::Failed -> {
+    transition |page_slabs|::allocate_root() {
+        |page_slabs|::Allocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()
         },
-        |build|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
-            mutable buffers: |build|::BuildBuffers = move owned_buffers;
-            transition |page_slabs|::allocate_project() {
-                |page_slabs|::ProjectAllocation::Failed -> {
-                    |build|::release_build_buffers(move buffers);
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    |req_outcome|::outcome_internal_failure()
-                },
-                |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
-                    mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
-                    let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch(
-                        artifact,
-                        ids,
-                        rows,
-                        batch,
-                        result,
-                        entry,
-                        path,
-                        request,
-                        inputs,
-                        project,
-                        emission,
-                        @mutable owned_pages,
-                        @mutable buffers
-                    );
-                    |page_slabs|::release_project(move owned_pages);
-                    |build|::release_build_buffers(move buffers);
-                    built
-                }
-            }
+        |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+            blocks? compile_batch(artifact, ids, rows, batch, result, entry, path, request, inputs, project, emission, move owned_slabs)
         }
     }
 }
@@ -1137,22 +1109,24 @@ machine compile_batch(
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers
+    owned_root: |page_slabs|::PageStorage
 ) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
+    mutable root: |page_slabs|::PageStorage = move owned_root;
     transition rows.length <= 15 {
         false -> {
+            |page_slabs|::release(move root);
             report_internal_error("too many requested targets (maximum 15)");
             |req_outcome|::outcome_internal_failure()
         },
         true -> {
             transition |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+                    |page_slabs|::release(move root);
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                     |req_outcome|::outcome_internal_failure()
                 },
@@ -1166,6 +1140,7 @@ machine compile_batch(
                         true -> {
                             transition |db|::allocate_zeroed::<u8>(SUBJECT_END) {
                                 |db|::CreateOutcome::Failed -> {
+                                    |page_slabs|::release(move root);
                                     |frontend|::stage06_workspace_release(move stage06);
                                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                                     |req_outcome|::outcome_internal_failure()
@@ -1182,8 +1157,7 @@ machine compile_batch(
                                         project,
                                         |db|::as_mut_slice::<u8>(@mutable storage),
                                         @mutable stage06,
-                                        slabs,
-                                        buffers
+                                        @mutable root
                                     );
                                     let windows: BatchWindows = batch_windows(@($project), @request);
                                     let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
@@ -1201,8 +1175,7 @@ machine compile_batch(
                                         windows,
                                         @mutable stage06,
                                         emission,
-                                        slabs,
-                                        buffers
+                                        move root
                                     );
                                     |db|::release::<u8>(move storage);
                                     |frontend|::stage06_workspace_release(move stage06);
@@ -1212,10 +1185,11 @@ machine compile_batch(
                         },
                         false -> {
                             mutable empty: [u8; 0];
-                            blocks? load_batch(rows, result, entry, path, request, inputs, project, @mutable empty[..], @mutable stage06, slabs, buffers);
+                            blocks? load_batch(rows, result, entry, path, request, inputs, project, @mutable empty[..], @mutable stage06, @mutable root);
                             let windows: BatchWindows = batch_windows(@($project), @request);
                             transition |db|::allocate_zeroed::<u8>(windows.capacity) {
                                 |db|::CreateOutcome::Failed -> {
+                                    |page_slabs|::release(move root);
                                     |frontend|::stage06_workspace_release(move stage06);
                                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                                     |req_outcome|::outcome_internal_failure()
@@ -1237,8 +1211,7 @@ machine compile_batch(
                                         windows,
                                         @mutable stage06,
                                         emission,
-                                        slabs,
-                                        buffers
+                                        move root
                                     );
                                     |db|::release::<u8>(move storage);
                                     |frontend|::stage06_workspace_release(move stage06);
@@ -1263,8 +1236,7 @@ machine load_batch(
     project: @mutable |build|::Project,
     subject: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
-    slabs: @mutable |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers
+    root: @mutable |page_slabs|::PageStorage
 )
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1297,8 +1269,7 @@ machine load_batch(
                                 project,
                                 subject,
                                 workspace,
-                                @mutable slabs.root,
-                                buffers
+                                root
                             ),
                         false -> false
                     },
@@ -1373,8 +1344,61 @@ machine compile_batch_in_storage(
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers
+    root: |page_slabs|::PageStorage
+) -> |req_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    requires rows.length <= 15
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    // Only a Build can run children, issue queries or check a bound product.
+    transition |build|::allocate_batch(move root, project) {
+        |build|::BatchAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |req_outcome|::outcome_internal_failure()
+        },
+        |build|::BatchAllocation::Ready { storage as owned } -> {
+            mutable slabs: |build|::BatchStorage = move owned;
+            let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_loaded_batch(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                storage,
+                windows,
+                workspace,
+                emission,
+                @mutable slabs
+            );
+            |build|::release_batch(move slabs);
+            built
+        }
+    }
+}
+
+machine compile_loaded_batch(
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    rows: @mutable [|output|::Directory],
+    batch: bool8,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    project: @mutable |build|::Project,
+    storage: @mutable |db|::DynamicBuffer<u8>,
+    windows: BatchWindows,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
+    slabs: @mutable |build|::BatchStorage
 ) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1419,7 +1443,6 @@ machine compile_batch_in_storage(
                         workspace,
                         emission,
                         slabs,
-                        buffers,
                         @mutable failed[..]
                     );
                     match batch && !request.input.saved && count > 0 {
@@ -1510,8 +1533,7 @@ machine run_plan_targets(
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers,
+    slabs: @mutable |build|::BatchStorage,
     failed: @mutable [bool8]
 ) -> u64
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1541,7 +1563,6 @@ machine run_plan_targets(
                 @mutable bytes[LIBRARY_END..ARTIFACT_END],
                 @mutable bytes[ARTIFACT_END..],
                 slabs,
-                buffers,
                 failed,
                 0,
                 0
@@ -1567,7 +1588,6 @@ machine run_plan_targets(
                 @mutable bytes[..|executable|::MAX_ARTIFACT_BYTES],
                 @mutable bytes[|executable|::MAX_ARTIFACT_BYTES..],
                 slabs,
-                buffers,
                 failed,
                 0,
                 0
@@ -1596,7 +1616,6 @@ machine run_plan_targets(
                 @mutable empty_artifact[..],
                 @mutable empty_retained[..],
                 slabs,
-                buffers,
                 failed,
                 0,
                 0
@@ -1623,8 +1642,7 @@ machine plan_targets(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers,
+    slabs: @mutable |build|::BatchStorage,
     failed: @mutable [bool8],
     index: u64,
     failures: u64
@@ -1676,8 +1694,7 @@ machine plan_targets(
                                         @path[..name_start],
                                         inputs,
                                         @rows[index],
-                                        request,
-                                        buffers
+                                        request
                                     ),
                                 false -> false
                             },
@@ -1732,7 +1749,6 @@ machine plan_targets(
                         artifact_buf,
                         retained_bytes,
                         slabs,
-                        buffers,
                         failed,
                         index + 1,
                         failures
@@ -1756,7 +1772,6 @@ machine plan_targets(
                         artifact_buf,
                         retained_bytes,
                         slabs,
-                        buffers,
                         failed,
                         index + 1,
                         failures + 1

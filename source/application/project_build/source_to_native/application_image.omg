@@ -77,7 +77,7 @@ public data Outcome [copy] {
     case Portable(length: u64, manifest: [u8; 32]);
 }
 
-machine admits_slot(
+public machine admits_slot(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo
 ) -> bool8 {
@@ -151,7 +151,7 @@ public machine emit_default_application(
     }
 }
 
-machine stage_bound_application(
+public machine stage_bound_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
     name: @[u8],
@@ -213,7 +213,7 @@ public machine emit_bound_application(
     finish_staged_application(staged, slot, portable, installed_policy, workspace, artifact_buf, image)
 }
 
-machine finish_staged_application(
+public machine finish_staged_application(
     staged: |frontend|::ApplicationPublication,
     slot: |targets|::EntrySlotInfo,
     portable: bool8,

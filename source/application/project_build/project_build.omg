@@ -1159,6 +1159,7 @@ public machine load(
     terminates?
     crashes? Trap
     crashes? Abort {
+    |bundled|::reset(@mutable project.children, @mutable buffers.bundled_buffers);
     let empty_dir: @[u8] = "";
     let empty_target: @[u8] = "";
     blocks? load_with_prior(
@@ -1175,8 +1176,7 @@ public machine load(
         project,
         subject_bytes,
         workspace,
-        slabs,
-        buffers
+        slabs
     )
 }
 
@@ -1194,15 +1194,13 @@ public machine load_with_prior(
     project: @mutable Project,
     subject_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
-    slabs: @mutable |page_slabs|::PageStorage,
-    buffers: @mutable BuildBuffers
+    slabs: @mutable |page_slabs|::PageStorage
 ) -> bool8
     reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    |bundled|::reset(@mutable project.children, @mutable buffers.bundled_buffers);
     |bound|::begin(@mutable project.bound);
     project.source_check = |plan_core|::SourceCheck::Pending;
     project.product.path_len = 0;
@@ -8814,6 +8812,70 @@ machine drive_root_build_query(
     }
 }
 
+public data BatchPages {
+    case Standalone(root: |page_slabs|::PageStorage);
+    case Build(full: |page_slabs|::ProjectStorage, buffers: BuildBuffers);
+}
+
+public data BatchStorage [linear] {
+    pages: BatchPages;
+}
+
+public data BatchAllocation {
+    case Ready(storage: BatchStorage);
+    case Failed;
+}
+
+public machine allocate_batch(
+    root: |page_slabs|::PageStorage,
+    project: @mutable Project
+) -> BatchAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition project.loaded && project.roots.free_build_machine_count == 1u64 {
+        false -> BatchAllocation::Ready {
+                storage: BatchStorage { pages: BatchPages::Standalone { root: move root } }
+            },
+        true ->
+            match |page_slabs|::extend_root(move root) {
+                |page_slabs|::ProjectAllocation::Failed -> BatchAllocation::Failed,
+                |page_slabs|::ProjectAllocation::Ready { slabs } ->
+                    match allocate_build_buffers() {
+                        BuildBuffersOutcome::Failed -> {
+                            |page_slabs|::release_project(move slabs);
+                            BatchAllocation::Failed
+                        },
+                        BuildBuffersOutcome::Ok { buffers as owned } -> {
+                            mutable buffers: BuildBuffers = move owned;
+                            |bundled|::reset(@mutable project.children, @mutable buffers.bundled_buffers);
+                            BatchAllocation::Ready {
+                                storage: BatchStorage {
+                                    pages: BatchPages::Build { full: move slabs, buffers: move buffers }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine release_batch(
+    storage: BatchStorage
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let { pages } = move storage;
+    match pages {
+        BatchPages::Standalone { root } -> |page_slabs|::release(move root),
+        BatchPages::Build { full, buffers } -> {
+            |page_slabs|::release_project(move full);
+            release_build_buffers(move buffers);
+        }
+    };
+}
+
 public machine plan_target(
     project: @mutable Project,
     subject_bytes: @mutable [u8],
@@ -8822,7 +8884,7 @@ public machine plan_target(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectStorage,
+    slabs: @mutable BatchStorage,
     display_path: @[u8],
     root: @[u8],
     manifest_path: @[u8],
@@ -8830,8 +8892,7 @@ public machine plan_target(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     directory: @|output|::Directory,
-    request: |compile|::ProjectBuildRequest,
-    buffers: @mutable BuildBuffers
+    request: |compile|::ProjectBuildRequest
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -8862,7 +8923,7 @@ public machine plan_target(
             failure(|planner|::plan_status_message(plan.status))
         },
         plan.selected_target_profile != directory.target -> failure("omega: target entry mismatch"),
-        plan.stage_selection.has_build_root -> {
+        plan.stage_selection.has_build_root && slabs.pages in BatchPages::Build -> {
             let run_t0: u64 = match project.timings.enabled {
                 true -> |time_host|::TimeHost::monotonic_ticks(),
                 false -> 0u64
@@ -8876,14 +8937,14 @@ public machine plan_target(
                 workspace,
                 emission,
                 artifact_buf,
-                slabs,
+                @mutable slabs.pages.full,
                 display_path,
                 root,
                 manifest_path,
                 logical_path,
                 inventory,
                 request,
-                buffers
+                @mutable slabs.pages.buffers
             );
             let run_t1: u64 = match project.timings.enabled {
                 true -> |time_host|::TimeHost::monotonic_ticks(),
@@ -8903,12 +8964,12 @@ public machine plan_target(
                         result,
                         @project.execution.product_text[..],
                         @project.build_inputs,
-                        |page_slabs|::slice_bytes(@slabs.root.product_pool),
+                        |page_slabs|::slice_bytes(@slabs.pages.full.root.product_pool),
                         @workspace.parsed,
                         plan_request,
                         directory.target,
                         @mutable project.product,
-                        buffers
+                        @mutable slabs.pages.buffers
                     ),
                 _ -> false
             };
@@ -8917,7 +8978,7 @@ public machine plan_target(
                     (plan_request.check_only && project.product.absent) || blocks? check_named_product(
                         project,
                         @subject_bytes[..],
-                        @mutable slabs.child,
+                        @mutable slabs.pages.full.child,
                         plan_request.check_only,
                         request.verbose,
                         inventory,
@@ -8925,17 +8986,17 @@ public machine plan_target(
                         request.timings,
                         "",
                         |targets|::profile_target_name(directory.target),
-                        buffers
+                        @slabs.pages.buffers
                     ),
                 outcome in |plan_core|::BuildInputResult::SuccessorRefused -> {
-                    |children|::reset(@mutable buffers.child_candidates);
+                    |children|::reset(@mutable slabs.pages.buffers.child_candidates);
                     report_build_input_error(
                         SourceCommand::Build { verbose: request.verbose },
                         manifest_path,
                         outcome,
                         @project.build_inputs,
-                        |page_slabs|::slice_bytes(@slabs.root.product_pool),
-                        |page_slabs|::slice_bytes(@slabs.root.successor_pool),
+                        |page_slabs|::slice_bytes(@slabs.pages.full.root.product_pool),
+                        |page_slabs|::slice_bytes(@slabs.pages.full.root.successor_pool),
                         @project.execution.product_text[..]
                     );
                     false
@@ -8949,7 +9010,7 @@ public machine plan_target(
                         emission,
                         artifact_buf,
                         retained_bytes,
-                        slabs,
+                        @mutable slabs.pages.full,
                         display_path,
                         root,
                         logical_path,
@@ -8959,10 +9020,11 @@ public machine plan_target(
                         outcome,
                         plan_request,
                         request,
-                        buffers
+                        @mutable slabs.pages.buffers
                     )
             }
         },
+        plan.stage_selection.has_build_root || !(slabs.pages in BatchPages::Standalone) -> failure("omega: inconsistent Build storage"),
         (request.tests || request.compare_tests) && inventory.test_selection.count != 0 -> {
             |filters|::report_unregistered(@inventory.test_selection);
             false
@@ -8974,7 +9036,7 @@ public machine plan_target(
                 check_error.length != 0 ->
                     report_standalone_failure(
                         project,
-                        |page_slabs|::slice_bytes(@slabs.root.product_pool),
+                        |page_slabs|::slice_bytes(@slabs.pages.root.product_pool),
                         workspace,
                         manifest_path,
                         prefix,
@@ -8999,7 +9061,7 @@ public machine plan_target(
                 true ->
                     report_standalone_failure(
                         project,
-                        |page_slabs|::slice_bytes(@slabs.root.product_pool),
+                        |page_slabs|::slice_bytes(@slabs.pages.root.product_pool),
                         workspace,
                         manifest_path,
                         prefix,
@@ -9012,14 +9074,14 @@ public machine plan_target(
                         |settings_norm|::evaluated_build_settings_default(),
                         project,
                         workspace,
-                        @slabs.bound_checked,
+                        workspace,
                         emission,
                         artifact_buf,
                         retained_bytes,
                         directory,
                         slot,
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
-                        |page_slabs|::slice_bytes(@slabs.root.bound_pool)
+                        |page_slabs|::slice_bytes(@slabs.pages.root.bound_pool)
                     );
                     match published && request.compare_tests {
                         true -> |test_notes|::write_empty_comparison(directory.target),
@@ -9619,33 +9681,53 @@ machine emit_source(
             }
         }
     };
-    transition meta_ok {
-        false -> false,
-        true -> {
-            transition |page_slabs|::allocate_installed_policy() {
-                |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
-                |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
-                    mutable policy_storage: |entry_candidates|::InstalledProjection = move owned_policy;
-                    emission.optimizations = settlement.effective;
-                    let ok: bool8 = blocks? emit_source_with_policy(
+    transition {
+        !meta_ok -> false,
+        project.bound.machine_id == 0 && !|executable|::admits_slot(workspace, slot) -> failure("omega: unsupported program entry contract"),
+        _ -> {
+            // Both default and bound entries need the installed calling policy,
+            // but only after the checked application has staged successfully.
+            let staged: |frontend|::ApplicationPublication = stage_application(project, workspace, bound_checked, emission, slot, bound_pool);
+            transition {
+                !staged.ok || staged.entry_machine_id == 0 ->
+                    blocks? publish_product(
+                        |executable|::Outcome::PublicationFailed,
                         project,
-                        workspace,
-                        bound_checked,
                         emission,
-                        artifact_buf,
+                        @artifact_buf[..],
                         retained_bytes,
-                        @mutable policy_storage,
                         directory,
-                        slot,
-                        portable,
-                        bound_pool
-                    );
-                    |page_slabs|::release_installed_policy(move policy_storage);
-                    match ok && settlement.has_receipt {
-                        true -> report_rollback(settlement.receipt),
-                        false -> ok
+                        false,
+                        false,
+                        ""
+                    ),
+                _ ->
+                    match |page_slabs|::allocate_installed_policy() {
+                        |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
+                        |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
+                            mutable policy_storage: |entry_candidates|::InstalledProjection = move owned_policy;
+                            emission.optimizations = settlement.effective;
+                            let ok: bool8 = blocks? emit_source_with_policy(
+                                staged,
+                                project,
+                                workspace,
+                                bound_checked,
+                                emission,
+                                artifact_buf,
+                                retained_bytes,
+                                @mutable policy_storage,
+                                directory,
+                                slot,
+                                portable,
+                                bound_pool
+                            );
+                            |page_slabs|::release_installed_policy(move policy_storage);
+                            match ok && settlement.has_receipt {
+                                true -> report_rollback(settlement.receipt),
+                                false -> ok
+                            }
+                        }
                     }
-                }
             }
         }
     }
@@ -9668,6 +9750,7 @@ machine report_rollback(
 }
 
 machine emit_source_with_policy(
+    staged: |frontend|::ApplicationPublication,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
     bound_checked: @|frontend|::Stage06Workspace,
@@ -9688,22 +9771,20 @@ machine emit_source_with_policy(
     transition portable {
         true -> {
             mutable unused: [u8; 1];
-            let product: |executable|::Outcome = emit_application(
-                project,
-                workspace,
-                bound_checked,
-                emission,
-                artifact_buf,
-                installed_policy,
+            let product: |executable|::Outcome = |executable|::finish_staged_application(
+                staged,
                 slot,
                 true,
-                @mutable unused[..0],
-                bound_pool
+                installed_policy,
+                emission,
+                artifact_buf,
+                @mutable unused[..0]
             );
             blocks? publish_product(product, project, emission, @artifact_buf[..], retained_bytes, directory, false, false, "")
         },
         false ->
             blocks? emit_native_source(
+                staged,
                 project,
                 workspace,
                 bound_checked,
@@ -9719,33 +9800,25 @@ machine emit_source_with_policy(
     }
 }
 
-machine emit_application(
-    project: @mutable Project,
+machine stage_application(
+    project: @Project,
     workspace: @|frontend|::Stage06Workspace,
     bound_checked: @|frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    artifact_buf: @mutable [u8],
-    installed_policy: @mutable |entry_candidates|::InstalledProjection,
     slot: |targets|::EntrySlotInfo,
-    portable: bool8,
-    image: @mutable [u8],
     bound_pool: @[u8]
-) -> |executable|::Outcome
+) -> |frontend|::ApplicationPublication
     crashes? Trap {
     transition project.bound.machine_id != 0 {
         true ->
-            |executable|::emit_bound_application(
+            |executable|::stage_bound_application(
                 bound_checked,
                 slot,
                 |bound|::name(@project.bound, bound_pool),
                 project.bound.machine_id,
-                portable,
-                installed_policy,
-                emission,
-                artifact_buf,
-                image
+                @mutable emission.publication
             ),
-        false -> |executable|::emit_default_application(workspace, slot, portable, installed_policy, emission, artifact_buf, image)
+        false -> |frontend|::stage_checked_application("main", slot.owner, workspace, @mutable emission.publication)
     }
 }
 
@@ -9783,6 +9856,7 @@ machine next_image_size(
 }
 
 machine emit_native_source(
+    staged: |frontend|::ApplicationPublication,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
     bound_checked: @|frontend|::Stage06Workspace,
@@ -9804,23 +9878,22 @@ machine emit_native_source(
         |input|::Allocation::Failed -> failure("omega: could not allocate native output storage"),
         |input|::Allocation::Ready { buffer as owned } -> {
             mutable buffer: |input|::Buffer = move owned;
-            let product: |executable|::Outcome = emit_application(
-                project,
-                workspace,
-                bound_checked,
-                emission,
-                artifact_buf,
-                installed_policy,
+            let product: |executable|::Outcome = |executable|::finish_staged_application(
+                staged,
                 slot,
                 false,
-                |input|::as_mut_slice(@mutable buffer),
-                bound_pool
+                installed_policy,
+                emission,
+                artifact_buf,
+                |input|::as_mut_slice(@mutable buffer)
             );
             let next_size: u64 = next_image_size(product, size);
             transition next_size != 0 {
                 true -> {
                     |input|::release(move buffer);
+                    let retry: |frontend|::ApplicationPublication = stage_application(project, workspace, bound_checked, emission, slot, bound_pool);
                     blocks? emit_native_source(
+                        retry,
                         project,
                         workspace,
                         bound_checked,
