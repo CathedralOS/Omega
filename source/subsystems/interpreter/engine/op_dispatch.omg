@@ -3,6 +3,7 @@ use engine/byte_and_elem_ops.omg as elem_ops;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
 use engine/indexing.omg as idx;
+use engine/packed_simd_ops.omg as simd_ops;
 use engine/paths_and_views.omg as paths;
 use engine/scalar_and_atomic_ops.omg as scalar_ops;
 use engine/structural_ops.omg as struct_ops;
@@ -439,7 +440,8 @@ machine exec_op_payload(
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 50u8 }),
-                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, false, site.scalar),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE ->
+                    |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, false, site.scalar),
                 _ -> {
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, pl.binding.path);
                     let item_value: |vals|::ScalarVal = match cell.found {
@@ -458,7 +460,8 @@ machine exec_op_payload(
             mutable pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
-                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, site.scalar),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE ->
+                    |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, site.scalar),
                 pl.binding.kind == |st|::PLACE_HOME && pl.binding.layout.projected_size != 0 ->
                     |struct_ops|::read_storage_loan(reader, semantic, stypes, vm, pl.binding, site.scalar),
                 _ -> {
@@ -823,8 +826,13 @@ machine exec_op_payload(
         144u8 -> |elem_ops|::exec_elem_view_fixed_array(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 147: FixedArrayLength
         147u8 -> |elem_ops|::exec_collection_length(reader, semantic, stypes, vm, true, has_sres, sres_id, sres_ty),
-        // 153: PackedFloatUnary (F16<->F32 & Hmin/Hmax via ieee_binary16)
-        153u8 -> |scalar_ops|::exec_packed_float_unary(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
+        // 142, 143, 148, 149, 153, 156: Packed SIMD integer and float operations
+        142u8 -> |simd_ops|::exec_packed_int_binary(reader, semantic, stypes, vm, site),
+        143u8 -> |simd_ops|::exec_packed_int_unary(reader, semantic, stypes, vm, site),
+        148u8 -> |simd_ops|::exec_packed_float_binary(reader, semantic, stypes, vm, site),
+        149u8 -> |simd_ops|::exec_packed_float_ternary(reader, semantic, stypes, vm, site),
+        153u8 -> |simd_ops|::exec_packed_float_unary(reader, semantic, stypes, vm, site),
+        156u8 -> |simd_ops|::exec_packed_int_ternary(reader, semantic, stypes, vm, site),
         // 84, 85: StructuralLeafCopy / StructuralCaseLeafCopy
         84u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, false, has_pres, pres_id, pres_ty, multiplicity),
         85u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, true, has_pres, pres_id, pres_ty, multiplicity),
