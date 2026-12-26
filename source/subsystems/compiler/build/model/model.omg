@@ -3,6 +3,7 @@
 // Directory map:
 // - Root: `contracts` (shared build contract types), `model` (entry facade)
 // - `accounting/`: `accounting`, `receipts`, `work`
+// - `native_bindings.omg` reads provider records and validates receipts in `native_bindings/`
 // - `policy/`: `admission`, `behavior_exclusions`, `values`
 
 use {wire}/hashes/digest_encoder.omg as dde;

@@ -1,0 +1,197 @@
+// Recover native_bindings_v1 for one Product compilation. Each row borrows
+// its variable-width fields by offset from the owning compilation frame.
+// native_bindings/fields.omg delegates wire reads to record-storage.
+// native_bindings/evaluation.omg checks shared BER3 receipts and Build usage.
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/limits.omg as limits;
+use native_bindings/fields.omg as f;
+use native_bindings/evaluation.omg as evaluation;
+
+const BINDING_BYTES: u64 = 224u64;
+const FUNCTION_FIELD_BYTES: u64 = 320u64;
+
+public data Locator [copy] {
+    case PeByName(library: |f|::Span, symbol: |f|::Span);
+    case PeByOrdinal(library: |f|::Span, ordinal: u16);
+    case ElfVersioned(object: |f|::Span, symbol: |f|::Span, version: |f|::Span);
+    case MachODylibSymbol(install_name: |f|::Span, symbol: |f|::Span);
+    case WasmImport(module_name: |f|::Span, symbol: |f|::Span);
+    case Syscall(number: u64);
+    case FunctionField(table: |f|::Span, field: |f|::Span);
+    case Invalid;
+}
+
+public data Binding [copy] {
+    frame_offset: u64;
+    frame_length: u64;
+    requirement: |f|::Span;
+    service: |f|::Span;
+    target: |f|::Span;
+    locator: Locator;
+    producer: |f|::Span;
+    supplier: |f|::Span;
+    occurrence: |f|::Span;
+    evaluation_offset: u64;
+}
+
+public data Recovery [copy] {
+    status: |limits|::RecordStatus;
+    binding_count: u64;
+}
+
+machine import_locator(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8]
+) -> Locator {
+    let kind: u8 = |f|::byte(cursor, bytes);
+    let name: |f|::Span = |f|::blob(cursor, bytes);
+    match kind {
+        0u8 -> Locator::PeByName { library: name, symbol: |f|::blob(cursor, bytes) },
+        1u8 -> Locator::PeByOrdinal { library: name, ordinal: |f|::short(cursor, bytes) },
+        2u8 -> {
+            let symbol: |f|::Span = |f|::blob(cursor, bytes);
+            Locator::ElfVersioned { object: name, symbol: symbol, version: |f|::blob(cursor, bytes) }
+        },
+        3u8 -> Locator::MachODylibSymbol { install_name: name, symbol: |f|::blob(cursor, bytes) },
+        4u8 -> Locator::WasmImport { module_name: name, symbol: |f|::blob(cursor, bytes) },
+        _ -> Locator::Invalid
+    }
+}
+
+machine function_field(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8]
+) -> Locator {
+    let charge: |limits|::RecordStatus = |rr|::rr_allocate(@mutable cursor.reader, FUNCTION_FIELD_BYTES);
+    |f|::accept(cursor, charge);
+    let table_start: u64 = cursor.reader.position;
+    // ParameterDescription
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::wide(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    let field_start: u64 = cursor.reader.position;
+    // FieldInfoDescription
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    _ = |f|::wide(cursor, bytes);
+    _ = |f|::flag(cursor, bytes);
+    _ = |f|::flag(cursor, bytes);
+    _ = |f|::wide(cursor, bytes);
+    _ = |f|::blob(cursor, bytes);
+    Locator::FunctionField {
+        table: |f|::Span { start: table_start, end: field_start },
+        field: |f|::Span { start: field_start, end: cursor.reader.position }
+    }
+}
+
+machine read_locator(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8]
+) -> Locator {
+    match |f|::byte(cursor, bytes) {
+        0u8 -> import_locator(cursor, bytes),
+        1u8 -> Locator::Syscall { number: |f|::wide(cursor, bytes) },
+        2u8 -> function_field(cursor, bytes),
+        _ -> Locator::Invalid
+    }
+}
+
+machine equal(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    transition {
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> equal(left, right, index + 1u64)
+    }
+}
+
+machine matches_field(
+    bytes: @[u8],
+    span: |f|::Span,
+    expected: @[u8]
+) -> bool8 {
+    span.start <= span.end && span.end <= bytes.length && span.end - span.start == expected.length
+        && equal(@bytes[span.start..span.end], expected, 0u64)
+}
+
+machine read_rows(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8],
+    frame_offset: u64,
+    supplier: @[u8; 32],
+    target: @[u8],
+    slots: @mutable [|rr|::SharedSlot],
+    rows: @mutable [Binding],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length && cursor.status.code == |limits|::REC_OK {
+        false -> {},
+        true -> {
+            mutable row: Binding;
+            row.frame_offset = frame_offset;
+            row.frame_length = bytes.length;
+            row.requirement = |f|::text(cursor, bytes);
+            row.service = |f|::digest(cursor, bytes);
+            row.target = |f|::text(cursor, bytes);
+            |f|::require_valid(cursor, matches_field(bytes, row.target, target));
+            row.locator = read_locator(cursor, bytes);
+            |f|::require_valid(cursor, !(row.locator in Locator::Invalid));
+            row.producer = |f|::text(cursor, bytes);
+            row.supplier = |f|::package_identity(cursor, bytes);
+            |f|::require_valid(cursor, matches_field(bytes, row.supplier, @supplier[..]));
+            row.occurrence = |f|::digest(cursor, bytes);
+            row.evaluation_offset = |evaluation|::evaluation(cursor, bytes, slots);
+            rows[index] = row;
+            read_rows(cursor, bytes, frame_offset, supplier, target, slots, rows, index + 1u64)
+        }
+    }
+}
+
+// Absence is represented by the compilation omitting its native section.
+// An explicit empty vector is invalid. Rows and shared slots are scratch
+// until the entire record, including EOF, has passed validation.
+public machine recover(
+    bytes: @[u8],
+    frame_offset: u64,
+    supplier: @[u8; 32],
+    target: @[u8],
+    budget: @mutable |limits|::RecordLimits,
+    slots: @mutable [|rr|::SharedSlot],
+    rows: @mutable [Binding]
+) -> Recovery
+    ensures result.binding_count <= rows.length {
+    mutable cursor: |f|::Cursor;
+    cursor.status = |rr|::rr_init(@mutable cursor.reader, bytes.length, $budget);
+    let count: u64 = match cursor.status.code == |limits|::REC_OK {
+        true -> |f|::sequence(@mutable cursor, bytes, BINDING_BYTES),
+        false -> 0u64
+    };
+    match {
+        cursor.status.code != |limits|::REC_OK -> Recovery { status: cursor.status, binding_count: 0u64 },
+        count == 0u64 -> Recovery { status: |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, 0u64), binding_count: 0u64 },
+        count > rows.length -> Recovery { status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, 0u64), binding_count: 0u64 },
+        _ -> {
+            read_rows(@mutable cursor, bytes, frame_offset, supplier, target, slots, @mutable rows[..count], 0u64);
+            let status: |limits|::RecordStatus = match cursor.status.code == |limits|::REC_OK {
+                true -> |rr|::rr_commit_budget(@cursor.reader, bytes, budget),
+                false -> cursor.status
+            };
+            let used: u64 = match status.code == |limits|::REC_OK { true -> count, false -> 0u64 };
+            Recovery { status: status, binding_count: used }
+        }
+    }
+}
