@@ -126,7 +126,13 @@ machine report_commit_failure(
         status == |rw_txn|::TXN_ERR_PENDING_JOURNAL -> |err|::ErrorConsole::write_line(": unfinished rewrite recovery journal"),
         status == |rw_txn|::TXN_ERR_CONCURRENT_EDIT -> |err|::ErrorConsole::write_line(": concurrent edit detected, refusing to overwrite modified file"),
         status == |rw_txn|::TXN_ERR_INVALID_TARGET_PATH -> |err|::ErrorConsole::write_line(": expected a regular rewrite target"),
+        status == |rw_txn|::TXN_ERR_CAPACITY_EXCEEDED -> |err|::ErrorConsole::write_line(": rewrite transaction exceeded recovery storage capacity"),
+        status == |rw_txn|::TXN_ERR_CORRUPT_MANIFEST -> |err|::ErrorConsole::write_line(": corrupt rewrite recovery manifest"),
+        status == |rw_txn|::TXN_ERR_BACKUP_INDEX_RANGE -> |err|::ErrorConsole::write_line(": invalid rewrite backup index"),
         status == |rw_txn|::TXN_ERR_WRITE_FAILED -> |err|::ErrorConsole::write_line(": failed to write rewritten source"),
+        status == |rw_txn|::TXN_ERR_ROLLBACK_FAILED -> |err|::ErrorConsole::write_line(": failed to roll back rewrite transaction"),
+        status == |rw_txn|::TXN_ERR_INVALID_PHASE -> |err|::ErrorConsole::write_line(": invalid rewrite transaction phase"),
+        status == |rw_txn|::TXN_ERR_READ_FAILED -> |err|::ErrorConsole::write_line(": failed to read rewrite transaction state"),
         _ -> |err|::ErrorConsole::write_line(": cannot verify current contents before rewrite commit")
     };
     |cmd_policies|::REWRITE_FAILURE_EXIT

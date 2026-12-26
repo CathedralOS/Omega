@@ -1787,7 +1787,9 @@ machine finish_plan_install(
                                 }
                             }
                         },
-                        _ -> BuildEditResult::Unavailable
+                        |edit|::EditPlanStatus::ExpectedGitDependency -> BuildEditResult::Unavailable,
+                        |edit|::EditPlanStatus::InvalidBuild { error } -> BuildEditResult::InvalidBuild { error_code: error },
+                        |edit|::EditPlanStatus::CapacityExceeded -> BuildEditResult::Unavailable
                     }
                 }
             }
@@ -1951,7 +1953,8 @@ machine apply_root_git_edges_loop(
                                         }
                                     }
                                 },
-                                _ -> BuildEditResult::Unavailable
+                                |edit|::EditPlanStatus::InvalidBuild { error } -> BuildEditResult::InvalidBuild { error_code: error },
+                                |edit|::EditPlanStatus::CapacityExceeded -> BuildEditResult::Unavailable
                             }
                         }
                     }
