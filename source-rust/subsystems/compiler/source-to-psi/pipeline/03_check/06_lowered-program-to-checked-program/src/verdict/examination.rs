@@ -26,6 +26,26 @@ pub(super) struct Examined {
     /// Uses of owned storage after move or consumption, found by the affine
     /// check before proof checking.
     affine_unestablished: Vec<UnestablishedUse>, // Preserved alongside early proof refusals so use-after-move errors are not masked.
+    pub(super) pending_prelude: Option<crate::publication::prelude_reuse::PendingPrelude>,
+}
+
+/// Optional retention, pass-one reuse, prelude reuse, and proof-work settings for [`examine`].
+pub(super) struct ExamineOptions<'a> {
+    pub(super) retention: crate::discharge::DischargeRetention,
+    pub(super) pass_one_reuse: crate::PassOneDischargeReuse<'a>,
+    pub(super) verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'a>>,
+    pub(super) policy: crate::ProofWorkPolicy,
+}
+
+impl Default for ExamineOptions<'_> {
+    fn default() -> Self {
+        Self {
+            retention: crate::discharge::DischargeRetention::RetainAll,
+            pass_one_reuse: crate::PassOneDischargeReuse::None,
+            verified_prelude: None,
+            policy: crate::ProofWorkPolicy::default(),
+        }
+    }
 }
 
 /// Runs the affine check and proof checker on one closure. Returns `Err`
@@ -39,58 +59,16 @@ pub(super) fn examine(
     carried: &[crate::Carried<'_>],
     laws: &[crate::laws::LawJudgment],
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
+    options: ExamineOptions<'_>,
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
 ) -> Result<Examined, Checked<RouteVerdict>> {
-    examine_with_retention(
-        elaborated,
-        carried,
-        laws,
-        identities,
-        crate::discharge::DischargeRetention::RetainAll,
-        activity,
-        further,
-    )
-}
-
-pub(super) fn examine_with_retention(
-    elaborated: Checked<Elaboration>,
-    carried: &[crate::Carried<'_>],
-    laws: &[crate::laws::LawJudgment],
-    identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
-    retention: crate::discharge::DischargeRetention,
-    activity: &mut crate::ProofSearchActivity,
-    further: &mut Vec<Refusal>,
-) -> Result<Examined, Checked<RouteVerdict>> {
-    examine_with_retention_and_reuse(
-        elaborated,
-        carried,
-        laws,
-        identities,
+    let ExamineOptions {
         retention,
-        crate::PassOneDischargeReuse::None,
-        None,
-        crate::ProofWorkPolicy::default(),
-        &mut None,
-        activity,
-        further,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn examine_with_retention_and_reuse(
-    elaborated: Checked<Elaboration>,
-    carried: &[crate::Carried<'_>],
-    laws: &[crate::laws::LawJudgment],
-    identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
-    retention: crate::discharge::DischargeRetention,
-    pass_one_reuse: crate::PassOneDischargeReuse<'_>,
-    verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'_>>,
-    policy: crate::ProofWorkPolicy,
-    pending_prelude: &mut Option<crate::publication::prelude_reuse::PendingPrelude>,
-    activity: &mut crate::ProofSearchActivity,
-    further: &mut Vec<Refusal>,
-) -> Result<Examined, Checked<RouteVerdict>> {
+        pass_one_reuse,
+        verified_prelude,
+        policy,
+    } = options;
     let mut elaboration = match elaborated {
         Ok(elaboration) => elaboration,
         Err(refused) => return Err(fall_back_or_defect(refused)),
@@ -275,108 +253,111 @@ pub(super) fn examine_with_retention_and_reuse(
     // `prepare_discharge` made the last module edit before publishing rankings.
     // Rebind the cached analyses from inference so affine and machine checks
     // reuse unchanged descriptor rows, call fences, and callee summaries.
-    let (affine_unestablished, finished) = elaboration.with_provisional_provider_candidates(
-        |elaboration| -> Result<_, Checked<RouteVerdict>> {
-            let analyses = {
-                let _phase = monitor.handle().phase("build_analyses");
-                prepared
-                    .take_analyses(&elaboration.module, &elaboration.nominal_calls)
-                    .map_err(|error| no_shared_analyses(elaboration, error))?
-            };
-            let reuse_for_affine = match &pass_one_reuse {
-                crate::PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
-                crate::PassOneDischargeReuse::None | crate::PassOneDischargeReuse::Capture(_) => {
+    let (affine_unestablished, finished, pending_prelude) = elaboration
+        .with_provisional_provider_candidates(
+            |elaboration| -> Result<_, Checked<RouteVerdict>> {
+                let analyses = {
+                    let _phase = monitor.handle().phase("build_analyses");
+                    prepared
+                        .take_analyses(&elaboration.module, &elaboration.nominal_calls)
+                        .map_err(|error| no_shared_analyses(elaboration, error))?
+                };
+                let reuse_for_affine = match &pass_one_reuse {
+                    crate::PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
+                    crate::PassOneDischargeReuse::None
+                    | crate::PassOneDischargeReuse::Capture(_) => None,
+                };
+                let capture_affine =
+                    matches!(pass_one_reuse, crate::PassOneDischargeReuse::Capture(_));
+                let (affine_unestablished, verified, empty_candidates) = check_affine(
+                    elaboration,
+                    &analyses,
+                    reuse_for_affine,
+                    prelude_plan.as_ref(),
+                    capture_affine,
+                    further,
+                    monitor.handle(),
+                )?;
+                #[cfg(feature = "publication-profile")]
+                crate::reports::profile::boundary("affine_ready");
+                let mut pass_one_reuse = pass_one_reuse;
+                let finished = crate::finish_discharge_with_reuse(
+                    crate::ElaborationView {
+                        module: &elaboration.module,
+                        sources: &elaboration.sources,
+                        requirements: &elaboration.requirements,
+                        nominal_calls: &elaboration.nominal_calls,
+                        schemas: &elaboration.static_schemas,
+                    },
+                    &mut elaboration.tables,
+                    prepared,
+                    carried,
+                    Some(&verified),
+                    &analyses,
+                    retention,
+                    match &mut pass_one_reuse {
+                        crate::PassOneDischargeReuse::None => crate::PassOneDischargeReuse::None,
+                        crate::PassOneDischargeReuse::Capture(slot) => {
+                            crate::PassOneDischargeReuse::Capture(slot)
+                        }
+                        crate::PassOneDischargeReuse::Reuse(reuse) => {
+                            crate::PassOneDischargeReuse::Reuse(reuse)
+                        }
+                    },
+                    prelude_plan.as_ref(),
+                    activity,
+                    monitor.handle(),
+                );
+                let pending_prelude = if affine_unestablished.is_empty()
+                    && finished.is_ok()
+                    && let Some(mut pending) = prelude_plan.take().and_then(|plan| plan.capture)
+                {
+                    pending.affine = Some(verified.clone());
+                    Some(pending)
+                } else {
                     None
-                }
-            };
-            let capture_affine = matches!(pass_one_reuse, crate::PassOneDischargeReuse::Capture(_));
-            let (affine_unestablished, verified, empty_candidates) = check_affine(
-                elaboration,
-                &analyses,
-                reuse_for_affine,
-                prelude_plan.as_ref(),
-                capture_affine,
-                further,
-                monitor.handle(),
-            )?;
-            #[cfg(feature = "publication-profile")]
-            crate::reports::profile::boundary("affine_ready");
-            let mut pass_one_reuse = pass_one_reuse;
-            let finished = crate::finish_discharge_with_reuse(
-                crate::ElaborationView {
-                    module: &elaboration.module,
-                    sources: &elaboration.sources,
-                    requirements: &elaboration.requirements,
-                    nominal_calls: &elaboration.nominal_calls,
-                    schemas: &elaboration.static_schemas,
-                },
-                &mut elaboration.tables,
-                prepared,
-                carried,
-                Some(&verified),
-                &analyses,
-                retention,
-                match &mut pass_one_reuse {
-                    crate::PassOneDischargeReuse::None => crate::PassOneDischargeReuse::None,
-                    crate::PassOneDischargeReuse::Capture(slot) => {
-                        crate::PassOneDischargeReuse::Capture(slot)
+                };
+                if affine_unestablished.is_empty()
+                    && finished.is_ok()
+                    && let crate::PassOneDischargeReuse::Capture(slot) = pass_one_reuse
+                    && let Some(snapshots) = slot.as_mut()
+                {
+                    let count = elaboration.module.machines.len();
+                    let mut borrow_by_slot: Vec<
+                        Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)>,
+                    > = (0..count).map(|_| Vec::new()).collect();
+                    for (machine_id, ends) in verified.borrow_ends {
+                        if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
+                            && machine_slot < count
+                        {
+                            borrow_by_slot[machine_slot] = ends;
+                        }
                     }
-                    crate::PassOneDischargeReuse::Reuse(reuse) => {
-                        crate::PassOneDischargeReuse::Reuse(reuse)
+                    if snapshots.slots.len() < count {
+                        snapshots
+                            .slots
+                            .resize_with(count, crate::discharge::PassOneSnapshotSlot::default);
                     }
-                },
-                prelude_plan.as_ref(),
-                activity,
-                monitor.handle(),
-            );
-            if affine_unestablished.is_empty()
-                && finished.is_ok()
-                && let Some(mut pending) = prelude_plan.take().and_then(|plan| plan.capture)
-            {
-                pending.affine = Some(verified.clone());
-                *pending_prelude = Some(pending);
-            }
-            if affine_unestablished.is_empty()
-                && finished.is_ok()
-                && let crate::PassOneDischargeReuse::Capture(slot) = pass_one_reuse
-                && let Some(snapshots) = slot.as_mut()
-            {
-                let count = elaboration.module.machines.len();
-                let mut borrow_by_slot: Vec<
-                    Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)>,
-                > = (0..count).map(|_| Vec::new()).collect();
-                for (machine_id, ends) in verified.borrow_ends {
-                    if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
-                        && machine_slot < count
-                    {
-                        borrow_by_slot[machine_slot] = ends;
+                    for (machine_id, claims) in verified.claims {
+                        if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
+                            && machine_slot < count
+                            && empty_candidates.get(machine_slot).copied() == Some(true)
+                        {
+                            snapshots.slots[machine_slot].affine =
+                                Some(crate::discharge::PassOneAffineEntry {
+                                    borrowed_header_ends: std::mem::take(
+                                        &mut borrow_by_slot[machine_slot],
+                                    ),
+                                    claims,
+                                });
+                        }
                     }
                 }
-                if snapshots.slots.len() < count {
-                    snapshots
-                        .slots
-                        .resize_with(count, crate::discharge::PassOneSnapshotSlot::default);
-                }
-                for (machine_id, claims) in verified.claims {
-                    if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
-                        && machine_slot < count
-                        && empty_candidates.get(machine_slot).copied() == Some(true)
-                    {
-                        snapshots.slots[machine_slot].affine =
-                            Some(crate::discharge::PassOneAffineEntry {
-                                borrowed_header_ends: std::mem::take(
-                                    &mut borrow_by_slot[machine_slot],
-                                ),
-                                claims,
-                            });
-                    }
-                }
-            }
-            #[cfg(feature = "publication-profile")]
-            crate::reports::profile::boundary("discharged");
-            Ok((affine_unestablished, finished))
-        },
-    )?;
+                #[cfg(feature = "publication-profile")]
+                crate::reports::profile::boundary("discharged");
+                Ok((affine_unestablished, finished, pending_prelude))
+            },
+        )?;
     match finished.and_then(|discharged| {
         let _phase = monitor.handle().phase("publish_rankings");
         crate::publish_rankings(&mut elaboration.module, &discharged.machines)?;
@@ -387,6 +368,7 @@ pub(super) fn examine_with_retention_and_reuse(
             opaque_storage,
             discharged,
             affine_unestablished,
+            pending_prelude,
         }),
         Err(refused) => Err(discharge_refusal(
             &elaboration,
@@ -531,6 +513,7 @@ pub(super) fn conclude(
         opaque_storage,
         mut discharged,
         affine_unestablished,
+        pending_prelude: _,
     } = examined;
     let mut unsupported = Unsupported::default();
     let mut unproved = Vec::new();
@@ -1299,21 +1282,21 @@ mod refusal_tests {
                     let elaboration = crate::test_pipeline::lower_entry_with_core(&source);
                     let mut snapshots = None;
                     let mut further = Vec::new();
-                    let examined = examine_with_retention_and_reuse(
+                    let examined = examine(
                         Ok(elaboration),
                         &[],
                         &[],
                         None,
-                        crate::discharge::DischargeRetention::ReleaseProofEvidence {
-                            seal_operations: true,
-                            retain_branch_warnings: false,
-                            eager_branch_warnings: false,
-                            fact_accounting: crate::FactAccountingMode::Disabled,
+                        ExamineOptions {
+                            retention: crate::discharge::DischargeRetention::ReleaseProofEvidence {
+                                seal_operations: true,
+                                retain_branch_warnings: false,
+                                eager_branch_warnings: false,
+                                fact_accounting: crate::FactAccountingMode::Disabled,
+                            },
+                            pass_one_reuse: crate::PassOneDischargeReuse::Capture(&mut snapshots),
+                            ..ExamineOptions::default()
                         },
-                        crate::PassOneDischargeReuse::Capture(&mut snapshots),
-                        None,
-                        crate::ProofWorkPolicy::default(),
-                        &mut None,
                         &mut crate::ProofSearchActivity::default(),
                         &mut further,
                     )
@@ -1356,6 +1339,7 @@ mod refusal_tests {
             &[],
             &[],
             None,
+            ExamineOptions::default(),
             &mut crate::ProofSearchActivity::default(),
             &mut Vec::new(),
         )
@@ -1378,6 +1362,7 @@ mod refusal_tests {
             &[],
             &[],
             None,
+            ExamineOptions::default(),
             &mut crate::ProofSearchActivity::default(),
             &mut Vec::new(),
         )
