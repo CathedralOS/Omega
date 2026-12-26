@@ -7850,11 +7850,25 @@ public machine write_place_le_scalar(
     let is_unsigned: bool8 = scalar_value.tag == |vals|::VAL_INT && scalar_value.sign == |places|::INT_WIRE_UNSIGNED;
     let is_address: bool8 = scalar_value.sign == |places|::INT_WIRE_ADDRESS;
     let write_width: u64 = |bs_write|::write_width_for_bits(is_unsigned, is_address, scalar_value.width_bits as u64);
-    let writable_binding: bool8 = binding.kind == PLACE_BYTES_ARENA && binding.access != |tags|::ACCESS_SHARED_BORROW && (binding.access == |tags|::ACCESS_OWNED
-        || binding.access == |tags|::ACCESS_MUTABLE_BORROW || binding.access == |tags|::ACCESS_WRITE_ONLY_BORROW);
-    transition !writable_binding || claimed_length != binding.len || !|bs_write|::byte_access_in_bounds(write_width, byte_index, claimed_length) {
-        true -> false,
-        false -> store_le_bytes(vm, binding, byte_index, write_width, scalar_value.lo)
+    transition {
+        binding.access != |tags|::ACCESS_OWNED && binding.access != |tags|::ACCESS_MUTABLE_BORROW && binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW -> false,
+        claimed_length != binding.len || !|bs_write|::byte_access_in_bounds(write_width, byte_index, claimed_length) -> false,
+        binding.offset > MAX_U64 - binding.len -> false,
+        binding.kind == PLACE_BYTES_ARENA -> {
+            let length: u64 = |dyn|::len::<u8>(@vm.byte_arena);
+            binding.offset <= length && binding.len <= length - binding.offset
+                && store_le_bytes(vm, binding, byte_index, write_width, scalar_value.lo)
+        },
+        // Fixed u8 arrays keep their own cells. Validate the entire destination
+        // before writing any byte so a bad higher lane cannot change a prefix.
+        binding.kind != PLACE_ELEM_VIEW || binding.root_id == 0 || binding.layout.backing_bytes != 0u8 -> false,
+        !path_is_valid(@binding.path) || binding.path.len as u64 >= MAX_PATH_DEPTH || vm.cell_count > MAX_U64 - write_width -> false,
+        _ -> {
+            mutable lane: PlaceBinding = binding;
+            lane.offset = |vals|::wadd64(binding.offset, byte_index);
+            lane.len = write_width;
+            can_store_lane(vm, lane, write_width, write_width) && store_le_bytes(vm, lane, 0u64, write_width, scalar_value.lo)
+        }
     }
 }
 

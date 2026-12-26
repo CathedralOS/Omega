@@ -8075,6 +8075,7 @@ machine check_counted_transfers(
         access: |tags|::ACCESS_MUTABLE_BORROW,
         ..
     };
+    check_byte_destination(vm, root);
     let read: u8 = |bounds|::HOST_BOUNDARY_POSIX_READ_FD;
     let write: u8 = |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD;
     require_ok(|st|::cell_set(vm, root, path, |vals|::int_val_from_type(scalar_i32_type(), 0x7f030201, 0)));
@@ -8124,6 +8125,35 @@ machine check_counted_transfers(
     require_ok(vm.stderr_bytes_written == 3 && |st|::frame_get_scalar(vm, 9).val.lo == 3);
     let out: @[u8] = |st|::opt_as_slice::<u8>(@vm.out_buf);
     require_ok(vm.out_len == 3 && out.length >= 3 && out[0] == 0 && out[1] == 10 && out[2] == 66);
+}
+
+machine check_byte_destination(
+    vm: @mutable |st|::InterpreterState,
+    root: u64
+)
+    crashes? Trap {
+    mutable view: |st|::PlaceBinding = |st|::PlaceBinding {
+        kind: |st|::PLACE_ELEM_VIEW,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        offset: 2u64,
+        len: 5u64,
+        root_id: root,
+        ..
+    };
+    let word: |vals|::ScalarVal = |vals|::int_val_from_type(scalar_u32_type(), 0x04030201, 0);
+    require_ok(|st|::write_place_le_scalar(vm, view, 5, 1, word));
+    let read: |st|::ScalarLookupResult = |st|::read_place_le_scalar("", vm, view, 1, scalar_u32_type());
+    require_ok(read.found && read.val.lo == word.lo);
+    require_ok(!|st|::write_place_le_scalar(vm, view, 5, 2, word));
+    require_ok(!|st|::write_place_le_scalar(vm, view, 4, 0, word));
+    view.access = |tags|::ACCESS_SHARED_BORROW;
+    require_ok(!|st|::write_place_le_scalar(vm, view, 5, 0, word));
+    view.access = |tags|::ACCESS_MUTABLE_BORROW;
+    let last: |st|::PathKey = |st|::path_append(view.path, |st|::SEG_KIND_INDEX, 5);
+    require_ok(|st|::cell_set(vm, root, last, word));
+    require_ok(!|st|::write_place_le_scalar(vm, view, 5, 0, word));
+    require_ok(!|st|::cell_get(vm, root, |st|::path_append(view.path, |st|::SEG_KIND_INDEX, 2)).found);
+    require_ok(|st|::cell_get(vm, root, |st|::path_append(view.path, |st|::SEG_KIND_INDEX, 3)).val.lo == 1);
 }
 
 machine run_posix_write_fixture(
