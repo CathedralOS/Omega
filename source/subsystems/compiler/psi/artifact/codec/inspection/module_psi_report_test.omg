@@ -2892,6 +2892,37 @@ public machine test_module_report_machine_bodies_and_control_cycle(
     };
 }
 
+// A standalone process may call an ordinary provider and pass its
+// result to an exit provider. Neither can discharge a third obligation.
+public machine test_execution_with_providers_and_exit(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap {
+    mutable summary: |mi|::ModuleSummary;
+    summary.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    summary.counts.machine_count = 1;
+    mutable sync: |body|::MachineSyncSummary;
+    |body|::record_sync_op_tag(@mutable sync, 35u8, false);
+    |body|::record_sync_term_tag(@mutable sync, 17u8);
+    bufs.slices.machines[0].body.machine_id = 1;
+    bufs.slices.machines[0].body.sync = sync;
+    let standalone: |report|::ExecutionReview = |report|::execution_review(
+        "",
+        @summary,
+        @bufs.slices.callable_descriptors[..],
+        @bufs.slices.machines[..],
+        0,
+        true
+    );
+    require_ok(standalone.can_exit && standalone.dispatch in |report|::ExecutionCalls::NeedsProviders);
+    require_ok(|report|::execution_calls("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0) in |report|::ExecutionCalls::Refused);
+    |body|::record_sync_term_tag(@mutable sync, 21u8);
+    bufs.slices.machines[0].body.sync = sync;
+    let extra: |report|::ExecutionReview = |report|::execution_review("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0, true);
+    require_ok(extra.dispatch in |report|::ExecutionCalls::Refused);
+}
+
 // Exercise the execution scan directly. Each of the two bodies contributes
 // one obligation. Only the second body needs a provider slot.
 public machine test_local_descriptor_and_boundary_calls(

@@ -1,5 +1,8 @@
 use numeric_boundaries.omg as numeric;
+use boundaries.omg as lookup;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use memory/storage.omg as st;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 // Join the target's fused selections to candidate bodies in the inspected
 // module. Receipt verifies schema references, custody, candidate signatures
 // and interned identities before the interpreter selects a body.
@@ -62,6 +65,19 @@ machine bind(
                 }
             }
         },
+        boundary_machines[index].execution.tag == |execution|::HOSTED_PRIMITIVE -> {
+            // This is the provider's final transfer to the simulated process.
+            // Its public requirement must have its own checked provider.
+            let primitive: |calling|::BoundaryMachineRow = boundary_machines[index];
+            transition primitive.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT && primitive.external_completion_requirement != 0u64
+                    && primitive.external_completion_requirement != primitive.boundary_id {
+                false -> false,
+                true -> {
+                    bodies[index] = 0u64;
+                    bind(semantic, target, tables, boundary_machines, machine_rows, counts, bodies, index + 1u64)
+                }
+            }
+        },
         _ -> {
             let boundary: |calling|::BoundaryMachineRow = boundary_machines[index];
             let member: u64 = choose(semantic, target, tables, counts, @tables.provider_candidates[..counts.provider_candidate_count], @boundary, 0, 0);
@@ -71,13 +87,15 @@ machine bind(
                     false,
                 member == 0 || slot >= counts.machine_count || slot >= machine_rows.length -> false,
                 _ -> {
-                    // The declaration verifier has compared both signatures.
-                    // Structural providers also need a replay of their content
-                    // guarantees before they can enter the execution map.
+                    // An exit's Never result is structural on the wire, but there
+                    // is no value to return or transfer to the caller.
                     let body: |contracts|::MachineContractSummary = machine_rows[slot].contract;
+                    let exits: bool8 = boundary.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
                     transition {
-                        boundary.structural_parameter_count != 0 || body.structural_parameter_count != 0 || body.result_tag == |contracts|::MACHINE_RESULT_STRUCTURAL ->
+                        boundary.structural_parameter_count != 0 || body.structural_parameter_count != 0 -> false,
+                        exits && (!boundary.unconditional_termination || boundary.scalar_parameter_count != 1 || body.scalar_parameter_count != 1 || boundary.result_tag != |contracts|::MACHINE_RESULT_STRUCTURAL || body.result_tag != |contracts|::MACHINE_RESULT_STRUCTURAL || boundary.result_structural_type == 0 || body.result_structural_type_id != boundary.result_structural_type) ->
                             false,
+                        !exits && body.result_tag == |contracts|::MACHINE_RESULT_STRUCTURAL -> false,
                         boundary.unconditional_termination && body.termination != |contracts|::TERMINATION_TERMINATES -> false,
                         _ -> {
                             bodies[index] = member;
@@ -165,6 +183,84 @@ machine selection(
                 found != rows.length || row.composition_mode != FUSED_COMPOSITION -> rows.length,
                 _ -> selection(semantic, target, rows, application, index + 1, index)
             }
+        }
+    }
+}
+
+// A standalone guest exits its own simulated process. A checked provider
+// must run its body, so never replace a selected provider with a host exit.
+public machine install_process_exits(
+    summary: @|mi|::ModuleSummary,
+    boundaries: @[|calling|::BoundaryMachineRow],
+    vm: @mutable |st|::InterpreterState
+) -> bool8 {
+    let count: u64 = summary.counts.boundary_machine_count;
+    transition {
+        count == 0 || count > boundaries.length || vm.process_domain_id == |st|::MAX_U64 -> false,
+        vm.provider_count != count || count > |st|::opt_len::<u64>(@vm.provider_machines) -> false,
+        _ -> {
+            let domain: u64 = vm.process_domain_id + 1u64;
+            |st|::set_process_exit_context(vm, summary.identity.program_fingerprint, true, domain);
+            transition bind_exits(@boundaries[..count], vm, 0u64) && vm.external_grant_count != 0u64 {
+                true -> true,
+                false -> {
+                    |st|::retire_process(vm);
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine bind_exits(
+    boundaries: @[|calling|::BoundaryMachineRow],
+    vm: @mutable |st|::InterpreterState,
+    index: u64
+) -> bool8
+    requires index <= boundaries.length
+    terminates by boundaries.length - index {
+    transition index == boundaries.length {
+        true -> true,
+        false -> {
+            let row: |calling|::BoundaryMachineRow = boundaries[index];
+            transition {
+                row.execution.tag != |execution|::HOSTED_PRIMITIVE -> bind_exits(boundaries, vm, index + 1u64),
+                !valid_exit_pair(row, boundaries, |st|::opt_as_slice::<u64>(@vm.provider_machines)) -> false,
+                |st|::admits_external_completion_vm(vm, row.external_completion_requirement, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT) ->
+                    bind_exits(boundaries, vm, index + 1u64),
+                _ -> {
+                    let grant: |st|::ExternalCompletionGrant = |st|::ExternalCompletionGrant {
+                        active: true,
+                        boundary_id: row.external_completion_requirement,
+                        completion_kind: |st|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+                        program_fingerprint: vm.program_fingerprint,
+                        has_process_domain: vm.has_process_domain,
+                        process_domain_id: vm.process_domain_id
+                    };
+                    transition |st|::install_external_completion_grant(vm, grant) {
+                        true -> bind_exits(boundaries, vm, index + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine valid_exit_pair(
+    primitive: |calling|::BoundaryMachineRow,
+    boundaries: @[|calling|::BoundaryMachineRow],
+    providers: @[u64]
+) -> bool8 {
+    let requirement: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(boundaries, primitive.external_completion_requirement);
+    transition requirement.found && requirement.index < boundaries.length && requirement.index < providers.length {
+        false -> false,
+        true -> {
+            let row: |calling|::BoundaryMachineRow = boundaries[requirement.index];
+            providers[requirement.index] != 0u64 && row.boundary_id != primitive.boundary_id && row.role == |calling|::BOUNDARY_ROLE_CALLABLE
+                && row.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && row.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT
+                && primitive.completion == row.completion && row.parameter_count == 1 && row.scalar_parameter_count == 1 && row.structural_parameter_count == 0
+                && primitive.parameter_count == 1 && primitive.scalar_parameter_count == 1 && primitive.structural_parameter_count == 0
         }
     }
 }

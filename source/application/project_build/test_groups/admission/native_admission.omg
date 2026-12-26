@@ -47,7 +47,8 @@ public machine inspect(
                                         @summary,
                                         |storage|::catalog_callable_descriptors(catalog_bufs),
                                         |storage|::catalog_machines(catalog_bufs),
-                                        0
+                                        0,
+                                        false
                                     );
                                     transition {
                                         review.can_exit -> Result::Unsupported,
