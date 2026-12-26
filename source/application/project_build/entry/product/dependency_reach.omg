@@ -117,6 +117,22 @@ public machine check(
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> Result
     reaches |vm|::OsPageMemory {
+    let entries: [u64; 1] = [entry];
+    check_entries(closure, closure_bufs, product, program, verdict, @entries[..], scratch)
+}
+
+// The selected tests share one checked program and target. Index the calls
+// once and visit the union of their reachable machines, including fixtures.
+public machine check_entries(
+    closure: @|packages|::Closure,
+    closure_bufs: @|packages|::ClosureBuffers,
+    product: Selection,
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    entries: @[u64],
+    scratch: @mutable |canonical|::CanonicalPublishInput
+) -> Result
+    reaches |vm|::OsPageMemory {
     let resolved: @|symbols|::Publication = @program.types.publication;
     let typed: @|types|::LoweredTypes = @program.types;
     let count: u64 = program.machine_count as u64;
@@ -127,7 +143,7 @@ public machine check(
     transition {
         !verdict.admitted || verdict.checked_machine_count != program.machine_count || (product.registered && !|packages|::readable(closure, closure_bufs)) ->
             Result::Unresolved,
-        entry == 0 || entry > count || length > call_edges.length -> Result::Unresolved,
+        entries.length == 0 || !valid_entries(entries, count, 0) || length > call_edges.length -> Result::Unresolved,
         product.registered && (closure.ceilings.count > ceiling_services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > ceiling_names.length) ->
             Result::Unresolved,
         program.boundary_provider_selection_count > program.boundary_provider_selections.length || program.native_binding_count > program.native_bindings.length || program.requirement_count > program.requirement_members.length ->
@@ -159,7 +175,7 @@ public machine check(
                         typed,
                         @call_edges[..length],
                         count,
-                        entry,
+                        entries,
                         |db|::as_mut_slice::<u64>(@mutable first_buf),
                         |db|::as_mut_slice::<u64>(@mutable next_buf),
                         |db|::as_mut_slice::<bool8>(@mutable seen_buf),
@@ -178,6 +194,20 @@ public machine check(
     }
 }
 
+machine valid_entries(
+    entries: @[u64],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition {
+        index == entries.length -> true,
+        entries[index] == 0 || entries[index] > count -> false,
+        _ -> valid_entries(entries, count, index + 1)
+    }
+}
+
 machine check_with_buffers(
     closure: @|packages|::Closure,
     closure_bufs: @|packages|::ClosureBuffers,
@@ -187,7 +217,7 @@ machine check_with_buffers(
     typed: @|types|::LoweredTypes,
     call_edges: @[|checked|::CheckedCall],
     count: u64,
-    entry: u64,
+    entries: @[u64],
     first: @mutable [u64],
     next: @mutable [u64],
     seen: @mutable [bool8],
@@ -196,14 +226,23 @@ machine check_with_buffers(
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> Result {
     transition {
-        entry == 0 || entry > count || count > seen.length || count > queue.length || count > first.length || count > owners.length || call_edges.length > next.length ->
-            Result::Unresolved,
+        count > seen.length || count > queue.length || count > first.length || count > owners.length || call_edges.length > next.length -> Result::Unresolved,
         !index_calls(call_edges, count, first, next, call_edges.length) -> Result::Unresolved,
         _ -> {
-            seen[entry - 1] = true;
-            queue[0] = entry - 1;
-            mutable walk_length: u64 = 1;
-            transition !visit(program, resolved, call_edges, first, next, seen, queue, @mutable walk_length, owners, scratch, 0) {
+            mutable walk_length: u64 = 0;
+            transition !seed(entries, seen, queue, @mutable walk_length, 0) || !visit(
+                    program,
+                    resolved,
+                    call_edges,
+                    first,
+                    next,
+                    seen,
+                    queue,
+                    @mutable walk_length,
+                    owners,
+                    scratch,
+                    0
+                ) {
                 true -> Result::Unresolved,
                 false -> {
                     let uses: Result = match product.registered {
@@ -213,6 +252,36 @@ machine check_with_buffers(
                     transition uses in Result::Admitted && typed.boundary_count != 0 {
                         true -> bindings(closure, closure_bufs, product, resolved, typed, program, queue, walk_length, owners, scratch, 0),
                         false -> uses
+                    }
+                }
+            }
+        }
+    }
+
+    machine seed(
+        entries: @[u64],
+        seen: @mutable [bool8],
+        queue: @mutable [u64],
+        length: @mutable u64,
+        index: u64
+    ) -> bool8
+        requires index <= entries.length
+        terminates by entries.length - index {
+        transition index == entries.length {
+            true -> true,
+            false -> {
+                let entry: u64 = entries[index];
+                let slot: u64 = entry -| 1;
+                let end: u64 = $length;
+                transition {
+                    entry == 0 || slot >= seen.length -> false,
+                    seen[slot] -> seed(entries, seen, queue, length, index + 1),
+                    end >= queue.length -> false,
+                    _ -> {
+                        seen[slot] = true;
+                        queue[end] = slot;
+                        $length = end + 1;
+                        seed(entries, seen, queue, length, index + 1)
                     }
                 }
             }
