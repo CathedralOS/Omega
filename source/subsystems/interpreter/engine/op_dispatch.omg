@@ -665,7 +665,7 @@ machine exec_op_payload(
         // 69, 111: EstablishReference (plain / with storage), 124: MoveStructuralValue, 146: UpgradeMutability
         69u8 -> |struct_ops|::exec_rebind_struct_arg(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         111u8 -> |struct_ops|::establish_stored_reference(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
-        124u8 -> |struct_ops|::exec_rebind_struct_arg(reader, semantic, stypes, vm, has_pres, pres_id, 0),
+        124u8 -> |struct_ops|::exec_move_struct_value(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         146u8 ->
             |struct_ops|::exec_upgrade_mutability(
                 reader,
