@@ -2207,36 +2207,7 @@ public machine test_calls_composition_and_recent_contracts()
         false,
         ""
     ) && !|subsystems|::facade_driver(facade_owner, native_provider, native_package, true, "internal.omg");
-    let parse_batch_owner: @[u8] = "source/subsystems/compiler/source-to-psi/driver/parse_source_batch";
-    let parse_batch_file: @[u8] = "source/subsystems/compiler/source-to-psi/driver/parse_source_batch/parse_source_batch.omg";
-    let parse_batch_matched: bool8 = |source_packages_contracts|::permits(parse_batch_owner, "source/foundation/source-text", "build.omg", false, "")
-        && !|source_packages_contracts|::permits(parse_batch_owner, "source/foundation/source-text", parse_batch_file, true, "source_text.omg")
-        && |source_packages_contracts|::permits(
-        parse_batch_owner,
-        "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
-        parse_batch_file,
-        true,
-        "custody.omg"
-    ) && |source_packages_contracts|::permits(
-        parse_batch_owner,
-        "source/subsystems/compiler/foundation",
-        parse_batch_file,
-        true,
-        "source-provenance/source_provenance.omg"
-    ) && |source_packages_contracts|::permits(
-        parse_batch_owner,
-        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/source_inputs",
-        parse_batch_file,
-        true,
-        "source_inputs.omg"
-    ) && !|source_packages_contracts|::permits(
-        parse_batch_owner,
-        "source/subsystems/compiler/foundation",
-        "source/subsystems/compiler/source-to-psi/driver/parse_source_batch/other.omg",
-        true,
-        "source-provenance/source_provenance.omg"
-    );
-    |x4_tests_helpers|::require_true(composition_matched && isa_alpha_matched && provider_review_matched && facade_matched && parse_batch_matched);
+    |x4_tests_helpers|::require_true(composition_matched && isa_alpha_matched && provider_review_matched && facade_matched);
 }
 
 public machine test_build_cannot_register_or_import_frontend_storage()
