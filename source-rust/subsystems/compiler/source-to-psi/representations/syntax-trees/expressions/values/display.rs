@@ -347,7 +347,7 @@ impl TableCallExpression {
         if !self.lifetime_arguments.is_empty() || !self.machine_arguments.is_empty() {
             out.push_str("::<");
             let mut first = true;
-            for lifetime in &self.lifetime_arguments {
+            for lifetime in self.lifetime_arguments.iter() {
                 if !first {
                     out.push_str(", ");
                 }
@@ -355,7 +355,7 @@ impl TableCallExpression {
                 out.push('\'');
                 out.push_str(lifetime.as_str(table));
             }
-            for argument in &self.machine_arguments {
+            for argument in self.machine_arguments.iter() {
                 if !first {
                     out.push_str(", ");
                 }
@@ -426,7 +426,7 @@ fn write_path_parts(
     if let Some(application) = application {
         append(argument_opener);
         let mut first = true;
-        for lifetime in &application.lifetime_arguments {
+        for lifetime in application.lifetime_arguments.iter() {
             if !first {
                 append(", ");
             }
@@ -434,7 +434,7 @@ fn write_path_parts(
             append("'");
             append(lifetime.as_str(table));
         }
-        for argument in &application.arguments {
+        for argument in application.arguments.iter() {
             if !first {
                 append(", ");
             }

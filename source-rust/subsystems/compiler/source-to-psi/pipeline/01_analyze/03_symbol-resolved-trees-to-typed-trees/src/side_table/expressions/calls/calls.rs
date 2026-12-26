@@ -722,7 +722,7 @@ impl<'input> SideTableTyper<'input> {
                     application: Some(application),
                     ..
                 } => {
-                    for argument in &application.arguments {
+                    for argument in application.arguments.iter() {
                         if let Some(value) = self.lower_static_machine_argument(argument, span) {
                             receiver_type_args.push(value);
                         }
@@ -1205,14 +1205,14 @@ impl<'input> SideTableTyper<'input> {
                                 ..
                             } = self.ast.expressions.expression(call.callee)
                         {
-                            for static_arg in &application.arguments {
+                            for static_arg in application.arguments.iter() {
                                 if static_arg.type_reference.is_valid() {
                                     let _ =
                                         self.lower_type_reference(static_arg.type_reference, span);
                                 }
                             }
                         }
-                        for static_arg in &call.machine_arguments {
+                        for static_arg in call.machine_arguments.iter() {
                             if static_arg.type_reference.is_valid() {
                                 let _ = self.lower_type_reference(static_arg.type_reference, span);
                             }

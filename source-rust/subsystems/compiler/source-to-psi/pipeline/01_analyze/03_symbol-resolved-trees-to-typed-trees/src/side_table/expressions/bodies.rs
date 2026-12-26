@@ -986,7 +986,7 @@ impl<'input> SideTableTyper<'input> {
                     && !app.arguments.is_empty()
                 {
                     let mut lowered_args = Vec::with_capacity(app.arguments.len());
-                    for arg in &app.arguments {
+                    for arg in app.arguments.iter() {
                         if let Some(arg_ty) = self.lower_static_machine_argument(arg, span) {
                             lowered_args.push(arg_ty.raw());
                         }

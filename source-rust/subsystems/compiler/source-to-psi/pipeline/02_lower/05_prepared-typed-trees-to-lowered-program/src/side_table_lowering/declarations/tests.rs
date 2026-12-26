@@ -566,21 +566,22 @@ fn collect_machine_refs_prefers_stage03_overload_call_target() {
 
     // The typed call target takes precedence over the resolved overload group.
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let call_expr =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+    let call_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(
+            TableCallExpression {
                 callee: syntax_trees::expression::ExpressionHandle::invalid(),
                 receiver: syntax_trees::expression::ExpressionHandle::invalid(),
                 target: Identifier::generated("add"),
                 target_is_static: false,
                 is_runtime_invoke: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([]),
+                lifetime_arguments: std::sync::Arc::from([]),
+                machine_arguments: std::sync::Arc::from([]),
                 arguments: arena::HandleSpan::empty(),
                 evidence_arguments: arena::HandleSpan::empty(),
                 operational_acknowledgement: Default::default(),
-            })));
+            },
+        )));
     let plain_expr = syntax.expressions.insert(ExpressionNode::Name {
         members: arena::HandleSpan::empty(),
         application: None,

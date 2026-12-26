@@ -390,18 +390,20 @@ fn copied_arguments_keep_nested_arrays_and_repeated_values_in_order() {
             Identifier::generated(name),
         );
     }
-    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
-        callee: ExpressionHandle::invalid(),
-        receiver: ExpressionHandle::invalid(),
-        target: Identifier::generated("combine"),
-        target_is_static: true,
-        is_runtime_invoke: false,
-        lifetime_arguments: Box::default(),
-        machine_arguments: Box::default(),
-        arguments,
-        evidence_arguments,
-        operational_acknowledgement: Default::default(),
-    })));
+    let call = table.insert(ExpressionNode::Call(std::sync::Arc::new(
+        TableCallExpression {
+            callee: ExpressionHandle::invalid(),
+            receiver: ExpressionHandle::invalid(),
+            target: Identifier::generated("combine"),
+            target_is_static: true,
+            is_runtime_invoke: false,
+            lifetime_arguments: std::sync::Arc::from([]),
+            machine_arguments: std::sync::Arc::from([]),
+            arguments,
+            evidence_arguments,
+            operational_acknowledgement: Default::default(),
+        },
+    )));
 
     let mut destination = crate::SyntaxTrees::new_with_generation(source.source_id, 90);
     let copied = destination.copy_expression_from(&source, call);
@@ -453,18 +455,20 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
         members: arena::HandleSpan::from_parts(name, 1),
         application: None,
     });
-    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
-        callee,
-        receiver: ExpressionHandle::invalid(),
-        target: Identifier::generated("operation"),
-        target_is_static: true,
-        is_runtime_invoke: false,
-        lifetime_arguments: Box::default(),
-        machine_arguments: Box::default(),
-        arguments,
-        evidence_arguments: arena::HandleSpan::from_parts(proof, 1),
-        operational_acknowledgement: Default::default(),
-    })));
+    let call = table.insert(ExpressionNode::Call(std::sync::Arc::new(
+        TableCallExpression {
+            callee,
+            receiver: ExpressionHandle::invalid(),
+            target: Identifier::generated("operation"),
+            target_is_static: true,
+            is_runtime_invoke: false,
+            lifetime_arguments: std::sync::Arc::from([]),
+            machine_arguments: std::sync::Arc::from([]),
+            arguments,
+            evidence_arguments: arena::HandleSpan::from_parts(proof, 1),
+            operational_acknowledgement: Default::default(),
+        },
+    )));
     let span =
         source_text::SourceSpan::new(source_text::SourceId(7), source_text::Span::new(11, 29));
     table.set_source_span(call, span);
@@ -488,7 +492,8 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
     assert_eq!(current.operational_acknowledgement, acknowledgement);
     assert_eq!(retained.operational_acknowledgement, Default::default());
     let mut restored = current.clone();
-    restored.operational_acknowledgement = retained.operational_acknowledgement;
+    std::sync::Arc::make_mut(&mut restored).operational_acknowledgement =
+        retained.operational_acknowledgement;
     assert_eq!(format!("{restored:?}"), format!("{retained:?}"));
     assert_eq!(table.expression_handles(current.arguments), &[argument]);
     assert_eq!(current.evidence_arguments, retained.evidence_arguments);

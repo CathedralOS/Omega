@@ -315,7 +315,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 let static_args = call.machine_arguments.clone();
-                for arg in &static_args {
+                for arg in static_args.iter() {
                     if alias.is_public {
                         let arg_sym = self
                             .resolved

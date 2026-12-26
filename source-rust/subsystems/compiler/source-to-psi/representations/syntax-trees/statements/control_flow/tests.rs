@@ -52,21 +52,23 @@ fn statement_table_stores_transition_payloads_as_handles() {
         ))
     });
     let arguments = expressions.insert_expression_handles(values);
-    let call = expressions.insert(ExpressionNode::Call(Box::new(TableCallExpression {
-        callee: Default::default(),
-        receiver: Default::default(),
-        target: Identifier::generated("next"),
-        target_is_static: true,
-        is_runtime_invoke: false,
-        arguments,
-        lifetime_arguments: Box::default(),
-        machine_arguments: Box::default(),
-        evidence_arguments: Default::default(),
-        operational_acknowledgement: language_core::CallOperationalAcknowledgement {
-            block_modality: language_core::OperationalModality::May,
-            ..Default::default()
+    let call = expressions.insert(ExpressionNode::Call(std::sync::Arc::new(
+        TableCallExpression {
+            callee: Default::default(),
+            receiver: Default::default(),
+            target: Identifier::generated("next"),
+            target_is_static: true,
+            is_runtime_invoke: false,
+            arguments,
+            lifetime_arguments: std::sync::Arc::from([]),
+            machine_arguments: std::sync::Arc::from([]),
+            evidence_arguments: Default::default(),
+            operational_acknowledgement: language_core::CallOperationalAcknowledgement {
+                block_modality: language_core::OperationalModality::May,
+                ..Default::default()
+            },
         },
-    })));
+    )));
     let target = statements.insert_transition_target(TransitionTargetNode::Named(call));
     let guard = expressions.insert(ExpressionNode::Boolean(true));
     let statement = statements.insert_transition_statement(TableTransition {

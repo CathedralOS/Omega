@@ -84,7 +84,7 @@ pub(crate) fn parse_member_suffix<'tokens, 'source>(
         TableMemberExpression {
             receiver: expression,
             access_source_span,
-            qualifier: qualifier.map(Box::new),
+            qualifier: qualifier.map(std::sync::Arc::new),
             member,
             position: None,
             case_variant: None,
@@ -401,8 +401,8 @@ pub(crate) fn take_range_separator<'tokens, 'source>(
 
 #[derive(Default)]
 pub(crate) struct StaticCallArguments {
-    pub lifetimes: Box<[Identifier]>,
-    pub arguments: Box<[StaticMachineArgument]>,
+    pub lifetimes: std::sync::Arc<[Identifier]>,
+    pub arguments: std::sync::Arc<[StaticMachineArgument]>,
 }
 
 pub(crate) fn build_call_expression_handle(
@@ -488,7 +488,7 @@ pub(crate) fn build_call_expression_handle(
     };
     Ok(syntax_trees
         .expressions
-        .insert_spanned(ExpressionNode::Call(Box::new(call)), source))
+        .insert_spanned(ExpressionNode::Call(std::sync::Arc::new(call)), source))
 }
 
 /// The `::<...>` before a call's `(`. Its own `>` closes the list, and it is
@@ -574,8 +574,8 @@ fn parse_measured_selection<'tokens, 'source>(
             rest,
         )));
     }
-    let path: Box<[Identifier]> = if member_count == 1 {
-        Box::new([first])
+    let path: std::sync::Arc<[Identifier]> = if member_count == 1 {
+        std::sync::Arc::from([first])
     } else {
         let mut members = Vec::with_capacity(member_count);
         members.push(first);
@@ -584,7 +584,7 @@ fn parse_measured_selection<'tokens, 'source>(
             members.push(member);
             input = rest;
         }
-        members.into_boxed_slice()
+        std::sync::Arc::from(members)
     };
     let arguments_start = match position {
         SelectionPosition::Expression | SelectionPosition::Argument
@@ -607,7 +607,8 @@ fn parse_measured_selection<'tokens, 'source>(
             else {
                 return Ok(None);
             };
-            application.member = syntax_trees.expressions.insert_static_member(member);
+            std::sync::Arc::make_mut(&mut application).member =
+                syntax_trees.expressions.insert_static_member(member);
             input = rest.with_depth(member_start.depth());
         }
         Some(application)
@@ -812,7 +813,13 @@ fn try_parse_static_value_argument<'tokens, 'source>(
 pub(crate) fn try_parse_static_symbol_application<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> Result<Option<(Box<StaticSymbolApplication>, Input<'tokens, 'source>)>, ParseError> {
+) -> Result<
+    Option<(
+        std::sync::Arc<StaticSymbolApplication>,
+        Input<'tokens, 'source>,
+    )>,
+    ParseError,
+> {
     // Trying each argument as both a name and a value would double the
     // work per nesting level if we descended into an unclosed list.
     if input.after_static_argument_list().is_none() {
@@ -829,7 +836,7 @@ pub(crate) fn try_parse_static_symbol_application<'tokens, 'source>(
             lifetime_arguments: items.lifetimes,
             arguments: items.arguments,
         };
-        (Box::new(application), rest)
+        (std::sync::Arc::new(application), rest)
     }))
 }
 
@@ -894,12 +901,12 @@ fn parse_static_argument_list<'tokens, 'source>(
 fn finish_static_arguments<Argument>(
     mut preceding: Vec<Argument>,
     last: Argument,
-) -> Box<[Argument]> {
+) -> std::sync::Arc<[Argument]> {
     if preceding.is_empty() {
-        Box::new([last])
+        std::sync::Arc::from([last])
     } else {
         preceding.push(last);
-        preceding.into_boxed_slice()
+        std::sync::Arc::from(preceding)
     }
 }
 

@@ -580,11 +580,7 @@ pub(super) fn try_lower_designated_build_expression(
         {
             let synthetic = syntax_trees::expression::StaticMachineArgument {
                 type_reference: syntax_trees::types::TypeReferenceHandle::invalid(),
-                path: syntax
-                    .expressions
-                    .identifier_path_members(*members)
-                    .to_vec()
-                    .into_boxed_slice(),
+                path: std::sync::Arc::from(syntax.expressions.identifier_path_members(*members)),
                 application: Some(app.clone()),
                 const_literal: None,
                 evidence_projection: None,

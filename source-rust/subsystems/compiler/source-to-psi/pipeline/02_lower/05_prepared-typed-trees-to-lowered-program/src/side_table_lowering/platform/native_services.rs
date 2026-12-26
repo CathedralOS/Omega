@@ -154,7 +154,7 @@ fn declared_static_argument(
             .iter()
             .map(|name| name.as_str(syntax).to_owned())
             .collect::<Vec<_>>();
-        for nested in &application.arguments {
+        for nested in application.arguments.iter() {
             items.push(declared_static_argument(syntax, nested)?);
         }
         if !items.is_empty() {

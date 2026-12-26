@@ -335,7 +335,7 @@ impl TypeReferenceNode {
                 arguments,
             } => (
                 base_name,
-                Some(Box::new(StaticSymbolApplication {
+                Some(std::sync::Arc::new(StaticSymbolApplication {
                     member: Default::default(),
                     lifetime_arguments: lifetime_arguments.as_slice().into(),
                     arguments: types
@@ -358,7 +358,7 @@ impl TypeReferenceNode {
             | Self::Unit => return None,
         };
         Some(StaticMachineArgument {
-            path: vec![name.clone()].into_boxed_slice(),
+            path: std::sync::Arc::from([name.clone()]),
             application,
             ..Default::default()
         })

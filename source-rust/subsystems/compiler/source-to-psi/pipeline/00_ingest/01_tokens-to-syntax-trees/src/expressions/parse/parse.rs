@@ -845,7 +845,7 @@ impl Machine {
                     let binding =
                         syntax_trees
                             .expressions
-                            .insert(ExpressionNode::RequirementBinding(Box::new(
+                            .insert(ExpressionNode::RequirementBinding(std::sync::Arc::new(
                                 syntax_trees::expression::TableRequirementBinding {
                                     machine: value,
                                     trait_name,

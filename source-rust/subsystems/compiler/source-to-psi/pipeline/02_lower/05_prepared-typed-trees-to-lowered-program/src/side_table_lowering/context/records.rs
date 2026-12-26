@@ -1571,10 +1571,10 @@ impl<'a> SideTableContext<'a> {
             syntax_trees::types::TypeReferenceNode::StaticSelection(path)
             | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(path) => {
                 if let Some(app) = path.application.as_deref() {
-                    for lt in &app.lifetime_arguments {
+                    for lt in app.lifetime_arguments.iter() {
                         out.push(lt.as_str(syntax));
                     }
-                    for arg in &app.arguments {
+                    for arg in app.arguments.iter() {
                         if arg.type_reference != TypeReferenceHandle::default() {
                             Self::collect_type_reference_lifetimes(syntax, arg.type_reference, out);
                         }

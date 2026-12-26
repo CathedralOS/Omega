@@ -422,7 +422,7 @@ fn record_delegated_boundary_call<'syntax>(
                 application: Some(app),
                 ..
             } => {
-                for arg in &app.arguments {
+                for arg in app.arguments.iter() {
                     let bare = if let [name] = &*arg.path
                         && arg.application.is_none()
                     {

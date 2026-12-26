@@ -1352,7 +1352,7 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(application) = &argument.application
                         && (!application.arguments.is_empty() || application.member.is_valid())
                     {
-                        for lt in &application.lifetime_arguments {
+                        for lt in application.lifetime_arguments.iter() {
                             if !self.is_lifetime_in_scope(lt.as_str(self.ast)) {
                                 self.record_diagnostic(
                                     TypeRefusalKind::InvalidLifetimeArgument,
@@ -1368,7 +1368,7 @@ impl<'input> SideTableTyper<'input> {
                         }
                         self.type_argument_depth += 1;
                         let mut lowered_args = Vec::new();
-                        for arg in &application.arguments {
+                        for arg in application.arguments.iter() {
                             let Some(argument_type) =
                                 self.lower_static_machine_argument(arg, fallback_span)
                             else {
@@ -1517,7 +1517,7 @@ impl<'input> SideTableTyper<'input> {
                                 }
                             }
                             if let Some(member_app) = &member.application {
-                                for lt in &member_app.lifetime_arguments {
+                                for lt in member_app.lifetime_arguments.iter() {
                                     if !self.is_lifetime_in_scope(lt.as_str(self.ast)) {
                                         self.record_diagnostic(
                                             TypeRefusalKind::InvalidLifetimeArgument,
@@ -1532,7 +1532,7 @@ impl<'input> SideTableTyper<'input> {
                                     }
                                 }
                                 self.type_argument_depth += 1;
-                                for arg in &member_app.arguments {
+                                for arg in member_app.arguments.iter() {
                                     let Some(arg_ty) =
                                         self.lower_static_machine_argument(arg, fallback_span)
                                     else {

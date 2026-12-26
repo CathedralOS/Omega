@@ -2823,10 +2823,10 @@ mod constrained_descendant_tests {
         syntax.type_references.replace_type_reference(
             qualified_constrained,
             TypeReferenceNode::StaticSelection(std::sync::Arc::new(StaticMachineArgument {
-                application: Some(Box::new(StaticSymbolApplication {
+                application: Some(std::sync::Arc::new(StaticSymbolApplication {
                     member: Handle::invalid(),
-                    lifetime_arguments: Box::new([]),
-                    arguments: Box::new([StaticMachineArgument {
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    arguments: std::sync::Arc::from([StaticMachineArgument {
                         type_reference: constrained_u64,
                         ..StaticMachineArgument::default()
                     }]),
@@ -2838,10 +2838,10 @@ mod constrained_descendant_tests {
         syntax.type_references.replace_type_reference(
             qualified_plain,
             TypeReferenceNode::StaticSelection(std::sync::Arc::new(StaticMachineArgument {
-                application: Some(Box::new(StaticSymbolApplication {
+                application: Some(std::sync::Arc::new(StaticSymbolApplication {
                     member: Handle::invalid(),
-                    lifetime_arguments: Box::new([]),
-                    arguments: Box::new([StaticMachineArgument {
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    arguments: std::sync::Arc::from([StaticMachineArgument {
                         type_reference: plain_u64,
                         ..StaticMachineArgument::default()
                     }]),

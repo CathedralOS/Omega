@@ -671,21 +671,22 @@ mod tests {
             members: HandleSpan::from_parts(callee_member, 1),
             application: None,
         });
-        let call_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        let call_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Call(std::sync::Arc::new(
+                TableCallExpression {
                     callee: callee_expr,
                     receiver: ExpressionHandle::invalid(),
                     target: ident("helper", user_sid, 25),
                     target_is_static: false,
                     is_runtime_invoke: false,
-                    lifetime_arguments: Box::new([]),
-                    machine_arguments: Box::new([]),
+                    lifetime_arguments: std::sync::Arc::from([]),
+                    machine_arguments: std::sync::Arc::from([]),
                     arguments: HandleSpan::empty(),
                     evidence_arguments: HandleSpan::empty(),
                     operational_acknowledgement: Default::default(),
-                })));
+                },
+            )));
         let build_target = syntax
             .statements
             .insert_transition_target(TransitionTargetNode::Value(call_expr));

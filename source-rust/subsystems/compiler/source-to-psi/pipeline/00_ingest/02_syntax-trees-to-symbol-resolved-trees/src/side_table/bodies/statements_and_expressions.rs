@@ -563,7 +563,7 @@ fn resolve_expression_inner(
             application,
         } => {
             if let Some(app) = application {
-                for arg in &app.arguments {
+                for arg in app.arguments.iter() {
                     resolve_static_machine_argument(
                         ast,
                         sink,
@@ -1628,7 +1628,7 @@ fn resolve_call_expression(
         );
     }
     if let Some(app) = callee_application {
-        for arg in &app.arguments {
+        for arg in app.arguments.iter() {
             resolve_static_machine_argument(
                 ast,
                 sink,

@@ -191,20 +191,20 @@ impl DataOwner<'_> {
                             .map_or(&parameter.name, |hidden| hidden.selected(&parameter.name))
                             .clone(),
                     ]
-                    .into_boxed_slice(),
+                    .into(),
                     ..Default::default()
                 })
                 .collect();
             if arguments.is_empty() && owner.lifetimes.is_empty() {
                 let mut path = vec![name];
-                path.extend(member.path);
-                member.path = path.into_boxed_slice();
+                path.extend(member.path.iter().cloned());
+                member.path = path.into();
             } else {
                 member = StaticMachineArgument {
-                    path: vec![name].into_boxed_slice(),
-                    application: Some(Box::new(StaticSymbolApplication {
+                    path: vec![name].into(),
+                    application: Some(std::sync::Arc::new(StaticSymbolApplication {
                         member: syntax.expressions.insert_static_member(member),
-                        arguments: arguments.into_boxed_slice(),
+                        arguments: arguments.into(),
                         lifetime_arguments: owner
                             .lifetimes
                             .iter()

@@ -314,7 +314,7 @@ impl<'source> FileQualifiers<'source> {
             return;
         }
         if operation == BuildOperation::ProviderReadiness {
-            for argument in &call.machine_arguments {
+            for argument in call.machine_arguments.iter() {
                 self.mark_argument(trees, argument, QualifierUse::Host);
             }
             return;
@@ -332,7 +332,7 @@ impl<'source> FileQualifiers<'source> {
         application: &syntax_trees::expression::StaticSymbolApplication,
         role: QualifierUse<'source>,
     ) {
-        for argument in &application.arguments {
+        for argument in application.arguments.iter() {
             self.mark_argument(trees, argument, role);
         }
         if let Some(member) = trees.expressions.static_member(application.member) {

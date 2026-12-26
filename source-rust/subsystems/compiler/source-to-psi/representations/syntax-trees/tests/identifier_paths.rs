@@ -14,7 +14,7 @@ fn selected_names_retain_exact_paths_and_skip_application_arguments() {
         Identifier::source_backed(source, SourceSpan::new(SourceId(17), Span::new(start, end)))
     };
     let selection = StaticMachineArgument {
-        path: Box::new([member(0, 8), member(10, 14), member(16, 21)]),
+        path: std::sync::Arc::from([member(0, 8), member(10, 14), member(16, 21)]),
         ..Default::default()
     };
     let exact = selection.selected_name(&trees).unwrap();
@@ -29,14 +29,14 @@ fn selected_names_retain_exact_paths_and_skip_application_arguments() {
         .text
         .retain(Arc::from("Envelope::<u32>::Body::<bool8>::Value"));
     let selected = |start, end, member| StaticMachineArgument {
-        path: Box::new([Identifier::source_backed(
+        path: std::sync::Arc::from([Identifier::source_backed(
             source,
             SourceSpan::new(SourceId(17), Span::new(start, end)),
         )]),
-        application: Some(Box::new(StaticSymbolApplication {
+        application: Some(std::sync::Arc::new(StaticSymbolApplication {
             member,
-            lifetime_arguments: Box::default(),
-            arguments: Box::default(),
+            lifetime_arguments: std::sync::Arc::from([]),
+            arguments: std::sync::Arc::from([]),
         })),
         ..Default::default()
     };

@@ -670,7 +670,7 @@ impl<'input> SideTableTyper<'input> {
                     && !app.arguments.is_empty()
                 {
                     let mut nested_args = Vec::with_capacity(app.arguments.len());
-                    for sub_arg in &app.arguments {
+                    for sub_arg in app.arguments.iter() {
                         self.type_argument_depth += 1;
                         let nested = self.lower_static_machine_argument(sub_arg, span);
                         self.type_argument_depth -= 1;
@@ -696,7 +696,7 @@ impl<'input> SideTableTyper<'input> {
                 let mut nested_args = Vec::new();
                 if let Some(app) = &argument.application {
                     nested_args.reserve(app.arguments.len());
-                    for sub_arg in &app.arguments {
+                    for sub_arg in app.arguments.iter() {
                         self.type_argument_depth += 1;
                         let nested = self.lower_static_machine_argument(sub_arg, span);
                         self.type_argument_depth -= 1;
@@ -777,7 +777,7 @@ impl<'input> SideTableTyper<'input> {
                     && !app.arguments.is_empty()
                 {
                     let mut nested_args = Vec::with_capacity(app.arguments.len());
-                    for sub_arg in &app.arguments {
+                    for sub_arg in app.arguments.iter() {
                         if let Some(sub_ty) = self.lower_static_machine_argument(sub_arg, span) {
                             nested_args.push(sub_ty.raw());
                         }
@@ -802,7 +802,7 @@ impl<'input> SideTableTyper<'input> {
             if let Some(app) = &argument.application
                 && !app.arguments.is_empty()
             {
-                for sub_arg in &app.arguments {
+                for sub_arg in app.arguments.iter() {
                     self.type_argument_depth += 1;
                     let _ = self.lower_static_machine_argument(sub_arg, span);
                     self.type_argument_depth -= 1;

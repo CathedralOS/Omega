@@ -728,7 +728,7 @@ impl ExpressionTable {
         let ExpressionNode::Call(call) = self.expressions.get_mut(expression) else {
             unreachable!("call kind was checked before acquiring the mutable page")
         };
-        call.operational_acknowledgement = acknowledgement;
+        std::sync::Arc::make_mut(call).operational_acknowledgement = acknowledgement;
         true
     }
 
@@ -742,7 +742,7 @@ impl ExpressionTable {
         let ExpressionNode::Call(call) = self.expressions.get_mut(expression) else {
             unreachable!("call kind was checked before acquiring the mutable page")
         };
-        call.is_runtime_invoke = true;
+        std::sync::Arc::make_mut(call).is_runtime_invoke = true;
         SetInvokeResult::Set
     }
 
@@ -807,7 +807,7 @@ pub enum ExpressionNode {
     Binary(TableBinaryExpression),
     Boolean(bool),
     Cast(Handle<TableCastExpression>),
-    Call(Box<TableCallExpression>),
+    Call(std::sync::Arc<TableCallExpression>),
     Float(FloatSpelling),
     UndeterminedNaN(numeric_literals::FloatFormat),
     Indexed(TableIndexedExpression),
@@ -819,10 +819,10 @@ pub enum ExpressionNode {
     // constant and lifetime arguments without invoking the declaration.
     Name {
         members: HandleSpan<Identifier>,
-        application: Option<Box<StaticSymbolApplication>>,
+        application: Option<std::sync::Arc<StaticSymbolApplication>>,
     },
     Range(TableRangeExpression),
-    RequirementBinding(Box<TableRequirementBinding>),
+    RequirementBinding(std::sync::Arc<TableRequirementBinding>),
     StructLiteral(Handle<TableStructLiteral>),
     String(source_text::SourceBytes),
     Unary(TableUnaryExpression),
@@ -1015,14 +1015,14 @@ pub struct TableMembershipExpression {
 pub struct TableMemberExpression {
     pub receiver: ExpressionHandle,
     pub access_source_span: SourceSpan,
-    pub qualifier: Option<Box<Identifier>>,
+    pub qualifier: Option<std::sync::Arc<Identifier>>,
     pub member: Identifier,
     /// Set on the read a positional pattern generates for one binding: the
     /// field at this place in the receiver's declaration order. `member` is
     /// then empty, because the pattern wrote a binding name and no field
     /// name, and a lookup by name must find nothing.
     pub position: Option<u32>,
-    pub case_variant: Option<Box<Identifier>>,
+    pub case_variant: Option<std::sync::Arc<Identifier>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1045,9 +1045,9 @@ pub struct TableCallExpression {
     pub target: Identifier,       // Final invoked member or function name.
     pub target_is_static: bool, // `true` for `Owner::call(...)`; `false` for receiver-dot or bare calls.
     pub is_runtime_invoke: bool, // `true` when authored with explicit `invoke callee(args)` syntax.
-    pub lifetime_arguments: Box<[Identifier]>, // Explicit `'a` arguments on the call site.
-    pub machine_arguments: Box<[StaticMachineArgument]>, // Explicit type/const/evidence arguments on `::<...>`.
-    pub arguments: HandleSpan<ExpressionHandle>,         // Value arguments in authored order.
+    pub lifetime_arguments: std::sync::Arc<[Identifier]>, // Explicit `'a` arguments on the call site.
+    pub machine_arguments: std::sync::Arc<[StaticMachineArgument]>, // Explicit type/const/evidence arguments on `::<...>`.
+    pub arguments: HandleSpan<ExpressionHandle>, // Value arguments in authored order.
     pub evidence_arguments: HandleSpan<Identifier>, // Proof-lane evidence arguments supplied to the call.
     pub operational_acknowledgement: language_core::CallOperationalAcknowledgement, // Caller-acknowledged suspend/block modalities.
 }
@@ -1062,13 +1062,20 @@ pub struct TableCallExpression {
 )]
 pub struct StaticMachineArgument {
     pub type_reference: crate::types::TypeReferenceHandle, // Valid when the argument is a structural type rather than a path/const/projection.
-    pub path: Box<[Identifier]>, // Scoped name segments before any `::<...>` application.
-    pub application: Option<Box<StaticSymbolApplication>>, // Present when `path` carries generic/lifetime arguments or a chained member.
+    pub path: std::sync::Arc<[Identifier]>, // Scoped name segments before any `::<...>` application.
+    pub application: Option<std::sync::Arc<StaticSymbolApplication>>, // Present when `path` carries generic/lifetime arguments or a chained member.
     pub const_literal: Option<numeric_literals::IntegerLiteral>, // Present when the argument is a bare integer constant.
     pub evidence_projection: Option<EvidenceProjection>, // Present when projecting a member from an evidence term (`term.member`).
 }
 
 impl StaticMachineArgument {
+    pub fn path_mut(&mut self) -> &mut [Identifier] {
+        if std::sync::Arc::get_mut(&mut self.path).is_none() {
+            self.path = std::sync::Arc::from(self.path.to_vec());
+        }
+        std::sync::Arc::get_mut(&mut self.path).expect("uniquely owned static argument path")
+    }
+
     /// Walk the written path in order, including members after an argument list.
     pub fn selected_members<'a>(
         &'a self,
@@ -1133,8 +1140,8 @@ impl StaticMachineArgument {
 )]
 pub struct StaticSymbolApplication {
     pub member: Handle<StaticMachineArgument>, // Chained `::Member` after `::<...>`, or invalid when this application terminates the path.
-    pub lifetime_arguments: Box<[Identifier]>, // Explicit lifetime arguments in authored order.
-    pub arguments: Box<[StaticMachineArgument]>, // Explicit type/const/evidence arguments in authored order.
+    pub lifetime_arguments: std::sync::Arc<[Identifier]>, // Explicit lifetime arguments in authored order.
+    pub arguments: std::sync::Arc<[StaticMachineArgument]>, // Explicit type/const/evidence arguments in authored order.
 }
 
 #[derive(

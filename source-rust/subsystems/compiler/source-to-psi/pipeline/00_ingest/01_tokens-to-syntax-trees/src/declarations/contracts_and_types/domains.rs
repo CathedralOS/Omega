@@ -428,10 +428,10 @@ fn parse_domain_access_policy<'tokens, 'source>(
 
 fn parse_policy_path<'tokens, 'source>(
     input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, Box<[Identifier]>> {
+) -> ParseResult<'tokens, 'source, std::sync::Arc<[Identifier]>> {
     let (head, mut input) = input.take_path_head()?;
     if !input.at_path_member() {
-        return Ok((Box::from([head]), input));
+        return Ok((std::sync::Arc::from([head]), input));
     }
     let mut route = vec![head];
     while input.at_path_member() {
@@ -440,7 +440,7 @@ fn parse_policy_path<'tokens, 'source>(
         route.push(member);
         input = after_member;
     }
-    Ok((route.into_boxed_slice(), input))
+    Ok((std::sync::Arc::from(route), input))
 }
 
 pub(crate) fn parse_data_access_policy<'tokens, 'source>(

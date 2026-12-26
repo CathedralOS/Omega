@@ -181,7 +181,7 @@ pub(super) fn lower_width_and_layout_forms(
                             }
                         }
                     }
-                    for sub_arg in &app.arguments {
+                    for sub_arg in app.arguments.iter() {
                         collect_width_parameters_in_static_arg(
                             context,
                             sub_arg,
@@ -208,7 +208,7 @@ pub(super) fn lower_width_and_layout_forms(
                         application: Some(app),
                         ..
                     } => {
-                        for arg in &app.arguments {
+                        for arg in app.arguments.iter() {
                             collect_width_parameters_in_static_arg(
                                 context,
                                 arg,
@@ -228,7 +228,7 @@ pub(super) fn lower_width_and_layout_forms(
                         for &arg in syntax.expressions.expression_handles(call.arguments) {
                             collect_width_parameters_in_expr(context, arg, const_params, used);
                         }
-                        for arg in &call.machine_arguments {
+                        for arg in call.machine_arguments.iter() {
                             collect_width_parameters_in_static_arg(
                                 context,
                                 arg,
