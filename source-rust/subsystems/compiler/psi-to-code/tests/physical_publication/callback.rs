@@ -410,7 +410,11 @@ fn check_layout_fixups(program: &machine_code::ResolvedMachineProgram) {
             .iter_mut()
             .flat_map(|function| &mut function.blocks)
             .flat_map(|block| &mut block.instructions)
-            .filter_map(|row| row.normalized_foreign_call_fixup.as_deref_mut())
+            .filter_map(|row| {
+                row.normalized_foreign_call_fixup
+                    .as_mut()
+                    .map(Arc::make_mut)
+            })
             .find(|fixup| !fixup.callbacks.is_empty())
             .expect("the registrar calls an import and materializes the callback");
         edit(registrar);

@@ -188,7 +188,7 @@ fn make_call_inst(
         offset,
         bytes: bytes.into(),
         branch: None,
-        internal_machine_fixup: Some(Box::new(FunctionFragmentInternalMachineFixup {
+        internal_machine_fixup: Some(std::sync::Arc::new(FunctionFragmentInternalMachineFixup {
             kind,
             state: FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
             callee,
@@ -322,11 +322,13 @@ fn adjacent_tail_requires_a_nonempty_prefix_and_an_exact_direct_branch() {
     let operation = OperationId::new(1).unwrap();
     let direct = forwarding_fragment(caller, callee, true);
     let mut malformed = direct.clone();
-    malformed.blocks[0].instructions[1]
-        .internal_machine_fixup
-        .as_mut()
-        .unwrap()
-        .addend = 4;
+    std::sync::Arc::make_mut(
+        malformed.blocks[0].instructions[1]
+            .internal_machine_fixup
+            .as_mut()
+            .unwrap(),
+    )
+    .addend = 4;
     let trampoline = make_fragment(
         caller,
         vec![make_call_inst(
@@ -421,14 +423,15 @@ fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
     instruction.alternative.family = selected_instructions::MachineAlternativeFamily::ImageAddress;
     instruction.bytes = (vec![0x48, 0x8d, 0x05, 0, 0, 0, 0]).into();
     instruction.provenance.operations.push(merged_operation);
-    instruction.image_address_fixup =
-        Some(Box::new(machine_code::FunctionFragmentImageAddressFixup {
+    instruction.image_address_fixup = Some(std::sync::Arc::new(
+        machine_code::FunctionFragmentImageAddressFixup {
             reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
                 operation: literal_operation,
                 place: semantic_vocabulary::PlaceId::new(1).unwrap(),
             },
             fields: machine_code::ImageAddressFields::X86_64Relative32 { patch_offset: 3 },
-        }));
+        },
+    ));
     let mut plan = make_plan(
         target::NativeTarget::linux_x64(),
         machine,
@@ -677,7 +680,7 @@ fn fixed_activation_plan_disables_trampoline_threading() {
         boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
         ordinal: 0,
     };
-    fixed_call.normalized_foreign_call_fixup = Some(Box::new(
+    fixed_call.normalized_foreign_call_fixup = Some(std::sync::Arc::new(
         FunctionFragmentNormalizedForeignCallFixup {
             kind: FunctionFragmentNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
             state: FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1,

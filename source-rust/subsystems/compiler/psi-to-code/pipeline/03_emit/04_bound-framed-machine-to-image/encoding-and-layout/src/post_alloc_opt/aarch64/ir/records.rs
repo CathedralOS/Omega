@@ -993,7 +993,7 @@ mod tests {
                            branch: Option<Branch>,
                            control: FunctionFragmentControlProvenance| {
                 let mut r = make_row(next_inst, 0, bytes, control);
-                r.branch = branch.map(Box::new);
+                r.branch = branch.map(std::sync::Arc::new);
                 next_inst += 1;
                 r
             };
@@ -1047,7 +1047,7 @@ mod tests {
             let mut add_x3_row = row(add_x3, None, FunctionFragmentControlProvenance::None);
             if attach_fixup {
                 add_x3_row.image_address_fixup =
-                    Some(Box::new(FunctionFragmentImageAddressFixup {
+                    Some(std::sync::Arc::new(FunctionFragmentImageAddressFixup {
                         reference: SelectedImageAddressReference::RetainedEntryStorageStart,
                         fields: ImageAddressFields::Aarch64PageAddress {
                             page_patch_offset: 0,

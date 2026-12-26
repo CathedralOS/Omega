@@ -24,7 +24,7 @@ pub enum FunctionFragmentControlProvenance {
     },
     None,
     Jump {
-        successor: Box<FunctionFragmentSuccessorProvenance>,
+        successor: std::sync::Arc<FunctionFragmentSuccessorProvenance>,
     },
     InternalCall {
         target: selected_instructions::SelectedCallTarget,
@@ -42,8 +42,8 @@ pub enum FunctionFragmentControlProvenance {
     },
     ConditionalBranch {
         predicate: FunctionFragmentConditionalBranchPredicate,
-        when_taken: Box<FunctionFragmentSuccessorProvenance>,
-        when_fallthrough: Box<FunctionFragmentSuccessorProvenance>,
+        when_taken: std::sync::Arc<FunctionFragmentSuccessorProvenance>,
+        when_fallthrough: std::sync::Arc<FunctionFragmentSuccessorProvenance>,
     },
     Return {
         psi_return_edge: EdgeId,

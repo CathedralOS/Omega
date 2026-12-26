@@ -262,7 +262,7 @@ mod tests {
         let ret = 0xd65f_03c0u32.to_le_bytes().to_vec();
         let make_branch = |taken: u32, fall: u32| {
             let mut row = make_row(1, 4, b_lo.clone(), Control::None);
-            row.branch = Some(Box::new(Branch::Conditional(Conditional {
+            row.branch = Some(std::sync::Arc::new(Branch::Conditional(Conditional {
                 predicate: Predicate::U64LessThanV1,
                 source_block: SelectedBlockId(0),
                 when_taken_edge: EdgeId::new(1),

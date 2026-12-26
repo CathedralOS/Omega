@@ -209,7 +209,7 @@ fn thread_one_function(
             }
             .ok_or(Error::MissingTargetBlock(target_id))?;
             let row = &mut function.blocks[block_idx].instructions[row_idx];
-            let Some(branch) = row.branch.as_deref_mut() else {
+            let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) else {
                 return Err(Error::MalformedBranch(row.instruction));
             };
             let elided_jump =

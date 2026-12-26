@@ -93,7 +93,7 @@ fn replay_checks_foreign_call_import_identity_and_callback_offsets() {
         bytes: (vec![0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0]).into(),
         branch: None,
         internal_machine_fixup: None,
-        normalized_foreign_call_fixup: Some(Box::new(SelectedFormNormalizedForeignCallFixup {
+        normalized_foreign_call_fixup: Some(std::sync::Arc::new(SelectedFormNormalizedForeignCallFixup {
             kind: SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
             state: SelectedFormNormalizedForeignCallFixupState::UnresolvedImportFieldV1,
             boundary,
@@ -115,16 +115,13 @@ fn replay_checks_foreign_call_import_identity_and_callback_offsets() {
     let mut span = super::emit_instruction(&origin, &row, row.offset).unwrap();
     super::validate::check_instruction_span(&origin, &row, &span).unwrap();
     let original = span.normalized_foreign_call_fixup.clone();
-    span.normalized_foreign_call_fixup.as_mut().unwrap().ordinal += 1;
+    std::sync::Arc::make_mut(span.normalized_foreign_call_fixup.as_mut().unwrap()).ordinal += 1;
     assert!(
         super::validate::check_instruction_span(&origin, &row, &span).is_err(),
         "changed import"
     );
     span.normalized_foreign_call_fixup = original;
-    span.normalized_foreign_call_fixup
-        .as_mut()
-        .unwrap()
-        .callbacks[0]
+    std::sync::Arc::make_mut(span.normalized_foreign_call_fixup.as_mut().unwrap()).callbacks[0]
         .code_function_offset += 1;
     assert!(
         super::validate::check_instruction_span(&origin, &row, &span).is_err(),
@@ -176,7 +173,7 @@ fn row(bytes: Vec<u8>, fixup: SelectedFormInternalMachineFixup) -> ResolvedSelec
         offset: 37,
         bytes: bytes.into(),
         branch: None,
-        internal_machine_fixup: Some(Box::new(fixup)),
+        internal_machine_fixup: Some(std::sync::Arc::new(fixup)),
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
     }

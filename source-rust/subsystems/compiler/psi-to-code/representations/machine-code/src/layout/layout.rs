@@ -158,10 +158,11 @@ pub struct ResolvedSelectedFormRow {
     pub alternative: MachineAlternativeKey,
     pub offset: u64,
     pub bytes: crate::InstructionBytes,
-    pub branch: Option<Box<ResolvedBranchEvidence>>,
-    pub internal_machine_fixup: Option<Box<SelectedFormInternalMachineFixup>>, // Owned only by relocation-bearing rows
-    pub normalized_foreign_call_fixup: Option<Box<SelectedFormNormalizedForeignCallFixup>>, // Bound to declared import symbol during object construction
-    pub image_address_fixup: Option<Box<SelectedFormImageAddressFixup>>, // Row-relative byte-literal address bound during object construction
+    pub branch: Option<std::sync::Arc<ResolvedBranchEvidence>>,
+    pub internal_machine_fixup: Option<std::sync::Arc<SelectedFormInternalMachineFixup>>, // Owned only by relocation-bearing rows
+    pub normalized_foreign_call_fixup:
+        Option<std::sync::Arc<SelectedFormNormalizedForeignCallFixup>>, // Bound to declared import symbol during object construction
+    pub image_address_fixup: Option<std::sync::Arc<SelectedFormImageAddressFixup>>, // Row-relative byte-literal address bound during object construction
 }
 
 impl ResolvedSelectedFormRow {

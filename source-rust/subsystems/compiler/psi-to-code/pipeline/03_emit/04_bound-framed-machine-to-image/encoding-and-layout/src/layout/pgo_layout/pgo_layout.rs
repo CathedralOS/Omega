@@ -566,7 +566,8 @@ fn reorder_fragment_into<'controls>(
             .instructions
             .last_mut()
             .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
-        let Some(FunctionFragmentBranchEvidence::Conditional(cond)) = row.branch.as_deref_mut()
+        let Some(FunctionFragmentBranchEvidence::Conditional(cond)) =
+            row.branch.as_mut().map(std::sync::Arc::make_mut)
         else {
             return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
         };
@@ -774,12 +775,20 @@ fn shift_row_fixups_signed(
     row: &mut FunctionFragmentInstructionSpan,
     delta: i128,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    if let Some(fixup) = &mut row.internal_machine_fixup {
+    if let Some(fixup) = row
+        .internal_machine_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         shift_signed(&mut fixup.opcode_function_offset, delta)?;
         shift_signed(&mut fixup.patch_function_offset, delta)?;
         shift_signed(&mut fixup.reference_function_offset, delta)?;
     }
-    if let Some(fixup) = &mut row.normalized_foreign_call_fixup {
+    if let Some(fixup) = row
+        .normalized_foreign_call_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         shift_signed(&mut fixup.opcode_function_offset, delta)?;
         shift_signed(&mut fixup.patch_function_offset, delta)?;
         shift_signed(&mut fixup.reference_function_offset, delta)?;
@@ -799,7 +808,11 @@ fn shift_row_fixups_signed(
             }
         }
     }
-    if let Some(fixup) = &mut row.image_address_fixup {
+    if let Some(fixup) = row
+        .image_address_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         match &mut fixup.fields {
             machine_code::ImageAddressFields::X86_64Relative32 { patch_offset } => {
                 shift_signed(patch_offset, delta)?;

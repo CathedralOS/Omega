@@ -1954,12 +1954,20 @@ fn shift_row_fixups_signed(
     row: &mut FunctionFragmentInstructionSpan,
     delta: i128,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    if let Some(fixup) = &mut row.internal_machine_fixup {
+    if let Some(fixup) = row
+        .internal_machine_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         shift_signed(&mut fixup.opcode_function_offset, delta)?;
         shift_signed(&mut fixup.patch_function_offset, delta)?;
         shift_signed(&mut fixup.reference_function_offset, delta)?;
     }
-    if let Some(fixup) = &mut row.normalized_foreign_call_fixup {
+    if let Some(fixup) = row
+        .normalized_foreign_call_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         shift_signed(&mut fixup.opcode_function_offset, delta)?;
         shift_signed(&mut fixup.patch_function_offset, delta)?;
         shift_signed(&mut fixup.reference_function_offset, delta)?;
@@ -1979,7 +1987,11 @@ fn shift_row_fixups_signed(
             }
         }
     }
-    if let Some(fixup) = &mut row.image_address_fixup {
+    if let Some(fixup) = row
+        .image_address_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         match &mut fixup.fields {
             machine_code::ImageAddressFields::X86_64Relative32 { patch_offset } => {
                 shift_signed(patch_offset, delta)?;
@@ -2131,24 +2143,26 @@ mod worklist_liveness_tests {
             cbz_x2.to_le_bytes().to_vec(),
             FunctionFragmentControlProvenance::None,
         );
-        cbz_row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
-            FunctionFragmentConditionalBranchEvidence {
-                predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                source_block: SelectedBlockId(0),
-                when_taken_edge: None,
-                when_taken_block: SelectedBlockId(1),
-                when_taken_offset: 0,
-                when_fallthrough_edge: None,
-                when_fallthrough_block: SelectedBlockId(2),
-                when_fallthrough_offset: 0,
-                byte_displacement: 0,
-                decoded_effects: std::sync::Arc::new(MachineEncodedEffects::fallthrough_v1(
-                    vec![],
-                    vec![],
-                )),
-                decoded_register_reads: std::sync::Arc::from([]),
-            },
-        )));
+        cbz_row.branch = Some(std::sync::Arc::new(
+            FunctionFragmentBranchEvidence::Conditional(
+                FunctionFragmentConditionalBranchEvidence {
+                    predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                    source_block: SelectedBlockId(0),
+                    when_taken_edge: None,
+                    when_taken_block: SelectedBlockId(1),
+                    when_taken_offset: 0,
+                    when_fallthrough_edge: None,
+                    when_fallthrough_block: SelectedBlockId(2),
+                    when_fallthrough_offset: 0,
+                    byte_displacement: 0,
+                    decoded_effects: std::sync::Arc::new(MachineEncodedEffects::fallthrough_v1(
+                        vec![],
+                        vec![],
+                    )),
+                    decoded_register_reads: std::sync::Arc::from([]),
+                },
+            ),
+        ));
         let mut cbz_frag = FunctionFragment {
             machine: MachineId::new(1).unwrap(),
             attachment: None,

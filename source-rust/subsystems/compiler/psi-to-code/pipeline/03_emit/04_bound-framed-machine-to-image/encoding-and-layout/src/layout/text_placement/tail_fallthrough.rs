@@ -44,7 +44,7 @@ pub(crate) fn elide_adjacent_tail(
     else {
         return;
     };
-    let Some(fixup) = tail.internal_machine_fixup.as_deref_mut() else {
+    let Some(fixup) = tail.internal_machine_fixup.as_deref() else {
         return;
     };
     // Require a real instruction before the transfer in this block. A
@@ -76,7 +76,13 @@ pub(crate) fn elide_adjacent_tail(
     {
         return;
     }
-    fixup.patch_byte_width = 0;
+    if let Some(fixup) = tail
+        .internal_machine_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
+        fixup.patch_byte_width = 0;
+    }
     tail.bytes.clear();
     block.byte_count -= 4;
     fragment.byte_count -= 4;

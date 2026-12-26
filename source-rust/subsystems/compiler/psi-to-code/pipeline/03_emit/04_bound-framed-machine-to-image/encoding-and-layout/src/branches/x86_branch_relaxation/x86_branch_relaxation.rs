@@ -773,7 +773,9 @@ pub(super) fn reflow_production_function(
                 BranchTargets::Jump(target_block) => {
                     let target = block_offsets.lookup(target_block)?;
                     let row = &mut function.blocks[block_index].instructions[row_index];
-                    let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref_mut() else {
+                    let Some(ResolvedBranchEvidence::Jump(jump)) =
+                        row.branch.as_mut().map(std::sync::Arc::make_mut)
+                    else {
                         return Err(malformed(row.instruction));
                     };
                     let end = advance(row.offset, row.bytes.len())?;
@@ -809,7 +811,7 @@ pub(super) fn reflow_production_function(
                     let fallthrough_offset = block_offsets.lookup(fallthrough)?;
                     let row = &mut function.blocks[block_index].instructions[row_index];
                     let Some(ResolvedBranchEvidence::Conditional(branch)) =
-                        row.branch.as_deref_mut()
+                        row.branch.as_mut().map(std::sync::Arc::make_mut)
                     else {
                         return Err(malformed(row.instruction));
                     };

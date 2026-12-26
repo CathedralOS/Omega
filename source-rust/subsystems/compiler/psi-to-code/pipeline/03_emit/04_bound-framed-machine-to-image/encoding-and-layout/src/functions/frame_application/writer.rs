@@ -122,13 +122,25 @@ pub(super) fn shift_row_fixups(
     if shift == 0 {
         return Ok(());
     }
-    if let Some(fixup) = &mut row.internal_machine_fixup {
+    if let Some(fixup) = row
+        .internal_machine_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         shift_fixup(fixup, shift)?;
     }
-    if let Some(fixup) = &mut row.normalized_foreign_call_fixup {
+    if let Some(fixup) = row
+        .normalized_foreign_call_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         shift_foreign_fixup(fixup, shift)?;
     }
-    if let Some(fixup) = &mut row.image_address_fixup {
+    if let Some(fixup) = row
+        .image_address_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         fixup.fields = fixup
             .fields
             .shifted(shift)

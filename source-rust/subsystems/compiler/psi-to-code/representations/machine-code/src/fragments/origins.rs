@@ -69,8 +69,8 @@ pub struct FragmentInstructionMetadata {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FragmentInstructionOrigin {
     pub id: SelectedInstructionId,
-    pub provenance: Option<Box<SelectedInstructionProvenance>>, // `None` means empty provenance; avoids heap allocation for ordinary instructions.
-    pub metadata: Option<Box<FragmentInstructionMetadata>>, // `None` means `control = None`, no call/image fixup, and `import_free = false`.
+    pub provenance: Option<std::sync::Arc<SelectedInstructionProvenance>>, // `None` means empty provenance; avoids heap allocation for ordinary instructions.
+    pub metadata: Option<std::sync::Arc<FragmentInstructionMetadata>>, // `None` means `control = None`, no call/image fixup, and `import_free = false`.
 }
 
 const DEFAULT_CONTROL: FunctionFragmentControlProvenance = FunctionFragmentControlProvenance::None;
@@ -85,14 +85,14 @@ impl FragmentInstructionOrigin {
         image_reference: Option<SelectedImageAddressReference>,
         import_free: Result<bool, ResolvedFragmentEmissionError>,
     ) -> Self {
-        let provenance = (!provenance.is_empty()).then(|| Box::new(provenance));
+        let provenance = (!provenance.is_empty()).then(|| std::sync::Arc::new(provenance));
         let metadata = (control != Ok(FunctionFragmentControlProvenance::None)
             || callee.is_some()
             || foreign.is_some()
             || image_reference.is_some()
             || import_free != Ok(false))
         .then(|| {
-            Box::new(FragmentInstructionMetadata {
+            std::sync::Arc::new(FragmentInstructionMetadata {
                 control,
                 callee,
                 foreign,

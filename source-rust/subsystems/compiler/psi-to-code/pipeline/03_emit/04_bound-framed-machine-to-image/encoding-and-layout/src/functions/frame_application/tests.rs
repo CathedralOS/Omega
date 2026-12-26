@@ -87,7 +87,7 @@ fn apply_frame_protocol_to_fragments(
                     ));
                 rows.instructions.push(ResolvedSelectedFormRow { instruction: row.instruction, alternative: row.alternative, offset: row.offset,
                     bytes: row.bytes.clone(), branch: row.branch.clone(), image_address_fixup: None, normalized_foreign_call_fixup: None,
-                    internal_machine_fixup: fixup.map(|f| Box::new(machine_code::SelectedFormInternalMachineFixup {
+                    internal_machine_fixup: fixup.map(|f| std::sync::Arc::new(machine_code::SelectedFormInternalMachineFixup {
                         kind: f.kind, state: machine_code::SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1,
                         callee: f.callee, opcode_row_offset: (f.opcode_function_offset - row.offset).try_into().unwrap(),
                         patch_row_offset: (f.patch_function_offset - row.offset).try_into().unwrap(),
@@ -268,7 +268,7 @@ fn source_plan() -> FunctionFragmentEmissionPlan {
         offset: 0,
         bytes: (vec![0xe8, 0, 0, 0, 0]).into(),
         branch: None,
-        internal_machine_fixup: Some(Box::new(FunctionFragmentInternalMachineFixup {
+        internal_machine_fixup: Some(std::sync::Arc::new(FunctionFragmentInternalMachineFixup {
             kind: FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
             state: FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
             callee,
@@ -616,7 +616,7 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             let mut call = function.blocks[0].instructions[0].clone();
             call.instruction = SelectedInstructionId(5);
             call.offset = 2;
-            let fixup = call.internal_machine_fixup.as_mut().unwrap();
+            let fixup = std::sync::Arc::make_mut(call.internal_machine_fixup.as_mut().unwrap());
             fixup.opcode_function_offset += 2;
             fixup.patch_function_offset += 2;
             fixup.reference_function_offset += 2;
@@ -625,21 +625,23 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             branch.bytes = (encoded.bytes().to_vec()).into();
             branch.internal_machine_fixup = None;
             branch.control = FunctionFragmentControlProvenance::None;
-            branch.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate,
-                    source_block: SelectedBlockId(1),
-                    when_taken_edge: semantic.then(|| EdgeId::new(2).unwrap()),
-                    when_taken_block: SelectedBlockId(3),
-                    when_taken_offset: (padding + 3) as u64,
-                    when_fallthrough_edge: semantic.then(|| EdgeId::new(3).unwrap()),
-                    when_fallthrough_block: SelectedBlockId(2),
-                    when_fallthrough_offset: 2,
-                    byte_displacement: padding + 1,
-                    decoded_register_reads: encoded.footprint().register_reads.clone().into(),
-                    decoded_effects: encoded.footprint().encoded.clone().into(),
-                },
-            )));
+            branch.branch = Some(std::sync::Arc::new(
+                FunctionFragmentBranchEvidence::Conditional(
+                    FunctionFragmentConditionalBranchEvidence {
+                        predicate,
+                        source_block: SelectedBlockId(1),
+                        when_taken_edge: semantic.then(|| EdgeId::new(2).unwrap()),
+                        when_taken_block: SelectedBlockId(3),
+                        when_taken_offset: (padding + 3) as u64,
+                        when_fallthrough_edge: semantic.then(|| EdgeId::new(3).unwrap()),
+                        when_fallthrough_block: SelectedBlockId(2),
+                        when_fallthrough_offset: 2,
+                        byte_displacement: padding + 1,
+                        decoded_register_reads: encoded.footprint().register_reads.clone().into(),
+                        decoded_effects: encoded.footprint().encoded.clone().into(),
+                    },
+                ),
+            ));
             let mut filler = branch.clone();
             filler.instruction = SelectedInstructionId(3);
             filler.offset = 7;
@@ -816,7 +818,7 @@ fn aarch64_source(
             ),
         },
     );
-    call.internal_machine_fixup = Some(Box::new(FunctionFragmentInternalMachineFixup {
+    call.internal_machine_fixup = Some(std::sync::Arc::new(FunctionFragmentInternalMachineFixup {
         kind: FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
         state: FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
         callee,
@@ -884,7 +886,11 @@ fn aarch64_source(
             let start = offset;
             for row in &mut rows {
                 row.offset = offset;
-                if let Some(fixup) = &mut row.internal_machine_fixup {
+                if let Some(fixup) = row
+                    .internal_machine_fixup
+                    .as_mut()
+                    .map(std::sync::Arc::make_mut)
+                {
                     fixup.opcode_function_offset = offset;
                     fixup.patch_function_offset = offset;
                     fixup.reference_function_offset = offset;
@@ -928,8 +934,8 @@ fn aarch64_source(
     )
     .unwrap();
     row.bytes = (encoded.bytes().to_vec()).into();
-    row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
-        FunctionFragmentConditionalBranchEvidence {
+    row.branch = Some(std::sync::Arc::new(
+        FunctionFragmentBranchEvidence::Conditional(FunctionFragmentConditionalBranchEvidence {
             predicate: conditional.predicate,
             source_block: SelectedBlockId(branch_block),
             when_taken_edge: EdgeId::new(2),
@@ -941,8 +947,8 @@ fn aarch64_source(
             byte_displacement: displacement,
             decoded_register_reads: encoded.footprint().register_reads.clone().into(),
             decoded_effects: encoded.footprint().encoded.clone().into(),
-        },
-    )));
+        }),
+    ));
     function.bytes = function
         .instructions()
         .flat_map(|row| row.bytes.to_vec())
@@ -1153,7 +1159,8 @@ fn placed_cbnz_preserves_the_encoded_register_and_backward_target() {
     let mut source = aarch64_source(&AARCH64_CONDITIONALS[0], 4, 32, true);
     let function = &mut source.functions[0];
     let row = &mut function.blocks[1].instructions[0];
-    let Some(FunctionFragmentBranchEvidence::Conditional(branch)) = row.branch.as_deref_mut()
+    let Some(FunctionFragmentBranchEvidence::Conditional(branch)) =
+        row.branch.as_mut().map(std::sync::Arc::make_mut)
     else {
         panic!("expected conditional");
     };
@@ -1233,8 +1240,11 @@ fn current_branch_readback_refuses_changed_targets_bytes_and_rosters() {
     changed.bytes[0] ^= 0x20;
     assert!(check(&origins, &changed).is_err());
     let mut changed = original.clone();
-    let FunctionFragmentBranchEvidence::Conditional(branch) =
-        changed.branch.as_deref_mut().unwrap()
+    let FunctionFragmentBranchEvidence::Conditional(branch) = changed
+        .branch
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
     else {
         panic!("conditional fixture")
     };
@@ -1272,7 +1282,7 @@ fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
     let encoding =
         isa_x86_64::encode_x86_64_selected_jump_form(physical(), row.alternative, 0).unwrap();
     row.control = FunctionFragmentControlProvenance::Jump {
-        successor: Box::new(machine_code::FunctionFragmentSuccessorProvenance {
+        successor: std::sync::Arc::new(machine_code::FunctionFragmentSuccessorProvenance {
             role: selected_instructions::SelectedSuccessorRole::Semantic,
             psi_edge: Some(EdgeId::new(2).unwrap()),
             block: next,
@@ -1281,7 +1291,7 @@ fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
             work: vec![],
         }),
     };
-    row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Jump(
+    row.branch = Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
         machine_code::ResolvedJumpEvidence {
             source_block: first,
             target_edge: Some(EdgeId::new(2).unwrap()),
@@ -1372,7 +1382,7 @@ fn check_loop_entry(elide_jump: bool) {
         alternative: jump_alt,
         offset: 3,
         bytes: (jump_bytes).into(),
-        branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
+        branch: Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
             machine_code::ResolvedJumpEvidence {
                 source_block: b1,
                 target_edge: Some(EdgeId::new(2).unwrap()),
@@ -1387,7 +1397,7 @@ fn check_loop_entry(elide_jump: bool) {
         image_address_fixup: None,
         provenance: SelectedInstructionProvenance::default(),
         control: FunctionFragmentControlProvenance::Jump {
-            successor: Box::new(machine_code::FunctionFragmentSuccessorProvenance {
+            successor: std::sync::Arc::new(machine_code::FunctionFragmentSuccessorProvenance {
                 role: selected_instructions::SelectedSuccessorRole::Semantic,
                 psi_edge: Some(EdgeId::new(2).unwrap()),
                 block: jump_target,
@@ -1426,21 +1436,23 @@ fn check_loop_entry(elide_jump: bool) {
         alternative: cond_alt,
         offset: header_offset + 4,
         bytes: (cond_enc.bytes().to_vec()).into(),
-        branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
-            FunctionFragmentConditionalBranchEvidence {
-                predicate: machine_code::FunctionFragmentConditionalBranchPredicate::NonZeroV1,
-                source_block: b2,
-                when_taken_edge: Some(EdgeId::new(3).unwrap()),
-                when_taken_block: b2,
-                when_taken_offset: header_offset,
-                when_fallthrough_edge: Some(EdgeId::new(4).unwrap()),
-                when_fallthrough_block: b3,
-                when_fallthrough_offset: header_offset + 6,
-                byte_displacement: -6,
-                decoded_effects: cond_enc.footprint().encoded.clone().into(),
-                decoded_register_reads: cond_enc.footprint().register_reads.clone().into(),
-            },
-        ))),
+        branch: Some(std::sync::Arc::new(
+            FunctionFragmentBranchEvidence::Conditional(
+                FunctionFragmentConditionalBranchEvidence {
+                    predicate: machine_code::FunctionFragmentConditionalBranchPredicate::NonZeroV1,
+                    source_block: b2,
+                    when_taken_edge: Some(EdgeId::new(3).unwrap()),
+                    when_taken_block: b2,
+                    when_taken_offset: header_offset,
+                    when_fallthrough_edge: Some(EdgeId::new(4).unwrap()),
+                    when_fallthrough_block: b3,
+                    when_fallthrough_offset: header_offset + 6,
+                    byte_displacement: -6,
+                    decoded_effects: cond_enc.footprint().encoded.clone().into(),
+                    decoded_register_reads: cond_enc.footprint().register_reads.clone().into(),
+                },
+            ),
+        )),
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,

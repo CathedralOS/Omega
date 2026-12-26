@@ -516,10 +516,10 @@ fn resolve_row(
 ) -> Result<
     (
         machine_code::InstructionBytes,
-        Option<Box<ResolvedBranchEvidence>>,
-        Option<Box<SelectedFormInternalMachineFixup>>,
-        Option<Box<SelectedFormNormalizedForeignCallFixup>>,
-        Option<Box<SelectedFormImageAddressFixup>>,
+        Option<std::sync::Arc<ResolvedBranchEvidence>>,
+        Option<std::sync::Arc<SelectedFormInternalMachineFixup>>,
+        Option<std::sync::Arc<SelectedFormNormalizedForeignCallFixup>>,
+        Option<std::sync::Arc<SelectedFormImageAddressFixup>>,
     ),
     Error,
 > {
@@ -544,7 +544,7 @@ fn resolve_row(
         ) => Ok((
             machine_code::InstructionBytes::from_slice(bytes),
             None,
-            Some(Box::new(validate_internal_fixup(
+            Some(std::sync::Arc::new(validate_internal_fixup(
                 architecture,
                 instruction,
                 instruction_offset,
@@ -563,7 +563,7 @@ fn resolve_row(
                 machine_code::InstructionBytes::from_slice(bytes),
                 None,
                 None,
-                Some(Box::new(fixup.as_ref().clone())),
+                Some(std::sync::Arc::clone(fixup)),
                 None,
             ))
         }
@@ -575,7 +575,7 @@ fn resolve_row(
             None,
             None,
             None,
-            Some(Box::new(validate_image_address_fixup(
+            Some(std::sync::Arc::new(validate_image_address_fixup(
                 instruction,
                 bytes,
                 **fixup,
@@ -833,7 +833,7 @@ fn resolve_branch(
 ) -> Result<
     (
         machine_code::InstructionBytes,
-        Option<Box<ResolvedBranchEvidence>>,
+        Option<std::sync::Arc<ResolvedBranchEvidence>>,
     ),
     Error,
 > {
@@ -875,7 +875,7 @@ fn resolve_branch(
             }
             return Ok((
                 machine_code::InstructionBytes::empty(),
-                Some(Box::new(ResolvedBranchEvidence::Jump(
+                Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
                     ResolvedJumpEvidence {
                         source_block: block.id,
                         target_edge: successor.psi_edge,
@@ -913,7 +913,7 @@ fn resolve_branch(
         }
         return Ok((
             machine_code::InstructionBytes::from_vec(bytes),
-            Some(Box::new(ResolvedBranchEvidence::Jump(
+            Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
                 ResolvedJumpEvidence {
                     source_block: block.id,
                     target_edge: successor.psi_edge,
@@ -994,7 +994,7 @@ fn resolve_branch(
     }
     Ok((
         machine_code::InstructionBytes::from_vec(bytes),
-        Some(Box::new(ResolvedBranchEvidence::Conditional(
+        Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
             ResolvedConditionalBranchEvidence {
                 predicate,
                 source_block: block.id,

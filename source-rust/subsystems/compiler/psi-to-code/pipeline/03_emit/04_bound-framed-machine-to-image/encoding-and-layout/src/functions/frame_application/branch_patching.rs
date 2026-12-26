@@ -345,13 +345,13 @@ pub(crate) fn patch_branches(
             };
             let machine = function.machine;
             let row = &mut function.blocks[block_index].instructions[row_index];
-            let Some(branch) = row.branch.as_mut() else {
+            let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) else {
                 return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
             };
             if row.bytes.is_empty() {
                 if architecture == Architecture::Aarch64
                     && controls.is_fallthrough_guard(row.instruction)
-                    && let FunctionFragmentBranchEvidence::Conditional(condition) = branch.as_mut()
+                    && let FunctionFragmentBranchEvidence::Conditional(condition) = branch
                 {
                     rewrite_branch_coordinates(
                         row.instruction,
@@ -364,7 +364,7 @@ pub(crate) fn patch_branches(
                     )?;
                     continue;
                 }
-                let FunctionFragmentBranchEvidence::Jump(jump) = branch.as_mut() else {
+                let FunctionFragmentBranchEvidence::Jump(jump) = branch else {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
                 };
                 let target = resolved_offsets.0;
@@ -388,7 +388,7 @@ pub(crate) fn patch_branches(
                 .get(row.instruction)
                 .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
                 .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
-            let target = match branch.as_mut() {
+            let target = match branch {
                 FunctionFragmentBranchEvidence::Jump(branch) => {
                     let target = resolved_offsets.0;
                     let reference = match architecture {
@@ -628,12 +628,20 @@ fn shift_row_fixups_signed(
     row: &mut FunctionFragmentInstructionSpan,
     delta: i128,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    if let Some(fixup) = &mut row.internal_machine_fixup {
+    if let Some(fixup) = row
+        .internal_machine_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         shift_signed(&mut fixup.opcode_function_offset, delta)?;
         shift_signed(&mut fixup.patch_function_offset, delta)?;
         shift_signed(&mut fixup.reference_function_offset, delta)?;
     }
-    if let Some(fixup) = &mut row.normalized_foreign_call_fixup {
+    if let Some(fixup) = row
+        .normalized_foreign_call_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         shift_signed(&mut fixup.opcode_function_offset, delta)?;
         shift_signed(&mut fixup.patch_function_offset, delta)?;
         shift_signed(&mut fixup.reference_function_offset, delta)?;
@@ -653,7 +661,11 @@ fn shift_row_fixups_signed(
             }
         }
     }
-    if let Some(fixup) = &mut row.image_address_fixup {
+    if let Some(fixup) = row
+        .image_address_fixup
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    {
         match &mut fixup.fields {
             machine_code::ImageAddressFields::X86_64Relative32 { patch_offset } => {
                 shift_signed(patch_offset, delta)?;
@@ -936,7 +948,7 @@ mod loop_header_set_tests {
                 bytes: (vec![0xe9, 0, 0, 0, 0]).into(),
                 provenance: SelectedInstructionProvenance::default(),
                 control: FunctionFragmentControlProvenance::None,
-                branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
+                branch: Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
                     ResolvedJumpEvidence {
                         source_block: SelectedBlockId(ids[3]),
                         target_edge: None,

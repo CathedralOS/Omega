@@ -854,23 +854,28 @@ fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
             je_stub.to_vec(),
             FunctionFragmentControlProvenance::None,
         );
-        row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
-            FunctionFragmentConditionalBranchEvidence {
-                predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                source_block: SelectedBlockId(src),
-                when_taken_edge: None,
-                when_taken_block: SelectedBlockId(taken),
-                when_taken_offset: 0,
-                when_fallthrough_edge: None,
-                when_fallthrough_block: SelectedBlockId(fall),
-                when_fallthrough_offset: 0,
-                byte_displacement: 0,
-                decoded_effects: std::sync::Arc::new(
-                    selected_instructions::MachineEncodedEffects::fallthrough_v1(vec![], vec![]),
-                ),
-                decoded_register_reads: std::sync::Arc::from([]),
-            },
-        )));
+        row.branch = Some(std::sync::Arc::new(
+            FunctionFragmentBranchEvidence::Conditional(
+                FunctionFragmentConditionalBranchEvidence {
+                    predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                    source_block: SelectedBlockId(src),
+                    when_taken_edge: None,
+                    when_taken_block: SelectedBlockId(taken),
+                    when_taken_offset: 0,
+                    when_fallthrough_edge: None,
+                    when_fallthrough_block: SelectedBlockId(fall),
+                    when_fallthrough_offset: 0,
+                    byte_displacement: 0,
+                    decoded_effects: std::sync::Arc::new(
+                        selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                            vec![],
+                            vec![],
+                        ),
+                    ),
+                    decoded_register_reads: std::sync::Arc::from([]),
+                },
+            ),
+        ));
         row
     };
 
@@ -1640,7 +1645,7 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
                     jb.to_vec(),
                     FunctionFragmentControlProvenance::None,
                 );
-                row.branch = Some(Box::new(br));
+                row.branch = Some(std::sync::Arc::new(br));
                 rows.push(row);
                 offset += jb.len() as u64;
                 next_id += 1;
@@ -3761,23 +3766,28 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
             vec![0x75, 0x00],
             FunctionFragmentControlProvenance::None,
         );
-        row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
-            FunctionFragmentConditionalBranchEvidence {
-                predicate: FunctionFragmentConditionalBranchPredicate::NonZeroV1,
-                source_block: SelectedBlockId(src),
-                when_taken_edge: None,
-                when_taken_block: SelectedBlockId(taken),
-                when_taken_offset: 0,
-                when_fallthrough_edge: None,
-                when_fallthrough_block: SelectedBlockId(fall),
-                when_fallthrough_offset: 0,
-                byte_displacement: 0,
-                decoded_effects: std::sync::Arc::new(
-                    selected_instructions::MachineEncodedEffects::fallthrough_v1(vec![], vec![]),
-                ),
-                decoded_register_reads: std::sync::Arc::from([]),
-            },
-        )));
+        row.branch = Some(std::sync::Arc::new(
+            FunctionFragmentBranchEvidence::Conditional(
+                FunctionFragmentConditionalBranchEvidence {
+                    predicate: FunctionFragmentConditionalBranchPredicate::NonZeroV1,
+                    source_block: SelectedBlockId(src),
+                    when_taken_edge: None,
+                    when_taken_block: SelectedBlockId(taken),
+                    when_taken_offset: 0,
+                    when_fallthrough_edge: None,
+                    when_fallthrough_block: SelectedBlockId(fall),
+                    when_fallthrough_offset: 0,
+                    byte_displacement: 0,
+                    decoded_effects: std::sync::Arc::new(
+                        selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                            vec![],
+                            vec![],
+                        ),
+                    ),
+                    decoded_register_reads: std::sync::Arc::from([]),
+                },
+            ),
+        ));
         row
     };
 

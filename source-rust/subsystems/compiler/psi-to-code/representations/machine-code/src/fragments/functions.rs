@@ -47,10 +47,11 @@ pub struct FunctionFragmentInstructionSpan {
     pub alternative: MachineAlternativeKey,
     pub offset: u64,
     pub bytes: crate::InstructionBytes,
-    pub branch: Option<Box<super::FunctionFragmentBranchEvidence>>,
-    pub internal_machine_fixup: Option<Box<FunctionFragmentInternalMachineFixup>>,
-    pub normalized_foreign_call_fixup: Option<Box<FunctionFragmentNormalizedForeignCallFixup>>,
-    pub image_address_fixup: Option<Box<crate::FunctionFragmentImageAddressFixup>>,
+    pub branch: Option<std::sync::Arc<super::FunctionFragmentBranchEvidence>>,
+    pub internal_machine_fixup: Option<std::sync::Arc<FunctionFragmentInternalMachineFixup>>,
+    pub normalized_foreign_call_fixup:
+        Option<std::sync::Arc<FunctionFragmentNormalizedForeignCallFixup>>,
+    pub image_address_fixup: Option<std::sync::Arc<crate::FunctionFragmentImageAddressFixup>>,
     pub provenance: SelectedInstructionProvenance,
     pub control: FunctionFragmentControlProvenance,
 }

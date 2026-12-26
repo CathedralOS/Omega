@@ -393,13 +393,14 @@ mod tests {
             let mut addr_bytes = 0x9000_0001u32.to_le_bytes().to_vec(); // adrp x1, #0
             addr_bytes.extend_from_slice(&0x9100_0021u32.to_le_bytes()); // add x1, x1, #0
             let mut addr_row = make_row(0, 0, addr_bytes, Control::None);
-            addr_row.image_address_fixup = Some(Box::new(FunctionFragmentImageAddressFixup {
-                reference: SelectedImageAddressReference::ByteLiteral { operation, place },
-                fields: ImageAddressFields::Aarch64PageAddress {
-                    page_patch_offset: fixup_page_offset,
-                    page_offset_patch_offset: fixup_page_offset + 4,
-                },
-            }));
+            addr_row.image_address_fixup =
+                Some(std::sync::Arc::new(FunctionFragmentImageAddressFixup {
+                    reference: SelectedImageAddressReference::ByteLiteral { operation, place },
+                    fields: ImageAddressFields::Aarch64PageAddress {
+                        page_patch_offset: fixup_page_offset,
+                        page_offset_patch_offset: fixup_page_offset + 4,
+                    },
+                }));
             let load_order = make_row(1, 8, 0x3dc0_0020u32.to_le_bytes().to_vec(), Control::None); // ldr q0, [x1]
             let mut rows = vec![addr_row, load_order];
             for (idx, word) in SUM.iter().enumerate() {
