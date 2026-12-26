@@ -290,6 +290,12 @@ public machine test_missing_import_component()
             mutable text: |syntax|::ParsedText = move text_init;
             check(|syntax|::parse_text("use foo.omg;", @mutable text) in |syntax|::ParseResult::Complete);
             check(text.roots.count == 1 && text.roots.import_count == 1);
+            |syntax|::parsed_text_reset(@mutable text);
+            check(text.roots.count == 0 && text.roots.import_count == 0 && text.tokens.token_len == 0 && !text.tokens.finished);
+            check(|syntax|::parse_scalar_page("use bar.omg;", 2, 2, @mutable text) in |syntax|::ParseResult::Complete);
+            check(text.roots.count == 1 && text.roots.import_count == 1);
+            check(|syntax|::parse_page("/*", 3, 3, @mutable text) in |syntax|::ParseResult::Lex);
+            check(text.roots.count == 0 && text.roots.import_count == 0);
             let missing: |syntax|::ParseResult = |syntax|::parse_text("use ;", @mutable text);
             check(
                 match missing {

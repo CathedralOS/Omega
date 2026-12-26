@@ -1463,8 +1463,11 @@ machine reopen_publication_in_checked(
     selections: u64,
     scratch: @mutable ReopenWorkspace
 ) -> ReopenedPublication {
+    // Body and debug bytes need not add any catalog rows. Use the expected
+    // row counts only as allocation hints. The reader still checks the wire
+    // counts and retries larger scratch on a collection limit.
     transition {
-        bytes.length <= 32768u64 ->
+        machines <= 64u64 && requirements <= 64u64 ->
             match reopen_publication_small(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch) {
                 ReopenTierOutcome::Done { result } -> result,
                 ReopenTierOutcome::Retry ->
@@ -1474,7 +1477,7 @@ machine reopen_publication_in_checked(
                             reopen_publication_large(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch)
                     }
             },
-        bytes.length <= 524288u64 ->
+        machines <= 1024u64 && requirements <= 1024u64 ->
             match reopen_publication_medium(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch) {
                 ReopenTierOutcome::Done { result } -> result,
                 ReopenTierOutcome::Retry -> reopen_publication_large(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch)

@@ -578,6 +578,9 @@ public machine seeded_snapshot_release(
 public data ResolvedSyntaxSideTable [linear] {
     expression_extent: ExpressionExtent;
     syntax_extent: SyntaxExtent;
+    // An extent bounds possible writes. The dirty ends bound actual writes.
+    // A mutable slice escapes the setters, so charge its whole live length.
+    dirty_syntax: SyntaxRows;
     // Page-local occurrences share a dense module arena. Only the active
     // page uses the full parser limit during resolution.
     occurrence_count: u64;
@@ -2007,6 +2010,7 @@ public machine static_syms_mut_slice(
 ) -> @mutable [u32]
     ensures result.length == resolved.static_syms.length
     reaches none {
+    resolved.dirty_syntax.static_arguments = larger(resolved.dirty_syntax.static_arguments, resolved.static_syms.length);
     |dyn|::as_mut_slice::<u32>(@mutable resolved.static_syms)
 }
 
@@ -2021,6 +2025,7 @@ public machine static_syms_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            resolved.dirty_syntax.static_arguments = larger(resolved.dirty_syntax.static_arguments, slot + 1u64);
         },
         false -> {}
     }
@@ -2051,6 +2056,7 @@ public machine type_syms_mut_slice(
 ) -> @mutable [u32]
     ensures result.length == resolved.type_syms.length
     reaches none {
+    resolved.dirty_syntax.type_references = larger(resolved.dirty_syntax.type_references, resolved.type_syms.length);
     |dyn|::as_mut_slice::<u32>(@mutable resolved.type_syms)
 }
 
@@ -2065,6 +2071,7 @@ public machine type_syms_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            resolved.dirty_syntax.type_references = larger(resolved.dirty_syntax.type_references, slot + 1u64);
         },
         false -> {}
     }
@@ -2095,6 +2102,7 @@ public machine local_syms_mut_slice(
 ) -> @mutable [u32]
     ensures result.length == resolved.local_syms.length
     reaches none {
+    resolved.dirty_syntax.statements = larger(resolved.dirty_syntax.statements, resolved.local_syms.length);
     |dyn|::as_mut_slice::<u32>(@mutable resolved.local_syms)
 }
 
@@ -2109,6 +2117,7 @@ public machine local_syms_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            resolved.dirty_syntax.statements = larger(resolved.dirty_syntax.statements, slot + 1u64);
         },
         false -> {}
     }
@@ -2271,6 +2280,7 @@ public machine scalar_guarantee_owner_mut_slice(
 ) -> @mutable [u32]
     ensures result.length == resolved.scalar_guarantee_owner.length
     reaches none {
+    resolved.dirty_syntax.facts = larger(resolved.dirty_syntax.facts, resolved.scalar_guarantee_owner.length);
     |dyn|::as_mut_slice::<u32>(@mutable resolved.scalar_guarantee_owner)
 }
 
@@ -2285,6 +2295,7 @@ public machine scalar_guarantee_owner_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            resolved.dirty_syntax.facts = larger(resolved.dirty_syntax.facts, slot + 1u64);
         },
         false -> {}
     }
@@ -2315,6 +2326,7 @@ public machine fact_syms_mut_slice(
 ) -> @mutable [u32]
     ensures result.length == resolved.fact_syms.length
     reaches none {
+    resolved.dirty_syntax.facts = larger(resolved.dirty_syntax.facts, resolved.fact_syms.length);
     |dyn|::as_mut_slice::<u32>(@mutable resolved.fact_syms)
 }
 
@@ -2329,6 +2341,7 @@ public machine fact_syms_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            resolved.dirty_syntax.facts = larger(resolved.dirty_syntax.facts, slot + 1u64);
         },
         false -> {}
     }
@@ -9929,30 +9942,46 @@ public machine cover_syntax(
                     )
             }
     };
+}
 
-    machine larger(
-        left: u64,
-        right: u64
-    ) -> u64 {
-        match left < right {
-            true -> right,
-            false -> left
-        }
+machine larger(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left < right {
+        true -> right,
+        false -> left
     }
+}
+
+// Reject incomplete storage even when no setter has reached the missing row.
+// Keep any suffix outside this page untouched.
+machine clear_dirty_ids(
+    column: @mutable |dyn|::DynamicBuffer<u32>,
+    page_end: u64,
+    dirty_end: u64
+) -> bool8 {
+    let count: u64 = match dirty_end < page_end {
+        true -> dirty_end,
+        false -> page_end
+    };
+    page_end <= column.length && clear_ids(|dyn|::as_mut_slice::<u32>(column), count)
 }
 
 public machine clear_syntax(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     let extent: SyntaxExtent = resolved.syntax_extent;
+    let dirty: SyntaxRows = resolved.dirty_syntax;
+    resolved.dirty_syntax = SyntaxRows { .. };
     let cleared: bool8 = match extent {
         SyntaxExtent::Unknown -> false,
         SyntaxExtent::Rows { rows } -> {
-            let cleared_static: bool8 = clear_ids(static_syms_mut_slice(resolved), rows.static_arguments);
-            let cleared_types: bool8 = clear_ids(type_syms_mut_slice(resolved), rows.type_references);
-            let cleared_locals: bool8 = clear_ids(local_syms_mut_slice(resolved), rows.statements);
-            let cleared_guarantees: bool8 = clear_ids(scalar_guarantee_owner_mut_slice(resolved), rows.facts);
-            let cleared_facts: bool8 = clear_ids(fact_syms_mut_slice(resolved), rows.facts);
+            let cleared_static: bool8 = clear_dirty_ids(@mutable resolved.static_syms, rows.static_arguments, dirty.static_arguments);
+            let cleared_types: bool8 = clear_dirty_ids(@mutable resolved.type_syms, rows.type_references, dirty.type_references);
+            let cleared_locals: bool8 = clear_dirty_ids(@mutable resolved.local_syms, rows.statements, dirty.statements);
+            let cleared_guarantees: bool8 = clear_dirty_ids(@mutable resolved.scalar_guarantee_owner, rows.facts, dirty.facts);
+            let cleared_facts: bool8 = clear_dirty_ids(@mutable resolved.fact_syms, rows.facts, dirty.facts);
             cleared_static && cleared_types && cleared_locals && cleared_guarantees && cleared_facts
         }
     };

@@ -10,6 +10,8 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 public data ParsedText [linear] {
     tokens: |tokens|::CompactTokenStream;
     roots: |parser|::ParsedRootItems;
+    // Batch callers pass their own stacks. Only standalone parses need these.
+    scratch: |parser|::ParseScratchCreateOutcome;
 }
 
 public data ParsedTextCreateOutcome {
@@ -38,7 +40,8 @@ public machine parsed_text_create(
                             ParsedTextCreateOutcome::Ok {
                                 parsed: ParsedText {
                                     tokens: move stream,
-                                    roots: move roots
+                                    roots: move roots,
+                                    scratch: |parser|::ParseScratchCreateOutcome::Failed
                                 }
                             }
                     }
@@ -52,7 +55,11 @@ public machine parsed_text_release(
     parsed: ParsedText
 )
     reaches |vm|::OsPageMemory {
-    let { tokens as stream, roots } = move parsed;
+    let { tokens as stream, roots, scratch } = move parsed;
+    match scratch {
+        |parser|::ParseScratchCreateOutcome::Failed -> {},
+        |parser|::ParseScratchCreateOutcome::Ok { scratch as retained } -> |parser|::parse_scratch_release(move retained)
+    };
     |parser|::parsed_root_items_release(move roots);
     |tokens|::compact_token_stream_release(move stream);
 }
@@ -85,14 +92,56 @@ public machine parse_scalar_page(
 ) -> ParseResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |parser|::parse_scratch_create() {
-        |parser|::ParseScratchCreateOutcome::Failed -> ParseResult::Incomplete,
+    let lexed: |lexer|::LexResult = |lexer|::lex_unit_scalar(text, @mutable parsed.tokens);
+    finish_page(text, source_id, generation, parsed, lexed)
+}
+
+// Drop file-local handles while retaining the token, syntax and stack runs.
+public machine parsed_text_reset(
+    parsed: @mutable ParsedText
+) {
+    |tokens|::stream_init(@mutable parsed.tokens, 0);
+    |parser|::clear(@mutable parsed.roots);
+}
+
+public machine finish_page(
+    text: @[u8],
+    source_id: u32,
+    generation: u32,
+    parsed: @mutable ParsedText,
+    lexed: |lexer|::LexResult
+) -> ParseResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let previous: |parser|::ParseScratchCreateOutcome = take_scratch(parsed);
+    let available: |parser|::ParseScratchCreateOutcome = match previous {
+        |parser|::ParseScratchCreateOutcome::Failed -> |parser|::parse_scratch_create(),
+        |parser|::ParseScratchCreateOutcome::Ok { scratch } -> |parser|::ParseScratchCreateOutcome::Ok { scratch: move scratch }
+    };
+    transition available {
+        |parser|::ParseScratchCreateOutcome::Failed -> {
+            parsed_text_reset(parsed);
+            ParseResult::Incomplete
+        },
         |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
-            mutable scratch: |parser|::ParseScratch = move created;
-            let result: ParseResult = parse_scalar_page_reusing(text, source_id, generation, parsed, @mutable scratch);
-            |parser|::parse_scratch_release(move scratch);
+            mutable scratch: ParseScratch = move created;
+            let result: ParseResult = finish_page_reusing(text, source_id, generation, parsed, @mutable scratch, lexed);
+            let empty: |parser|::ParseScratchCreateOutcome = move parsed.scratch;
+            parsed.scratch = |parser|::ParseScratchCreateOutcome::Ok { scratch: move scratch };
+            match empty {
+                |parser|::ParseScratchCreateOutcome::Failed -> {},
+                |parser|::ParseScratchCreateOutcome::Ok { scratch as other } -> |parser|::parse_scratch_release(move other)
+            };
             result
         }
+    }
+
+    machine take_scratch(
+        parsed: @mutable ParsedText
+    ) -> |parser|::ParseScratchCreateOutcome {
+        let previous: |parser|::ParseScratchCreateOutcome = move parsed.scratch;
+        parsed.scratch = |parser|::ParseScratchCreateOutcome::Failed;
+        move previous
     }
 }
 
@@ -105,7 +154,6 @@ public machine parse_scalar_page_reusing(
 ) -> ParseResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    |parser|::clear(@mutable parsed.roots);
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_scalar(text, @mutable parsed.tokens);
     finish_page_reusing(text, source_id, generation, parsed, scratch, lexed)
 }
@@ -128,7 +176,13 @@ public machine finish_page_reusing(
                 |parser|::ParseResult::Incomplete -> ParseResult::Incomplete
             }
         },
-        |lexer|::STREAM_FULL -> ParseResult::TokenCapacity,
-        _ -> ParseResult::Lex { error: lexed }
+        |lexer|::STREAM_FULL -> {
+            |parser|::clear(@mutable parsed.roots);
+            ParseResult::TokenCapacity
+        },
+        _ -> {
+            |parser|::clear(@mutable parsed.roots);
+            ParseResult::Lex { error: lexed }
+        }
     }
 }
