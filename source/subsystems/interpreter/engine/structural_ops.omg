@@ -378,7 +378,9 @@ machine move_selected(
             match descriptor.found {
                 true -> {
                     match moved.kind != |st|::PLACE_ELEM_VIEW {
-                        true -> { moved.type_id = ty; },
+                        true -> {
+                            moved.type_id = ty;
+                        },
                         false -> {}
                     }
                 },
