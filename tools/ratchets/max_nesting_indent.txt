@@ -620,7 +620,6 @@
 60 source/subsystems/compiler/psi/layouts/geometry/materialization_records.omg
 56 source/subsystems/compiler/psi/layouts/native-layouts/record_storage.omg
 56 source/subsystems/compiler/psi/machines/effect-contracts/commitment.omg
-84 source/subsystems/compiler/psi/machines/operations/instructions.omg
 72 source/subsystems/compiler/psi/scalars/scalar_conditions.omg
 88 source/subsystems/compiler/psi/semantics/access/lifecycles/result_contract.omg
 72 source/subsystems/compiler/psi/semantics/access/referent/access_referent.omg
@@ -685,14 +684,8 @@
 88 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/plain_and_indexed_data.omg
 84 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/typing_and_conversion.omg
 84 source/subsystems/compiler/psi/semantics/proofs/membership_facts/inputs/membership_inputs.omg
-80 source/subsystems/compiler/psi/semantics/references/completion/reference_completion.omg
-60 source/subsystems/compiler/psi/semantics/references/ends/reference_ends.omg
-68 source/subsystems/compiler/psi/semantics/references/loan-choices/loan_choices.omg
-72 source/subsystems/compiler/psi/semantics/references/origins/reference_origins.omg
-64 source/subsystems/compiler/psi/semantics/references/representation-geometry/layout_properties.omg
 60 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg
 76 source/subsystems/compiler/psi/semantics/references/suspension-loans/suspension_loans.omg
-80 source/subsystems/compiler/psi/semantics/references/value-identity/value_identity.omg
 72 source/subsystems/compiler/psi/semantics/scalars/observations/arrays/scalar_array.omg
 64 source/subsystems/compiler/psi/semantics/scalars/observations/evaluation-roots/scalar_evaluation_roots.omg
 88 source/subsystems/compiler/psi/semantics/scalars/observations/origins/unchanged_scalar.omg
@@ -740,7 +733,6 @@
 64 source/subsystems/compiler/psi/types/portable-propositions/portable_propositions.omg
 80 source/subsystems/compiler/psi/types/reflection/nodes.omg
 56 source/subsystems/compiler/psi/types/reflection/runtime_image.omg
-60 source/subsystems/compiler/psi/types/representation-views/scalars.omg
 64 source/subsystems/compiler/psi/types/structural/queries/queries.omg
 64 source/subsystems/compiler/psi/verify/aspects.omg
 76 source/subsystems/compiler/source-to-psi/compile_time_invocations/constants/arguments/constants_arguments.omg
