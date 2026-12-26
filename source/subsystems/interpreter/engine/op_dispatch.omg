@@ -7,6 +7,7 @@ use engine/packed_simd_ops.omg as simd_ops;
 use engine/paths_and_views.omg as paths;
 use engine/processor_state_ops.omg as proc_ops;
 use engine/scalar_and_atomic_ops.omg as scalar_ops;
+use engine/storage_alignment_ops.omg as align_ops;
 use engine/structural_ops.omg as struct_ops;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
@@ -857,6 +858,8 @@ machine exec_op_payload(
         135u8 -> |proc_ops|::exec_read_task_register(reader, semantic, site),
         136u8 -> |proc_ops|::exec_reload_segment_descriptors(reader, semantic, stypes, vm, site),
         137u8 -> |proc_ops|::exec_read_segment_selector(reader, semantic, site),
+        // 141: StorageAlignment
+        141u8 -> |align_ops|::exec_storage_alignment(reader, semantic, stypes, vm, site),
         // Binary scalar ops (3..8, 10..18, 22..32)
         _ ->
             match (tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) || (tag >= 22u8 && tag <= 32u8) {

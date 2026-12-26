@@ -1,0 +1,1150 @@
+// Closed postorder evaluation of boundary crash-route predicate guards (`INT-09`).
+//
+// Mirrors `closed_predicates.rs` and `crash_outcome.rs`: evaluates three-valued
+// Kleene logic over `Truth`, `Falsehood`, `Conjunction`, `Disjunction`, and
+// `Implication` (including negation `Implication(p, Falsehood)`), concrete
+// `Boolean` and same-typed `Integer` comparisons (`Equal`, `LessThan`,
+// `LessOrEqual`), 1-based boundary scalar parameter bindings (`ValueId`),
+// scalar arithmetic/bitwise/comparison subexpressions, and checked 128-bit
+// `IntegerMathTerm` expressions. Unprovable, open, type-mismatched,
+// overflowing, div-by-zero, or unsupported propositions fail closed as
+// `CRASH_GUARD_PREDICATE_UNSUPPORTED`.
+use instructions/values.omg as vals;
+use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as crash_fx;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
+use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
+use {psi_declaration_encoding}/wire.omg;
+
+const EVAL_FALSE: u8 = 0u8;
+const EVAL_TRUE: u8 = 1u8;
+const EVAL_UNKNOWN: u8 = 2u8;
+const EVAL_INVALID: u8 = 3u8;
+
+const SIGN_BIT_U64: u64 = 9223372036854775808u64;
+const MAX_U64_VAL: u64 = 18446744073709551615u64;
+
+// Closed 128-bit signed or unsigned integer for `IntegerMathTerm` evaluation.
+// `sign_tag`: 1 = signed two's-complement, 2 = unsigned (aligned with `integers::IntegerValue`).
+data MathVal [copy] {
+    known: bool8;
+    is_signed: bool8;
+    neg: bool8;
+    mag_lo: u64;
+    mag_hi: u64;
+}
+
+machine unknown_math(
+) -> MathVal {
+    MathVal {
+        known: false,
+        is_signed: false,
+        neg: false,
+        mag_lo: 0u64,
+        mag_hi: 0u64
+    }
+}
+
+machine math_zero(
+) -> MathVal {
+    MathVal {
+        known: true,
+        is_signed: false,
+        neg: false,
+        mag_lo: 0u64,
+        mag_hi: 0u64
+    }
+}
+
+machine make_math_mag(
+    neg: bool8,
+    mag_lo: u64,
+    mag_hi: u64
+) -> MathVal {
+    let is_zero: bool8 = mag_lo == 0u64 && mag_hi == 0u64;
+    MathVal {
+        known: true,
+        is_signed: neg && !is_zero,
+        neg: neg && !is_zero,
+        mag_lo: mag_lo,
+        mag_hi: mag_hi
+    }
+}
+
+machine math_from_scalar(
+    val: |vals|::ScalarVal
+) -> MathVal {
+    transition val.tag != |vals|::VAL_INT {
+        true -> unknown_math(),
+        false -> {
+            let is_signed: bool8 = val.sign == |places|::INT_WIRE_SIGNED || val.sign == |places|::INT_WIRE_UNBOUNDED_SIGNED;
+            let is_unsigned: bool8 = val.sign == |places|::INT_WIRE_UNSIGNED || val.sign == |places|::INT_WIRE_ADDRESS || val.sign == |places|::INT_WIRE_UNBOUNDED_UNSIGNED;
+            transition {
+                is_unsigned -> make_math_mag(false, val.lo, val.hi),
+                is_signed -> {
+                    match val.hi >= SIGN_BIT_U64 {
+                        false -> make_math_mag(false, val.lo, val.hi),
+                        true -> {
+                            let inv_lo: u64 = ~val.lo;
+                            let inv_hi: u64 = ~val.hi;
+                            let mag_lo: u64 = inv_lo +| 1u64;
+                            let carry: u64 = match inv_lo == MAX_U64_VAL {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            let mag_hi: u64 = inv_hi +| carry;
+                            // Reject overflow if negated back to 0 (impossible for 128-bit two's complement: -2^127 has mag 2^127).
+                            make_math_mag(true, mag_lo, mag_hi)
+                        }
+                    }
+                },
+                _ -> unknown_math()
+            }
+        }
+    }
+}
+
+machine cmp_u128(
+    l_lo: u64,
+    l_hi: u64,
+    r_lo: u64,
+    r_hi: u64
+) -> u8 {
+    // 0 = less, 1 = equal, 2 = greater
+    transition {
+        l_hi < r_hi -> 0u8,
+        l_hi > r_hi -> 2u8,
+        l_lo < r_lo -> 0u8,
+        l_lo > r_lo -> 2u8,
+        _ -> 1u8
+    }
+}
+
+machine cmp_math(
+    left: MathVal,
+    right: MathVal
+) -> u8 {
+    // 0 = less, 1 = equal, 2 = greater
+    transition {
+        left.neg && !right.neg -> 0u8,
+        !left.neg && right.neg -> 2u8,
+        left.neg && right.neg -> {
+            let mag_cmp: u8 = cmp_u128(left.mag_lo, left.mag_hi, right.mag_lo, right.mag_hi);
+            transition {
+                mag_cmp == 0u8 -> 2u8,
+                mag_cmp == 2u8 -> 0u8,
+                _ -> 1u8
+            }
+        },
+        _ -> cmp_u128(left.mag_lo, left.mag_hi, right.mag_lo, right.mag_hi)
+    }
+}
+
+machine add_u128_checked(
+    l_lo: u64,
+    l_hi: u64,
+    r_lo: u64,
+    r_hi: u64
+) -> MathVal {
+    let lo: u64 = l_lo +| r_lo;
+    let carry: u64 = match lo < l_lo {
+        true -> 1u64,
+        false -> 0u64
+    };
+    transition l_hi > MAX_U64_VAL - r_hi || l_hi + r_hi > MAX_U64_VAL - carry {
+        true -> unknown_math(),
+        false -> make_math_mag(false, lo, l_hi + r_hi + carry)
+    }
+}
+
+machine sub_u128_ge(
+    big_lo: u64,
+    big_hi: u64,
+    small_lo: u64,
+    small_hi: u64
+) -> MathVal {
+    let borrow: u64 = match big_lo < small_lo {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let lo: u64 = big_lo -| small_lo;
+    let hi: u64 = (big_hi -| small_hi) -| borrow;
+    make_math_mag(false, lo, hi)
+}
+
+machine math_add(
+    left: MathVal,
+    right: MathVal
+) -> MathVal {
+    transition !left.known || !right.known {
+        true -> unknown_math(),
+        false -> {
+            transition left.neg == right.neg {
+                true -> {
+                    let sum: MathVal = add_u128_checked(left.mag_lo, left.mag_hi, right.mag_lo, right.mag_hi);
+                    match sum.known {
+                        true -> make_math_mag(left.neg, sum.mag_lo, sum.mag_hi),
+                        false -> unknown_math()
+                    }
+                },
+                false -> {
+                    let mag_cmp: u8 = cmp_u128(left.mag_lo, left.mag_hi, right.mag_lo, right.mag_hi);
+                    transition {
+                        mag_cmp == 1u8 -> math_zero(),
+                        mag_cmp == 2u8 -> {
+                            let diff: MathVal = sub_u128_ge(left.mag_lo, left.mag_hi, right.mag_lo, right.mag_hi);
+                            make_math_mag(left.neg, diff.mag_lo, diff.mag_hi)
+                        },
+                        _ -> {
+                            let diff: MathVal = sub_u128_ge(right.mag_lo, right.mag_hi, left.mag_lo, left.mag_hi);
+                            make_math_mag(right.neg, diff.mag_lo, diff.mag_hi)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine math_sub(
+    left: MathVal,
+    right: MathVal
+) -> MathVal {
+    transition !left.known || !right.known {
+        true -> unknown_math(),
+        false -> math_add(left, make_math_mag(!right.neg, right.mag_lo, right.mag_hi))
+    }
+}
+
+machine mul_u128_checked(
+    l_lo: u64,
+    l_hi: u64,
+    r_lo: u64,
+    r_hi: u64
+) -> MathVal {
+    // Reject if high*high != 0; compute 64x64 products cleanly using 32-bit limbs.
+    transition l_hi != 0u64 && r_hi != 0u64 {
+        true -> unknown_math(),
+        false -> {
+            let low_prod: MathVal = mul_u64_to_u128(l_lo, r_lo);
+            let cross_a: MathVal = mul_u64_to_u128(l_lo, r_hi);
+            let cross_b: MathVal = mul_u64_to_u128(l_hi, r_lo);
+            transition cross_a.mag_hi != 0u64 || cross_b.mag_hi != 0u64 {
+                true -> unknown_math(),
+                false -> {
+                    let mid: MathVal = add_u128_checked(0u64, cross_a.mag_lo, 0u64, cross_b.mag_lo);
+                    match mid.known {
+                        true -> add_u128_checked(low_prod.mag_lo, low_prod.mag_hi, mid.mag_lo, mid.mag_hi),
+                        false -> unknown_math()
+                    }
+                }
+            }
+        }
+    }
+
+    machine mul_u64_to_u128(
+        a: u64,
+        b: u64
+    ) -> MathVal {
+        let a_lo: u64 = a & 0xffffffffu64;
+        let a_hi: u64 = a >> 32u64;
+        let b_lo: u64 = b & 0xffffffffu64;
+        let b_hi: u64 = b >> 32u64;
+        let p00: u64 = a_lo * b_lo;
+        let p01: u64 = a_lo * b_hi;
+        let p10: u64 = a_hi * b_lo;
+        let p11: u64 = a_hi * b_hi;
+        let mid: u64 = (p00 >> 32u64) +| (p01 & 0xffffffffu64) +| (p10 & 0xffffffffu64);
+        let lo: u64 = (p00 & 0xffffffffu64) | |vals|::wshl64(mid, 32u8);
+        let hi: u64 = p11 +| (p01 >> 32u64) +| (p10 >> 32u64) +| (mid >> 32u64);
+        make_math_mag(false, lo, hi)
+    }
+}
+
+machine math_mul(
+    left: MathVal,
+    right: MathVal
+) -> MathVal {
+    transition !left.known || !right.known {
+        true -> unknown_math(),
+        false -> {
+            let prod: MathVal = mul_u128_checked(left.mag_lo, left.mag_hi, right.mag_lo, right.mag_hi);
+            match prod.known {
+                true -> make_math_mag(left.neg != right.neg, prod.mag_lo, prod.mag_hi),
+                false -> unknown_math()
+            }
+        }
+    }
+}
+
+machine math_shl(
+    left: MathVal,
+    right: MathVal
+) -> MathVal {
+    transition !left.known || !right.known || right.neg || right.mag_hi != 0u64 || right.mag_lo >= 128u64 {
+        true -> unknown_math(),
+        false -> {
+            let shift: u64 = right.mag_lo;
+            transition {
+                left.mag_lo == 0u64 && left.mag_hi == 0u64 -> math_zero(),
+                shift == 0u64 -> left,
+                shift < 64u64 -> {
+                    let dropped: u64 = left.mag_hi >>(64u64 - shift);
+                    transition dropped != 0u64 {
+                        true -> unknown_math(),
+                        false -> {
+                            let new_hi: u64 = |vals|::wshl64(left.mag_hi, shift as u8) | (left.mag_lo >>(64u64 - shift));
+                            let new_lo: u64 = |vals|::wshl64(left.mag_lo, shift as u8);
+                            make_math_mag(left.neg, new_lo, new_hi)
+                        }
+                    }
+                },
+                _ -> {
+                    let s2: u64 = shift - 64u64;
+                    transition left.mag_hi != 0u64 || (s2 > 0u64 && (left.mag_lo >>(64u64 - s2)) != 0u64) {
+                        true -> unknown_math(),
+                        false -> make_math_mag(left.neg, 0u64, |vals|::wshl64(left.mag_lo, s2 as u8))
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine math_divrem(
+    left: MathVal,
+    right: MathVal,
+    want_rem: bool8
+) -> MathVal {
+    transition !left.known || !right.known || (right.mag_lo == 0u64 && right.mag_hi == 0u64) {
+        true -> unknown_math(),
+        false -> {
+            // Exact 128-bit division using fast path for u64 operands, else fail closed as unknown
+            // rather than approximating (matches closed evaluator fail-closed policy).
+            transition left.mag_hi == 0u64 && right.mag_hi == 0u64 {
+                true -> {
+                    let mag_res: u64 = match want_rem {
+                        true -> left.mag_lo % right.mag_lo,
+                        false -> left.mag_lo / right.mag_lo
+                    };
+                    let neg_res: bool8 = match want_rem {
+                        true -> left.neg,
+                        false -> left.neg != right.neg
+                    };
+                    make_math_mag(neg_res, mag_res, 0u64)
+                },
+                false -> unknown_math()
+            }
+        }
+    }
+}
+
+// ============================================================================
+// ScalarTerm evaluation against 1-based boundary scalar arguments
+// ============================================================================
+data EvalScalar [copy] {
+    known: bool8;
+    val: |vals|::ScalarVal;
+}
+
+machine unknown_scalar(
+) -> EvalScalar {
+    EvalScalar { known: false, val: |vals|::zero_val() }
+}
+
+machine scalar_types_match(
+    expected: |places|::ScalarTypeWire,
+    actual: |vals|::ScalarVal
+) -> bool8 {
+    transition {
+        expected.tag == |places|::SCALAR_BOOLEAN -> actual.tag == |vals|::VAL_BOOL,
+        expected.tag == |places|::SCALAR_INTEGER -> actual.tag == |vals|::VAL_INT && actual.sign == expected.sub_tag && actual.width_bits == expected.width_bits,
+        _ -> false
+    }
+}
+
+machine compare_scalar_ints(
+    left: |vals|::ScalarVal,
+    right: |vals|::ScalarVal
+) -> u8 {
+    // 0 = less, 1 = equal, 2 = greater, 3 = unsupported/unknown
+    transition left.tag != |vals|::VAL_INT || right.tag != |vals|::VAL_INT || left.sign != right.sign || left.width_bits != right.width_bits {
+        true -> 3u8,
+        false -> {
+            let is_signed: bool8 = left.sign == |places|::INT_WIRE_SIGNED || left.sign == |places|::INT_WIRE_UNBOUNDED_SIGNED;
+            match is_signed {
+                true -> cmp_u128(left.lo, left.hi ^ SIGN_BIT_U64, right.lo, right.hi ^ SIGN_BIT_U64),
+                false -> cmp_u128(left.lo, left.hi, right.lo, right.hi)
+            }
+        }
+    }
+}
+
+machine eval_scalar_binary_row(
+    row_tag: u8,
+    integer_type: |places|::ScalarTypeWire,
+    left: EvalScalar,
+    right: EvalScalar
+) -> EvalScalar {
+    transition !left.known || !right.known {
+        true -> unknown_scalar(),
+        false -> {
+            let sign: u8 = integer_type.sub_tag;
+            let width: u16 = |vals|::effective_width(sign, integer_type.width_bits);
+            transition {
+                row_tag == 12u8 || row_tag == 13u8 || row_tag == 14u8 -> {
+                    let ord: u8 = compare_scalar_ints(left.val, right.val);
+                    transition ord == 3u8 {
+                        true -> unknown_scalar(),
+                        false -> {
+                            let held: bool8 = match {
+                                row_tag == 12u8 -> ord == 1u8,
+                                row_tag == 13u8 -> ord == 0u8,
+                                _ -> ord <= 1u8
+                            };
+                            EvalScalar { known: true, val: |vals|::bool_val(held) }
+                        }
+                    }
+                },
+                row_tag == 4u8 || row_tag == 5u8 || row_tag == 25u8 -> {
+                    let mode: u8 = match {
+                        row_tag == 4u8 -> 0u8,
+                        row_tag == 5u8 -> 1u8,
+                        _ -> 2u8
+                    };
+                    let ar: |vals|::ArithResult = |vals|::int_add(left.val, right.val, sign, width, mode);
+                    match ar.status == |vals|::ARITH_OK {
+                        true -> EvalScalar { known: true, val: ar.val },
+                        false -> unknown_scalar()
+                    }
+                },
+                row_tag == 6u8 || row_tag == 7u8 || row_tag == 26u8 -> {
+                    let mode: u8 = match {
+                        row_tag == 6u8 -> 0u8,
+                        row_tag == 7u8 -> 1u8,
+                        _ -> 2u8
+                    };
+                    let ar: |vals|::ArithResult = |vals|::int_sub(left.val, right.val, sign, width, mode);
+                    match ar.status == |vals|::ARITH_OK {
+                        true -> EvalScalar { known: true, val: ar.val },
+                        false -> unknown_scalar()
+                    }
+                },
+                row_tag == 8u8 || row_tag == 9u8 || row_tag == 27u8 -> {
+                    let mode: u8 = match {
+                        row_tag == 8u8 -> 0u8,
+                        row_tag == 9u8 -> 1u8,
+                        _ -> 2u8
+                    };
+                    let ar: |vals|::ArithResult = |vals|::int_mul(left.val, right.val, sign, width, mode);
+                    match ar.status == |vals|::ARITH_OK {
+                        true -> EvalScalar { known: true, val: ar.val },
+                        false -> unknown_scalar()
+                    }
+                },
+                row_tag == 28u8 || row_tag == 29u8 || row_tag == 30u8 || row_tag == 31u8 || row_tag == 32u8 || row_tag == 33u8 -> {
+                    let want_rem: bool8 = row_tag == 29u8 || row_tag == 31u8 || row_tag == 33u8;
+                    let mode: u8 = match {
+                        row_tag == 30u8 || row_tag == 31u8 -> 0u8,
+                        row_tag == 32u8 || row_tag == 33u8 -> 1u8,
+                        _ -> 2u8
+                    };
+                    let ar: |vals|::ArithResult = |vals|::int_divrem(left.val, right.val, sign, width, want_rem, mode);
+                    match ar.status == |vals|::ARITH_OK {
+                        true -> EvalScalar { known: true, val: ar.val },
+                        false -> unknown_scalar()
+                    }
+                },
+                row_tag == 15u8 || row_tag == 16u8 || row_tag == 17u8 -> {
+                    let bit_op: u8 = row_tag - 15u8;
+                    transition !|vals|::is_supported_int_carrier(sign, width) {
+                        true -> unknown_scalar(),
+                        false -> EvalScalar {
+                                known: true,
+                                val: |vals|::int_bitwise(left.val, right.val, sign, width, bit_op)
+                            }
+                    }
+                },
+                _ -> unknown_scalar()
+            }
+        }
+    }
+}
+
+machine eval_scalar_term_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_args: @[|vals|::ScalarVal],
+    scalar_count: u64,
+    values: @mutable [EvalScalar],
+    remaining_rows: u32,
+    depth: u64
+) -> bool8
+    requires depth <= values.length
+    terminates by remaining_rows {
+    transition remaining_rows == 0u32 {
+        true -> depth == 1u64,
+        false -> {
+            let tag_r: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition tag_r.status != |codec|::CODEC_OK {
+                true -> false,
+                false -> {
+                    let row_tag: u8 = tag_r.value;
+                    transition {
+                        row_tag == 1u8 -> {
+                            let id_r: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                            let ty_r: |places|::ReadScalarTypeResult = match id_r.status == |codec|::CODEC_OK {
+                                true -> |places|::decode_scalar_type_wire(reader, bytes),
+                                false -> |places|::ReadScalarTypeResult { status: id_r.status, .. }
+                            };
+                            transition ty_r.status != |codec|::CODEC_OK || depth >= values.length {
+                                true -> false,
+                                false -> {
+                                    // :OneBasedContractValueIds — boundary scalar formals use 1-based ValueIds.
+                                    let idx: u64 = id_r.value -| 1u64;
+                                    let bound: EvalScalar = match id_r.value > 0u64 && idx < scalar_count && idx < scalar_args.length && scalar_types_match(
+                                            ty_r.value,
+                                            scalar_args[idx]
+                                        ) {
+                                        true -> EvalScalar { known: true, val: scalar_args[idx] },
+                                        false -> unknown_scalar()
+                                    };
+                                    values[depth] = bound;
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == 2u8 -> {
+                            let flag_r: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                            transition flag_r.status != |codec|::CODEC_OK || depth >= values.length {
+                                true -> false,
+                                false -> {
+                                    values[depth] = EvalScalar { known: true, val: |vals|::bool_val(flag_r.value) };
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == 3u8 -> {
+                            let ty_r: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                            mutable lit: |integers|::IntegerValue;
+                            let val_status: u8 = match ty_r.status == |codec|::CODEC_OK {
+                                true -> |integers|::read_value(reader, bytes, @mutable lit),
+                                false -> ty_r.status
+                            };
+                            transition val_status != |codec|::CODEC_OK || !|integers|::admits(ty_r.value, lit) || depth >= values.length {
+                                true -> false,
+                                false -> {
+                                    values[depth] = EvalScalar {
+                                        known: true,
+                                        val: |vals|::ScalarVal {
+                                            tag: |vals|::VAL_INT,
+                                            sign: ty_r.value.sub_tag,
+                                            width_bits: ty_r.value.width_bits,
+                                            lo: lit.low,
+                                            hi: lit.high,
+                                            qualifications: 0u64
+                                        }
+                                    };
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == 10u8 -> {
+                            let child_status: u8 = |wire|::read_u32(reader, bytes).status;
+                            transition child_status != |codec|::CODEC_OK || depth < 1u64 {
+                                true -> false,
+                                false -> {
+                                    let top: EvalScalar = values[depth - 1u64];
+                                    let res: EvalScalar = match top.known && top.val.tag == |vals|::VAL_BOOL {
+                                        true -> EvalScalar { known: true, val: |vals|::bool_val(top.val.lo == 0u64) },
+                                        false -> unknown_scalar()
+                                    };
+                                    values[depth - 1u64] = res;
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth)
+                                }
+                            }
+                        },
+                        row_tag == 11u8 -> {
+                            let s0: u8 = |wire|::read_u32(reader, bytes).status;
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> s0
+                            };
+                            transition s1 != |codec|::CODEC_OK || depth < 2u64 {
+                                true -> false,
+                                false -> {
+                                    let left: EvalScalar = values[depth - 2u64];
+                                    let right: EvalScalar = values[depth - 1u64];
+                                    let res: EvalScalar = match left.known && right.known && left.val.tag == |vals|::VAL_BOOL && right.val.tag == |vals|::VAL_BOOL {
+                                        true -> EvalScalar {
+                                                known: true,
+                                                val: |vals|::bool_val(left.val.lo == right.val.lo)
+                                            },
+                                        false -> unknown_scalar()
+                                    };
+                                    values[depth - 2u64] = res;
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth - 1u64)
+                                }
+                            }
+                        },
+                        (row_tag >= 4u8 && row_tag <= 9u8) || (row_tag >= 12u8 && row_tag <= 17u8) || (row_tag >= 25u8 && row_tag <= 33u8) -> {
+                            let ty_r: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                            let s0: u8 = match ty_r.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> ty_r.status
+                            };
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> s0
+                            };
+                            transition s1 != |codec|::CODEC_OK || depth < 2u64 {
+                                true -> false,
+                                false -> {
+                                    let left: EvalScalar = values[depth - 2u64];
+                                    let right: EvalScalar = values[depth - 1u64];
+                                    values[depth - 2u64] = eval_scalar_binary_row(row_tag, ty_r.value, left, right);
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth - 1u64)
+                                }
+                            }
+                        },
+                        row_tag == 20u8 -> {
+                            let ty_r: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                            let s0: u8 = match ty_r.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> ty_r.status
+                            };
+                            transition s0 != |codec|::CODEC_OK || depth < 1u64 {
+                                true -> false,
+                                false -> {
+                                    let top: EvalScalar = values[depth - 1u64];
+                                    let width: u16 = |vals|::effective_width(ty_r.value.sub_tag, ty_r.value.width_bits);
+                                    let res: EvalScalar = match top.known && |vals|::is_supported_int_carrier(ty_r.value.sub_tag, width) {
+                                        true -> EvalScalar {
+                                                known: true,
+                                                val: |vals|::int_bitwise(top.val, top.val, ty_r.value.sub_tag, width, 3u8)
+                                            },
+                                        false -> unknown_scalar()
+                                    };
+                                    values[depth - 1u64] = res;
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth)
+                                }
+                            }
+                        },
+                        row_tag == 21u8 || row_tag == 22u8 -> {
+                            let src_r: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                            let dst_r: |places|::ReadScalarTypeResult = match src_r.status == |codec|::CODEC_OK {
+                                true -> |places|::decode_integer_type_wire(reader, bytes),
+                                false -> |places|::ReadScalarTypeResult { status: src_r.status, .. }
+                            };
+                            let s0: u8 = match dst_r.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> dst_r.status
+                            };
+                            transition s0 != |codec|::CODEC_OK || depth < 1u64 {
+                                true -> false,
+                                false -> {
+                                    let top: EvalScalar = values[depth - 1u64];
+                                    let res: EvalScalar = match top.known {
+                                        true -> {
+                                            let cv: |vals|::ArithResult = |vals|::int_convert_exact(top.val, dst_r.value.sub_tag, dst_r.value.width_bits);
+                                            match cv.status == |vals|::ARITH_OK {
+                                                true -> EvalScalar { known: true, val: cv.val },
+                                                false -> unknown_scalar()
+                                            }
+                                        },
+                                        false -> unknown_scalar()
+                                    };
+                                    values[depth - 1u64] = res;
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth)
+                                }
+                            }
+                        },
+                        row_tag == 18u8 || row_tag == 19u8 || row_tag == 23u8 || row_tag == 24u8 -> {
+                            let val_ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                            let cnt_ty: |places|::ReadScalarTypeResult = match val_ty.status == |codec|::CODEC_OK {
+                                true -> |places|::decode_integer_type_wire(reader, bytes),
+                                false -> |places|::ReadScalarTypeResult { status: val_ty.status, .. }
+                            };
+                            let s0: u8 = match cnt_ty.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> cnt_ty.status
+                            };
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> s0
+                            };
+                            transition s1 != |codec|::CODEC_OK || depth < 2u64 {
+                                true -> false,
+                                false -> {
+                                    let left: EvalScalar = values[depth - 2u64];
+                                    let right: EvalScalar = values[depth - 1u64];
+                                    let is_right: bool8 = row_tag == 19u8 || row_tag == 23u8;
+                                    let is_exact: bool8 = row_tag == 23u8 || row_tag == 24u8;
+                                    let width: u16 = |vals|::effective_width(val_ty.value.sub_tag, val_ty.value.width_bits);
+                                    let res: EvalScalar = match left.known && right.known {
+                                        true -> {
+                                            let ar: |vals|::ArithResult = |vals|::int_shift(
+                                                left.val,
+                                                right.val,
+                                                val_ty.value.sub_tag,
+                                                width,
+                                                is_right,
+                                                is_exact
+                                            );
+                                            match ar.status == |vals|::ARITH_OK {
+                                                true -> EvalScalar { known: true, val: ar.val },
+                                                false -> unknown_scalar()
+                                            }
+                                        },
+                                        false -> unknown_scalar()
+                                    };
+                                    values[depth - 2u64] = res;
+                                    eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth - 1u64)
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_scalar_term(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_args: @[|vals|::ScalarVal],
+    scalar_count: u64
+) -> EvalScalar {
+    let row_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    transition row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value >(|term_table|::TERM_STACK_CAP as u64) {
+        true -> unknown_scalar(),
+        false -> {
+            mutable values: [EvalScalar; |term_table|::TERM_STACK_CAP];
+            match eval_scalar_term_rows(reader, bytes, scalar_args, scalar_count, @mutable values[..], row_count.value as u32, 0u64) {
+                true -> values[0u64],
+                false -> unknown_scalar()
+            }
+        }
+    }
+}
+
+machine eval_math_term_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_args: @[|vals|::ScalarVal],
+    scalar_count: u64,
+    values: @mutable [MathVal],
+    remaining_rows: u32,
+    depth: u64
+) -> bool8
+    requires depth <= values.length
+    terminates by remaining_rows {
+    transition remaining_rows == 0u32 {
+        true -> depth == 1u64,
+        false -> {
+            let tag_r: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition tag_r.status != |codec|::CODEC_OK {
+                true -> false,
+                false -> {
+                    let row_tag: u8 = tag_r.value;
+                    transition {
+                        row_tag == 1u8 -> {
+                            let sign_r: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                            let lo_r: |wire|::ReadU64Result = match sign_r.status == |codec|::CODEC_OK && sign_r.value <= 1u8 {
+                                true -> |wire|::read_u64(reader, bytes),
+                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+                            };
+                            let hi_r: |wire|::ReadU64Result = match lo_r.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_u64(reader, bytes),
+                                false -> |wire|::ReadU64Result { status: lo_r.status, value: 0u64 }
+                            };
+                            transition hi_r.status != |codec|::CODEC_OK || depth >= values.length {
+                                true -> false,
+                                false -> {
+                                    values[depth] = make_math_mag(sign_r.value == 1u8, lo_r.value, hi_r.value);
+                                    eval_math_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == 2u8 -> {
+                            let ty_status: u8 = |places|::decode_integer_type_status(reader, bytes);
+                            let id_status: u8 = match ty_status == |codec|::CODEC_OK {
+                                true -> |wire|::read_id(reader, bytes).status,
+                                false -> ty_status
+                            };
+                            transition id_status != |codec|::CODEC_OK || depth >= values.length {
+                                true -> false,
+                                false -> {
+                                    values[depth] = unknown_math();
+                                    eval_math_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == 7u8 -> {
+                            transition depth >= values.length {
+                                true -> false,
+                                false -> {
+                                    let embedded: EvalScalar = eval_scalar_term(reader, bytes, scalar_args, scalar_count);
+                                    values[depth] = match embedded.known {
+                                        true -> math_from_scalar(embedded.val),
+                                        false -> unknown_math()
+                                    };
+                                    eval_math_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        (row_tag >= 3u8 && row_tag <= 6u8) || row_tag == 8u8 || row_tag == 9u8 -> {
+                            let s0: u8 = |wire|::read_u32(reader, bytes).status;
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> s0
+                            };
+                            transition s1 != |codec|::CODEC_OK || depth < 2u64 {
+                                true -> false,
+                                false -> {
+                                    let left: MathVal = values[depth - 2u64];
+                                    let right: MathVal = values[depth - 1u64];
+                                    let res: MathVal = match {
+                                        row_tag == 3u8 -> math_add(left, right),
+                                        row_tag == 4u8 -> math_sub(left, right),
+                                        row_tag == 5u8 -> math_mul(left, right),
+                                        row_tag == 6u8 -> math_shl(left, right),
+                                        row_tag == 8u8 -> math_divrem(left, right, false),
+                                        _ -> math_divrem(left, right, true)
+                                    };
+                                    values[depth - 2u64] = res;
+                                    eval_math_term_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth - 1u64)
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_math_term(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_args: @[|vals|::ScalarVal],
+    scalar_count: u64
+) -> MathVal {
+    let row_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    transition row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value >(|term_table|::TERM_STACK_CAP as u64) {
+        true -> unknown_math(),
+        false -> {
+            mutable values: [MathVal; |term_table|::TERM_STACK_CAP];
+            match eval_math_term_rows(reader, bytes, scalar_args, scalar_count, @mutable values[..], row_count.value as u32, 0u64) {
+                true -> values[0u64],
+                false -> unknown_math()
+            }
+        }
+    }
+}
+
+machine skip_scalar_term_for_eval(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    |prop_table|::decode_scalar_term(reader, bytes)
+}
+
+machine eval_conjunction(
+    values: @[u8],
+    remaining: u64,
+    identity: u8,
+    saw_unknown: bool8
+) -> u8
+    requires remaining <= values.length
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true ->
+            match saw_unknown {
+                true -> EVAL_UNKNOWN,
+                false -> identity
+            },
+        false -> {
+            let next_remaining: u64 = remaining - 1u64;
+            let item: u8 = values[next_remaining];
+            transition {
+                item == EVAL_INVALID -> EVAL_INVALID,
+                item != EVAL_UNKNOWN && item != identity -> item,
+                item == EVAL_UNKNOWN -> eval_conjunction(values, next_remaining, identity, true),
+                _ -> eval_conjunction(values, next_remaining, identity, saw_unknown)
+            }
+        }
+    }
+}
+
+machine eval_scalar_prop_cmp(
+    row_tag: u8,
+    left: EvalScalar,
+    right: EvalScalar
+) -> u8 {
+    transition {
+        !left.known || !right.known -> EVAL_UNKNOWN,
+        row_tag == |prop_table|::EQUAL && left.val.tag == |vals|::VAL_BOOL && right.val.tag == |vals|::VAL_BOOL ->
+            match left.val.lo == right.val.lo {
+                true -> EVAL_TRUE,
+                false -> EVAL_FALSE
+            },
+        left.val.tag == |vals|::VAL_INT && right.val.tag == |vals|::VAL_INT -> {
+            let ord: u8 = compare_scalar_ints(left.val, right.val);
+            transition {
+                ord == 3u8 -> EVAL_UNKNOWN,
+                row_tag == |prop_table|::EQUAL ->
+                    match ord == 1u8 {
+                        true -> EVAL_TRUE,
+                        false -> EVAL_FALSE
+                    },
+                row_tag == |prop_table|::LESS ->
+                    match ord == 0u8 {
+                        true -> EVAL_TRUE,
+                        false -> EVAL_FALSE
+                    },
+                _ ->
+                    match ord <= 1u8 {
+                        true -> EVAL_TRUE,
+                        false -> EVAL_FALSE
+                    }
+            }
+        },
+        _ -> EVAL_UNKNOWN
+    }
+}
+
+machine eval_math_prop_cmp(
+    row_tag: u8,
+    left: MathVal,
+    right: MathVal
+) -> u8 {
+    transition !left.known || !right.known {
+        true -> EVAL_UNKNOWN,
+        false -> {
+            let ord: u8 = cmp_math(left, right);
+            transition {
+                row_tag == |prop_table|::MATH_EQUAL ->
+                    match ord == 1u8 {
+                        true -> EVAL_TRUE,
+                        false -> EVAL_FALSE
+                    },
+                row_tag == |prop_table|::MATH_LESS ->
+                    match ord == 0u8 {
+                        true -> EVAL_TRUE,
+                        false -> EVAL_FALSE
+                    },
+                _ ->
+                    match ord <= 1u8 {
+                        true -> EVAL_TRUE,
+                        false -> EVAL_FALSE
+                    }
+            }
+        }
+    }
+}
+
+machine eval_scalar_comparison_row(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_args: @[|vals|::ScalarVal],
+    scalar_count: u64,
+    row_tag: u8
+) -> u8 {
+    let left: EvalScalar = eval_scalar_term(reader, bytes, scalar_args, scalar_count);
+    match left.known {
+        true -> {
+            let right: EvalScalar = eval_scalar_term(reader, bytes, scalar_args, scalar_count);
+            eval_scalar_prop_cmp(row_tag, left, right)
+        },
+        false -> {
+            let skip_status: u8 = skip_scalar_term_for_eval(reader, bytes);
+            match skip_status == |codec|::CODEC_OK {
+                true -> EVAL_UNKNOWN,
+                false -> EVAL_INVALID
+            }
+        }
+    }
+}
+
+machine skip_u32_handles(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let status: u8 = |wire|::read_u32(reader, bytes).status;
+            transition status != |codec|::CODEC_OK {
+                true -> status,
+                false -> skip_u32_handles(reader, bytes, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine apply_connective_row(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    values: @mutable [u8],
+    row_tag: u8,
+    depth: u64
+) -> u64
+    ensures result <= values.length {
+    let count_r: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
+    transition count_r.status != |codec|::CODEC_OK || depth > values.length || count_r.value > depth {
+        true -> 0u64,
+        false -> {
+            let skipped: u8 = skip_u32_handles(reader, bytes, count_r.value);
+            let start_idx: u64 = depth - count_r.value;
+            transition skipped != |codec|::CODEC_OK || start_idx >= values.length || count_r.value > values.length - start_idx {
+                true -> 0u64,
+                false -> {
+                    let identity: u8 = match row_tag == |prop_table|::CONJUNCTION {
+                        true -> EVAL_TRUE,
+                        false -> EVAL_FALSE
+                    };
+                    let combined: u8 = eval_conjunction(@values[start_idx..depth], count_r.value, identity, false);
+                    values[start_idx] = combined;
+                    let next_depth: u64 = start_idx +| 1u64;
+                    match next_depth <= values.length {
+                        true -> next_depth,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_prop_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scalar_args: @[|vals|::ScalarVal],
+    scalar_count: u64,
+    values: @mutable [u8],
+    remaining_rows: u32,
+    depth: u64
+) -> u8
+    requires depth <= values.length
+    terminates by remaining_rows {
+    transition remaining_rows == 0u32 {
+        true ->
+            match depth == 1u64 {
+                true -> values[0u64],
+                false -> EVAL_INVALID
+            },
+        false -> {
+            let tag_r: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition tag_r.status != |codec|::CODEC_OK {
+                true -> EVAL_INVALID,
+                false -> {
+                    let row_tag: u8 = tag_r.value;
+                    transition {
+                        row_tag == |prop_table|::TRUTH -> {
+                            transition depth >= values.length {
+                                true -> EVAL_UNKNOWN,
+                                false -> {
+                                    values[depth] = EVAL_TRUE;
+                                    eval_prop_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == |prop_table|::FALSEHOOD -> {
+                            transition depth >= values.length {
+                                true -> EVAL_UNKNOWN,
+                                false -> {
+                                    values[depth] = EVAL_FALSE;
+                                    eval_prop_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == |prop_table|::EQUAL || row_tag == |prop_table|::LESS || row_tag == |prop_table|::LESS_OR_EQUAL -> {
+                            transition depth >= values.length {
+                                true -> EVAL_UNKNOWN,
+                                false -> {
+                                    values[depth] = eval_scalar_comparison_row(reader, bytes, scalar_args, scalar_count, row_tag);
+                                    eval_prop_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == |prop_table|::MATH_EQUAL || row_tag == |prop_table|::MATH_LESS || row_tag == |prop_table|::MATH_LESS_OR_EQUAL -> {
+                            transition depth >= values.length {
+                                true -> EVAL_UNKNOWN,
+                                false -> {
+                                    let left: MathVal = eval_math_term(reader, bytes, scalar_args, scalar_count);
+                                    let right: MathVal = eval_math_term(reader, bytes, scalar_args, scalar_count);
+                                    values[depth] = eval_math_prop_cmp(row_tag, left, right);
+                                    eval_prop_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth + 1u64)
+                                }
+                            }
+                        },
+                        row_tag == |prop_table|::CONJUNCTION || row_tag == |prop_table|::DISJUNCTION -> {
+                            let next_depth: u64 = apply_connective_row(reader, bytes, values, row_tag, depth);
+                            transition next_depth == 0u64 {
+                                true -> EVAL_INVALID,
+                                false -> eval_prop_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, next_depth)
+                            }
+                        },
+                        row_tag == |prop_table|::IMPLICATION -> {
+                            let s0: u8 = |wire|::read_u32(reader, bytes).status;
+                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                true -> |wire|::read_u32(reader, bytes).status,
+                                false -> s0
+                            };
+                            transition s1 != |codec|::CODEC_OK || depth < 2u64 {
+                                true -> EVAL_INVALID,
+                                false -> {
+                                    let premise: u8 = values[depth - 2u64];
+                                    let conclusion: u8 = values[depth - 1u64];
+                                    let out_val: u8 = match {
+                                        premise == EVAL_INVALID || conclusion == EVAL_INVALID -> EVAL_INVALID,
+                                        premise == EVAL_FALSE -> EVAL_TRUE,
+                                        premise == EVAL_TRUE -> conclusion,
+                                        conclusion == EVAL_TRUE -> EVAL_TRUE,
+                                        _ -> EVAL_UNKNOWN
+                                    };
+                                    values[depth - 2u64] = out_val;
+                                    eval_prop_rows(reader, bytes, scalar_args, scalar_count, values, remaining_rows - 1u32, depth - 1u64)
+                                }
+                            }
+                        },
+                        _ -> EVAL_UNKNOWN
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine evaluate_statement(
+    semantic: @[u8],
+    statement: |prop_table|::Statement,
+    scalar_args: @[|vals|::ScalarVal],
+    scalar_count: u64
+) -> u8 {
+    transition statement.status != |codec|::CODEC_OK || statement.rows == 0u64 || statement.start >= statement.end || statement.end > semantic.length
+            || statement.rows >(|term_table|::TERM_STACK_CAP as u64) {
+        true -> |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED,
+        false -> {
+            let slice: @[u8] = @semantic[..statement.end];
+            // `proposition_reader::read` already consumed the row count and set
+            // `statement.start` to the first row byte.
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: statement.start };
+            mutable values: [u8; |term_table|::TERM_STACK_CAP];
+            let outcome: u8 = eval_prop_rows(@mutable reader, slice, scalar_args, scalar_count, @mutable values[..], statement.rows as u32, 0u64);
+            transition {
+                outcome == EVAL_TRUE && reader.offset == statement.end -> |crash_fx|::CRASH_GUARD_PREDICATE_TRUE,
+                outcome == EVAL_FALSE && reader.offset == statement.end -> |crash_fx|::CRASH_GUARD_PREDICATE_FALSE,
+                _ -> |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED
+            }
+        }
+    }
+}
