@@ -2531,7 +2531,6 @@ dependencies = [
  "bundled-declarations",
  "checked-program-to-psi",
  "closed-predicates",
- "compiler-identity",
  "declaration-scope",
  "diagnostics",
  "language-core",

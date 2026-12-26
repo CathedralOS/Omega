@@ -560,53 +560,6 @@ impl SideTablePipelineRequest {
         self
     }
 
-    /// Lexes and parses only `downstream_sources`, attaching pre-verified cached upstream
-    /// Section 6 interfaces (`PSISUM\0\0` + `PSIALN\0\0`) so upstream bodies are never
-    /// lexed, parsed, or re-checked.
-    pub fn from_downstream_with_retained_upstream_interfaces(
-        downstream_sources: &[(&str, &str)],
-        upstream_interfaces: &[std::sync::Arc<crate::RetainedUpstreamInterface>],
-    ) -> Result<Self, Vec<Diagnostic>> {
-        let mut syntax = syntax_trees::SyntaxTrees::default();
-        let mut sources = crate::source_inputs::SourceMap::default();
-        let mut scratch = tokens::TokenScratch::default();
-        for &(path, source_text) in downstream_sources {
-            let source_id = sources
-                .add_with_metadata(
-                    PathBuf::from(path),
-                    source_text.to_owned(),
-                    PathBuf::new(),
-                    None,
-                    source_admission::SourceOrigin::User,
-                )
-                .source_id;
-            let lexed =
-                source_lexer::lex_unit_reusing(source_text, &mut scratch).map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "downstream source `{path}` failed to lex: {error:?}"
-                    ))]
-                })?;
-            source_parser::parse_with_shared_source(
-                &mut syntax,
-                source_id,
-                Arc::from(source_text),
-                &lexed,
-            )
-            .map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "downstream source `{path}` failed to parse: {error:?}"
-                ))]
-            })?;
-        }
-        let mut request = Self::from_syntax_trees(syntax);
-        request.resolution.sources = Some(Arc::new(sources));
-        request.imported_interfaces = upstream_interfaces
-            .iter()
-            .map(|cached| cached.stage02_imported_interface().clone())
-            .collect();
-        Ok(request)
-    }
-
     /// Selects a named top-level monomorphic machine as the Stage 05 entry
     /// when `entry_specialization` is not explicitly specified.
     pub fn with_entry_machine_name(mut self, name: impl Into<Box<str>>) -> Self {
