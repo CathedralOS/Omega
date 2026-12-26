@@ -274,6 +274,7 @@ impl<'program> PreparedCohortSession<'_, 'program> {
             installation,
             &self.callable_analysis,
             std::num::NonZeroU64::MAX,
+            crate::execution::ObservationMode::Capture,
         )
     }
 }
@@ -328,13 +329,7 @@ pub fn execute_streaming(
     request: TerminalRuntimeRequest<'_>,
     image: Option<&RetainedNativeArtifact>,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    let Some(image) = image else {
-        return crate::execute_streaming(request);
-    };
-    let host = HostedTerminalProgram::prepare(request)?;
-    let layouts = inspect(image, host.request())?;
-    let installation = host.admit_runtime_supplies(Some(&layouts))?;
-    crate::execution::execute_installed_streaming(host, installation, std::num::NonZeroU64::MAX)
+    execute_observed(request, image, crate::execution::ObservationMode::Stream)
 }
 
 pub fn execute_sliced(

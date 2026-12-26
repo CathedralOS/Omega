@@ -89,7 +89,12 @@ pub fn execute_streaming(
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let host = execution::HostedTerminalProgram::prepare(request)?;
     let installation = host.admit_runtime_supplies(None)?;
-    execution::execute_installed_streaming(host, installation, std::num::NonZeroU64::MAX)
+    execution::execute_installed_mode(
+        host,
+        installation,
+        std::num::NonZeroU64::MAX,
+        execution::ObservationMode::Stream,
+    )
 }
 
 pub fn execute_sliced(
