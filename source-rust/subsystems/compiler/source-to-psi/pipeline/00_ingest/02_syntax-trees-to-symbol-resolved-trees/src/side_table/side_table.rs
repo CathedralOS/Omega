@@ -764,7 +764,7 @@ fn resolve_member_dependencies(
                     sink,
                     symbols,
                     symbol,
-                    record.source_id,
+                    record.source_id(),
                     domain.target_type,
                 );
                 domain.type_parameters
@@ -777,7 +777,7 @@ fn resolve_member_dependencies(
                             sink,
                             symbols,
                             symbol,
-                            record.source_id,
+                            record.source_id(),
                             reference,
                         );
                     }
@@ -798,7 +798,7 @@ fn resolve_member_dependencies(
             sink,
             symbols,
             symbol,
-            record.source_id,
+            record.source_id(),
             parameters,
         );
     }

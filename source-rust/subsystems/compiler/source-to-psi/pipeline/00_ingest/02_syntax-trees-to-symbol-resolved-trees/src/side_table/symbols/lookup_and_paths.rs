@@ -20,7 +20,7 @@ impl SideTableSymbolIndex {
             if record.is_public() && record.kind.in_namespace(namespace_mask) {
                 found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_prev_slot(slot);
+            cursor = record.parent_name_prev;
         }
         found
     }
@@ -32,7 +32,7 @@ impl SideTableSymbolIndex {
         if record.kind == SideTableSymbolKind::Machine
             && self.record(parent)?.kind == SideTableSymbolKind::Domain
         {
-            return self.source_module(record.source_id);
+            return self.source_module(record.source_id());
         }
         Some(parent)
     }
@@ -52,23 +52,25 @@ impl SideTableSymbolIndex {
             {
                 return Some(prefix.source_modules[position].1);
             }
-            if !self.source_modules.is_empty()
+            if !self.local.source_modules.is_empty()
                 && let Ok(position) = self
+                    .local
                     .source_modules
                     .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
             {
-                return Some(self.source_modules[position].1);
+                return Some(self.local.source_modules[position].1);
             }
             return None;
         }
         if dense_slot < DENSE_SOURCE_MODULE_LIMIT {
-            return SymbolId::new(*self.source_modules_dense.get(dense_slot)?);
+            return SymbolId::new(*self.local.source_modules_dense.get(dense_slot)?);
         }
         let position = self
+            .local
             .source_modules
             .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
             .ok()?;
-        Some(self.source_modules[position].1)
+        Some(self.local.source_modules[position].1)
     }
 
     pub(crate) fn ensure_source_module(&mut self, source_id: SourceId) -> SymbolId {
@@ -87,10 +89,11 @@ impl SideTableSymbolIndex {
                 return prefix.source_modules[position].1;
             }
             return match self
+                .local
                 .source_modules
                 .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
             {
-                Ok(position) => self.source_modules[position].1,
+                Ok(position) => self.local.source_modules[position].1,
                 Err(position) => {
                     let module_symbol = self.insert_symbol(
                         SideTableSymbolKind::Module,
@@ -100,14 +103,15 @@ impl SideTableSymbolIndex {
                         true,
                         None,
                     );
-                    self.source_modules
+                    self.local
+                        .source_modules
                         .insert(position, (source_id, module_symbol));
                     module_symbol
                 }
             };
         }
         if dense_slot < DENSE_SOURCE_MODULE_LIMIT {
-            if let Some(&raw) = self.source_modules_dense.get(dense_slot)
+            if let Some(&raw) = self.local.source_modules_dense.get(dense_slot)
                 && let Some(existing) = SymbolId::new(raw)
             {
                 return existing;
@@ -120,17 +124,18 @@ impl SideTableSymbolIndex {
                 true,
                 None,
             );
-            if dense_slot >= self.source_modules_dense.len() {
-                self.source_modules_dense.resize(dense_slot + 1, 0);
+            if dense_slot >= self.local.source_modules_dense.len() {
+                self.local.source_modules_dense.resize(dense_slot + 1, 0);
             }
-            self.source_modules_dense[dense_slot] = module_symbol.raw();
+            self.local.source_modules_dense[dense_slot] = module_symbol.raw();
             return module_symbol;
         }
         match self
+            .local
             .source_modules
             .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
         {
-            Ok(position) => self.source_modules[position].1,
+            Ok(position) => self.local.source_modules[position].1,
             Err(position) => {
                 let module_symbol = self.insert_symbol(
                     SideTableSymbolKind::Module,
@@ -140,7 +145,8 @@ impl SideTableSymbolIndex {
                     true,
                     None,
                 );
-                self.source_modules
+                self.local
+                    .source_modules
                     .insert(position, (source_id, module_symbol));
                 module_symbol
             }
@@ -163,7 +169,7 @@ impl SideTableSymbolIndex {
             if record.kind.in_namespace(namespace_mask) {
                 found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_prev_slot(slot);
+            cursor = record.parent_name_prev;
         }
         found
     }
@@ -212,7 +218,7 @@ impl SideTableSymbolIndex {
                     unqualified = Some(symbol);
                 }
             }
-            cursor = self.parent_name_prev_slot(slot);
+            cursor = record.parent_name_prev;
         }
         if matched_count == 1 {
             return matched;
@@ -251,7 +257,7 @@ impl SideTableSymbolIndex {
                 break;
             };
             if record.kind == SideTableSymbolKind::Module {
-                if self.is_build_scope_source(record.source_id)
+                if self.is_build_scope_source(record.source_id())
                     && let Some(prelude_module) = self.build_prelude_module
                     && prelude_module != scope_symbol
                     && let Some(found) = self.find_direct_domain_for_carrier(
@@ -289,14 +295,13 @@ impl SideTableSymbolIndex {
         }
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
-            if slot != symbol.zero_based_index()
-                && self
-                    .record_by_slot(slot)
-                    .is_some_and(|record| record.kind == SideTableSymbolKind::Domain)
-            {
+            let Some(record) = self.record_by_slot(slot) else {
+                break;
+            };
+            if slot != symbol.zero_based_index() && record.kind == SideTableSymbolKind::Domain {
                 return false;
             }
-            cursor = self.parent_name_prev_slot(slot);
+            cursor = record.parent_name_prev;
         }
         true
     }
@@ -311,13 +316,13 @@ impl SideTableSymbolIndex {
         let mut found = None;
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
-            if self
-                .record_by_slot(slot)
-                .is_some_and(|record| record.kind == kind)
-            {
+            let Some(record) = self.record_by_slot(slot) else {
+                break;
+            };
+            if record.kind == kind {
                 found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_prev_slot(slot);
+            cursor = record.parent_name_prev;
         }
         found
     }
@@ -340,13 +345,15 @@ impl SideTableSymbolIndex {
             let mut cursor = self.lookup_parent_name_last(scope_symbol, name_id);
             while cursor != 0 {
                 let slot = (cursor - 1) as usize;
-                if self.record_by_slot(slot).is_some_and(|record| {
-                    record.kind.is_runtime_binding()
-                        || record.kind == SideTableSymbolKind::GenericConstParam
-                }) {
+                let Some(record) = self.record_by_slot(slot) else {
+                    break;
+                };
+                if record.kind.is_runtime_binding()
+                    || record.kind == SideTableSymbolKind::GenericConstParam
+                {
                     return Some(SymbolId::from_zero_based(slot));
                 }
-                cursor = self.parent_name_prev_slot(slot);
+                cursor = record.parent_name_prev;
             }
             let Some(record) = self.record(scope_symbol) else {
                 break;
@@ -396,7 +403,7 @@ impl SideTableSymbolIndex {
             {
                 return Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_prev_slot(slot);
+            cursor = record.parent_name_prev;
         }
         None
     }
@@ -488,7 +495,7 @@ impl SideTableSymbolIndex {
                 {
                     return Some(SymbolId::from_zero_based(slot));
                 }
-                cursor = self.parent_name_prev_slot(slot);
+                cursor = child.parent_name_prev;
             }
             let kind = record.kind;
             if kind == SideTableSymbolKind::Trait
@@ -498,7 +505,8 @@ impl SideTableSymbolIndex {
                 return Some(found);
             }
             if kind == SideTableSymbolKind::Module {
-                if has_build_scopes && self.is_build_scope_source(record.source_id) {
+                let module_source_id = record.source_id();
+                if has_build_scopes && self.is_build_scope_source(module_source_id) {
                     if let Some(prelude_module) = self.build_prelude_module
                         && prelude_module != scope_symbol
                         && let Some(found) = self.find_public_direct_child_in_namespace(
@@ -509,44 +517,40 @@ impl SideTableSymbolIndex {
                     {
                         return Some(found);
                     }
-                    let scan_product_modules =
-                        |entries: &[(SourceId, u32)], groups: &[Vec<SymbolId>]| {
-                            let start = entries.partition_point(|&(entry_source, _)| {
-                                entry_source.0 < record.source_id.0
-                            });
-                            for &(entry_source, group_index) in &entries[start..] {
-                                if entry_source.0 != record.source_id.0 {
-                                    break;
-                                }
-                                let Some(product_modules) = groups.get(group_index as usize) else {
-                                    continue;
-                                };
-                                for &product_module in product_modules {
-                                    if product_module != scope_symbol
-                                        && let Some(found) = self.find_direct_child_in_namespace(
-                                            product_module,
-                                            name_id,
-                                            namespace_mask,
-                                        )
-                                    {
-                                        return Some(found);
-                                    }
+                    let scan_product_modules = |tables: &DeclarationTables| {
+                        let entries = tables.build_package_product_groups.as_slice();
+                        let start = entries.partition_point(|&(entry_source, _)| {
+                            entry_source.0 < module_source_id.0
+                        });
+                        for &(entry_source, group_index) in &entries[start..] {
+                            if entry_source.0 != module_source_id.0 {
+                                break;
+                            }
+                            let Some(product_modules) =
+                                tables.product_module_group(group_index as usize)
+                            else {
+                                continue;
+                            };
+                            for &product_module in product_modules {
+                                if product_module != scope_symbol
+                                    && let Some(found) = self.find_direct_child_in_namespace(
+                                        product_module,
+                                        name_id,
+                                        namespace_mask,
+                                    )
+                                {
+                                    return Some(found);
                                 }
                             }
-                            None
-                        };
-                    if let Some(found) = scan_product_modules(
-                        &self.build_package_product_groups,
-                        &self.product_module_groups,
-                    ) {
+                        }
+                        None
+                    };
+                    if let Some(found) = scan_product_modules(&self.local) {
                         return Some(found);
                     }
                     if let Some(prefix) = &self.installed
                         && !prefix.build_package_product_groups.is_empty()
-                        && let Some(found) = scan_product_modules(
-                            &prefix.build_package_product_groups,
-                            &prefix.product_module_groups,
-                        )
+                        && let Some(found) = scan_product_modules(prefix)
                     {
                         return Some(found);
                     }
@@ -700,7 +704,9 @@ impl SideTableSymbolIndex {
         {
             return None;
         }
-        if !self.overload_group_members.is_empty() && !scan(&self.overload_group_members) {
+        if !self.local.overload_group_members.is_empty()
+            && !scan(&self.local.overload_group_members)
+        {
             return None;
         }
         matched
@@ -708,8 +714,8 @@ impl SideTableSymbolIndex {
 
     fn record_overload_group_member(&mut self, group: SymbolId, member: SymbolId) {
         let key = (group, member);
-        if let Err(position) = self.overload_group_members.binary_search(&key) {
-            self.overload_group_members.insert(position, key);
+        if let Err(position) = self.local.overload_group_members.binary_search(&key) {
+            self.local.overload_group_members.insert(position, key);
         }
     }
 
@@ -924,7 +930,7 @@ impl SideTableSymbolIndex {
                     && let Some(installed) = self.build_namespace_source(alias.alias_name)
                     && self
                         .record(alias.target_scope)
-                        .is_some_and(|module| module.source_id == installed)
+                        .is_some_and(|module| module.source_id() == installed)
                 {
                     return self.resolve_alias_qualified_path(
                         side_table,
@@ -1127,8 +1133,8 @@ impl SideTableSymbolIndex {
             return;
         }
         let edge = (trait_symbol, parent_symbol);
-        if !self.trait_parents.contains(&edge) {
-            self.trait_parents.push(edge);
+        if !self.local.trait_parents.contains(&edge) {
+            self.local.trait_parents.push(edge);
         }
     }
 
@@ -1184,8 +1190,9 @@ impl SideTableSymbolIndex {
             .as_ref()
             .map_or(&[][..], |prefix| prefix.trait_parents.as_slice());
         if parent_record.kind == SideTableSymbolKind::Trait {
-            for &(child_trait, parent_trait) in
-                installed_trait_parents.iter().chain(&self.trait_parents)
+            for &(child_trait, parent_trait) in installed_trait_parents
+                .iter()
+                .chain(&self.local.trait_parents)
             {
                 if child_trait == lookup_parent {
                     enqueue_parent(
@@ -1220,8 +1227,9 @@ impl SideTableSymbolIndex {
                         self.follow_alias_target(next_target),
                     );
                 }
-                for &(child_trait, parent_trait) in
-                    installed_trait_parents.iter().chain(&self.trait_parents)
+                for &(child_trait, parent_trait) in installed_trait_parents
+                    .iter()
+                    .chain(&self.local.trait_parents)
                 {
                     if child_trait == trait_target {
                         enqueue_parent(

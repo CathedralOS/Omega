@@ -654,7 +654,7 @@ fn resolve_item_body_inner(
                     else {
                         return None;
                     };
-                    (declaration.source_id == source_id
+                    (declaration.source_id() == source_id
                         && definition.name.as_str(ast) == "CallingPolicy")
                         .then_some(policy)
                 })();

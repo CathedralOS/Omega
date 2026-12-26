@@ -111,7 +111,7 @@ fn installed_lookups_keep_symbol_order_and_isolate_sibling_scripts() {
     );
     assert_eq!(script.lookup_parent_name_last(parent, name), overload.raw());
     assert_eq!(
-        script.parent_name_prev_slot(overload.zero_based_index()),
+        script.record(overload).unwrap().parent_name_prev,
         original.raw()
     );
     assert_eq!(
@@ -288,7 +288,10 @@ fn build_operations_use_only_the_installed_companion_of_a_prelude_type() {
         true,
         None,
     );
-    index.build_prelude_namespaces.push((name, operations));
+    index
+        .local
+        .build_prelude_namespaces
+        .push((name, operations));
     let binding = |target_scope| FileAliasEntry {
         importer_source: build,
         alias_name: name,
@@ -376,7 +379,10 @@ fn build_operations_use_only_the_installed_companion_of_a_prelude_type() {
         true,
         None,
     );
-    index.build_prelude_namespaces.push((group_name, group_ops));
+    index
+        .local
+        .build_prelude_namespaces
+        .push((group_name, group_ops));
     table.record_file_alias(FileAliasEntry {
         importer_source: build,
         alias_name: group_name,
@@ -730,7 +736,7 @@ fn transient_body_scope_resets_dirty_buckets_and_bloom_across_machines() {
         false,
         None,
     );
-    let initial_decl_count = index.records.len();
+    let initial_decl_count = index.local.records.len();
     let initial_machine_a_bloom = index.record(machine_a).unwrap().child_name_bloom;
 
     // Machine A body: insert enough locals to grow transient_buckets, plus a child
@@ -793,7 +799,7 @@ fn transient_body_scope_resets_dirty_buckets_and_bloom_across_machines() {
 
     // After reset: permanent table size and bloom are untouched, transient buckets are
     // completely empty while keeping capacity warm, and stale symbols are unreachable.
-    assert_eq!(index.records.len(), initial_decl_count);
+    assert_eq!(index.local.records.len(), initial_decl_count);
     assert_eq!(
         index.record(machine_a).unwrap().child_name_bloom,
         initial_machine_a_bloom
