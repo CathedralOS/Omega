@@ -38,93 +38,6 @@ fn matches_positional_unique<A, B, K: Ord>(
     true
 }
 
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn validate_writes_and_check_stack_direct(
-    unit_defs: &[RegisterUnitId],
-    unit_clobbers: &[RegisterUnitId],
-    footprint: Option<&machine_code::SelectedFormDecodedFootprint>,
-    callee_saved: &UnitSet,
-    link_units: &UnitSet,
-    stack_units: &UnitSet,
-    allowed_callee_saved: &UnitSet,
-    allow_link_write: bool,
-    instruction: SelectedInstructionId,
-    modified_callee_saved: &mut UnitSet,
-    fast_restricted_low: Option<u128>,
-    clean_footprint_addrs: &mut [usize; 2048],
-    check_stack_writes: bool,
-) -> Result<bool, WholeFunctionExitContractError> {
-    let mut touches_stack = false;
-    let mut validate = |unit: &RegisterUnitId| {
-        if let Some(restricted_low) = fast_restricted_low
-            && (unit.0 as usize) < 128
-            && (restricted_low & (1u128 << unit.0)) == 0
-        {
-            return Ok(());
-        }
-        if check_stack_writes && stack_units.contains(unit) {
-            touches_stack = true;
-        }
-        if callee_saved.contains(unit) {
-            if !allowed_callee_saved.contains(unit) {
-                return Err(WholeFunctionExitContractError::CalleeSavedWrite {
-                    instruction,
-                    unit: *unit,
-                });
-            }
-            modified_callee_saved.insert(*unit);
-        }
-        if link_units.contains(unit) && !allow_link_write {
-            return Err(WholeFunctionExitContractError::LinkRegisterWrite(
-                instruction,
-            ));
-        }
-        Ok(())
-    };
-    for unit in unit_defs {
-        validate(unit)?;
-    }
-    for unit in unit_clobbers {
-        validate(unit)?;
-    }
-    if let Some(footprint) = footprint {
-        if footprint.implicit_defs.is_empty() && footprint.implicit_clobbers.is_empty() {
-            return Ok(touches_stack);
-        }
-        if let Some(restricted_low) = fast_restricted_low {
-            let addr = std::ptr::from_ref(footprint) as usize;
-            let slot = (addr >> 4) & (clean_footprint_addrs.len() - 1);
-            if clean_footprint_addrs[slot] == addr {
-                return Ok(touches_stack);
-            }
-            let mut all_clean_low = true;
-            for unit in footprint
-                .implicit_defs
-                .iter()
-                .chain(&footprint.implicit_clobbers)
-            {
-                if (unit.0 as usize) >= 128 || (restricted_low & (1u128 << unit.0)) != 0 {
-                    all_clean_low = false;
-                }
-                validate(unit)?;
-            }
-            if all_clean_low {
-                clean_footprint_addrs[slot] = addr;
-            }
-            return Ok(touches_stack);
-        }
-        for unit in footprint
-            .implicit_defs
-            .iter()
-            .chain(&footprint.implicit_clobbers)
-        {
-            validate(unit)?;
-        }
-    }
-    Ok(touches_stack)
-}
-
 pub(crate) fn check_exits(
     program: &FunctionExitLayout<'_>,
 ) -> Result<WholeFunctionExitContract, WholeFunctionExitContractError> {
@@ -545,20 +458,21 @@ pub(crate) fn check_exits(
                     == MachineEncodedControlEffect::PrivilegedStopV1;
                 let enc_footprint = encoded.footprint(enc_row.footprint);
                 let touches_stack = if !exact_control_privileged_exit {
-                    validate_writes_and_check_stack_direct(
+                    let write_policy = PreservationWritePolicy {
+                        callee_saved: &callee_saved,
+                        link_units: &link_units,
+                        stack_units: (!is_privileged_stop).then_some(&stack_units),
+                        allowed_callee_saved: &allowed_callee_saved,
+                        allow_link_write,
+                        fast_restricted_low,
+                    };
+                    write_policy.check_writes(
+                        instruction.id,
                         machine_instruction.unit_defs.as_slice(),
                         machine_instruction.unit_clobbers.as_slice(),
                         enc_footprint,
-                        &callee_saved,
-                        &link_units,
-                        &stack_units,
-                        &allowed_callee_saved,
-                        allow_link_write,
-                        instruction.id,
                         &mut modified_callee_saved,
-                        fast_restricted_low,
                         &mut clean_footprint_addrs,
-                        !is_privileged_stop,
                     )?
                 } else {
                     false

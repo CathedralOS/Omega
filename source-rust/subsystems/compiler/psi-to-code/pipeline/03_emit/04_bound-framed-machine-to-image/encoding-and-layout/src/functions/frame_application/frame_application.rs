@@ -71,12 +71,14 @@ pub(crate) fn validate_function_fragment_frame_application(
         staged.unframed(),
         &program.protocol,
         &program.control_alternatives,
-        Some(&program.frame),
-        Some(&program.context.contracts),
-        run_pgo_layout,
-        run_post_alloc_peephole,
-        run_ipra,
-        crate::text_placement::allows_adjacent_tails(program),
+        FrameProtocolValidationOptions {
+            frame_plan: Some(&program.frame),
+            contracts: Some(&program.context.contracts),
+            run_pgo_layout,
+            run_post_alloc_peephole,
+            run_ipra,
+            adjacent_tails: crate::text_placement::allows_adjacent_tails(program),
+        },
         staged.application(),
     )?;
     let expected = capture_placed_body_evidence(
@@ -231,7 +233,7 @@ use branch_patching::required_widening;
 use validate::advance;
 #[cfg(test)]
 pub(crate) use validate::unique_protocol;
-pub(crate) use validate::validate_frame_protocol_application;
+pub(crate) use validate::{FrameProtocolValidationOptions, validate_frame_protocol_application};
 pub(crate) use writer::FrameWriter;
 use writer::{shift_fixup, shift_foreign_fixup, shift_row_fixups};
 

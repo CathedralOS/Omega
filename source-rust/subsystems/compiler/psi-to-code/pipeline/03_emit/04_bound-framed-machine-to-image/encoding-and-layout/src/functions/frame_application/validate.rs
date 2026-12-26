@@ -122,17 +122,36 @@ impl std::ops::Deref for FragmentRef<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FrameProtocolValidationOptions<'a> {
+    pub frame_plan: Option<&'a TargetFrameLayoutPlan>,
+    pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>,
+    pub run_pgo_layout: bool,
+    pub run_post_alloc_peephole: bool,
+    pub run_ipra: bool,
+    pub adjacent_tails: bool,
+}
+
+struct FunctionValidationContext<'a> {
+    architecture: Architecture,
+    pgo_profile: &'a crate::pgo_layout::PgoProfile,
+    options: FrameProtocolValidationOptions<'a>,
+    ipra_callees: &'a [MachineId],
+}
+
+#[derive(Clone, Copy)]
+struct FunctionProtocolContext<'a> {
+    prologue: &'a [u8],
+    epilogue: &'a [u8],
+    frame_layout: Option<&'a FunctionTargetFrameLayout>,
+    next_machine: Option<MachineId>,
+}
+
 pub(crate) fn validate_frame_protocol_application(
     source: &FunctionFragmentEmissionPlan,
     protocol: &TargetFrameProtocolEncodingPlan,
     controls: &[EncodedControlIndex],
-    frame_plan: Option<&TargetFrameLayoutPlan>,
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-    run_pgo_layout: bool,
-    run_post_alloc_peephole: bool,
-    run_ipra: bool,
-    adjacent_tails: bool,
+    options: FrameProtocolValidationOptions<'_>,
     candidate: &FunctionFragmentFrameApplication,
 ) -> Result<Vec<FunctionFrameBranchOrigins>, FunctionFragmentFrameApplicationError> {
     if source.target != protocol.target {
@@ -146,24 +165,30 @@ pub(crate) fn validate_frame_protocol_application(
     {
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
-    let pgo_profile = if run_pgo_layout {
+    let pgo_profile = if options.run_pgo_layout {
         crate::pgo_layout::PgoProfile::from_env()
     } else {
         crate::pgo_layout::PgoProfile::empty()
     };
-    let frame_lookup = FrameLookup::build(frame_plan);
+    let frame_lookup = FrameLookup::build(options.frame_plan);
     let protocol_lookup = ProtocolLookup::build(&source.functions, &protocol.functions);
-    let ipra_callees = if run_post_alloc_peephole
+    let ipra_callees = if options.run_post_alloc_peephole
         && matches!(
             source.target.architecture,
             Architecture::Aarch64 | Architecture::X86_64
         )
         && source.functions.len() >= 2
-        && run_ipra
+        && options.run_ipra
     {
         collect_fragment_direct_callees(&source.functions)
     } else {
         Vec::new()
+    };
+    let context = FunctionValidationContext {
+        architecture: source.target.architecture,
+        pgo_profile: &pgo_profile,
+        options,
+        ipra_callees: &ipra_callees,
     };
     let mut origins = Vec::with_capacity(source.functions.len());
     for (index, (((source_function, candidate_function), application), controls)) in source
@@ -175,39 +200,26 @@ pub(crate) fn validate_frame_protocol_application(
         .enumerate()
     {
         let protocol_row = protocol_lookup.lookup_unique(index, source_function.machine)?;
-        let prologue = protocol_row.prologue.bytes(&protocol.bytes).ok_or(
-            FunctionFragmentFrameApplicationError::InvalidProtocolSpan(source_function.machine),
-        )?;
-        let epilogue = protocol_row.epilogue.bytes(&protocol.bytes).ok_or(
-            FunctionFragmentFrameApplicationError::InvalidProtocolSpan(source_function.machine),
-        )?;
-        let frame_layout = frame_lookup.lookup(source_function.machine);
-        let is_checked_assembly = contracts
-            .and_then(|contracts| contracts.function_abi(source_function.machine))
-            .is_some_and(|abi| {
-                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
-            });
-        origins.push(validate_function(
+        let function_protocol = FunctionProtocolContext {
+            prologue: protocol_row.prologue.bytes(&protocol.bytes).ok_or(
+                FunctionFragmentFrameApplicationError::InvalidProtocolSpan(source_function.machine),
+            )?,
+            epilogue: protocol_row.epilogue.bytes(&protocol.bytes).ok_or(
+                FunctionFragmentFrameApplicationError::InvalidProtocolSpan(source_function.machine),
+            )?,
+            frame_layout: frame_lookup.lookup(source_function.machine),
+            next_machine: source
+                .functions
+                .get(index + 1)
+                .filter(|_| options.adjacent_tails)
+                .map(|next| next.machine),
+        };
+        origins.push(context.validate_function(
             source_function,
             candidate_function,
             application,
-            prologue,
-            epilogue,
-            source.target.architecture,
+            function_protocol,
             controls,
-            &pgo_profile,
-            frame_layout,
-            is_checked_assembly,
-            run_pgo_layout,
-            run_post_alloc_peephole,
-            contracts,
-            source
-                .functions
-                .get(index + 1)
-                .filter(|_| adjacent_tails)
-                .map(|next| next.machine),
-            ipra_callees.binary_search(&source_function.machine).is_ok(),
-            run_ipra,
         )?);
     }
     if protocol.functions.len() != source.functions.len() {
@@ -266,255 +278,263 @@ fn collect_fragment_direct_callees(functions: &[FunctionFragment]) -> Vec<Machin
     callees
 }
 
-#[allow(clippy::too_many_arguments)]
-fn validate_function(
-    source: &FunctionFragment,
-    candidate: &FunctionFragment,
-    application: &FunctionAppliedFrameProtocol,
-    prologue: &[u8],
-    epilogue: &[u8],
-    architecture: Architecture,
-    controls: &EncodedControlIndex,
-    pgo_profile: &crate::pgo_layout::PgoProfile,
-    frame_layout: Option<&FunctionTargetFrameLayout>,
-    is_checked_assembly: bool,
-    run_pgo_layout: bool,
-    run_post_alloc_peephole: bool,
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-    next_machine: Option<MachineId>,
-    preserve_unwritten_volatiles: bool,
-    ipra_enabled: bool,
-) -> Result<FunctionFrameBranchOrigins, FunctionFragmentFrameApplicationError> {
-    let (reordered, mut resolved_controls) = if run_pgo_layout {
-        let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
-            source,
-            architecture,
-            controls,
-            pgo_profile,
-        )?;
-        (FragmentRef::Owned(reordered), resolved_controls)
-    } else {
-        (
-            FragmentRef::Borrowed(source),
-            crate::pgo_layout::ResolvedControls::unchanged(controls),
-        )
-    };
-    let source = if !run_post_alloc_peephole || is_checked_assembly {
-        reordered
-    } else {
-        FragmentRef::Owned(crate::post_alloc_opt::replay_optimized_source(
-            &reordered,
-            architecture,
-            Some(crate::post_alloc_opt::PlacementContext {
-                controls: &mut resolved_controls,
-                contracts,
-                next_machine,
-                preserve_unwritten_volatiles,
-                ipra_enabled,
-            }),
+impl FunctionValidationContext<'_> {
+    fn validate_function(
+        &self,
+        source: &FunctionFragment,
+        candidate: &FunctionFragment,
+        application: &FunctionAppliedFrameProtocol,
+        protocol: FunctionProtocolContext<'_>,
+        controls: &EncodedControlIndex,
+    ) -> Result<FunctionFrameBranchOrigins, FunctionFragmentFrameApplicationError> {
+        let FunctionProtocolContext {
+            prologue,
+            epilogue,
             frame_layout,
-        )?)
-    };
-    let source = &*source;
-    let controls = &resolved_controls;
-    let loop_headers = super::branch_patching::x86_64_loop_header_blocks(source, architecture);
-    validate_widths(
-        source,
-        candidate,
-        prologue.len(),
-        epilogue.len(),
-        controls,
-        &loop_headers,
-    )?;
-    if prologue.is_empty() != epilogue.is_empty()
-        || source.machine != candidate.machine
-        || source.machine != application.machine
-        || source.attachment != candidate.attachment
-        || source.provenance != candidate.provenance
-        || source.blocks.len() != candidate.blocks.len()
-        || application.prologue_function_offset != 0
-        || application.prologue_byte_count != prologue.len() as u64
-        || candidate.byte_count != candidate.bytes.len() as u64
-        || candidate.bytes.get(..prologue.len()) != Some(prologue)
-    {
-        return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
-    }
-    let candidate_blocks_strictly_sorted = candidate
-        .blocks
-        .windows(2)
-        .all(|pair| pair[0].block < pair[1].block);
-    let block_offsets: Vec<(SelectedBlockId, u64)> = if candidate_blocks_strictly_sorted {
-        Vec::new()
-    } else {
-        let mut offsets: Vec<_> = candidate
-            .blocks
-            .iter()
-            .map(|block| (block.block, block.offset))
-            .collect();
-        if offsets.len() > 1 {
-            offsets.sort_by_key(|&(block, _)| block);
-            let mut write = 0usize;
-            let len = offsets.len();
-            for read in 0..len {
-                if read + 1 < len && offsets[read].0 == offsets[read + 1].0 {
-                    continue;
-                }
-                offsets[write] = offsets[read];
-                write += 1;
-            }
-            offsets.truncate(write);
-        }
-        offsets
-    };
-    let mut expected_epilogues = Vec::new();
-    let mut expected_pad = Vec::new();
-    let mut cursor = prologue.len() as u64;
-    for (block_index, (source_block, candidate_block)) in
-        source.blocks.iter().zip(&candidate.blocks).enumerate()
-    {
-        if loop_headers.contains(block_index) {
-            let pad = ((16 - (cursor % 16)) % 16) as usize;
-            if pad > 0 {
-                expected_pad.clear();
-                crate::text_placement::append_x86_64_nop_padding(&mut expected_pad, pad);
-                check_bytes(&candidate.bytes, cursor, &expected_pad)?;
-                cursor = advance(cursor, pad)?;
-            }
-        }
-        if source_block.block != candidate_block.block
-            || source_block.instructions.len() != candidate_block.instructions.len()
-            || candidate_block.offset != cursor
+            next_machine,
+        } = protocol;
+        let architecture = self.architecture;
+        let is_checked_assembly = self
+            .options
+            .contracts
+            .and_then(|contracts| contracts.function_abi(source.machine))
+            .is_some_and(|abi| {
+                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+            });
+        let preserve_unwritten_volatiles = self.ipra_callees.binary_search(&source.machine).is_ok();
+        let (reordered, mut resolved_controls) = if self.options.run_pgo_layout {
+            let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
+                source,
+                architecture,
+                controls,
+                self.pgo_profile,
+            )?;
+            (FragmentRef::Owned(reordered), resolved_controls)
+        } else {
+            (
+                FragmentRef::Borrowed(source),
+                crate::pgo_layout::ResolvedControls::unchanged(controls),
+            )
+        };
+        let source = if !self.options.run_post_alloc_peephole || is_checked_assembly {
+            reordered
+        } else {
+            FragmentRef::Owned(crate::post_alloc_opt::replay_optimized_source(
+                &reordered,
+                architecture,
+                Some(crate::post_alloc_opt::PlacementContext {
+                    controls: &mut resolved_controls,
+                    contracts: self.options.contracts,
+                    next_machine,
+                    preserve_unwritten_volatiles,
+                    ipra_enabled: self.options.run_ipra,
+                }),
+                frame_layout,
+            )?)
+        };
+        let source = &*source;
+        let controls = &resolved_controls;
+        let loop_headers = super::branch_patching::x86_64_loop_header_blocks(source, architecture);
+        validate_widths(
+            source,
+            candidate,
+            prologue.len(),
+            epilogue.len(),
+            controls,
+            &loop_headers,
+        )?;
+        if prologue.is_empty() != epilogue.is_empty()
+            || source.machine != candidate.machine
+            || source.machine != application.machine
+            || source.attachment != candidate.attachment
+            || source.provenance != candidate.provenance
+            || source.blocks.len() != candidate.blocks.len()
+            || application.prologue_function_offset != 0
+            || application.prologue_byte_count != prologue.len() as u64
+            || candidate.byte_count != candidate.bytes.len() as u64
+            || candidate.bytes.get(..prologue.len()) != Some(prologue)
         {
             return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
         }
-        let block_start = cursor;
-        for (index, (source_row, candidate_row)) in source_block
-            .instructions
-            .iter()
-            .zip(&candidate_block.instructions)
-            .enumerate()
+        let candidate_blocks_strictly_sorted = candidate
+            .blocks
+            .windows(2)
+            .all(|pair| pair[0].block < pair[1].block);
+        let block_offsets: Vec<(SelectedBlockId, u64)> = if candidate_blocks_strictly_sorted {
+            Vec::new()
+        } else {
+            let mut offsets: Vec<_> = candidate
+                .blocks
+                .iter()
+                .map(|block| (block.block, block.offset))
+                .collect();
+            if offsets.len() > 1 {
+                offsets.sort_by_key(|&(block, _)| block);
+                let mut write = 0usize;
+                let len = offsets.len();
+                for read in 0..len {
+                    if read + 1 < len && offsets[read].0 == offsets[read + 1].0 {
+                        continue;
+                    }
+                    offsets[write] = offsets[read];
+                    write += 1;
+                }
+                offsets.truncate(write);
+            }
+            offsets
+        };
+        let mut expected_epilogues = Vec::new();
+        let mut expected_pad = Vec::new();
+        let mut cursor = prologue.len() as u64;
+        for (block_index, (source_block, candidate_block)) in
+            source.blocks.iter().zip(&candidate.blocks).enumerate()
         {
-            if source_row.instruction != candidate_row.instruction
-                || source_row.provenance != candidate_row.provenance
-                || source_row.control != candidate_row.control
+            if loop_headers.contains(block_index) {
+                let pad = ((16 - (cursor % 16)) % 16) as usize;
+                if pad > 0 {
+                    expected_pad.clear();
+                    crate::text_placement::append_x86_64_nop_padding(&mut expected_pad, pad);
+                    check_bytes(&candidate.bytes, cursor, &expected_pad)?;
+                    cursor = advance(cursor, pad)?;
+                }
+            }
+            if source_block.block != candidate_block.block
+                || source_block.instructions.len() != candidate_block.instructions.len()
+                || candidate_block.offset != cursor
             {
                 return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
             }
-            if matches!(
-                source_row.control,
-                FunctionFragmentControlProvenance::HostedExitProcess { .. }
-                    | FunctionFragmentControlProvenance::OperationTrap { .. }
-                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
-                    | FunctionFragmentControlProvenance::Crash { .. }
-                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
-                    | FunctionFragmentControlProvenance::InternalCall {
-                        owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
-                        ..
-                    }
-            ) && (index + 1 != source_block.instructions.len() || source_row.bytes.is_empty())
+            let block_start = cursor;
+            for (index, (source_row, candidate_row)) in source_block
+                .instructions
+                .iter()
+                .zip(&candidate_block.instructions)
+                .enumerate()
             {
-                return Err(FunctionFragmentFrameApplicationError::MissingFinalReturn(
-                    source.machine,
-                ));
-            }
-            if let FunctionFragmentControlProvenance::Return { psi_return_edge }
-            | FunctionFragmentControlProvenance::TailCall {
-                psi_return_edge, ..
-            } = source_row.control
-            {
-                if index + 1 != source_block.instructions.len() {
+                if source_row.instruction != candidate_row.instruction
+                    || source_row.provenance != candidate_row.provenance
+                    || source_row.control != candidate_row.control
+                {
+                    return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                }
+                if matches!(
+                    source_row.control,
+                    FunctionFragmentControlProvenance::HostedExitProcess { .. }
+                        | FunctionFragmentControlProvenance::OperationTrap { .. }
+                        | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                        | FunctionFragmentControlProvenance::Crash { .. }
+                        | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                        | FunctionFragmentControlProvenance::InternalCall {
+                            owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                            ..
+                        }
+                ) && (index + 1 != source_block.instructions.len()
+                    || source_row.bytes.is_empty())
+                {
                     return Err(FunctionFragmentFrameApplicationError::MissingFinalReturn(
                         source.machine,
                     ));
                 }
-                check_bytes(&candidate.bytes, cursor, epilogue)?;
-                expected_epilogues.push(FunctionAppliedFrameEpilogue {
-                    block: source_block.block,
-                    return_instruction: source_row.instruction,
-                    psi_return_edge,
-                    function_offset: cursor,
-                    byte_count: epilogue.len() as u64,
-                });
-                cursor = advance(cursor, epilogue.len())?;
-            }
-            if candidate_row.offset != cursor {
-                return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
-            }
-            check_bytes(&candidate.bytes, cursor, &candidate_row.bytes)?;
-            if let Some(branch) = source_row.branch.as_deref() {
-                validate_branch_row(
-                    branch,
-                    source_row.bytes.is_empty(),
-                    candidate_row,
-                    &candidate_row.bytes,
-                    architecture,
-                    controls,
-                    |block| {
-                        if candidate_blocks_strictly_sorted {
-                            let direct = block.0 as usize;
-                            if let Some(entry) = candidate.blocks.get(direct)
-                                && entry.block == block
-                            {
-                                return Some(entry.offset);
+                if let FunctionFragmentControlProvenance::Return { psi_return_edge }
+                | FunctionFragmentControlProvenance::TailCall {
+                    psi_return_edge, ..
+                } = source_row.control
+                {
+                    if index + 1 != source_block.instructions.len() {
+                        return Err(FunctionFragmentFrameApplicationError::MissingFinalReturn(
+                            source.machine,
+                        ));
+                    }
+                    check_bytes(&candidate.bytes, cursor, epilogue)?;
+                    expected_epilogues.push(FunctionAppliedFrameEpilogue {
+                        block: source_block.block,
+                        return_instruction: source_row.instruction,
+                        psi_return_edge,
+                        function_offset: cursor,
+                        byte_count: epilogue.len() as u64,
+                    });
+                    cursor = advance(cursor, epilogue.len())?;
+                }
+                if candidate_row.offset != cursor {
+                    return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                }
+                check_bytes(&candidate.bytes, cursor, &candidate_row.bytes)?;
+                if let Some(branch) = source_row.branch.as_deref() {
+                    validate_branch_row(
+                        branch,
+                        source_row.bytes.is_empty(),
+                        candidate_row,
+                        &candidate_row.bytes,
+                        architecture,
+                        controls,
+                        |block| {
+                            if candidate_blocks_strictly_sorted {
+                                let direct = block.0 as usize;
+                                if let Some(entry) = candidate.blocks.get(direct)
+                                    && entry.block == block
+                                {
+                                    return Some(entry.offset);
+                                }
+                                candidate
+                                    .blocks
+                                    .binary_search_by_key(&block, |entry| entry.block)
+                                    .ok()
+                                    .map(|position| candidate.blocks[position].offset)
+                            } else {
+                                block_offsets
+                                    .binary_search_by_key(&block, |&(id, _)| id)
+                                    .ok()
+                                    .map(|position| block_offsets[position].1)
                             }
-                            candidate
-                                .blocks
-                                .binary_search_by_key(&block, |entry| entry.block)
-                                .ok()
-                                .map(|position| candidate.blocks[position].offset)
-                        } else {
-                            block_offsets
-                                .binary_search_by_key(&block, |&(id, _)| id)
-                                .ok()
-                                .map(|position| block_offsets[position].1)
-                        }
-                    },
+                        },
+                    )?;
+                } else if candidate_row.branch.is_some() || candidate_row.bytes != source_row.bytes
+                {
+                    return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                }
+                let shift = candidate_row
+                    .offset
+                    .checked_sub(source_row.offset)
+                    .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+                validate_shifted_fixup(
+                    source_row.internal_machine_fixup(),
+                    candidate_row.internal_machine_fixup(),
+                    shift,
+                    shift_fixup,
                 )?;
-            } else if candidate_row.branch.is_some() || candidate_row.bytes != source_row.bytes {
+                validate_shifted_fixup(
+                    source_row.normalized_foreign_call_fixup().cloned(),
+                    candidate_row.normalized_foreign_call_fixup().cloned(),
+                    shift,
+                    shift_foreign_fixup,
+                )?;
+                let expected_address = source_row
+                    .image_address_fixup()
+                    .map(|fixup| {
+                        fixup
+                            .fields
+                            .shifted(shift)
+                            .map(|fields| machine_code::FunctionFragmentImageAddressFixup {
+                                fields,
+                                ..fixup
+                            })
+                            .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)
+                    })
+                    .transpose()?;
+                if candidate_row.image_address_fixup() != expected_address {
+                    return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                }
+                cursor = advance(cursor, candidate_row.bytes.len())?;
+            }
+            if candidate_block.byte_count != cursor - block_start {
                 return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
             }
-            let shift = candidate_row
-                .offset
-                .checked_sub(source_row.offset)
-                .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
-            validate_shifted_fixup(
-                source_row.internal_machine_fixup(),
-                candidate_row.internal_machine_fixup(),
-                shift,
-                shift_fixup,
-            )?;
-            validate_shifted_fixup(
-                source_row.normalized_foreign_call_fixup().cloned(),
-                candidate_row.normalized_foreign_call_fixup().cloned(),
-                shift,
-                shift_foreign_fixup,
-            )?;
-            let expected_address = source_row
-                .image_address_fixup()
-                .map(|fixup| {
-                    fixup
-                        .fields
-                        .shifted(shift)
-                        .map(|fields| machine_code::FunctionFragmentImageAddressFixup {
-                            fields,
-                            ..fixup
-                        })
-                        .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)
-                })
-                .transpose()?;
-            if candidate_row.image_address_fixup() != expected_address {
-                return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
-            }
-            cursor = advance(cursor, candidate_row.bytes.len())?;
         }
-        if candidate_block.byte_count != cursor - block_start {
+        if application.epilogues != expected_epilogues || cursor != candidate.byte_count {
             return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
         }
+        Ok(branch_origins(source, controls))
     }
-    if application.epilogues != expected_epilogues || cursor != candidate.byte_count {
-        return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
-    }
-    Ok(branch_origins(source, controls))
 }
 
 fn validate_shifted_fixup<F>(
