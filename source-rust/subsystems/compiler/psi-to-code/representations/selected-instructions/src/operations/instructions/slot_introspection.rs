@@ -405,6 +405,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedMulSubI16x8Reg
         | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
         | SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+        | SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { .. }
         | SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
         | SelectedInstructionKind::PackedCopy128Reg
         | SelectedInstructionKind::VZeroUpper

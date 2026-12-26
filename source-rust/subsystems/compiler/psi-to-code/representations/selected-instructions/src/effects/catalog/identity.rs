@@ -846,6 +846,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedShuffleU32x4 => 560,
             $enum::PackedShuffleU32x4Reg => 561,
             $enum::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg => 562,
+            $enum::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg => 2043,
             $enum::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg => 563,
             $enum::PackedMinF32x4 => 577,
             $enum::PackedMaxF32x4 => 578,

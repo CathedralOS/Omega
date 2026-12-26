@@ -1011,6 +1011,9 @@ pub enum SelectedInstructionKind {
     PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
         count: u8,
     },
+    PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
+        count: u8,
+    },
     PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
         count: u8,
     },
@@ -2137,6 +2140,9 @@ macro_rules! dedicated_selected_forms {
                 ..
             }
             | $crate::SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+                ..
+            }
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
                 ..
             }
             | $crate::SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {

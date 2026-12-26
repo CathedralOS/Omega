@@ -1984,7 +1984,7 @@ pub(crate) fn emit(
         let local_vector_only = vector_ssa_owned
             || (!returns_in_gprs
                 && can_load_all
-                && result_shape.byte_size == 16
+                && matches!(result_shape.byte_size, 8 | 16)
                 && result.claims.is_empty()
                 && result.qualification_establishments.is_empty()
                 && packed_load_128.is_some()

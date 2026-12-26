@@ -4132,6 +4132,44 @@ fn encodes_sqshrun_pair_and_unary_and_rejects_out_of_range_counts() {
             ],
         ),
         (
+            Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: 5 },
+            Fam::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg,
+            &["q1", "q2", "q0"],
+            &[
+                0x2f0b_8c20, // sqrshrun.8b v0, v1, #5
+                0x6f0b_8c40, // sqrshrun2.16b v0, v2, #5
+            ],
+        ),
+        (
+            Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: 1 },
+            Fam::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg,
+            &["q4", "q5", "q3"],
+            &[
+                0x2f0f_8c83, // sqrshrun.8b v3, v4, #1
+                0x6f0f_8ca3, // sqrshrun2.16b v3, v5, #1
+            ],
+        ),
+        (
+            Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: 8 },
+            Fam::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg,
+            &["q4", "q5", "q3"],
+            &[
+                0x2f08_8c83, // sqrshrun.8b v3, v4, #8
+                0x6f08_8ca3, // sqrshrun2.16b v3, v5, #8
+            ],
+        ),
+        (
+            // Destination aliases right operand: must save rhs into v31 first.
+            Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: 5 },
+            Fam::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg,
+            &["q1", "q2", "q2"],
+            &[
+                0x4ea2_1c5f, // mov.16b v31, v2
+                0x2f0b_8c22, // sqrshrun.8b v2, v1, #5
+                0x6f0b_8fe2, // sqrshrun2.16b v2, v31, #5
+            ],
+        ),
+        (
             Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: 1 },
             Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
             &["q4", "q5", "q3"],
@@ -4206,6 +4244,17 @@ fn encodes_sqshrun_pair_and_unary_and_rejects_out_of_range_counts() {
         assert!(
             encode_aarch64_selected_form(
                 p,
+                Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
+                    count: bad_count,
+                },
+                key(Fam::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg),
+                &vs(p, &["q1", "q2", "q0"]),
+            )
+            .is_err()
+        );
+        assert!(
+            encode_aarch64_selected_form(
+                p,
                 Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: bad_count },
                 key(Fam::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg),
                 &vs(p, &["q1", "q0"]),
@@ -4213,6 +4262,13 @@ fn encodes_sqshrun_pair_and_unary_and_rejects_out_of_range_counts() {
             .is_err()
         );
     }
+    let round_ops = vs(p, &["q1", "q2", "q0"]);
+    let round_kind =
+        Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: 5 };
+    let round_fam = Fam::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg;
+    let round_enc =
+        encode_aarch64_selected_form(p, round_kind, key(round_fam), &round_ops).unwrap();
+    rejects_every_bit_flip(p, round_kind, key(round_fam), &round_ops, round_enc.bytes());
 
     // Verify bit-exactness of `sshr.8h #k + sqxtun.8b` vs `sqshrun.8b #k` on edge cases
     // (including i16::MIN, -1, 0, 255<<5, i16::MAX) and on hardware NEON on AArch64 hosts.
