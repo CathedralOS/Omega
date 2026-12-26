@@ -34,7 +34,7 @@ use std::sync::Arc;
 /// Only an authored dependency request can install a member in a subject's own graph.
 pub(crate) struct LocalWorkspaceMembers {
     pub(crate) catalog: CapturedLocalSource,
-    pub(crate) members: Vec<(PathBuf, AcquiredBuildSource)>, // Sorted by path for binary search in `get`.
+    pub(crate) members: Arc<[(PathBuf, AcquiredBuildSource)]>, // Sorted by path for binary search in `get`.
 }
 
 impl LocalWorkspaceMembers {
