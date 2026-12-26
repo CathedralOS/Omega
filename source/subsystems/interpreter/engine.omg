@@ -1656,13 +1656,14 @@ machine exec_boundary_call_op(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
-    has_sres: bool8,
-    sres_id: u64,
-    sres_ty: |places|::ScalarTypeWire,
-    has_pres: bool8,
-    pres_id: u64
+    site: @|operations|::Operation
 ) -> OpOutcome
     requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    let sres_id: u64 = site.scalar.identity;
+    let has_sres: bool8 = sres_id != 0;
+    let sres_ty: |places|::ScalarTypeWire = site.scalar.scalar_type;
+    let pres_id: u64 = site.place;
+    let has_pres: bool8 = pres_id != 0;
     let bid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let counts: |ctl|::CallCounts = match bid.status == |codec|::CODEC_OK {
         true -> |ctl|::evaluate_boundary_arguments(reader, semantic, stypes, vm),
@@ -1720,9 +1721,7 @@ machine exec_boundary_call_op(
                                                             realization,
                                                             counts.scalars,
                                                             counts.structural,
-                                                            has_sres,
-                                                            sres_id,
-                                                            sres_ty
+                                                            site.scalar
                                                         )
                                                     )
                                             }
@@ -1889,7 +1888,7 @@ machine exec_boundary_call_op(
                                                 pres_id
                                             ),
                                         host_kind == |st|::HOST_ADAPTER_KIND_NUMERIC ->
-                                            |scalar_ops|::exec_numeric_boundary(vm, host_numeric, counts.scalars, counts.structural, has_sres, sres_id, sres_ty),
+                                            |scalar_ops|::exec_numeric_boundary(vm, host_numeric, counts.scalars, counts.structural, site.scalar),
                                         host_kind == |st|::HOST_ADAPTER_KIND_C_NUMERIC ->
                                             |scalar_ops|::exec_c_numeric_boundary(
                                                 vm,
