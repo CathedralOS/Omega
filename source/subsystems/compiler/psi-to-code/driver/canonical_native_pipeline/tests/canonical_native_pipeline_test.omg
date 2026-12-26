@@ -1377,6 +1377,7 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
         @mutable bufs.inspection
     );
     require_ok(!refused.admitted && refused.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
+    require_ok(refused.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
     require_ok(refused.image_byte_length == 0u64 && bufs.image_output[0] == 91u8);
 }
 

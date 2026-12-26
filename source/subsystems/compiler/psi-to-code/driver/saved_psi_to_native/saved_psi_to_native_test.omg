@@ -433,10 +433,11 @@ public machine test_saved_psi_to_native_fail_closed_negative_twins(
         load_limits,
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP
     );
-    require_true(!alpha_wide.admitted && alpha_wide.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && alpha_wide.status_code == |bridge|::BRIDGE_ERR_INVALID_PSIART);
+    require_true(!alpha_wide.admitted && alpha_wide.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && alpha_wide.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
     require_true(alpha_wide.image_byte_length == 0 && buffers.image_output[0] == 91u8);
     let wide_result: |pipeline|::CanonicalNativeResult = compile_image(buffers, published_wide.written, load_limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
-    require_true(!wide_result.admitted && wide_result.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && wide_result.image_byte_length == 0);
+    require_true(!wide_result.admitted && wide_result.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && wide_result.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE
+        && wide_result.image_byte_length == 0);
 
     // A width outside the published integer vocabulary must still fail
     // at publication without yielding an artifact.
@@ -1697,11 +1698,7 @@ public machine test_saved_psi_dormant_blocking_contract(
         match allowed {
             true -> require_true(image.admitted && image.image_byte_length > 0 && image.entry_machine_id == 1),
             false -> {
-                let refusal: u32 = match profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING {
-                    true -> |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                    false -> |bridge|::BRIDGE_ERR_INVALID_PSIART
-                };
-                require_true(!image.admitted && image.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && image.status_code == refusal);
+                require_true(!image.admitted && image.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && image.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
                 require_true(image.image_byte_length == 0 && buffers.image_output[0] == 91u8);
             }
         }

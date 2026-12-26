@@ -3749,7 +3749,6 @@ public machine inspect_saved_program(
     rl_domains: @mutable [|retained|::DomainRow],
     rl_clauses: @mutable [|conditions|::Comparison]
 ) -> BlockTranslationStatus {
-    let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
     let ext_count: u64 = external_imports.count;
     mutable ext_ids: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
     transition {
@@ -3795,14 +3794,8 @@ public machine inspect_saved_program(
                 |scalar_inspection|::InspectionStatus::Program -> BlockTranslationStatus { ok: true, .. },
                 |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
                     BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: 0, .. },
-                |scalar_inspection|::InspectionStatus::UnsupportedShape -> {
-                    let code: u32 = match stack_target {
-                        true -> BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                        false -> BRIDGE_ERR_INVALID_PSIART
-                    };
-                    BlockTranslationStatus { error_code: code, error_site: 0, .. }
-                },
-                _ -> BlockTranslationStatus { error_code: BRIDGE_ERR_INVALID_PSIART, error_site: 0, .. }
+                |scalar_inspection|::InspectionStatus::UnsupportedShape -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+                |scalar_inspection|::InspectionStatus::RecordRefusal { reason as _ } -> BlockTranslationStatus { error_code: BRIDGE_ERR_INVALID_PSIART, .. }
             }
         }
     }
