@@ -85,6 +85,26 @@ impl<T> SparseBlockLists<T> {
         }
     }
 
+    pub(crate) fn from_sorted_pairs(pairs: Vec<(usize, T)>) -> Self {
+        let mut items = Vec::with_capacity(pairs.len());
+        let mut block_ranges = Vec::new();
+        let mut iter = pairs.into_iter().peekable();
+        while let Some(&(block_index, _)) = iter.peek() {
+            let block_u32 = u32::try_from(block_index).expect("block index fits in u32");
+            let start = u32::try_from(items.len()).expect("block range start fits in u32");
+            while let Some((current_block, value)) = iter.next_if(|(b, _)| *b == block_index) {
+                let _ = current_block;
+                items.push(value);
+            }
+            let end = u32::try_from(items.len()).expect("block range end fits in u32");
+            block_ranges.push((block_u32, start, end));
+        }
+        Self {
+            items,
+            block_ranges,
+        }
+    }
+
     #[inline]
     pub(super) fn begin_block(&self) -> usize {
         self.items.len()
@@ -161,7 +181,7 @@ impl<T: Ord> SparseBlockLists<T> {
     }
 }
 
-/// Sentinel stored in `definition_anchors` when a definition has no instruction anchor
+/// Sentinel stored in `StorageDefinition::anchor` when a definition has no instruction anchor
 /// (e.g. `StoragePosition::BlockStart`).
 pub(crate) const NO_DEFINITION_ANCHOR: u32 = u32::MAX;
 
@@ -181,13 +201,15 @@ pub(crate) fn decode_definition_anchor(slot: u32) -> Option<usize> {
     (slot != NO_DEFINITION_ANCHOR).then_some(slot as usize)
 }
 
-/// Compact per-block register instruction span replacing `Option<(usize, usize, bool)>`
-/// (12 bytes vs 24 bytes). `start == u32::MAX` encodes `None`.
+/// Compact per-block register instruction span and spill flags (12 bytes).
+/// `start == u32::MAX` encodes `None` for the span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RegisterInstructionSpan {
     start: u32, // First instruction index touching the victim, or `u32::MAX` for `None`.
     end: u32,   // Last instruction index touching the victim (inclusive).
     has_interior: bool, // True when another reference lies strictly between `start` and `end`.
+    pub shared_reload: bool, // True when unpinned uses in this block can share one reload until a span close.
+    pub retained_end_of_block: bool, // True when unpinned end-of-block uses stay on the original register (call-boundary split).
 }
 
 impl RegisterInstructionSpan {
@@ -195,6 +217,8 @@ impl RegisterInstructionSpan {
         start: u32::MAX,
         end: u32::MAX,
         has_interior: false,
+        shared_reload: false,
+        retained_end_of_block: false,
     };
 
     #[inline]
@@ -214,6 +238,8 @@ impl RegisterInstructionSpan {
             start,
             end,
             has_interior,
+            shared_reload: false,
+            retained_end_of_block: false,
         })
     }
 
@@ -241,15 +267,13 @@ use semantic_vocabulary::{EdgeId, IntegerSign, IntegerType, ScalarType};
 pub(crate) struct RuntimeSpillDerivation<'env> {
     pub block_count: usize,
     pub use_blocks: Vec<usize>, // Strictly ascending block indices with at least one reloaded use.
-    pub shared_reload: Vec<bool>, // Indexed by block; true when unpinned uses can share one reload until a span close.
     pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>, // `(inst_idx, operand)` early-clobber tied uses that must not share a reload.
     pub span_closes: SparseBlockLists<usize>, // Instruction indices that close an open shared reload span.
-    pub register_instruction_spans: Vec<RegisterInstructionSpan>,
-    pub definition_anchors: Vec<u32>, // Encoded instruction index per `definitions[i]`, or `NO_DEFINITION_ANCHOR`.
+    pub register_instruction_spans: Vec<RegisterInstructionSpan>, // Per-block span, `shared_reload`, and `retained_end_of_block` flags.
     pub crossed_unit_write: bool,
     pub has_established_store_retains: bool, // True if any `FrameAddress` establishing store kept the original register.
+    pub has_retained_end_of_block: bool,     // True if any block sets `retained_end_of_block`.
     pub retained_uses: Vec<(SelectedInstructionId, u16)>, // Sorted `(inst_id, operand)` pairs that keep the original victim register.
-    pub retained_end_of_block: Vec<bool>, // Blocks whose unpinned end-of-block uses stay on the original register (call-boundary split).
     pub hoisted_loop_reloads: Vec<HoistedLoopReload>,
     pub victim: VirtualRegister,
     pub lineage: VictimLineage,
@@ -458,23 +482,19 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
         &spans.shared_reload,
         &spans.span_closes,
     )?;
-    let mut definition_anchors: Vec<u32> = scanned
-        .definitions
-        .iter()
-        .map(|definition| {
-            let anchor = match definition.position {
-                super::StoragePosition::AfterInstruction(anchor)
-                | super::StoragePosition::AfterUseDef {
-                    instruction: anchor,
-                    ..
-                } => function
-                    .blocks
-                    .instruction_index_in_block(definition.block_index, anchor),
-                super::StoragePosition::BlockStart => None,
-            };
-            encode_definition_anchor(anchor)
-        })
-        .collect::<Result<Vec<u32>, RuntimeSpillError>>()?;
+    for definition in &mut scanned.definitions {
+        let anchor = match definition.position {
+            super::StoragePosition::AfterInstruction(anchor)
+            | super::StoragePosition::AfterUseDef {
+                instruction: anchor,
+                ..
+            } => function
+                .blocks
+                .instruction_index_in_block(definition.block_index, anchor),
+            super::StoragePosition::BlockStart => None,
+        };
+        definition.anchor = encode_definition_anchor(anchor)?;
+    }
     let has_established_store_retains = !scanned.retained_uses.is_empty();
     let store_writes_victim_class = {
         let physical = environment.physical().model();
@@ -536,7 +556,6 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
             register,
             victim: scanned.victim,
             definitions: &scanned.definitions,
-            definition_anchors: &definition_anchors,
             self_pass_edges: &scanned.self_pass_edges,
             structural_uses: &scanned.structural_uses,
             dedicated_tie_uses: &scanned.dedicated_tie_uses,
@@ -565,7 +584,6 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
             register,
             scanned.victim,
             &scanned.definitions,
-            &definition_anchors,
             &scanned.dedicated_tie_uses,
             dominance,
             &mut scanned.use_positions,
@@ -583,7 +601,6 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
         function,
         register,
         &mut scanned.definitions,
-        &mut definition_anchors,
         &scanned.self_pass_edges,
         &scanned.use_positions,
         &checked.reload_clobbers,
@@ -599,8 +616,9 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
             .map(charged)
             .transpose()?
             .is_some_and(|total| total <= ceiling);
+    let has_retained_end_of_block = !call_boundary.retained_end_of_block.is_empty();
     let victim_dead_after_spill = scanned.retained_uses.is_empty()
-        && call_boundary.retained_end_of_block.is_empty()
+        && !has_retained_end_of_block
         && scanned.resident_bindings.is_empty()
         && scanned.self_pass_edges.is_empty();
     let assignment = slot::assign(slot::SlotAssignmentRequest {
@@ -617,6 +635,14 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
         excluded_slots,
         slot_scratch,
     });
+    for (block_index, span) in scanned.register_instruction_spans.iter_mut().enumerate() {
+        span.shared_reload = spans.shared_reload[block_index];
+        span.retained_end_of_block = call_boundary
+            .retained_end_of_block
+            .get(block_index)
+            .copied()
+            .unwrap_or(false);
+    }
     // A scalar ValueId belongs to its defining machine. Recreate just the
     // inline context on reloads, without duplicating work or proof obligations.
     let mut reload_provenance = selected_instructions::SelectedInstructionProvenance::default();
@@ -632,15 +658,13 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
     Ok(RuntimeSpillDerivation {
         block_count: function.blocks.len(),
         use_blocks: scanned.use_blocks,
-        shared_reload: spans.shared_reload,
         dedicated_tie_uses: scanned.dedicated_tie_uses,
         span_closes: spans.span_closes,
         register_instruction_spans: scanned.register_instruction_spans,
-        definition_anchors,
         crossed_unit_write: spans.crossed_unit_write,
         has_established_store_retains,
+        has_retained_end_of_block,
         retained_uses: scanned.retained_uses,
-        retained_end_of_block: call_boundary.retained_end_of_block,
         hoisted_loop_reloads: call_boundary.hoisted_loop_reloads,
         victim: scanned.victim.clone(),
         lineage: scanned.lineage,
@@ -671,7 +695,6 @@ struct ImmediatePostDefRetentionContext<'a> {
     register: VirtualRegisterId,
     victim: &'a VirtualRegister,
     definitions: &'a [StorageDefinition],
-    definition_anchors: &'a [u32],
     self_pass_edges: &'a [SelfPassBackEdge],
     structural_uses: &'a [StructuralArgumentUse],
     dedicated_tie_uses: &'a SparseBlockLists<(usize, u16)>,
@@ -701,7 +724,6 @@ fn retain_immediate_post_def_uses(
         register,
         victim,
         definitions,
-        definition_anchors,
         self_pass_edges,
         structural_uses,
         dedicated_tie_uses,
@@ -787,7 +809,7 @@ fn retain_immediate_post_def_uses(
         Some(inst.id)
     };
 
-    for (definition, &anchor) in definitions.iter().zip(definition_anchors) {
+    for definition in definitions {
         if definition.register != register {
             continue;
         }
@@ -795,7 +817,7 @@ fn retain_immediate_post_def_uses(
         let block = &function.blocks[block_index];
         let (use_idx, def_is_fixed) = match definition.position {
             super::StoragePosition::AfterInstruction(_) => {
-                let Some(def_idx) = decode_definition_anchor(anchor) else {
+                let Some(def_idx) = decode_definition_anchor(definition.anchor) else {
                     continue;
                 };
                 let def_inst = &block.instructions[def_idx];

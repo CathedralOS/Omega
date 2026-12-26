@@ -68,6 +68,7 @@ pub(crate) fn entry_definitions(entry: usize, victim: &VirtualRegister) -> Vec<S
         block_index: entry,
         position: StoragePosition::BlockStart,
         register: victim.id,
+        anchor: super::super::derivation::NO_DEFINITION_ANCHOR,
     }]
 }
 

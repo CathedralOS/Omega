@@ -151,37 +151,43 @@ impl LoopUseSlot {
     }
 }
 
+/// Reusable CSR graph buffers transferred between `BatchFunctionIndexScratch` and `BatchFunctionIndex`.
+#[derive(Default)]
+struct BatchGraphBuffers {
+    registers: Vec<RegisterIndexEntry>, // Interference degree, CSR neighbor range, live-range span, occurrence count, and zero-relief flag per `VirtualRegisterId`.
+    indexed_bits: Vec<u64>, // Focus bitset words when `has_indexed_bits` is true; capacity kept across rounds.
+    neighbor_targets: Vec<VirtualRegisterId>, // Sorted interference neighbors for indexed registers.
+}
+
+/// Reusable loop-use buffers transferred between `BatchFunctionIndexScratch` and `LoopUseIndex`.
+#[derive(Default)]
+struct LoopUseBuffers {
+    loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>, // `(start, end, weight)` for blocks with `depth > 0` when `domains_sorted` holds.
+    slots: Vec<LoopUseSlot>, // Per-register edge-transfer loop weight, dense range index (`u32::MAX` if absent), and memoized loop-use score.
+}
+
 /// Reusable scratch buffers for rebuilding `BatchFunctionIndex` across spill rounds.
 #[derive(Default)]
 pub(super) struct BatchFunctionIndexScratch {
-    registers: Vec<RegisterIndexEntry>,
-    indexed_bits: Vec<u64>,
+    graph: BatchGraphBuffers,
     build_scratch: Vec<RegisterBuildScratch>,
-    neighbor_targets: Vec<VirtualRegisterId>,
-    loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>,
-    loop_use_slots: Vec<LoopUseSlot>,
+    loop_use: LoopUseBuffers,
 }
 
 impl BatchFunctionIndexScratch {
     pub(super) fn recycle(&mut self, mut index: BatchFunctionIndex) {
-        self.registers = index.registers;
-        if let Some(bits) = index.indexed_bits {
-            self.indexed_bits = bits;
-        }
-        self.neighbor_targets = index.neighbor_targets;
-        self.loop_domains = index.loop_use_index.loop_domains;
-        index.loop_use_index.slots.clear();
-        self.loop_use_slots = index.loop_use_index.slots;
+        self.graph = index.graph;
+        index.loop_use_index.buffers.slots.clear();
+        self.loop_use = index.loop_use_index.buffers;
     }
 }
 
 pub(crate) struct BatchFunctionIndex {
     pub(super) components: crate::allocation::assignment::same_home::SameHomeComponents, // Tied-register union-find components for this function.
-    registers: Vec<RegisterIndexEntry>, // Interference degree, CSR neighbor range, live-range span, occurrence count, and zero-relief flag per `VirtualRegisterId`.
-    pub(super) pressure_count: usize,   // Failed homes at the start of this placement round.
-    indexed_bits: Option<Vec<u64>>, // Optional focus bitset; `None` means every register has a CSR row.
-    neighbor_targets: Vec<VirtualRegisterId>, // Sorted interference neighbors for indexed registers.
-    extra_neighbors: std::cell::RefCell<ExtraNeighborTable>, // Lazy fallback neighbor cache for registers excluded by `indexed_bits`.
+    graph: BatchGraphBuffers,
+    pub(super) pressure_count: usize, // Failed homes at the start of this placement round.
+    has_indexed_bits: bool,           // When false, every register has a CSR row in `graph`.
+    extra_neighbors: std::cell::RefCell<ExtraNeighborTable>, // Lazy fallback neighbor cache for registers excluded by `graph.indexed_bits`.
     loop_use_index: LoopUseIndex, // Lazy depth-weighted loop-use scorer queried only on failing neighborhoods.
     pub(super) topology: std::sync::Arc<LoopTopology>, // Natural + SCC loop depths and exit edges shared with `next_use`.
     component_unit_masks: Vec<RegisterMask>, // Per-component-leader physical register unit bitmask from common legality candidate views; empty when legality/model metadata was not supplied.
@@ -193,10 +199,9 @@ pub(crate) struct BatchFunctionIndex {
 struct LoopUseIndex {
     topology: std::sync::Arc<LoopTopology>, // Shared natural + SCC loop depths; empty `depths` when acyclic.
     domains_sorted: bool, // True when `block_domains` are monotonic in `(start, end)` for cursor/binary search.
-    loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>, // `(start, end, weight)` for blocks with `depth > 0` when `domains_sorted` holds.
     domain_min: LiveRangePoint, // Lowest point covered by `block_domains` (fast-path guard).
     domain_max: LiveRangePoint, // Exclusive upper bound of `block_domains`.
-    slots: Vec<LoopUseSlot>, // Per-register edge-transfer loop weight, dense range index (`u32::MAX` if absent), and memoized loop-use score.
+    buffers: LoopUseBuffers,
 }
 
 impl LoopUseIndex {
@@ -206,17 +211,15 @@ impl LoopUseIndex {
         mut self,
         ranges: &FunctionLiveRanges,
         topology: std::sync::Arc<LoopTopology>,
-        mut slots: Vec<LoopUseSlot>,
     ) -> Self {
         let depths = &topology.depths;
         if depths.is_empty() {
             self.topology = topology;
             self.domains_sorted = false;
-            self.loop_domains.clear();
+            self.buffers.loop_domains.clear();
             self.domain_min = LiveRangePoint(0);
             self.domain_max = LiveRangePoint(0);
-            slots.clear();
-            self.slots = slots;
+            self.buffers.slots.clear();
             return self;
         }
         let block_domains = &ranges.block_domains;
@@ -224,13 +227,16 @@ impl LoopUseIndex {
             && block_domains
                 .windows(2)
                 .all(|pair| pair[0].start <= pair[1].start && pair[0].end <= pair[1].end);
-        self.loop_domains.clear();
+        self.buffers.loop_domains.clear();
         let (domain_min, domain_max) = if domains_sorted {
             for domain in block_domains {
                 let depth = depths.get(domain.block.0 as usize).copied().unwrap_or(0);
                 if depth > 0 {
-                    self.loop_domains
-                        .push((domain.start, domain.end, loop_depth_weight(depth)));
+                    self.buffers.loop_domains.push((
+                        domain.start,
+                        domain.end,
+                        loop_depth_weight(depth),
+                    ));
                 }
             }
             (
@@ -243,7 +249,7 @@ impl LoopUseIndex {
         for transfer in &ranges.edge_transfers {
             let src_depth = depths.get(transfer.source.0 as usize).copied().unwrap_or(0);
             if src_depth > 0
-                && let Some(slot) = slots.get_mut(transfer.argument.0 as usize)
+                && let Some(slot) = self.buffers.slots.get_mut(transfer.argument.0 as usize)
             {
                 slot.transfer_loop_uses = slot
                     .transfer_loop_uses
@@ -251,7 +257,7 @@ impl LoopUseIndex {
             }
             let tgt_depth = depths.get(transfer.target.0 as usize).copied().unwrap_or(0);
             if tgt_depth > 0
-                && let Some(slot) = slots.get_mut(transfer.parameter.0 as usize)
+                && let Some(slot) = self.buffers.slots.get_mut(transfer.parameter.0 as usize)
             {
                 slot.transfer_loop_uses = slot
                     .transfer_loop_uses
@@ -262,7 +268,6 @@ impl LoopUseIndex {
         self.domains_sorted = domains_sorted;
         self.domain_min = domain_min;
         self.domain_max = domain_max;
-        self.slots = slots;
         self
     }
 
@@ -272,7 +277,7 @@ impl LoopUseIndex {
             return 0;
         }
         let reg_idx = register.0 as usize;
-        let Some(slot) = self.slots.get(reg_idx) else {
+        let Some(slot) = self.buffers.slots.get(reg_idx) else {
             return 0;
         };
         let cached = slot.cached.get();
@@ -286,35 +291,36 @@ impl LoopUseIndex {
             && !range.occurrences.is_empty()
         {
             if self.domains_sorted {
-                if let (Some(&(min_loop, _, _)), Some(&(_, max_loop, _))) =
-                    (self.loop_domains.first(), self.loop_domains.last())
-                {
+                if let (Some(&(min_loop, _, _)), Some(&(_, max_loop, _))) = (
+                    self.buffers.loop_domains.first(),
+                    self.buffers.loop_domains.last(),
+                ) {
                     let mut cursor = 0usize;
                     for occ in ranges.occurrences(range) {
                         let point = occ.point;
                         let weight = if point >= min_loop && point < max_loop {
-                            let current = self.loop_domains[cursor];
+                            let current = self.buffers.loop_domains[cursor];
                             if point >= current.0 && point < current.1 {
                                 current.2
                             } else {
                                 let domain_index = if point >= current.1 {
                                     let next = cursor + 1;
-                                    if next < self.loop_domains.len()
-                                        && point >= self.loop_domains[next].0
-                                        && point < self.loop_domains[next].1
+                                    if next < self.buffers.loop_domains.len()
+                                        && point >= self.buffers.loop_domains[next].0
+                                        && point < self.buffers.loop_domains[next].1
                                     {
                                         next
                                     } else {
-                                        next + self.loop_domains[next..]
+                                        next + self.buffers.loop_domains[next..]
                                             .partition_point(|entry| entry.1 <= point)
                                     }
                                 } else {
-                                    self.loop_domains[..cursor]
+                                    self.buffers.loop_domains[..cursor]
                                         .partition_point(|entry| entry.1 <= point)
                                 };
-                                if domain_index < self.loop_domains.len() {
+                                if domain_index < self.buffers.loop_domains.len() {
                                     cursor = domain_index;
-                                    let domain = self.loop_domains[domain_index];
+                                    let domain = self.buffers.loop_domains[domain_index];
                                     if point >= domain.0 && point < domain.1 {
                                         domain.2
                                     } else {
@@ -1276,40 +1282,47 @@ impl BatchFunctionIndex {
                 }))
                 .max()
                 .unwrap_or(0);
-        let mut registers = std::mem::take(&mut scratch.registers);
-        registers.clear();
-        registers.resize(max_reg_id + 1, RegisterIndexEntry::default());
+        let mut graph = std::mem::take(&mut scratch.graph);
+        graph.registers.clear();
+        graph
+            .registers
+            .resize(max_reg_id + 1, RegisterIndexEntry::default());
         for pair in &ranges.interference {
             let l_idx = pair.lower.0 as usize;
             let h_idx = pair.higher.0 as usize;
             let needed = l_idx.max(h_idx);
             if needed > max_reg_id {
                 max_reg_id = needed;
-                registers.resize(max_reg_id + 1, RegisterIndexEntry::default());
+                graph
+                    .registers
+                    .resize(max_reg_id + 1, RegisterIndexEntry::default());
             }
-            registers[l_idx].degree += 1;
-            registers[h_idx].degree += 1;
+            graph.registers[l_idx].degree += 1;
+            graph.registers[h_idx].degree += 1;
         }
-        let indexed_bits = focus.map(|regs| {
-            let mut bits = std::mem::take(&mut scratch.indexed_bits);
-            bits.clear();
-            bits.resize((max_reg_id + 1).div_ceil(64), 0);
+        let has_indexed_bits = if let Some(regs) = focus {
+            graph.indexed_bits.clear();
+            graph.indexed_bits.resize((max_reg_id + 1).div_ceil(64), 0);
             for &reg in regs {
                 components.visit_members(reg, |member| {
                     let member_index = member.0 as usize;
                     if member_index <= max_reg_id {
-                        bits[member_index >> 6] |= 1u64 << (member_index & 63);
+                        graph.indexed_bits[member_index >> 6] |= 1u64 << (member_index & 63);
                     }
                 });
             }
-            bits
-        });
+            true
+        } else {
+            graph.indexed_bits.clear();
+            false
+        };
         let build_scratch = &mut scratch.build_scratch;
         build_scratch.clear();
         build_scratch.resize(max_reg_id + 1, RegisterBuildScratch::default());
         let mut total_neighbors = 0u32;
-        if let Some(bits) = indexed_bits.as_deref() {
-            for (register_index, entry) in registers.iter_mut().enumerate() {
+        if has_indexed_bits {
+            let bits = &graph.indexed_bits;
+            for (register_index, entry) in graph.registers.iter_mut().enumerate() {
                 let start = total_neighbors;
                 let add = if (bits[register_index >> 6] & (1u64 << (register_index & 63))) != 0 {
                     entry.degree
@@ -1322,7 +1335,7 @@ impl BatchFunctionIndex {
                 build_scratch[register_index].cursor = start;
             }
         } else {
-            for (register_index, entry) in registers.iter_mut().enumerate() {
+            for (register_index, entry) in graph.registers.iter_mut().enumerate() {
                 let start = total_neighbors;
                 total_neighbors += entry.degree;
                 entry.neighbor_start = start;
@@ -1330,34 +1343,36 @@ impl BatchFunctionIndex {
                 build_scratch[register_index].cursor = start;
             }
         }
-        let mut neighbor_targets = std::mem::take(&mut scratch.neighbor_targets);
-        neighbor_targets.clear();
-        neighbor_targets.resize(total_neighbors as usize, VirtualRegisterId(0));
+        graph.neighbor_targets.clear();
+        graph
+            .neighbor_targets
+            .resize(total_neighbors as usize, VirtualRegisterId(0));
         let mut any_row_unsorted = false;
-        if let Some(bits) = indexed_bits.as_deref() {
+        if has_indexed_bits {
+            let bits = &graph.indexed_bits;
             for pair in &ranges.interference {
                 let l_idx = pair.lower.0 as usize;
                 if (bits[l_idx >> 6] & (1u64 << (l_idx & 63))) != 0 {
                     let l_pos = build_scratch[l_idx].cursor as usize;
-                    if l_pos > registers[l_idx].neighbor_start as usize
-                        && neighbor_targets[l_pos - 1] > pair.higher
+                    if l_pos > graph.registers[l_idx].neighbor_start as usize
+                        && graph.neighbor_targets[l_pos - 1] > pair.higher
                     {
                         build_scratch[l_idx].row_unsorted = true;
                         any_row_unsorted = true;
                     }
-                    neighbor_targets[l_pos] = pair.higher;
+                    graph.neighbor_targets[l_pos] = pair.higher;
                     build_scratch[l_idx].cursor = (l_pos + 1) as u32;
                 }
                 let h_idx = pair.higher.0 as usize;
                 if (bits[h_idx >> 6] & (1u64 << (h_idx & 63))) != 0 {
                     let h_pos = build_scratch[h_idx].cursor as usize;
-                    if h_pos > registers[h_idx].neighbor_start as usize
-                        && neighbor_targets[h_pos - 1] > pair.lower
+                    if h_pos > graph.registers[h_idx].neighbor_start as usize
+                        && graph.neighbor_targets[h_pos - 1] > pair.lower
                     {
                         build_scratch[h_idx].row_unsorted = true;
                         any_row_unsorted = true;
                     }
-                    neighbor_targets[h_pos] = pair.lower;
+                    graph.neighbor_targets[h_pos] = pair.lower;
                     build_scratch[h_idx].cursor = (h_pos + 1) as u32;
                 }
             }
@@ -1366,29 +1381,30 @@ impl BatchFunctionIndex {
                 let l_idx = pair.lower.0 as usize;
                 let h_idx = pair.higher.0 as usize;
                 let l_pos = build_scratch[l_idx].cursor as usize;
-                if l_pos > registers[l_idx].neighbor_start as usize
-                    && neighbor_targets[l_pos - 1] > pair.higher
+                if l_pos > graph.registers[l_idx].neighbor_start as usize
+                    && graph.neighbor_targets[l_pos - 1] > pair.higher
                 {
                     build_scratch[l_idx].row_unsorted = true;
                     any_row_unsorted = true;
                 }
-                neighbor_targets[l_pos] = pair.higher;
+                graph.neighbor_targets[l_pos] = pair.higher;
                 build_scratch[l_idx].cursor = (l_pos + 1) as u32;
                 let h_pos = build_scratch[h_idx].cursor as usize;
-                if h_pos > registers[h_idx].neighbor_start as usize
-                    && neighbor_targets[h_pos - 1] > pair.lower
+                if h_pos > graph.registers[h_idx].neighbor_start as usize
+                    && graph.neighbor_targets[h_pos - 1] > pair.lower
                 {
                     build_scratch[h_idx].row_unsorted = true;
                     any_row_unsorted = true;
                 }
-                neighbor_targets[h_pos] = pair.lower;
+                graph.neighbor_targets[h_pos] = pair.lower;
                 build_scratch[h_idx].cursor = (h_pos + 1) as u32;
             }
         }
         if any_row_unsorted {
-            for (reg_idx, entry) in registers.iter().enumerate() {
+            for (reg_idx, entry) in graph.registers.iter().enumerate() {
                 if build_scratch[reg_idx].row_unsorted {
-                    neighbor_targets[entry.neighbor_start as usize..entry.neighbor_end as usize]
+                    graph.neighbor_targets
+                        [entry.neighbor_start as usize..entry.neighbor_end as usize]
                         .sort_unstable();
                 }
             }
@@ -1401,10 +1417,12 @@ impl BatchFunctionIndex {
             build_scratch[transfer.argument.0 as usize].in_edge_transfer = true;
             build_scratch[transfer.parameter.0 as usize].in_edge_transfer = true;
         }
-        let mut loop_use_slots = std::mem::take(&mut scratch.loop_use_slots);
-        loop_use_slots.clear();
+        let mut loop_use = std::mem::take(&mut scratch.loop_use);
+        loop_use.slots.clear();
         if !depths.is_empty() {
-            loop_use_slots.resize_with(max_reg_id + 1, LoopUseSlot::empty);
+            loop_use
+                .slots
+                .resize_with(max_reg_id + 1, LoopUseSlot::empty);
         }
         for (range_idx, range) in ranges.virtual_registers.iter().enumerate() {
             let reg_idx = range.virtual_register.0 as usize;
@@ -1413,7 +1431,7 @@ impl BatchFunctionIndex {
                 .iter()
                 .map(|fragment| u64::from(fragment.end.0 - fragment.start.0))
                 .sum();
-            let entry = &mut registers[reg_idx];
+            let entry = &mut graph.registers[reg_idx];
             entry.live_points = points;
             entry.occurrence_count = u32::try_from(range.occurrences.len()).unwrap_or(u32::MAX);
             // A single-fragment, single-step live range (`points <= 2`, e.g.,
@@ -1426,19 +1444,18 @@ impl BatchFunctionIndex {
                 && range.fragments.len() == 1
                 && range.edge_connectors.is_empty()
                 && !build_scratch[reg_idx].in_edge_transfer;
-            if !loop_use_slots.is_empty() {
-                loop_use_slots[reg_idx].reg_to_range = range_idx as u32;
+            if !loop_use.slots.is_empty() {
+                loop_use.slots[reg_idx].reg_to_range = range_idx as u32;
             }
         }
         let loop_use_index = LoopUseIndex {
             topology: std::sync::Arc::clone(&topology),
             domains_sorted: false,
-            loop_domains: std::mem::take(&mut scratch.loop_domains),
             domain_min: LiveRangePoint(0),
             domain_max: LiveRangePoint(0),
-            slots: Vec::new(),
+            buffers: loop_use,
         }
-        .rebuild(ranges, std::sync::Arc::clone(&topology), loop_use_slots);
+        .rebuild(ranges, std::sync::Arc::clone(&topology));
         let component_unit_masks = match (legality, physical) {
             (Some(function_legality), Some(physical_model)) => compute_component_unit_masks(
                 function_legality,
@@ -1450,10 +1467,9 @@ impl BatchFunctionIndex {
         };
         Self {
             components,
-            registers,
+            graph,
             pressure_count: focus.map_or(0, <[_]>::len),
-            indexed_bits,
-            neighbor_targets,
+            has_indexed_bits,
             extra_neighbors: std::cell::RefCell::new(ExtraNeighborTable::default()),
             loop_use_index,
             topology,
@@ -1463,26 +1479,29 @@ impl BatchFunctionIndex {
 
     #[inline]
     pub(super) fn register_slot_count(&self) -> usize {
-        self.registers.len()
+        self.graph.registers.len()
     }
 
     #[inline]
     pub(super) fn live_points_of(&self, register: VirtualRegisterId) -> u64 {
-        self.registers
+        self.graph
+            .registers
             .get(register.0 as usize)
             .map_or(0, |entry| entry.live_points)
     }
 
     #[inline]
     pub(super) fn occurrence_count_of(&self, register: VirtualRegisterId) -> u32 {
-        self.registers
+        self.graph
+            .registers
             .get(register.0 as usize)
             .map_or(0, |entry| entry.occurrence_count)
     }
 
     #[inline]
     pub(super) fn is_zero_relief(&self, register: VirtualRegisterId) -> bool {
-        self.registers
+        self.graph
+            .registers
             .get(register.0 as usize)
             .is_some_and(|entry| entry.zero_relief)
     }
@@ -1545,18 +1564,21 @@ impl BatchFunctionIndex {
 
     #[inline]
     pub(super) fn register_degree(&self, register: VirtualRegisterId) -> usize {
-        self.registers
+        self.graph
+            .registers
             .get(register.0 as usize)
             .map_or(0, |entry| entry.degree as usize)
     }
 
     #[inline]
     fn is_indexed(&self, register: VirtualRegisterId) -> bool {
-        let Some(bits) = self.indexed_bits.as_deref() else {
+        if !self.has_indexed_bits {
             return true;
-        };
+        }
         let register_index = register.0 as usize;
-        bits.get(register_index >> 6)
+        self.graph
+            .indexed_bits
+            .get(register_index >> 6)
             .is_some_and(|&word| (word & (1u64 << (register_index & 63))) != 0)
     }
 
@@ -1565,12 +1587,13 @@ impl BatchFunctionIndex {
         ranges: &FunctionLiveRanges,
         register: VirtualRegisterId,
     ) -> std::borrow::Cow<'_, [VirtualRegisterId]> {
-        let Some(entry) = self.registers.get(register.0 as usize) else {
+        let Some(entry) = self.graph.registers.get(register.0 as usize) else {
             return std::borrow::Cow::Borrowed(&[]);
         };
         if self.is_indexed(register) {
             return std::borrow::Cow::Borrowed(
-                &self.neighbor_targets[entry.neighbor_start as usize..entry.neighbor_end as usize],
+                &self.graph.neighbor_targets
+                    [entry.neighbor_start as usize..entry.neighbor_end as usize],
             );
         }
         let mut neighbor_rows = self.extra_neighbors.borrow_mut();

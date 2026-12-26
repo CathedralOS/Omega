@@ -48,7 +48,6 @@ pub(crate) fn preserve_or_defer_live_units(
     function: &SelectedFunction,
     victim: VirtualRegisterId,
     definitions: &mut [StorageDefinition],
-    definition_anchors: &mut [u32],
     self_pass_edges: &[SelfPassBackEdge],
     uses: &[BlockUsePositions],
     reload_clobbers: &[RegisterUnitId],
@@ -69,9 +68,8 @@ pub(crate) fn preserve_or_defer_live_units(
     )?;
     for (def_ordinal, inst_id, anchor_idx) in deferred_updates {
         definitions[def_ordinal].position = StoragePosition::AfterInstruction(inst_id);
-        if let Some(anchor_slot) = definition_anchors.get_mut(def_ordinal) {
-            *anchor_slot = super::derivation::encode_definition_anchor(Some(anchor_idx))?;
-        }
+        definitions[def_ordinal].anchor =
+            super::derivation::encode_definition_anchor(Some(anchor_idx))?;
     }
     Ok(())
 }
@@ -456,9 +454,8 @@ mod tests {
             block_index: 0,
             position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
             register: VirtualRegisterId(1),
+            anchor: super::super::derivation::encode_definition_anchor(Some(1)).unwrap(),
         }];
-        let mut anchors =
-            vec![super::super::derivation::encode_definition_anchor(Some(1)).unwrap()];
         let self_pass = vec![SelfPassBackEdge {
             block_index: 0,
             removed_instructions: vec![SelectedInstructionId(2)],
@@ -469,7 +466,6 @@ mod tests {
             &function,
             VirtualRegisterId(0),
             &mut defs,
-            &mut anchors,
             &self_pass,
             &uses,
             &[],
@@ -487,23 +483,20 @@ mod tests {
                 block_index: 0,
                 position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
                 register: VirtualRegisterId(1),
+                anchor: super::super::derivation::encode_definition_anchor(Some(1)).unwrap(),
             },
             StorageDefinition {
                 block_index: 0,
                 position: StoragePosition::AfterInstruction(SelectedInstructionId(2)),
                 register: VirtualRegisterId(4),
+                anchor: super::super::derivation::encode_definition_anchor(Some(2)).unwrap(),
             },
-        ];
-        let mut two_anchors = vec![
-            super::super::derivation::encode_definition_anchor(Some(1)).unwrap(),
-            super::super::derivation::encode_definition_anchor(Some(2)).unwrap(),
         ];
         let error = preserve_or_defer_live_units(
             0,
             &function,
             VirtualRegisterId(0),
             &mut two_defs,
-            &mut two_anchors,
             &[],
             &uses,
             &[],
@@ -517,15 +510,13 @@ mod tests {
             block_index: 0,
             position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
             register: VirtualRegisterId(1),
+            anchor: super::super::derivation::encode_definition_anchor(Some(1)).unwrap(),
         }];
-        let mut victim_anchors =
-            vec![super::super::derivation::encode_definition_anchor(Some(1)).unwrap()];
         let error = preserve_or_defer_live_units(
             0,
             &function,
             VirtualRegisterId(3),
             &mut victim_defs,
-            &mut victim_anchors,
             &[],
             &uses,
             &[],
@@ -546,15 +537,13 @@ mod tests {
             block_index: 0,
             position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
             register: VirtualRegisterId(1),
+            anchor: super::super::derivation::encode_definition_anchor(Some(1)).unwrap(),
         }];
-        let mut barrier_anchors =
-            vec![super::super::derivation::encode_definition_anchor(Some(1)).unwrap()];
         let error = preserve_or_defer_live_units(
             0,
             &barrier_function,
             VirtualRegisterId(0),
             &mut barrier_defs,
-            &mut barrier_anchors,
             &[],
             &uses,
             &[],
