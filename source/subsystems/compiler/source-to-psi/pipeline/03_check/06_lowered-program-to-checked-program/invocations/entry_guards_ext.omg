@@ -472,6 +472,11 @@ machine eg_lr_call_ensures_eq_holds(
     }
 }
 
+data CallOrder [copy] {
+    case Pair(lower_arg: u32, lower: |ir|::GuardSubject, upper_arg: u32, upper: |ir|::GuardSubject, strict: bool8);
+    case Constant(argument: u32, subject: |ir|::GuardSubject, is_upper: bool8, bound: u64, strict: bool8);
+}
+
 // P13-3: Fail-closed call-site discharge for `RBG_KIND_ENTRY_COND_ORDER`
 // (`!flag || lower <= upper`, `flag || lower <= upper`, `count == 0 || lower < upper`).
 // Returns `0u32` if every conditional entry order on `callee_owner` is proved;
@@ -682,16 +687,30 @@ public machine prove_entry_cond_orders(
         ))
     }
 
+    // For integer bounds a strict comparison may imply the adjacent
+    // inclusive bound. Widen the requested u64 before shifting it.
+    machine constant_implies(
+        is_upper: bool8,
+        observed: i128,
+        observed_strict: bool8,
+        bound: u64,
+        strict: bool8
+    ) -> bool8 {
+        let requested: i128 = bound as i128;
+        let adjacent: bool8 = observed_strict && !strict;
+        let stronger: bool8 = match is_upper {
+            true -> observed < requested || (adjacent && observed == requested +% 1i128),
+            false -> observed > requested || (adjacent && observed == requested -% 1i128)
+        };
+        stronger || (observed == requested && (observed_strict || !strict))
+    }
+
     machine edge_proves_order(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         branch: |bounds|::Branch,
         positive: bool8,
-        lower_arg: u32,
-        lower: |ir|::GuardSubject,
-        upper_arg: u32,
-        upper: |ir|::GuardSubject,
-        strict: bool8
+        order: CallOrder
     ) -> bool8 {
         let operation: u8 = branch.op;
         let equal: bool8 = (positive && operation == |ir|::OP_EQ) || (!positive && operation == |ir|::OP_NE);
@@ -699,33 +718,60 @@ public machine prove_entry_cond_orders(
         let greater: bool8 = (positive && operation == |ir|::OP_GT) || (!positive && operation == |ir|::OP_LE);
         let forward: bool8 = less || equal || (positive && operation == |ir|::OP_LE) || (!positive && operation == |ir|::OP_GT);
         let reverse: bool8 = greater || equal || (positive && operation == |ir|::OP_GE) || (!positive && operation == |ir|::OP_LT);
-        lower.field == 0u32 && upper.field == 0u32 && lower_arg != 0u32 && upper_arg != 0u32 && ((forward && ordered(
-            program,
-            facts,
-            branch.left_value,
-            branch.left,
-            lower_arg,
-            lower.is_length,
-            branch.right_value,
-            branch.right,
-            upper_arg,
-            upper.is_length,
-            less,
-            strict
-        )) || (reverse && ordered(
-            program,
-            facts,
-            branch.right_value,
-            branch.right,
-            lower_arg,
-            lower.is_length,
-            branch.left_value,
-            branch.left,
-            upper_arg,
-            upper.is_length,
-            greater,
-            strict
-        )))
+        match order {
+            CallOrder::Pair { lower_arg, lower, upper_arg, upper, strict } ->
+                lower.field == 0u32 && upper.field == 0u32 && lower_arg != 0u32 && upper_arg != 0u32 && ((forward && ordered(
+                    program,
+                    facts,
+                    branch.left_value,
+                    branch.left,
+                    lower_arg,
+                    lower.is_length,
+                    branch.right_value,
+                    branch.right,
+                    upper_arg,
+                    upper.is_length,
+                    less,
+                    strict
+                )) || (reverse && ordered(
+                    program,
+                    facts,
+                    branch.right_value,
+                    branch.right,
+                    lower_arg,
+                    lower.is_length,
+                    branch.left_value,
+                    branch.left,
+                    upper_arg,
+                    upper.is_length,
+                    greater,
+                    strict
+                ))),
+            CallOrder::Constant { argument, subject, is_upper, bound, strict } -> {
+                let different: bool8 = (positive && operation == |ir|::OP_NE) || (!positive && operation == |ir|::OP_EQ);
+                let left: bool8 = expr_matches_arg(program, facts, branch.left_value, branch.left, argument, subject.is_length);
+                let right: bool8 = expr_matches_arg(program, facts, branch.right_value, branch.right, argument, subject.is_length);
+                // The guarded subject is unsigned. In particular a nonzero
+                // slice length satisfies a positive lower bound of one.
+                let direction: bool8 = match is_upper {
+                    true -> (left && forward) || (right && reverse),
+                    false -> (left && reverse) || (right && forward)
+                };
+                let opposite: |bounds|::Operand = match left {
+                    true -> branch.right,
+                    false -> branch.left
+                };
+                let known: bool8 = opposite.local == 0u32 && opposite.range.known && opposite.range.minimum == opposite.range.maximum;
+                let limit: i128 = opposite.range.minimum;
+                argument != 0u32 && subject.field == 0u32 && left != right && known && ((direction && constant_implies(
+                    is_upper,
+                    limit,
+                    less || greater,
+                    bound,
+                    strict
+                )) || (different && !is_upper && limit == 0i128 && constant_implies(false, 0i128, true, bound, strict)))
+            }
+        }
 
         machine ordered(
             program: @|ir|::LoweredProgram,
@@ -772,11 +818,7 @@ public machine prove_entry_cond_orders(
         block: u64,
         flag: u32,
         flag_value: bool8,
-        lower_arg: u32,
-        lower: |ir|::GuardSubject,
-        upper_arg: u32,
-        upper: |ir|::GuardSubject,
-        strict: bool8
+        order: CallOrder
     ) -> bool8 {
         let owner: u64 = (caller_machine_idx as u64) -| 1u64;
         transition caller_machine_idx == 0u32 || owner >= program.machines.length || block >= workspace.pred_offsets.length || block +| 1u64 >= workspace.pred_offsets.length {
@@ -794,11 +836,7 @@ public machine prove_entry_cond_orders(
                     block + 1u64,
                     |bounds|::stable_local(program, flag),
                     flag_value,
-                    lower_arg,
-                    lower,
-                    upper_arg,
-                    upper,
-                    strict,
+                    order,
                     start,
                     end
                 )
@@ -812,11 +850,7 @@ public machine prove_entry_cond_orders(
             destination: u64,
             flag_local: u32,
             flag_value: bool8,
-            lower_arg: u32,
-            lower: |ir|::GuardSubject,
-            upper_arg: u32,
-            upper: |ir|::GuardSubject,
-            strict: bool8,
+            order: CallOrder,
             edge: u64,
             end: u64
         ) -> bool8
@@ -834,34 +868,9 @@ public machine prove_entry_cond_orders(
                             let negative: bool8 = branch.negative == destination;
                             let by_flag: bool8 = flag_local != 0u32 && |bounds|::is_boolean_truth_branch(branch) && branch.left.local == flag_local
                                 && positive == flag_value;
-                            transition positive != negative && (by_flag || edge_proves_order(
-                                    program,
-                                    facts,
-                                    branch,
-                                    positive,
-                                    lower_arg,
-                                    lower,
-                                    upper_arg,
-                                    upper,
-                                    strict
-                                )) {
+                            transition positive != negative && (by_flag || edge_proves_order(program, facts, branch, positive, order)) {
                                 false -> false,
-                                true ->
-                                    all_edges(
-                                        program,
-                                        facts,
-                                        workspace,
-                                        destination,
-                                        flag_local,
-                                        flag_value,
-                                        lower_arg,
-                                        lower,
-                                        upper_arg,
-                                        upper,
-                                        strict,
-                                        edge + 1u64,
-                                        end
-                                    )
+                                true -> all_edges(program, facts, workspace, destination, flag_local, flag_value, order, edge + 1u64, end)
                             }
                         }
                     }
@@ -878,11 +887,7 @@ public machine prove_entry_cond_orders(
         block: u64,
         flag_arg: u32,
         flag_value: bool8,
-        lo_arg: u32,
-        lo_subj: |ir|::GuardSubject,
-        hi_arg: u32,
-        hi_subj: |ir|::GuardSubject,
-        strict: bool8,
+        order: CallOrder,
         slot: u64,
         blim: u64
     ) -> bool8
@@ -894,7 +899,7 @@ public machine prove_entry_cond_orders(
                 let yes: bool8 = |flow|::dominator_positive_has(workspace, block, slot);
                 let no: bool8 = |flow|::dominator_negative_has(workspace, block, slot);
                 let br: |bounds|::Branch = |flow|::branches_at(workspace, slot);
-                let by_edge: bool8 = yes != no && edge_proves_order(program, facts, br, yes, lo_arg, lo_subj, hi_arg, hi_subj, strict);
+                let by_edge: bool8 = yes != no && edge_proves_order(program, facts, br, yes, order);
                 let by_join: bool8 = !by_edge && (slot == block || |flow|::dominator_blocks_has(workspace, block, slot)) && joined_order(
                     program,
                     facts,
@@ -903,31 +908,11 @@ public machine prove_entry_cond_orders(
                     slot,
                     flag_arg,
                     flag_value,
-                    lo_arg,
-                    lo_subj,
-                    hi_arg,
-                    hi_subj,
-                    strict
+                    order
                 );
                 transition by_edge || by_join {
                     true -> true,
-                    false ->
-                        order_branch_proves(
-                            program,
-                            facts,
-                            workspace,
-                            caller_machine_idx,
-                            block,
-                            flag_arg,
-                            flag_value,
-                            lo_arg,
-                            lo_subj,
-                            hi_arg,
-                            hi_subj,
-                            strict,
-                            slot + 1u64,
-                            blim
-                        )
+                    false -> order_branch_proves(program, facts, workspace, caller_machine_idx, block, flag_arg, flag_value, order, slot + 1u64, blim)
                 }
             }
         }
@@ -1114,10 +1099,7 @@ public machine prove_entry_cond_orders(
             true -> false,
             false -> {
                 let crbg: |ir|::ResultBoolGuard = |ir|::result_bool_guards_at(program, idx);
-                let bound_implies: bool8 = match is_upper_bound {
-                    true -> crbg.const_bound < bound_val || (crbg.const_bound == bound_val && (!strict || crbg.strict)),
-                    false -> crbg.const_bound > bound_val || (crbg.const_bound == bound_val && (!strict || crbg.strict))
-                };
+                let bound_implies: bool8 = constant_implies(is_upper_bound, crbg.const_bound as i128, crbg.strict, bound_val, strict);
                 let pred_ok: bool8 = match crbg.predicate {
                     |ir|::ScalarGuard::Ordered { lower, upper,.. } ->
                         match is_upper_bound {
@@ -1131,62 +1113,6 @@ public machine prove_entry_cond_orders(
                 transition hit {
                     true -> true,
                     false -> caller_inherits_const(program, caller_owner, flag_loc, flag_val, subj, is_upper_bound, bound_val, strict, idx + 1u64, lim)
-                }
-            }
-        }
-    }
-
-    machine const_order_branch_proves(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        workspace: @|flow|::MachineCheckWorkspace,
-        block: u64,
-        arg_val: u32,
-        subj: |ir|::GuardSubject,
-        is_upper_bound: bool8,
-        bound_val: u64,
-        strict: bool8,
-        slot: u64,
-        blim: u64
-    ) -> bool8
-        requires slot <= blim
-        terminates by blim - slot {
-        transition slot >= blim || block >= workspace.dominators.length || arg_val == 0u32 {
-            true -> false,
-            false -> {
-                let yes: bool8 = |flow|::dominator_positive_has(workspace, block, slot);
-                let no: bool8 = |flow|::dominator_negative_has(workspace, block, slot);
-                let br: |bounds|::Branch = |flow|::branches_at(workspace, slot);
-                let lhs_hit: bool8 = subj.field == 0u32 && expr_matches_arg(program, facts, br.left_value, br.left, arg_val, subj.is_length);
-                let rhs_hit: bool8 = subj.field == 0u32 && expr_matches_arg(program, facts, br.right_value, br.right, arg_val, subj.is_length);
-                let rhs_c: bool8 = br.right.local == 0u32 && br.right.range.known && br.right.range.minimum == br.right.range.maximum;
-                let lhs_c: bool8 = br.left.local == 0u32 && br.left.range.known && br.left.range.minimum == br.left.range.maximum;
-                let b_i128: i128 = bound_val as i128;
-                let hit_upper_lhs: bool8 = is_upper_bound && lhs_hit && rhs_c && yes != no && ((yes && br.op == |ir|::OP_LT && (br.right.range.minimum <= b_i128
-                    || (!strict && br.right.range.minimum == b_i128 +% 1i128))) || (yes && (br.op == |ir|::OP_LE || br.op == |ir|::OP_EQ) && (br.right.range.minimum < b_i128
-                    || (!strict && br.right.range.minimum == b_i128))) || (no && br.op == |ir|::OP_GE && (br.right.range.minimum <= b_i128 || (!strict
-                    && br.right.range.minimum == b_i128 +% 1i128))) || (no && br.op == |ir|::OP_GT && (br.right.range.minimum < b_i128 || (!strict
-                    && br.right.range.minimum == b_i128))));
-                let hit_upper_rhs: bool8 = is_upper_bound && rhs_hit && lhs_c && yes != no && ((yes && br.op == |ir|::OP_GT && (br.left.range.minimum <= b_i128
-                    || (!strict && br.left.range.minimum == b_i128 +% 1i128))) || (yes && (br.op == |ir|::OP_GE || br.op == |ir|::OP_EQ) && (br.left.range.minimum < b_i128
-                    || (!strict && br.left.range.minimum == b_i128))) || (no && br.op == |ir|::OP_LE && (br.left.range.minimum <= b_i128 || (!strict
-                    && br.left.range.minimum == b_i128 +% 1i128))) || (no && br.op == |ir|::OP_LT && (br.left.range.minimum < b_i128 || (!strict
-                    && br.left.range.minimum == b_i128))));
-                let hit_lower_lhs: bool8 = !is_upper_bound && lhs_hit && rhs_c && yes != no && ((yes && br.op == |ir|::OP_GT && (br.right.range.minimum >= b_i128
-                    || (!strict && br.right.range.minimum +% 1i128 == b_i128))) || (yes && (br.op == |ir|::OP_GE || br.op == |ir|::OP_EQ) && (br.right.range.minimum > b_i128
-                    || (!strict && br.right.range.minimum == b_i128))) || (yes && br.op == |ir|::OP_NE && b_i128 == 0i128 && br.right.range.minimum == 0i128)
-                    || (no && br.op == |ir|::OP_LE && (br.right.range.minimum >= b_i128 || (!strict && br.right.range.minimum +% 1i128 == b_i128)))
-                    || (no && br.op == |ir|::OP_LT && (br.right.range.minimum > b_i128 || (!strict && br.right.range.minimum == b_i128))) || (no
-                    && br.op == |ir|::OP_EQ && b_i128 == 0i128 && br.right.range.minimum == 0i128));
-                let hit_lower_rhs: bool8 = !is_upper_bound && rhs_hit && lhs_c && yes != no && ((yes && br.op == |ir|::OP_LT && (br.left.range.minimum >= b_i128
-                    || (!strict && br.left.range.minimum +% 1i128 == b_i128))) || (yes && (br.op == |ir|::OP_LE || br.op == |ir|::OP_EQ) && (br.left.range.minimum > b_i128
-                    || (!strict && br.left.range.minimum == b_i128))) || (yes && br.op == |ir|::OP_NE && b_i128 == 0i128 && br.left.range.minimum == 0i128)
-                    || (no && br.op == |ir|::OP_GE && (br.left.range.minimum >= b_i128 || (!strict && br.left.range.minimum +% 1i128 == b_i128)))
-                    || (no && br.op == |ir|::OP_GT && (br.left.range.minimum > b_i128 || (!strict && br.left.range.minimum == b_i128))) || (no
-                    && br.op == |ir|::OP_EQ && b_i128 == 0i128 && br.left.range.minimum == 0i128));
-                transition hit_upper_lhs || hit_upper_rhs || hit_lower_lhs || hit_lower_rhs {
-                    true -> true,
-                    false -> const_order_branch_proves(program, facts, workspace, block, arg_val, subj, is_upper_bound, bound_val, strict, slot + 1u64, blim)
                 }
             }
         }
@@ -1249,16 +1175,21 @@ public machine prove_entry_cond_orders(
                             false -> active_iv.minimum >= bound_i128
                         }
                 };
-                let by_br: bool8 = !by_iv && const_order_branch_proves(
+                let by_br: bool8 = !by_iv && active_arg != 0u32 && order_branch_proves(
                     program,
                     facts,
                     workspace,
+                    caller_machine_idx,
                     block,
-                    active_arg,
-                    active_subj,
-                    is_upper_bound,
-                    rbg.const_bound,
-                    rbg.strict,
+                    flag_arg,
+                    rbg.entry_flag_value,
+                    CallOrder::Constant {
+                        argument: active_arg,
+                        subject: active_subj,
+                        is_upper: is_upper_bound,
+                        bound: rbg.const_bound,
+                        strict: rbg.strict
+                    },
                     0u64,
                     workspace.branches.length
                 );
@@ -1319,11 +1250,13 @@ public machine prove_entry_cond_orders(
             block,
             flag_arg,
             rbg.entry_flag_value,
-            lo_arg,
-            lower,
-            hi_arg,
-            upper,
-            rbg.strict,
+            CallOrder::Pair {
+                lower_arg: lo_arg,
+                lower: lower,
+                upper_arg: hi_arg,
+                upper: upper,
+                strict: rbg.strict
+            },
             0u64,
             workspace.branches.length
         );
