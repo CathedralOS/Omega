@@ -328,6 +328,13 @@ impl MemoryPlaceIndex {
         let (place, 0) = self.projected_parameter(function, descriptor)? else {
             return None;
         };
+        Self::view_parameter_place(structural, place)
+    }
+
+    pub(in crate::auto_vectorize) fn view_parameter_place(
+        structural: &target_vocabulary::LegalizedStructuralContract,
+        place: PlaceId,
+    ) -> Option<PlaceId> {
         let parameter = structural
             .parameters
             .iter()

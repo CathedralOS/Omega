@@ -1,7 +1,9 @@
 //! Proof-driven auto-vectorization (v1) for canonical counted scalar loops.
 //!
 //! Transforms plain unit-stride elementwise scalar loops over disjoint slices
-//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into full vectors. For disjoint, write-only
+//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into full vectors. Integer fills use
+//! one invariant broadcast. Slice bounds can come from the immutable descriptor
+//! of the written view or a disjoint copy source. For disjoint, write-only
 //! runtime NEON maps, a partial final group reuses the same body at end minus
 //! its width. Short ranges use a single vector or the original scalar loop.
 //! Accumulators and reductions always process each lane exactly once. Hosted x86 uses scaled

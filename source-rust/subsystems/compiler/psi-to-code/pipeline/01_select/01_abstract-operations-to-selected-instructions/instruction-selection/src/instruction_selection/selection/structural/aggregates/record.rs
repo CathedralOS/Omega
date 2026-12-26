@@ -451,13 +451,6 @@ fn zero_uncovered_storage(
         merged
     };
     let max_width = super::super::zero_fill::vector_zero_max_width(builder);
-    let chunks = super::zeroed::coalesce_leaf_stores_with_max(
-        uncovered_zero_chunks(shape.byte_size, &merged),
-        max_width,
-    );
-    if chunks.is_empty() {
-        return Ok(());
-    }
     let (inline_max_bytes, inline_store_budget) = if max_width >= 16 {
         (
             super::super::zero_fill::INLINE_HOME_MAX_BYTES,
@@ -469,16 +462,62 @@ fn zero_uncovered_storage(
             (crate::instruction_selection::selection::extent_copy::INLINE_MAX_BYTES / 8) as usize,
         )
     };
+    // Plan large holes from the field intervals. Enumerating a chunk per
+    // word only to abandon the list for a bulk clear costs memory proportional
+    // to the size of a potentially multi-megabyte local.
+    if shape.byte_size > inline_max_bytes {
+        let gaps = uncovered_ranges(shape.byte_size, &merged);
+        let mut gap_count = 0usize;
+        let mut uncovered = 0u32;
+        for (start, end) in gaps.clone() {
+            gap_count += 1;
+            uncovered += end - start;
+        }
+        if uncovered > inline_max_bytes {
+            // Charge each extra bulk clear one inline region. Prefer one
+            // whole-home clear when scattered padding would grow the code.
+            let saved = shape.byte_size - uncovered;
+            if gap_count > inline_store_budget
+                || saved < inline_max_bytes.saturating_mul(gap_count as u32)
+            {
+                return super::super::zero_fill::whole_home(
+                    builder,
+                    row,
+                    destination,
+                    pointer,
+                    shape.byte_size,
+                    SelectedMemoryAccessRole::WritePlace,
+                );
+            }
+            for (start, end) in gaps {
+                super::super::zero_fill::zero_copy_end(
+                    builder,
+                    row,
+                    super::super::byte_copy::CopyEnd {
+                        place: destination,
+                        pointer,
+                        byte_offset: start,
+                        elements: &[],
+                    },
+                    end - start,
+                )?;
+            }
+            return Ok(());
+        }
+    }
+    let chunks = super::zeroed::coalesce_leaf_stores_with_max(
+        uncovered_zero_chunks(shape.byte_size, &merged),
+        max_width,
+    );
     if shape.byte_size > inline_max_bytes && chunks.len() > inline_store_budget {
-        super::super::zero_fill::whole_home(
+        return super::super::zero_fill::whole_home(
             builder,
             row,
             destination,
             pointer,
             shape.byte_size,
             SelectedMemoryAccessRole::WritePlace,
-        )?;
-        return Ok(());
+        );
     }
     super::super::zero_fill::emit_zero_chunks(
         builder,
@@ -901,22 +940,30 @@ fn is_fully_covered(merged: &[(u32, u32)], start: u32, end: u32) -> bool {
     entry_index > 0 && merged[entry_index - 1].1 >= end
 }
 
+/// Complement of sorted, merged half-open ranges, including any tail padding.
+fn uncovered_ranges(
+    byte_size: u32,
+    merged: &[(u32, u32)],
+) -> impl Iterator<Item = (u32, u32)> + Clone + '_ {
+    std::iter::once(0)
+        .chain(merged.iter().map(|&(_, end)| end))
+        .zip(
+            merged
+                .iter()
+                .map(|&(start, _)| start)
+                .chain(std::iter::once(byte_size)),
+        )
+        .filter(|&(start, end)| start < end)
+}
+
 fn uncovered_zero_chunks(byte_size: u32, merged: &[(u32, u32)]) -> Vec<(u32, u8)> {
     let mut chunks = Vec::new();
-    let mut offset = 0u32;
-    let mut cursor = 0usize;
-    while offset < byte_size {
-        let width = chunk(byte_size - offset, offset, offset);
-        let end = offset + u32::from(width);
-        while cursor < merged.len() && merged[cursor].1 <= offset {
-            cursor += 1;
-        }
-        let covered =
-            cursor < merged.len() && merged[cursor].0 <= offset && end <= merged[cursor].1;
-        if !covered {
+    for (mut offset, end) in uncovered_ranges(byte_size, merged) {
+        while offset < end {
+            let width = chunk(end - offset, offset, offset);
             chunks.push((offset, width));
+            offset += u32::from(width);
         }
-        offset = end;
     }
     chunks
 }
@@ -1127,7 +1174,21 @@ pub(crate) fn write_structural_operand(
 
 #[cfg(test)]
 mod zero_init_tests {
-    use super::{is_fully_covered, merge_covered_ranges, uncovered_zero_chunks};
+    use super::{is_fully_covered, merge_covered_ranges, uncovered_ranges, uncovered_zero_chunks};
+
+    #[test]
+    fn large_homes_clear_only_the_gaps_between_complete_writes() {
+        let size = 1 << 20;
+        let merged = merge_covered_ranges(&[(size - 8, size), (0, 8192), (16384, 32768)], size);
+        assert_eq!(
+            uncovered_ranges(size, &merged).collect::<Vec<_>>(),
+            [(8192, 16384), (32768, size - 8)]
+        );
+        assert_eq!(
+            uncovered_zero_chunks(u32::MAX, &[(0, u32::MAX - 1)]),
+            [(u32::MAX - 1, 1)]
+        );
+    }
 
     #[test]
     fn dense_record_emits_no_zero_chunks() {
@@ -1141,15 +1202,17 @@ mod zero_init_tests {
         // u32 at 0..4, 4 bytes padding at 4..8, u64 at 8..16, u64 at 16..24.
         let merged = merge_covered_ranges(&[(0, 4), (8, 16), (16, 24)], 24);
         assert!(!is_fully_covered(&merged, 0, 24));
-        // Only the 0..8 word has padding; 8..16 and 16..24 are skipped.
-        assert_eq!(uncovered_zero_chunks(24, &merged), vec![(0, 8)]);
+        assert_eq!(uncovered_zero_chunks(24, &merged), vec![(4, 4)]);
     }
 
     #[test]
     fn sum_with_one_byte_tag_and_payload_skips_covered_payload_words() {
         // 1-byte tag at 0..1, padding 1..8, 16-byte payload at 8..24.
         let merged = merge_covered_ranges(&[(0, 1), (8, 16), (16, 24)], 24);
-        assert_eq!(uncovered_zero_chunks(24, &merged), vec![(0, 8)]);
+        assert_eq!(
+            uncovered_zero_chunks(24, &merged),
+            vec![(1, 1), (2, 2), (4, 4)]
+        );
     }
 
     #[test]

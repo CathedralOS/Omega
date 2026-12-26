@@ -1,0 +1,20 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "columns" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path {
+        location: "../../../../../../../../../../../../source/subsystems/compiler/source-to-psi/representations/lowered-program"
+    }), @reach[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+}
