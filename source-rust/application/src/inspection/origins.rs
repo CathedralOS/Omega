@@ -47,13 +47,16 @@ pub fn inspect_source_with_origins(
     product
         .with_final_source(profile, |source| {
             product_ready();
-            if !timed {
-                return compiler::inspect_with_origins(source);
+            let mut timings = if timed {
+                CompileTimings::enabled()
+            } else {
+                CompileTimings::default()
+            };
+            let result = compiler::inspect_with_origins(source, &mut timings);
+            if timed {
+                // Keep completed phases even if the product was refused.
+                print_phases("Product", &timings);
             }
-            let mut timings = CompileTimings::enabled();
-            let result = compiler::inspect_with_origins_and_timings(source, &mut timings);
-            // Keep completed phases even if the product was refused.
-            print_phases("Product", &timings);
             result
         })
         .map(SourceInspection)
