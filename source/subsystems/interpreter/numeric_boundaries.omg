@@ -1,6 +1,9 @@
-// Only a checked binary IEEE declaration can select the built-in evaluator.
+// Only a checked numeric declaration can select the built-in evaluator.
 // A numeric call has no candidate body and requires no host authority.
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {compiler_foundation}/numerics/arithmetic.omg;
+use {compiler_foundation}/numerics/integer_carrier.omg as integer;
+use instructions/values.omg;
 use {interpreter_numeric_imports}/numeric_imports.omg as num;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
@@ -11,7 +14,7 @@ use {psi_declaration_encoding}/wire.omg;
 
 data Binding [copy] {
     case Invalid;
-    case Binary(realization: |num|::NumericRealization);
+    case Bound(realization: |num|::NumericRealization);
 }
 
 machine bind(
@@ -21,22 +24,21 @@ machine bind(
     let start: u64 = row.numeric_intrinsic_start;
     transition {
         row.execution.tag != |execution|::NUMERIC_PRIMITIVE || !row.has_declaration || !row.has_numeric_intrinsic || row.boundary_id == 0 -> Binding::Invalid,
-        row.has_attachment || row.has_owning_service || row.has_crash_routes || row.declaration_suspends || row.declaration_blocks -> Binding::Invalid,
+        row.has_attachment || row.has_owning_service || row.declaration_suspends || row.declaration_blocks -> Binding::Invalid,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN -> Binding::Invalid,
         row.fixed_reach_count != 0 || row.synchronous_count != 0 || row.structural_parameter_count != 0 -> Binding::Invalid,
-        row.parameter_count != 2 || row.scalar_parameter_count != 2 || row.result_tag != |tags|::CALL_RESULT_SCALAR -> Binding::Invalid,
+        row.parameter_count != row.scalar_parameter_count || row.result_tag != |tags|::CALL_RESULT_SCALAR -> Binding::Invalid,
         start > bytes.length || |ni|::INTRINSIC_ENCODED_SIZE > bytes.length - start -> Binding::Invalid,
         _ -> {
             mutable raw: [u8; |ni|::INTRINSIC_ENCODED_SIZE];
             copy_bytes(@bytes[start..start + |ni|::INTRINSIC_ENCODED_SIZE], @mutable raw[..], 0);
             let decoded: |ni|::OptNumericIntrinsic = |ni|::numeric_intrinsic_from_canonical_encoding(raw);
-            transition !decoded.some || decoded.value.kind != |ni|::INTRINSIC_FLOAT_BINARY || !matches_signature(
-                    bytes,
-                    row,
-                    |ni|::numeric_intrinsic_signature(decoded.value)
-                ) {
-                true -> Binding::Invalid,
-                false -> binary(decoded.value)
+            let intrinsic: |ni|::NumericIntrinsic = decoded.value;
+            let trapping: bool8 = intrinsic.kind == |ni|::INTRINSIC_CONVERSION && intrinsic.op_tag == |arithmetic|::ARITH_TRAPPING && intrinsic.target.kind == |ni|::NUMERIC_TYPE_INTEGER;
+            transition {
+                !decoded.some || (row.has_crash_routes && !trapping) -> Binding::Invalid,
+                !matches_signature(bytes, row, |ni|::numeric_intrinsic_signature(intrinsic)) -> Binding::Invalid,
+                _ -> realize(intrinsic)
             }
         }
     }
@@ -61,7 +63,17 @@ machine bind(
 machine operand(
     ty: |places|::ScalarTypeWire
 ) -> |ni|::OptNumericType {
-    match {
+    transition {
+        ty.tag == |places|::SCALAR_INTEGER && (ty.sub_tag == |places|::INT_WIRE_SIGNED || ty.sub_tag == |places|::INT_WIRE_UNSIGNED) -> {
+            let sign: u8 = match ty.sub_tag == |places|::INT_WIRE_SIGNED {
+                true -> |integer|::SIGN_SIGNED,
+                false -> |integer|::SIGN_UNSIGNED
+            };
+            |ni|::OptNumericType {
+                some: true,
+                value: |ni|::numeric_type_integer(|integer|::FixedInteger { sign: sign, width: ty.width_bits as u64 })
+            }
+        },
         ty.tag != |places|::SCALAR_IEEE_FLOAT -> |ni|::OptNumericType { .. },
         ty.sub_tag == |places|::FLOAT_BINARY32 -> |ni|::OptNumericType { some: true, value: |ni|::numeric_type_f32() },
         ty.sub_tag == |places|::FLOAT_BINARY64 -> |ni|::OptNumericType { some: true, value: |ni|::numeric_type_f64() },
@@ -76,23 +88,164 @@ machine matches_signature(
 ) -> bool8 {
     mutable params: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 2);
-    let left: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable params, bytes);
-    let right: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable params, bytes);
+    mutable args: [|ni|::OptNumericType; 3];
+    let arity: u64 = signature.operand_count;
     mutable result: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable result, bytes);
     let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable result, bytes);
     transition {
-        count.status != |codec|::CODEC_OK || count.value != 2 || left.status != |codec|::CODEC_OK || right.status != |codec|::CODEC_OK -> false,
+        !signature.valid || arity == 0 || arity > args.length || row.scalar_parameter_count != arity -> false,
+        count.status != |codec|::CODEC_OK || count.value != arity -> false,
+        !read_types(@mutable params, bytes, @mutable args[..arity], 0) -> false,
         tag.status != |codec|::CODEC_OK || tag.value != |tags|::CALL_RESULT_SCALAR || ty.status != |codec|::CODEC_OK -> false,
         _ -> {
-            let args: [|ni|::OptNumericType; 2] = [operand(left.value), operand(right.value)];
             let scalar: |ni|::OptNumericType = operand(ty.value);
             let boolean: bool8 = |places|::boolean_width(ty.value) > 0;
             let kind: u8 = match boolean {
                 true -> |ni|::NUMERIC_RES_BOOLEAN,
                 false -> |ni|::NUMERIC_RES_PRIMITIVE
             };
-            |ni|::numeric_signature_accepts(signature, @args[..], boolean || scalar.some, |ni|::NumericResult { kind: kind, primitive: scalar.value })
+            |ni|::numeric_signature_accepts(signature, @args[..arity], boolean || scalar.some, |ni|::NumericResult { kind: kind, primitive: scalar.value })
+        }
+    }
+}
+
+machine read_types(
+    params: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    types: @mutable [|ni|::OptNumericType],
+    index: u64
+) -> bool8
+    requires index <= types.length
+    terminates by types.length - index {
+    transition index == types.length {
+        true -> true,
+        false -> {
+            let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(params, bytes);
+            transition ty.status == |codec|::CODEC_OK {
+                false -> false,
+                true -> {
+                    types[index] = operand(ty.value);
+                    read_types(params, bytes, types, index + 1)
+                }
+            }
+        }
+    }
+}
+
+// The signature checker above owns arity, formats and result types.
+// This mapping selects only operations implemented by the evaluator.
+machine realize(
+    intrinsic: |ni|::NumericIntrinsic
+) -> Binding {
+    match intrinsic.kind {
+        |ni|::INTRINSIC_FLOAT_BINARY -> binary(intrinsic),
+        |ni|::INTRINSIC_NEGATION -> Binding::Bound {
+                realization: |num|::NumericRealization { operation: |num|::OP_NEGATE, format: intrinsic.format, .. }
+            },
+        |ni|::INTRINSIC_BUILTIN -> builtin(intrinsic),
+        |ni|::INTRINSIC_CONVERSION -> conversion(intrinsic),
+        _ -> Binding::Invalid
+    }
+}
+
+machine builtin(
+    intrinsic: |ni|::NumericIntrinsic
+) -> Binding {
+    let op: u8 = intrinsic.op_tag;
+    let simple: u8 = match op {
+        |ni|::FLOAT_BUILTIN_MINIMUM -> |num|::OP_MINIMUM,
+        |ni|::FLOAT_BUILTIN_MAXIMUM -> |num|::OP_MAXIMUM,
+        |ni|::FLOAT_BUILTIN_SQUARE_ROOT -> |num|::OP_SQUARE_ROOT,
+        |ni|::FLOAT_BUILTIN_MULTIPLY_THEN_ADD -> |num|::OP_MULTIPLY_THEN_ADD,
+        |ni|::FLOAT_BUILTIN_FUSED_MULTIPLY_ADD -> |num|::OP_FUSED_MULTIPLY_ADD,
+        |ni|::FLOAT_BUILTIN_IS_NAN -> |num|::OP_IS_NAN,
+        |ni|::FLOAT_BUILTIN_IS_FINITE -> |num|::OP_IS_FINITE,
+        |ni|::FLOAT_BUILTIN_IS_INFINITE -> |num|::OP_IS_INFINITE,
+        |ni|::FLOAT_BUILTIN_IS_NORMAL -> |num|::OP_IS_NORMAL,
+        |ni|::FLOAT_BUILTIN_IS_SUBNORMAL -> |num|::OP_IS_SUBNORMAL,
+        _ -> 255u8
+    };
+    transition {
+        simple != 255u8 -> Binding::Bound {
+                realization: |num|::NumericRealization { operation: simple, format: intrinsic.format, .. }
+            },
+        // The wire assigns each directed operation three consecutive
+        // rounding modes, in the evaluator's zero, positive, negative order.
+        op >= |ni|::FLOAT_BUILTIN_ADD_TOWARD_ZERO && op <= |ni|::FLOAT_BUILTIN_FMA_TOWARD_NEGATIVE -> {
+            let offset: u8 = op - |ni|::FLOAT_BUILTIN_ADD_TOWARD_ZERO;
+            let operation: u8 = match {
+                op < |ni|::FLOAT_BUILTIN_SQRT_TOWARD_ZERO -> |num|::OP_DIRECTED_BINARY,
+                op < |ni|::FLOAT_BUILTIN_FMA_TOWARD_ZERO -> |num|::OP_DIRECTED_SQUARE_ROOT,
+                _ -> |num|::OP_DIRECTED_FUSED_MULTIPLY_ADD
+            };
+            Binding::Bound {
+                realization: |num|::NumericRealization {
+                    operation: operation,
+                    format: intrinsic.format,
+                    rounding: offset % 3u8,
+                    binary_op: offset / 3u8,
+                    ..
+                }
+            }
+        },
+        _ -> Binding::Invalid
+    }
+}
+
+machine conversion(
+    intrinsic: |ni|::NumericIntrinsic
+) -> Binding {
+    let to_integer: bool8 = intrinsic.target.kind == |ni|::NUMERIC_TYPE_INTEGER;
+    let float_type: |ni|::NumericType = match to_integer {
+        true -> intrinsic.source,
+        false -> intrinsic.target
+    };
+    let format: u8 = match float_type.kind {
+        |ni|::NUMERIC_TYPE_F32 -> |ni|::FLOAT_FORMAT_F32,
+        |ni|::NUMERIC_TYPE_F64 -> |ni|::FLOAT_FORMAT_F64,
+        _ -> 255u8
+    };
+    let other: |ni|::NumericType = match to_integer {
+        true -> intrinsic.target,
+        false -> intrinsic.source
+    };
+    transition {
+        format == 255u8 -> Binding::Invalid,
+        |ni|::numeric_type_is_float(other) ->
+            Binding::Bound {
+                realization: |num|::NumericRealization { operation: |num|::OP_CONVERT_FORMAT, format: format, .. }
+            },
+        other.kind != |ni|::NUMERIC_TYPE_INTEGER || other.carrier.width > 64 -> Binding::Invalid,
+        _ -> {
+            let sign: u8 = match other.carrier.sign == |integer|::SIGN_SIGNED {
+                true -> |places|::INT_WIRE_SIGNED,
+                false -> |places|::INT_WIRE_UNSIGNED
+            };
+            let carrier: u8 = |values|::numeric_int_carrier(sign, other.carrier.width as u16);
+            let domain: u8 = match intrinsic.op_tag {
+                |arithmetic|::ARITH_EXACT -> |num|::TO_INT_EXACT,
+                |arithmetic|::ARITH_TRAPPING -> |num|::TO_INT_TRAPPING,
+                |arithmetic|::ARITH_SATURATING -> |num|::TO_INT_SATURATING,
+                _ -> 255u8
+            };
+            let operation: u8 = match to_integer {
+                true -> |num|::OP_TRUNCATE_TO_INTEGER,
+                false -> |num|::OP_FROM_INTEGER
+            };
+            transition {
+                carrier == 255u8 || domain == 255u8 -> Binding::Invalid,
+                _ ->
+                    Binding::Bound {
+                        realization: |num|::NumericRealization {
+                            operation: operation,
+                            format: format,
+                            int_carrier: carrier,
+                            int_domain: domain,
+                            ..
+                        }
+                    }
+            }
         }
     }
 }
@@ -102,11 +255,11 @@ machine binary(
 ) -> Binding {
     let op: u8 = intrinsic.op_tag;
     transition {
-        op <= |ni|::PFLOAT_DIVIDE -> Binding::Binary {
+        op <= |ni|::PFLOAT_DIVIDE -> Binding::Bound {
                 realization: |num|::NumericRealization { operation: |num|::OP_ADD + op, format: intrinsic.format, .. }
             },
         op >= |ni|::PFLOAT_EQUAL && op <= |ni|::PFLOAT_GREATER_OR_EQUAL ->
-            Binding::Binary {
+            Binding::Bound {
                 realization: |num|::NumericRealization {
                     operation: |num|::OP_COMPARE,
                     comparison: op - |ni|::PFLOAT_EQUAL,
