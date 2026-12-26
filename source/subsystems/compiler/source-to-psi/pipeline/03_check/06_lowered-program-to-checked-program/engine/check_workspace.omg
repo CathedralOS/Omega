@@ -21,9 +21,6 @@ const MAX_MACHINE_BLOCKS: u64 = 4096u64;
 const OFFSET_COUNT: u64 = MAX_MACHINE_BLOCKS + 1u64;
 const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
 
-public const MAX_FACT_NODES: u64 = 512u64;
-public const MAX_FACT_PROBE_SLOTS: u64 = 1024u64;
-public const MAX_ESTABLISHED_EMBEDS: u64 = 128u64;
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |s6_search|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
 public const VAL_ATOM_NONE: u8 = 0u8;
 public const VAL_ATOM_LOCAL: u8 = 1u8;
@@ -219,7 +216,7 @@ public data MachineCheckWorkspace [linear] {
     fact_dag_state: |fact_dag|::FactDagState;
     proof_read_status: u8;
     proof_read_recorder: |prd|::ProofReadRecorder;
-    established_embed_count: u64;
+    proof_storage_failed: bool8;
     contracts: |dyn|::DynamicBuffer<CrashContract>;
     cfg_edges: |dyn|::DynamicBuffer<|s6_cf|::EdgeRow>;
     succ_offsets: |dyn|::DynamicBuffer<u64>;
@@ -3385,17 +3382,44 @@ public machine established_embeds_at(
     }
 }
 
-public machine set_established_embeds(
+public machine append_established_embed(
     workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
     value: EstablishedEmbed
-) {
-    let s: @mutable [EstablishedEmbed] = |dyn|::as_mut_slice::<EstablishedEmbed>(@mutable workspace.established_embeds);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
+)
+    reaches |vm|::OsPageMemory {
+    match |dyn|::push_in_place::<EstablishedEmbed>(@mutable workspace.established_embeds, value) {
+        true -> {},
+        false -> {
+            workspace.proof_storage_failed = true;
+        }
+    }
+}
+
+// A no-wrap guarantee can introduce two operands and a proposition.
+// Grow the four parallel tables together before handing out any slices.
+public machine reserve_call_facts(
+    workspace: @mutable MachineCheckWorkspace
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let needed: u64 = (workspace.fact_dag_state.node_count as u64) + 3u64;
+    transition {
+        workspace.proof_storage_failed || needed > 4294967295u64 -> false,
+        needed <= workspace.fact_dag_state.active_header.active_len -> true,
+        _ -> {
+            let slots: u64 = |probe|::direct_probe_recommended_slots(needed);
+            let capacity: u64 = slots >> 1u64;
+            let ready: bool8 = capacity >= needed && |dyn|::ensure_len_zeroed_in_place::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes, capacity)
+                && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.fact_dag_active, capacity) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+                @mutable workspace.fact_dag_trail,
+                capacity
+            ) && |dyn|::ensure_len_zeroed_in_place::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe, slots);
+            ready && |fact_dag|::extend_index(
+                @mutable workspace.fact_dag_state,
+                |dyn|::as_slice::<|fact_dag|::FactNode>(@workspace.fact_dag_nodes),
+                |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe),
+                workspace.fact_dag_active.length
+            )
+        }
     }
 }
 
@@ -3513,7 +3537,7 @@ machine workspace_create_s4(
                     fact_dag_state: zero_value::<|fact_dag|::FactDagState>(),
                     proof_read_status: 0u8,
                     proof_read_recorder: zero_value::<|prd|::ProofReadRecorder>(),
-                    established_embed_count: 0u64,
+                    proof_storage_failed: false,
                     contracts: move contracts,
                     cfg_edges: move cfg_edges,
                     succ_offsets: move succ_offsets,
@@ -3709,7 +3733,7 @@ public machine workspace_release(
         fact_dag_state as _,
         proof_read_status as _,
         proof_read_recorder as _,
-        established_embed_count as _,
+        proof_storage_failed as _,
         contracts,
         cfg_edges,
         succ_offsets,
@@ -3844,12 +3868,7 @@ public machine workspace_prepare_program(
     let ok_1: bool8 = |dyn|::ensure_len_zeroed_in_place::<CrashContract>(@mutable workspace.contracts, machine_count);
     let ok_2: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.proof_read_seen, machine_count);
     let ok_3: bool8 = |dyn|::ensure_len_zeroed_in_place::<|prd|::ProofReadEdge>(@mutable workspace.proof_read_edges, pr_edge_cap);
-    let ok_4: bool8 = |dyn|::ensure_len_zeroed_in_place::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes, MAX_FACT_NODES);
-    let ok_5: bool8 = |dyn|::ensure_len_zeroed_in_place::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe, MAX_FACT_PROBE_SLOTS);
-    let ok_6: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.fact_dag_active, MAX_FACT_NODES);
-    let ok_7: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.fact_dag_trail, MAX_FACT_NODES);
-    let ok_8: bool8 = |dyn|::ensure_len_zeroed_in_place::<EstablishedEmbed>(@mutable workspace.established_embeds, MAX_ESTABLISHED_EMBEDS);
-    ok_0 && ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7 && ok_8
+    ok_0 && ok_1 && ok_2 && ok_3
 }
 
 // Sizes per-machine scratch tables ONLY to the active machine's counts.
@@ -3998,10 +4017,11 @@ machine reset_machine_workspace(
     workspace.history.latest = 0;
     match workspace.fact_dag_ready {
         false -> {
+            let probe_length: u64 = workspace.fact_dag_probe.length;
             workspace.fact_dag_state = |fact_dag|::fact_dag_init(
-                MAX_FACT_NODES,
+                workspace.fact_dag_nodes.length,
                 |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe),
-                MAX_FACT_PROBE_SLOTS,
+                probe_length,
                 |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active)
             );
             workspace.fact_dag_ready = true;
@@ -4013,7 +4033,8 @@ machine reset_machine_workspace(
                 |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active)
             )
     };
-    workspace.established_embed_count = 0u64;
+    workspace.proof_storage_failed = false;
+    |dyn|::clear::<EstablishedEmbed>(@mutable workspace.established_embeds);
     // Clear the previous CFG, even when the next machine is smaller.
     // SCC construction itself initializes out_cyclic for the new CFG.
     let dirty_end: u64 = workspace.block_dirty_end;

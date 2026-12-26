@@ -3834,13 +3834,10 @@ public machine established_no_wrap_fits_sum(
     let first_local: u32 = stable_or_param_local(program, first_raw);
     let second_local: u32 = stable_or_param_local(program, second_raw);
     let trail_len: u64 = workspace.fact_dag_state.trail_len as u64;
-    let count: u64 = match trail_len <= |flow|::MAX_FACT_NODES {
-        true -> trail_len,
-        false -> |flow|::MAX_FACT_NODES
-    };
-    transition block_local_slot >= workspace.dominators.length || first_raw == 0u32 || second_raw == 0u32 {
+    transition workspace.proof_storage_failed || trail_len > workspace.fact_dag_trail.length || block_local_slot >= workspace.dominators.length
+            || first_raw == 0u32 || second_raw == 0u32 {
         true -> false,
-        false -> scan_facts(program, workspace, block_local_slot, first_raw, first_local, second_raw, second_local, strict_u64, count)
+        false -> scan_facts(program, workspace, block_local_slot, first_raw, first_local, second_raw, second_local, strict_u64, trail_len)
     }
 
     machine matches_operand(
@@ -3864,7 +3861,7 @@ public machine established_no_wrap_fits_sum(
         strict_u64: bool8,
         remaining: u64
     ) -> bool8
-        requires block_local_slot < workspace.dominators.length && remaining <= |flow|::MAX_FACT_NODES
+        requires block_local_slot < workspace.dominators.length && remaining <= workspace.fact_dag_trail.length
         terminates by remaining {
         transition remaining == 0u64 {
             true -> false,
@@ -13984,9 +13981,12 @@ machine assume_ensures_nowrap_guard(
     let length_raw: u32 = unwrap_u64_address_cast(program, actual(program, resolved_call, length));
     let left_local: u32 = stable_or_param_local(program, base_raw);
     let right_local: u32 = stable_or_param_local(program, length_raw);
-    match base.field == 0u32 && length.field == 0u32 && base_raw != 0u32 && length_raw != 0u32 && block_slot <= 4294967295u64 {
-        false -> {},
-        true -> {
+    match {
+        base.field != 0u32 || length.field != 0u32 || base_raw == 0u32 || length_raw == 0u32 || block_slot > 4294967295u64 -> {},
+        !|flow|::reserve_call_facts(workspace) -> {
+            workspace.proof_storage_failed = true;
+        },
+        _ -> {
             let left_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
                 @mutable workspace.fact_dag_state,
                 |dyn|::as_mut_slice::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes),
@@ -14014,7 +14014,9 @@ machine assume_ensures_nowrap_guard(
                 }
             );
             match left_res.status == |fact_dag|::FACT_OK && right_res.status == |fact_dag|::FACT_OK {
-                false -> {},
+                false -> {
+                    workspace.proof_storage_failed = true;
+                },
                 true -> {
                     let nw_kind: u32 = match strict_u64 {
                         true -> |fact_dag|::FACT_KIND_NO_WRAP_LT,
@@ -14035,14 +14037,17 @@ machine assume_ensures_nowrap_guard(
                     );
                     match nw_res.status == |fact_dag|::FACT_OK {
                         true -> {
-                            _ = |fact_dag|::fact_dag_assume(
+                            let status: u8 = |fact_dag|::fact_dag_assume(
                                 @mutable workspace.fact_dag_state,
                                 |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active),
                                 |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_trail),
                                 nw_res.prop_id
                             );
+                            workspace.proof_storage_failed = status != |fact_dag|::FACT_OK;
                         },
-                        false -> {}
+                        false -> {
+                            workspace.proof_storage_failed = true;
+                        }
                     };
                 }
             };

@@ -18,7 +18,7 @@ use proofs/bounds/structural/record_limits.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const MAX_CALL_EDGES: u64 = |checked|::MAX_CALL_EDGES;
+// Call and site IDs are one-based u32 offsets into the prepared buffers.
 const SMALL_CALL_MACHINES: u64 = 256u64;
 const SMALL_CALL_EDGES: u64 = 512u64;
 
@@ -1432,17 +1432,20 @@ machine add_csr_edge(
     // loop_machines visits callers in increasing order. Only an out-of-order
     // record can need an edge older than the indexed one.
     let indexed: u64 = cg_edge_by_callee_at(graph, callee_slot) as u64;
-    let indexed_caller: u64 = match indexed > 0 && indexed <= MAX_CALL_EDGES {
+    let indexed_caller: u64 = match indexed > 0 && indexed <= calls.count {
         true -> |checked|::checked_call_at(calls, indexed - 1).caller_slot as u64,
         false -> 0
     };
     let existing: u64 = match {
         indexed == 0 || indexed_caller < caller_slot -> 0,
         indexed_caller == caller_slot -> indexed,
-        _ -> find_edge(graph, calls, cg_head_at(graph, caller_slot) as u64, callee_slot, MAX_CALL_EDGES)
+        _ -> find_edge(graph, calls, cg_head_at(graph, caller_slot) as u64, callee_slot, calls.count)
     };
-    transition existing > 0u64 && existing <= MAX_CALL_EDGES {
-        true -> {
+    transition {
+        caller_slot >= graph.head.length || callee_slot >= graph.edge_by_callee.length || indexed > calls.count || calls.count > calls.edges.length || calls.count > graph.edge_kind.length || calls.count > graph.edge_next.length -> {
+            graph.overflowed = true;
+        },
+        existing > 0u64 -> {
             let slot: u64 = existing - 1u64;
             match kind > cg_edge_kind_at(graph, slot) {
                 true -> {
@@ -1451,18 +1454,17 @@ machine add_csr_edge(
                 false -> {}
             };
         },
-        false -> {
+        _ -> {
             let next_slot: u64 = calls.count;
-            transition next_slot < MAX_CALL_EDGES {
+            transition next_slot < graph.edge_kind.length && next_slot < graph.edge_next.length && next_slot < 4294967295u64 && |checked|::checked_calls_write_at(
+                    calls,
+                    next_slot,
+                    |checked|::CheckedCall {
+                        caller_slot: caller_slot as u32,
+                        callee_slot: callee_slot as u32
+                    }
+                ) {
                 true -> {
-                    _ = |checked|::checked_calls_write_at(
-                        calls,
-                        next_slot,
-                        |checked|::CheckedCall {
-                            caller_slot: caller_slot as u32,
-                            callee_slot: callee_slot as u32
-                        }
-                    );
                     cg_set_edge_next(graph, next_slot, cg_head_at(graph, caller_slot));
                     cg_set_edge_kind(graph, next_slot, kind);
                     calls.count = next_slot + 1u64;
@@ -1489,7 +1491,7 @@ machine add_csr_edge(
         remaining: u64
     ) -> u64
         terminates by remaining {
-        transition edge_id == 0u64 || edge_id > MAX_CALL_EDGES || remaining == 0u64 {
+        transition edge_id == 0u64 || edge_id > calls.count || remaining == 0u64 {
             true -> 0u64,
             false -> {
                 let slot: u64 = edge_id - 1u64;
@@ -1853,7 +1855,7 @@ public machine record_block_call_edge(
     requires callee < |ir|::MAX_LOWERED_MACHINES
     requires block < |ir|::MAX_LOWERED_BLOCKS {
     let node_index: u64 = graph.block_call_count;
-    match node_index >= MAX_CALL_EDGES || node_index >= 4294967295u64 {
+    match node_index >= graph.block_call_callee.length || node_index >= graph.block_call_next.length || node_index >= 4294967295u64 {
         true -> {
             graph.overflowed = true;
         },
@@ -1894,7 +1896,7 @@ machine record_site(
     requires block <= 4294967294u64 && instruction <= 4294967294u64 {
     set_callee_at(graph, instruction, (callee + 1) as u32);
     let node_index: u64 = graph.block_call_count;
-    match node_index >= MAX_CALL_EDGES || node_index >= 4294967295u64 {
+    match node_index >= graph.block_call_callee.length || node_index >= graph.block_call_next.length || node_index >= 4294967295u64 {
         true -> {
             graph.overflowed = true;
         },
@@ -3304,7 +3306,7 @@ public machine check(
     requires count <= |ir|::MAX_LOWERED_MACHINES {
     transition {
         !|checked|::is_ok(verdict) -> {},
-        graph.overflowed || verdict.calls.count > MAX_CALL_EDGES ->
+        graph.overflowed || verdict.calls.count > verdict.calls.edges.length || verdict.calls.count > graph.edge_next.length || verdict.calls.count > graph.edge_kind.length || count > graph.head.length ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         // Strict edges need full components when exporting progress evidence.
         verdict.calls.count == 0 || (!need_components && graph.compared_limit == 0 && !graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
@@ -3361,7 +3363,7 @@ public machine check(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         reaches |vm|::OsPageMemory
-        requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES {
+        requires count <= |ir|::MAX_LOWERED_MACHINES {
         transition tarjan_a_create(count, edge_count) {
             TarjanScratchACreate::Failed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
             TarjanScratchACreate::Ok { part as created_a } -> {
@@ -3436,7 +3438,7 @@ public machine check(
         cyclic_fail: @mutable [bool8]
     )
         reaches |vm|::OsPageMemory
-        requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES
+        requires count <= |ir|::MAX_LOWERED_MACHINES
         requires count <= head_u64.length && edge_count <= edge_to_u64.length && edge_count <= edge_next_u64.length
         requires count <= disc.length && count <= low.length && count <= on_stack.length
         requires count <= t_stack.length && count <= dfs_node.length && count <= dfs_edge.length
@@ -3567,7 +3569,7 @@ public machine check(
         out_to: @mutable [u64],
         out_next: @mutable [u64]
     )
-        requires slot <= limit && limit <= MAX_CALL_EDGES && limit <= out_to.length && limit <= out_next.length
+        requires slot <= limit && limit <= out_to.length && limit <= out_next.length
         terminates by limit - slot {
         transition slot < limit {
             true -> {
@@ -3588,7 +3590,7 @@ public machine check(
         scc_id: @[u64],
         cyclic_fail: @mutable [bool8]
     )
-        requires slot <= edge_count && edge_count <= MAX_CALL_EDGES && node_count <= scc_id.length && node_count <= cyclic_fail.length
+        requires slot <= edge_count && node_count <= scc_id.length && node_count <= cyclic_fail.length
         terminates by edge_count - slot {
         transition slot < edge_count {
             true -> {
@@ -3644,7 +3646,7 @@ public machine check(
         node_count: u64,
         cyclic_fail: @mutable [bool8]
     )
-        requires slot <= edge_count && edge_count <= MAX_CALL_EDGES && node_count <= cyclic_fail.length
+        requires slot <= edge_count && node_count <= cyclic_fail.length
         terminates by edge_count - slot {
         transition slot < edge_count {
             true -> {
@@ -3802,7 +3804,7 @@ machine refine_inherited_scc_ranks(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
-    requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES {
+    requires count <= |ir|::MAX_LOWERED_MACHINES {
     transition count <= SMALL_CALL_MACHINES {
         true -> {
             mutable small_ranks: [Rank; SMALL_CALL_MACHINES];
@@ -3820,7 +3822,7 @@ machine refine_inherited_scc_ranks(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         reaches |vm|::OsPageMemory
-        requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES {
+        requires count <= |ir|::MAX_LOWERED_MACHINES {
         transition |dyn|::allocate_zeroed::<Rank>(count) {
             |dyn|::CreateOutcome::Failed -> {},
             |dyn|::CreateOutcome::Ok { buffer as created } -> {
@@ -3840,9 +3842,10 @@ machine refine_inherited_scc_ranks(
         ranks: @mutable [Rank],
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
-        requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES && count <= ranks.length {
+        requires count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length {
         seed_ranks(program, facts, 0u64, count, ranks);
-        let changed: bool8 = propagate_passes(graph, program, count, 6u64, false, ranks);
+        // A productive pass fills at least one empty rank. No rank is replaced.
+        let changed: bool8 = propagate_passes(graph, program, count, count, false, ranks);
         match changed {
             false -> {},
             true -> {
@@ -4024,7 +4027,7 @@ machine refine_inherited_scc_ranks(
         edge_count: u64,
         count: u64
     )
-        requires edge_idx <= edge_count && edge_count <= MAX_CALL_EDGES && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
+        requires edge_idx <= edge_count && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
         terminates by edge_count - edge_idx {
         transition edge_idx < edge_count {
             false -> {},
@@ -4189,7 +4192,7 @@ machine refine_inherited_scc_ranks(
         edge_idx: u64,
         edge_count: u64
     )
-        requires edge_idx <= edge_count && edge_count <= MAX_CALL_EDGES
+        requires edge_idx <= edge_count
         terminates by edge_count - edge_idx {
         match edge_idx == 0u64 {
             true -> {

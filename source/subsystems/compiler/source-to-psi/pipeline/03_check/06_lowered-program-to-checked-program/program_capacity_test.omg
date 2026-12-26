@@ -1,4 +1,8 @@
 use fixture_types.omg;
+use dataflow/fact_dag.omg as dag;
+use invocations/call_progress.omg as progress;
+use {omega_arena}/direct_probe.omg as probe;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/check_workspace.omg as workspace;
 use dataflow/ssa.omg;
 use dataflow/local_states.omg;
@@ -63,6 +67,98 @@ machine make_workspace(
             crash Trap;
         },
         |workspace|::WorkspaceCreateOutcome::Ok { workspace as created } -> move created
+    }
+}
+
+public machine test_block_call_sites_follow_prepared_storage()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
+    let first_new: u64 = |verdict|::MAX_CALL_EDGES;
+    check(|workspace|::workspace_prepare_program(@mutable scratch, 2, 1, first_new + 1, 0));
+    // Simulate the prefix without making a quarter million calls. This
+    // block has no earlier sites, so the new node must end its own chain.
+    scratch.calls.block_call_count = first_new;
+    |progress|::record_block_call_edge(@mutable scratch.calls, 0, 1);
+    check(!scratch.calls.overflowed && scratch.calls.block_call_count == first_new + 1);
+    check(|progress|::block_call_head_at(@scratch.calls, 0) as u64 == first_new + 1);
+    check(|progress|::block_call_callee_at(@scratch.calls, first_new) == 2 && |progress|::block_call_next_at(@scratch.calls, first_new) == 0);
+    |progress|::record_block_call_edge(@mutable scratch.calls, 0, 0);
+    check(scratch.calls.overflowed && scratch.calls.block_call_count == first_new + 1);
+    check(|progress|::block_call_head_at(@scratch.calls, 0) as u64 == first_new + 1);
+    |workspace|::workspace_release(move scratch);
+}
+
+public machine test_growing_call_facts_preserves_ids_and_rewinds_live_marks()
+    satisfies ProgramCapacityTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
+    check(|workspace|::workspace_prepare_machine(@mutable scratch, 1, 1, 0));
+    check(|workspace|::reset_machine_workspace(@mutable scratch, 1, 0, 0));
+    fill(@mutable scratch, 0);
+    check(!scratch.proof_storage_failed && scratch.established_embeds.length == 530);
+    check(|workspace|::established_embeds_at(@scratch, 529).guard_value == 529);
+    check(scratch.fact_dag_state.node_count == 530 && scratch.fact_dag_state.trail_len == 530);
+    let prior: |dag|::FactInternResult = intern(@mutable scratch, 0);
+    check(prior.status == |dag|::FACT_OK && !prior.is_new && prior.prop_id == 0);
+    check(|dag|::fact_dag_is_active(@scratch.fact_dag_state, |dyn|::as_slice::<u32>(@scratch.fact_dag_active), 529));
+    check(|dag|::fact_dag_rewind(
+        @mutable scratch.fact_dag_state,
+        |dyn|::as_mut_slice::<u32>(@mutable scratch.fact_dag_active),
+        |dyn|::as_slice::<u32>(@scratch.fact_dag_trail),
+        1
+    ) == |dag|::FACT_OK);
+    check(|dag|::fact_dag_is_active(@scratch.fact_dag_state, |dyn|::as_slice::<u32>(@scratch.fact_dag_active), 0));
+    check(!|dag|::fact_dag_is_active(@scratch.fact_dag_state, |dyn|::as_slice::<u32>(@scratch.fact_dag_active), 529));
+    check(|workspace|::reset_machine_workspace(@mutable scratch, 1, 1, 0));
+    check(scratch.established_embeds.length == 0 && scratch.fact_dag_state.node_count == 0 && scratch.fact_dag_state.trail_len == 0);
+    check(!|dag|::fact_dag_is_active(@scratch.fact_dag_state, |dyn|::as_slice::<u32>(@scratch.fact_dag_active), 0));
+    |workspace|::workspace_release(move scratch);
+
+    machine intern(
+        scratch: @mutable |workspace|::MachineCheckWorkspace,
+        index: u32
+    ) -> |dag|::FactInternResult {
+        |dag|::fact_dag_intern(
+            @mutable scratch.fact_dag_state,
+            |dyn|::as_mut_slice::<|dag|::FactNode>(@mutable scratch.fact_dag_nodes),
+            |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable scratch.fact_dag_probe),
+            |dag|::FactNode {
+                kind: |dag|::FACT_KIND_TERM,
+                lhs: index,
+                parent_a: |dag|::FACT_NO_PARENT,
+                parent_b: |dag|::FACT_NO_PARENT,
+                ..
+            }
+        )
+    }
+
+    machine fill(
+        scratch: @mutable |workspace|::MachineCheckWorkspace,
+        index: u32
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        requires index <= 530u32
+        terminates by 530u32 - index {
+        transition index == 530u32 {
+            true -> {},
+            false -> {
+                check(|workspace|::reserve_call_facts(scratch));
+                let result: |dag|::FactInternResult = intern(scratch, index);
+                check(result.status == |dag|::FACT_OK && result.is_new && result.prop_id == index);
+                check(|dag|::fact_dag_assume(
+                    @mutable scratch.fact_dag_state,
+                    |dyn|::as_mut_slice::<u32>(@mutable scratch.fact_dag_active),
+                    |dyn|::as_mut_slice::<u32>(@mutable scratch.fact_dag_trail),
+                    index
+                ) == |dag|::FACT_OK);
+                |workspace|::append_established_embed(scratch, |workspace|::EstablishedEmbed { guard_value: index,.. });
+                fill(scratch, index + 1u32)
+            }
+        }
     }
 }
 

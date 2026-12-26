@@ -525,39 +525,35 @@ machine loop_machines_with_prior(
                                                         |dyn|::as_mut_slice::<u8>(@mutable workspace.out_cyclic)
                                                     );
                                                     |machine_graph|::scan_for_cyclic_block(0u64, block_count, block_start, machine_id, workspace, verdict);
-                                                    match |cverdict|::is_ok(verdict) {
-                                                        true -> {
-                                                            match ordered_len == block_count && entry_local_slot < block_count {
-                                                                true ->
-                                                                    loop_rpo_blocks(
-                                                                        program,
-                                                                        facts,
-                                                                        machine_id,
-                                                                        block_start,
-                                                                        block_count,
-                                                                        entry_local_slot,
-                                                                        0u64,
-                                                                        ordered_len,
-                                                                        false,
-                                                                        lowered_machine.return_type,
-                                                                        lowered_machine.local_start,
-                                                                        lowered_machine.local_count,
-                                                                        states,
-                                                                        workspace,
-                                                                        verdict
-                                                                    ),
-                                                                false ->
-                                                                    |cverdict|::record_refusal(
-                                                                        verdict,
-                                                                        |cverdict|::CHECK_REFUSAL_CAPACITY,
-                                                                        machine_id,
-                                                                        0u32,
-                                                                        0u32,
-                                                                        0u32
-                                                                    )
-                                                            };
-                                                        },
-                                                        false -> {}
+                                                    match {
+                                                        !|cverdict|::is_ok(verdict) -> {},
+                                                        ordered_len == block_count && entry_local_slot < block_count ->
+                                                            loop_rpo_blocks(
+                                                                program,
+                                                                facts,
+                                                                machine_id,
+                                                                block_start,
+                                                                block_count,
+                                                                entry_local_slot,
+                                                                0u64,
+                                                                ordered_len,
+                                                                false,
+                                                                lowered_machine.return_type,
+                                                                lowered_machine.local_start,
+                                                                lowered_machine.local_count,
+                                                                states,
+                                                                workspace,
+                                                                verdict
+                                                            ),
+                                                        _ ->
+                                                            |cverdict|::record_refusal(
+                                                                verdict,
+                                                                |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                                machine_id,
+                                                                0u32,
+                                                                0u32,
+                                                                0u32
+                                                            )
                                                     };
                                                 }
                                             };
@@ -567,6 +563,10 @@ machine loop_machines_with_prior(
                                 }
                             };
                         }
+                    };
+                    match workspace.proof_storage_failed && |cverdict|::is_ok(verdict) {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
+                        false -> {}
                     };
                     // Check before reusing the workspace. A later machine must never
                     // clear an earlier machine's evidence before its verdict.

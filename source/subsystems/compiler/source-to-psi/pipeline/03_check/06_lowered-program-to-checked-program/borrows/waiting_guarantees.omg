@@ -865,7 +865,7 @@ machine count_wave_edges(
         transition index < end {
             false -> WaveEdges { ok: true, count: edge_count },
             true -> {
-                let next: WaveEdges = walk_calls(graph, machine_count, |calls|::block_call_head_at(graph, index), edge_count, |calls|::MAX_CALL_EDGES);
+                let next: WaveEdges = walk_calls(graph, machine_count, |calls|::block_call_head_at(graph, index), edge_count, graph.block_call_count);
                 transition next.ok {
                     false -> WaveEdges { ok: false, count: 0u64 },
                     true -> walk_blocks(graph, machine_count, index + 1u64, end, next.count)
@@ -972,7 +972,7 @@ machine collect_wave_edges(
                     sources,
                     targets,
                     edge_count,
-                    |calls|::MAX_CALL_EDGES
+                    graph.block_call_count
                 );
                 transition next.ok {
                     false -> WaveEdges { ok: false, count: 0u64 },
@@ -1079,7 +1079,7 @@ machine refresh_component_masks(
         transition index < limit {
             false -> true,
             true -> {
-                let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), |calls|::MAX_CALL_EDGES, 0u8);
+                let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), graph.block_call_count, 0u8);
                 transition mask > |operational|::MUST_BOTH {
                     true -> false,
                     false -> {
@@ -1877,7 +1877,7 @@ machine fill(
                 _ -> {
                     // A folded call contributes on the outgoing jump. It is
                     // never a normal return from this block.
-                    let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), |calls|::MAX_CALL_EDGES, 0);
+                    let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), graph.block_call_count, 0);
                     transition mask > |operational|::MUST_BOTH {
                         true -> false,
                         false -> {

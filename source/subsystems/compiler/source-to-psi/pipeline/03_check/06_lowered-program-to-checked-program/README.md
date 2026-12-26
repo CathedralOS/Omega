@@ -42,6 +42,13 @@ every incoming path. Only earlier completed joins may supply evidence.
 temporaries and immutable local bindings. Large blocks use a dynamic buffer
 sized to the instruction range. An escaping reference, an unknown use or
 unavailable scratch keeps the loan live.
+
+[Entry guards](invocations/entry_guards.omg) reserve space for the operands
+and proposition of each call fact. When the index grows, the [fact DAG](dataflow/fact_dag.omg)
+rebuilds lookups without changing proposition IDs, active marks or the trail
+used to rewind a branch. [Embed equations](bounds/embed_equations.omg) grow
+with the guarantees established in the machine. Allocation failure refuses
+the machine.
 [Verdict checks](engine/verdict_checks.omg) apply the final refusal precedence.
 
 [Instruction checking](engine/check_instruction.omg) dispatches to these checks.

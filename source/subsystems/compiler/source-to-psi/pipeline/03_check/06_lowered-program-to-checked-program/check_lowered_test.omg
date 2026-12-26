@@ -813,7 +813,14 @@ public machine test_wide_locals_reach_the_last_exit_row()
     s06_tmp_27.block_count = program.block_count;
     _ = |lpir|::set_machines_at(@mutable program, 0, s06_tmp_27);
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY);
+    // The entry now crosses the old 524288-cell boundary. The same
+    // initialized value must still reach the last block through the jump.
+    require_ok(|checker|::is_admitted(@verdict) && verdict.checked_block_count == 1025);
+    require_ok(|cverdict|::range_known_at(@verdict, 2) && |cverdict|::value_range_at(@verdict, 2).minimum == 19 && |cverdict|::value_range_at(@verdict, 2).maximum == 19);
+    s06_tmp_25.arg_a = 511;
+    _ = |lpir|::set_insts_at(@mutable program, 2, s06_tmp_25);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
 
@@ -3033,9 +3040,13 @@ public machine test_literal_bytes_belong_to_the_module_and_match_the_destination
     _ = |lpir|::set_insts_at(@mutable program, 2, s06_tmp_144);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
-    program.literal_count = program.literal_bytes.length;
-    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "X") == |lpir|::VALUE_NONE);
-    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY && program.inst_count == 3);
+    let previous_end: u64 = program.literal_bytes.length;
+    program.literal_count = previous_end;
+    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "X") == 4);
+    require_ok(program.literal_count == previous_end +| 1 && |lpir|::literal_bytes_at(@program, previous_end) == 88);
+    program.literal_count = 4294967295u64;
+    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "Y") == |lpir|::VALUE_NONE);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY && program.inst_count == 4 && program.literal_count == 4294967295u64);
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
 }
@@ -4333,6 +4344,7 @@ public machine test_call_edges_keep_the_worst_site_for_each_caller()
     let last: u32 = |lpir|::append_inst(@mutable program, third, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 1, 0, 0);
     |lpir|::set_block_terminator(@mutable program, third, |lpir|::TERM_RETURN, last, 0, 0, 0);
 
+    require_ok(|cverdict|::checked_calls_prepare(@mutable verdict.calls, program.inst_count as u64));
     // Return to the first caller after another caller has used the same target.
     // Its non-tail site must still invalidate the recursive edge.
     |progress|::record(@mutable graph, @program, @program.types, 1, 1, first, tail, @mutable verdict);
@@ -13814,14 +13826,14 @@ machine s06_wrap_19_run_record_loan_test(
         crashes? Trap {
         transition {
             remaining == 0 -> {},
-            remaining >= program.fields.length || remaining >= 4294967293u64 || remaining +| 1 >= program.types.sym_types.length -> require_ok(false),
+            remaining >= 4294967293u64 -> require_ok(false),
             _ -> {
                 let ty: u32 = match remaining > width {
                     true -> extra,
                     false -> element
                 };
-                _ = |lowered_types|::set_sym_type_at(@mutable program.types, remaining + 1, test_type_u16(ty));
-                _ = |lpir|::set_fields_at(program, remaining, |lpir|::SourceField { symbol: (remaining + 2) as u32, type_id: ty,.. });
+                require_ok(|lowered_types|::set_sym_type_at(@mutable program.types, remaining + 1, test_type_u16(ty)));
+                require_ok(|lpir|::set_fields_at(program, remaining, |lpir|::SourceField { symbol: (remaining + 2) as u32, type_id: ty,.. }));
                 fields(program, element, extra, width, remaining - 1)
             }
         }

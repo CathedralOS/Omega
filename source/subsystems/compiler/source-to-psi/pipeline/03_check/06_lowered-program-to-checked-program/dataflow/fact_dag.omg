@@ -228,6 +228,55 @@ public machine fact_dag_intern(
     }
 }
 
+// Rebuild only the lookup index. Node IDs, parent edges, activation epochs
+// and unwind positions must survive growth during a machine check.
+public machine extend_index(
+    state: @mutable FactDagState,
+    nodes: @[FactNode],
+    slots: @mutable [|probe|::DirectProbeSlotU64U32],
+    capacity: u64
+) -> bool8 {
+    let count: u64 = state.node_count as u64;
+    transition count > capacity || capacity > nodes.length || capacity >(slots.length >> 1u64) {
+        true -> false,
+        false -> {
+            let slot_count: u64 = slots.length;
+            mutable header: |probe|::DirectProbeHeader = |probe|::direct_probe_u64_u32_init(slots, slot_count);
+            transition header.slot_count == 0u64 || !reindex(@mutable header, nodes, slots, 0u64, count) {
+                true -> false,
+                false -> {
+                    state.probe_header = header;
+                    state.active_header.active_len = capacity;
+                    true
+                }
+            }
+        }
+    }
+
+    machine reindex(
+        header: @mutable |probe|::DirectProbeHeader,
+        nodes: @[FactNode],
+        slots: @mutable [|probe|::DirectProbeSlotU64U32],
+        index: u64,
+        count: u64
+    ) -> bool8
+        requires index <= count
+        terminates by count - index {
+        transition {
+            index == count -> true,
+            index >= nodes.length || index >= 4294967295u64 -> false,
+            _ -> {
+                let key: u64 = hash_fact_node(nodes[index]);
+                let inserted: |probe|::DirectProbeInsertU32 = |probe|::direct_probe_u64_u32_insert_hashed(header, slots, key, index as u32, key);
+                transition inserted.status == |probe|::DIRECT_PROBE_OK {
+                    true -> reindex(header, nodes, slots, index + 1u64, count),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 public machine fact_dag_mark(
     state: @FactDagState
 ) -> u32 {
