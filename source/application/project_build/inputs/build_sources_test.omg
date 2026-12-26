@@ -220,25 +220,33 @@ machine import_and_selection_buffers_cross_inline_limits()
         },
         |slabs|::SourceRowsAllocation::Ready { storage } -> {
             mutable rows: |slabs|::SourceRows = move storage;
-            mutable entries: [|custody|::SourceFile; 2];
-            entries[1].path = |custody|::TextSpan { start: 0, len: 9 };
-            check(|sources|::reserve_entries(@entries[..], "first.omg", 0, @mutable rows, 0));
-            rows.requests.header.count = 16384;
-            rows.requests.header.local_count = 4096;
-            rows.requests.header.package_count = 2048;
-            rows.requests.header.used = 524288;
-            check(|authored|::reserve_request(@mutable rows.requests, 10, true));
-            check(rows.requests.edges.length > 16384 && rows.requests.local_paths.length > 4096 && rows.requests.owners.length > 4096 && rows.requests.packages.length > 2048
-                && rows.requests.paths.length > 524288);
-            let paths: @[u8] = |db|::as_slice::<u8>(@rows.requests.paths);
-            check(paths.length > 0 && paths[0] == 102u8);
-            check(|selection|::ensure_selection(@mutable rows.selection, 4097, 4097));
-            check(rows.selection.implementations.length > 4096 && rows.selection.namespaces.length > 4096 && rows.selection.flags.length > 4096);
-            let roots: |selection|::RootView = |selection|::selected_roots(@rows.selection, |selection|::DeferredBodies::Imported, 0, 1);
-            check(roots.private_count == 1 && roots.implementations.length > 4096 && roots.implementations[0] && !roots.implementations[4096]);
+            grow_import_and_selection_rows(@mutable rows);
             |slabs|::release_source_rows(move rows);
         }
     }
+}
+
+machine grow_import_and_selection_rows(
+    rows: @mutable |slabs|::SourceRows
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable entries: [|custody|::SourceFile; 2];
+    entries[1].path = |custody|::TextSpan { start: 0, len: 9 };
+    check(|sources|::reserve_entries(@entries[..], "first.omg", 0, rows, 0));
+    rows.requests.header.count = 16384;
+    rows.requests.header.local_count = 4096;
+    rows.requests.header.package_count = 2048;
+    rows.requests.header.used = 524288;
+    check(|authored|::reserve_request(@mutable rows.requests, 10, true));
+    check(rows.requests.edges.length > 16384 && rows.requests.local_paths.length > 4096 && rows.requests.owners.length > 4096 && rows.requests.packages.length > 2048
+        && rows.requests.paths.length > 524288);
+    let paths: @[u8] = |db|::as_slice::<u8>(@rows.requests.paths);
+    check(paths.length > 0 && paths[0] == 102u8);
+    check(|selection|::ensure_selection(@mutable rows.selection, 4097, 4097));
+    check(rows.selection.implementations.length > 4096 && rows.selection.namespaces.length > 4096 && rows.selection.flags.length > 4096);
+    let roots: |selection|::RootView = |selection|::selected_roots(@rows.selection, |selection|::DeferredBodies::Imported, 0, 1);
+    check(roots.private_count == 1 && roots.implementations.length > 4096 && roots.implementations[0] && !roots.implementations[4096]);
 }
 
 public machine test_hosted_build_and_product_keep_distinct_import_policies()
