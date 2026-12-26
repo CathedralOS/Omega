@@ -417,7 +417,7 @@ machine write_native_in(
                     );
                     transition pub_line.status != |compile_report|::REPORT_OK || pub_line.len > text.length {
                         true -> false,
-                        false -> finish_native_report(file, text, pub_line.len, target)
+                        false -> blocks? finish_native_report(file, text, pub_line.len, target)
                     }
                 }
             }
