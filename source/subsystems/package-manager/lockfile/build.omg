@@ -6,6 +6,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "package_manager_lockfile_primitives" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../dependencies/subject-text-framing" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../dependencies/subject-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compilation-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "decisions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "publication-transaction" }));
