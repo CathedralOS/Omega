@@ -73,23 +73,42 @@ machine fixture(
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    check_resolved_fixture(bytes, split, accepted, @files[..], @all, @imports[..], @mutable pages, @mutable pages_entry, @mutable first, @mutable bindings[..], @mutable symbols);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                    mutable first: |resolve_batch|::ResolvedPage;
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            check_resolved_fixture(
+                                bytes,
+                                split,
+                                accepted,
+                                @files[..],
+                                @all,
+                                @imports[..],
+                                @mutable pages,
+                                @mutable pages_entry,
+                                @mutable first,
+                                @mutable bindings[..],
+                                @mutable symbols
+                            );
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
@@ -129,7 +148,7 @@ machine fixture(
             ) {
             |resolve_batch|::ModuleResult::Complete -> {
                 check(accepted);
-                let mode: u32 = bindings[0].root_syms[0];
+                let mode: u32 = |resolve_batch|::symbol_at(symbols, bindings[0].root_syms, 0);
                 let ready: u32 = |side|::find_child_by_name_and_kind(symbols, mode, |side|::lookup_name_id(@symbols.names, "Ready"), |side|::KIND_VARIANT);
                 let idle: u32 = |side|::find_child_by_name_and_kind(symbols, mode, |side|::lookup_name_id(@symbols.names, "Idle"), |side|::KIND_VARIANT);
                 check(mode != 0 && ready != 0 && idle != 0 && ready != idle);
@@ -137,8 +156,8 @@ machine fixture(
                 |resolve_batch|::load_binding(first, symbols);
                 transition count <= symbols.expr_syms.length {
                     true -> {
-                        check(contains(@|side|::expr_syms_slice(symbols)[..count], ready, 0));
-                        check(contains(@|side|::expr_syms_slice(symbols)[..count], idle, 0));
+                        check(contains (@|side|::expr_syms_slice(symbols)[..count], ready, 0));
+                        check(contains (@|side|::expr_syms_slice(symbols)[..count], idle, 0));
                     },
                     false -> {
                         crash Trap;

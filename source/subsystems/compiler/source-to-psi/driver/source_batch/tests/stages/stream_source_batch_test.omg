@@ -34,61 +34,95 @@ public machine test_streaming_matches_batch_and_reuses_scratch()
     crashes? Trap {
     let bytes: @[u8] = "data Pair [copy] { left: u64; right: u64; } machine m1(a: u64) -> u64 { let x: u64 = a +| 1u64; let y: u64 = x +| 2u64; y } machine m2(a: u64) -> u64 { let p: u64 = a +| 3u64; let q: u64 = p +| 4u64; m1(q) } machine m3(a: u64) -> u64 { let u: u64 = m2(a); let v: u64 = u +| 5u64; v } machine m4(a: u64) -> u64 { let k: u64 = m3(a); let w: u64 = k +| 6u64; w } machine entry(a: u64) -> u64 { let r: u64 = m4(a); r }";
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
             mutable parsed: |syntax|::ParsedText = move parsed_init;
-    check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
 
-    // 1. Run whole-file batch pipeline as oracle.
-    // The batch result owns its lowered rows. Reusing the side tables also
-    // checks that streaming reinitializes an arena with prior contents.
-    match |streaming|::streaming_scratch_arena_create() {
-        |streaming|::StreamingScratchArenaCreateOutcome::Failed -> { crash Trap; },
-        |streaming|::StreamingScratchArenaCreateOutcome::Ok { arena as stream_scratch_init } -> {
-            mutable stream_scratch: |streaming|::StreamingScratchArena = move stream_scratch_init;
-    mutable batch_program: |ir|::LoweredProgram;
-    |resolve_batch|::resolve_parsed_file(bytes, @parsed.roots, @mutable stream_scratch.resolved);
-    check(|rside|::is_ok(@stream_scratch.resolved));
-    |type_batch|::type_resolved_file(bytes, @parsed.roots, @stream_scratch.resolved, @mutable stream_scratch.typed);
-    check(|tside|::is_ok(@stream_scratch.typed));
-    |prepare_batch|::prepare_typed_file(@parsed.roots, @stream_scratch.resolved, @mutable stream_scratch.typed, @mutable stream_scratch.prepared);
-    check(|pside|::is_ok(@stream_scratch.prepared));
-    |lower_batch|::lower_prepared_file(bytes, @parsed, @stream_scratch.resolved, @stream_scratch.typed, @stream_scratch.prepared, @mutable batch_program);
-    check(|ir|::is_ok(@batch_program));
-    let batch_symbol_count: u32 = stream_scratch.resolved.symbol_count;
+            // 1. Run whole-file batch pipeline as oracle.
+            // The batch result owns its lowered rows. Reusing the side tables also
+            // checks that streaming reinitializes an arena with prior contents.
+            match |streaming|::streaming_scratch_arena_create() {
+                |streaming|::StreamingScratchArenaCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |streaming|::StreamingScratchArenaCreateOutcome::Ok { arena as stream_scratch_init } -> {
+                    mutable stream_scratch: |streaming|::StreamingScratchArena = move stream_scratch_init;
+                    mutable batch_program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+                        |ir|::LoweredProgramCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |ir|::LoweredProgramCreateOutcome::Ok { program as created_batch_program } -> move created_batch_program
+                    };
+                    |resolve_batch|::resolve_parsed_file(bytes, @parsed.roots, @mutable stream_scratch.resolved);
+                    check(|rside|::is_ok(@stream_scratch.resolved));
+                    |type_batch|::type_resolved_file(bytes, @parsed.roots, @stream_scratch.resolved, @mutable stream_scratch.typed);
+                    check(|tside|::is_ok(@stream_scratch.typed));
+                    |prepare_batch|::prepare_typed_file(
+                        @parsed.roots,
+                        @stream_scratch.resolved,
+                        @mutable stream_scratch.typed,
+                        @mutable stream_scratch.prepared
+                    );
+                    check(|pside|::is_ok(@stream_scratch.prepared));
+                    |lower_batch|::lower_prepared_file(
+                        bytes,
+                        @parsed,
+                        @stream_scratch.resolved,
+                        @stream_scratch.typed,
+                        @stream_scratch.prepared,
+                        @mutable batch_program
+                    );
+                    check(|ir|::is_ok(@batch_program));
+                    let batch_symbol_count: u32 = stream_scratch.resolved.symbol_count;
 
-    // 2. Run per-machine streaming pipeline on the exact same ParsedText.
-    mutable stream_program: |ir|::LoweredProgram;
-    let outcome: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
-    check(outcome in |streaming|::StreamResult::Complete);
-    check(|ir|::is_ok(@stream_program));
+                    // 2. Run per-machine streaming pipeline on the exact same ParsedText.
+                    mutable stream_program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+                        |ir|::LoweredProgramCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |ir|::LoweredProgramCreateOutcome::Ok { program as created_stream_program } -> move created_stream_program
+                    };
+                    let outcome: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
+                    check(outcome in |streaming|::StreamResult::Complete);
+                    check(|ir|::is_ok(@stream_program));
 
-    // 3. Compare the emitted table counts with the batch oracle.
-    check(stream_program.machine_count == batch_program.machine_count);
-    check(stream_program.block_count == batch_program.block_count);
-    check(stream_program.inst_count == batch_program.inst_count);
-    check(stream_program.arg_count == batch_program.arg_count);
-    check(stream_program.field_count == batch_program.field_count);
-    check(stream_program.machine_count == 5u32);
+                    // 3. Compare the emitted table counts with the batch oracle.
+                    check(stream_program.machine_count == batch_program.machine_count);
+                    check(stream_program.block_count == batch_program.block_count);
+                    check(stream_program.inst_count == batch_program.inst_count);
+                    check(stream_program.arg_count == batch_program.arg_count);
+                    check(stream_program.field_count == batch_program.field_count);
+                    check(stream_program.machine_count == 5u32);
 
-    // 4. Verify Stage 06 accepts the streamed LoweredProgram.
-    mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@stream_program, @mutable checked);
-    check(|verdict|::is_admitted(@checked));
+                    // 4. Verify Stage 06 accepts the streamed LoweredProgram.
+                    mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                        |verdict|::VerdictCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+                    };
+                    |checking|::check_lowered_program(@stream_program, @mutable checked);
+                    check(|verdict|::is_admitted(@checked));
+                    |verdict|::verdict_release(move checked);
+                    |ir|::lowered_program_release(move batch_program);
 
-    // 5. Verify scratch reuse: all 5 monomorphic bodies streamed and reset,
-    //    and peak live symbol count stayed strictly below batch symbol count.
-    check(stream_scratch.metrics.machines_total == 5u64);
-    check(stream_scratch.metrics.machines_streamed == 5u64);
-    check(stream_scratch.metrics.machines_retained == 0u64);
-    check(stream_scratch.metrics.scratch_resets == 5u64);
-    check(stream_scratch.metrics.total_body_symbols >= 9u64);
-    check(stream_scratch.metrics.peak_symbol_count < batch_symbol_count);
-    check(stream_scratch.resolved.symbol_count == stream_scratch.metrics.header_symbol_count);
-            |syntax|::parsed_text_release(move parsed);
-            |streaming|::streaming_scratch_arena_release(move stream_scratch);
-        }
-    };
+                    // 5. Verify scratch reuse: all 5 monomorphic bodies streamed and reset,
+                    //    and peak live symbol count stayed strictly below batch symbol count.
+                    check(stream_scratch.metrics.machines_total == 5u64);
+                    check(stream_scratch.metrics.machines_streamed == 5u64);
+                    check(stream_scratch.metrics.machines_retained == 0u64);
+                    check(stream_scratch.metrics.scratch_resets == 5u64);
+                    check(stream_scratch.metrics.total_body_symbols >= 9u64);
+                    check(stream_scratch.metrics.peak_symbol_count < batch_symbol_count);
+                    check(stream_scratch.resolved.symbol_count == stream_scratch.metrics.header_symbol_count);
+                    |syntax|::parsed_text_release(move parsed);
+                    |ir|::lowered_program_release(move stream_program);
+                    |streaming|::streaming_scratch_arena_release(move stream_scratch);
+                }
+            };
         }
     };
 }
@@ -98,30 +132,40 @@ public machine test_streaming_retains_generic_machine_bodies()
     crashes? Trap {
     let bytes: @[u8] = "machine identity<T>(value: T) -> T { let copy: T = value; copy } machine caller(x: u64) -> u64 { let a: u64 = x +| 1u64; let b: u64 = a +| 2u64; b }";
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
             mutable parsed: |syntax|::ParsedText = move parsed_init;
-    check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
 
-    match |streaming|::streaming_scratch_arena_create() {
-        |streaming|::StreamingScratchArenaCreateOutcome::Failed -> { crash Trap; },
-        |streaming|::StreamingScratchArenaCreateOutcome::Ok { arena as stream_scratch_init } -> {
-            mutable stream_scratch: |streaming|::StreamingScratchArena = move stream_scratch_init;
-    mutable stream_program: |ir|::LoweredProgram;
-    let outcome: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
-    check(outcome in |streaming|::StreamResult::Complete);
+            match |streaming|::streaming_scratch_arena_create() {
+                |streaming|::StreamingScratchArenaCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |streaming|::StreamingScratchArenaCreateOutcome::Ok { arena as stream_scratch_init } -> {
+                    mutable stream_scratch: |streaming|::StreamingScratchArena = move stream_scratch_init;
+                    mutable stream_program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+                        |ir|::LoweredProgramCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |ir|::LoweredProgramCreateOutcome::Ok { program as created_stream_program } -> move created_stream_program
+                    };
+                    let outcome: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
+                    check(outcome in |streaming|::StreamResult::Complete);
 
-    // Generic `identity<T>` retains its body side-table entries; monomorphic
-    // `caller` streams and resets its body scratch.
-    check(stream_scratch.metrics.machines_total == 2u64);
-    check(stream_scratch.metrics.machines_streamed == 2u64);
-    check(stream_scratch.metrics.machines_retained == 1u64);
-    check(stream_scratch.metrics.scratch_resets == 1u64);
-    check(stream_scratch.resolved.symbol_count > stream_scratch.metrics.header_symbol_count);
-            |syntax|::parsed_text_release(move parsed);
-            |streaming|::streaming_scratch_arena_release(move stream_scratch);
-        }
-    };
+                    // Generic `identity<T>` retains its body side-table entries; monomorphic
+                    // `caller` streams and resets its body scratch.
+                    check(stream_scratch.metrics.machines_total == 2u64);
+                    check(stream_scratch.metrics.machines_streamed == 2u64);
+                    check(stream_scratch.metrics.machines_retained == 1u64);
+                    check(stream_scratch.metrics.scratch_resets == 1u64);
+                    check(stream_scratch.resolved.symbol_count > stream_scratch.metrics.header_symbol_count);
+                    |syntax|::parsed_text_release(move parsed);
+                    |ir|::lowered_program_release(move stream_program);
+                    |streaming|::streaming_scratch_arena_release(move stream_scratch);
+                }
+            };
         }
     };
 }

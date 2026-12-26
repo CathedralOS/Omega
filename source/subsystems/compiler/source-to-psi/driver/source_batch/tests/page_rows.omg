@@ -1,0 +1,12 @@
+public machine at<Element [copy]>(
+    rows: @[Element],
+    index: u64
+) -> Element
+    crashes? Trap {
+    transition index < rows.length {
+        true -> rows[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}

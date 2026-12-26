@@ -195,10 +195,10 @@ machine requirement(
                     missing,
                 // Only the primary file has its syntax bindings loaded in the
                 // shared table. Imported references belong to their own page.
-                binding.module_scope == |symbols|::ROOT_SYMBOL && (reference > table.type_syms.length || binding.type_syms[reference - 1] != |symbols|::type_syms_get(table, reference - 1)) ->
+                binding.module_scope == |symbols|::ROOT_SYMBOL && (reference > table.type_syms.length || |resolution|::symbol_at(table, binding.type_syms, reference - 1) != |symbols|::type_syms_get(table, reference - 1)) ->
                     missing,
                 _ -> {
-                    let owner: u32 = binding.type_syms[reference - 1];
+                    let owner: u32 = |resolution|::symbol_at(table, binding.type_syms, reference - 1);
                     let slot: u64 = (owner as u64) -| 1;
                     let key: u32 = name(source, binding, table, edge.requirement);
                     let id: u32 = |symbols|::find_child_by_name_and_kind(table, owner, key, |symbols|::KIND_STATE);
@@ -398,7 +398,7 @@ machine walk(
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let accepted: bool8 = match root {
                 |parser|::Root::Machine { declaration } -> {
-                    let symbol: u32 = binding.root_syms[index];
+                    let symbol: u32 = |resolution|::symbol_at(table, binding.root_syms, index);
                     let slot: u64 = (symbol as u64) -| 1;
                     let path: |syntax|::PageHandleSpan = declaration.path;
                     let component: u64 = path.start.arena_index as u64;

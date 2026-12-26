@@ -41,6 +41,7 @@ public trait ImplementationArgumentTests {
 }
 
 machine refers(
+    symbols: @|side|::ResolvedSyntaxSideTable,
     page: @|resolve_batch|::ResolvedPage,
     declaration: u32,
     end: u64
@@ -48,8 +49,8 @@ machine refers(
     terminates by end {
     transition {
         declaration == 0 || end == 0 || end > page.type_syms.length -> false,
-        page.type_syms[end - 1] == declaration -> true,
-        _ -> refers(page, declaration, end - 1)
+        |resolve_batch|::symbol_at(symbols, page.type_syms, end - 1) == declaration -> true,
+        _ -> refers(symbols, page, declaration, end - 1)
     }
 }
 
@@ -63,62 +64,69 @@ machine check_application(
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
-            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-        @bytes[..171],
-        files[0],
-        @pages_entry.roots,
-        bytes,
-        |packed|::tail(|packed|::view(@pages)),
-        |sources|::SourceRoots { .. },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..],
-        @mutable symbols
-    );
-    match refusal_at == 0 {
-        true -> {
-            check(result in |resolve_batch|::ModuleResult::Complete);
-            let supplied: u32 = bindings[0].root_syms[6];
-            let local: u32 = first.root_syms[2];
-            check(supplied != 0);
-            check((supplied as u64) <= |side|::MAX_SYMBOLS);
-            check(local != 0);
-            check((local as u64) <= |side|::MAX_SYMBOLS);
-            check(|side|::symbol_kind_get(@symbols, (supplied - 1) as u64) == |side|::KIND_CONFORMANCE);
-            check(|side|::symbol_kind_get(@symbols, (local - 1) as u64) == |side|::KIND_CONFORMANCE);
-            check(refers(@first, supplied, first.type_syms.length));
-            check(refers(@first, local, first.type_syms.length));
-        },
-        false ->
-            match result {
-                |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                    check(source_id == 0);
-                    check(refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
-                    check(refusal.span_start == refusal_at);
-                },
-                _ -> {
-                    crash Trap;
-                }
-            }
-    };
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                    mutable first: |resolve_batch|::ResolvedPage;
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                            let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                                @bytes[..171],
+                                files[0],
+                                @pages_entry.roots,
+                                bytes,
+                                |packed|::tail(|packed|::view(@pages)),
+                                |sources|::SourceRoots { .. },
+                                @imports[..],
+                                @mutable first,
+                                @mutable bindings[..],
+                                @mutable symbols
+                            );
+                            match refusal_at == 0 {
+                                true -> {
+                                    check(result in |resolve_batch|::ModuleResult::Complete);
+                                    let supplied: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 6);
+                                    let local: u32 = |resolve_batch|::symbol_at(@symbols, first.root_syms, 2);
+                                    check(supplied != 0);
+                                    check((supplied as u64) <= |side|::MAX_SYMBOLS);
+                                    check(local != 0);
+                                    check((local as u64) <= |side|::MAX_SYMBOLS);
+                                    check(|side|::symbol_kind_get(@symbols, (supplied - 1) as u64) == |side|::KIND_CONFORMANCE);
+                                    check(|side|::symbol_kind_get(@symbols, (local - 1) as u64) == |side|::KIND_CONFORMANCE);
+                                    check(refers(@symbols, @first, supplied, first.type_syms.length));
+                                    check(refers(@symbols, @first, local, first.type_syms.length));
+                                },
+                                false ->
+                                    match result {
+                                        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                                            check(source_id == 0);
+                                            check(refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+                                            check(refusal.span_start == refusal_at);
+                                        },
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    }
+                            };
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };

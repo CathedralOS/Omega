@@ -3,7 +3,6 @@
 use {omega}/language/core/collections/slice.omg;
 use {source_admission}/custody.omg;
 use source-syntax/scalar_syntax.omg as syntax;
-use driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/support/byte_domains.omg;
 use driver/source_batch/semantics/trait_arguments.omg;
@@ -19,7 +18,6 @@ use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/types/types.omg as references;
 use {psi_tokens}/keywords.omg;
-use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {symbol_table}/boundary_primitives.omg as primitives;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -28,7 +26,6 @@ use {symbol_resolved_trees_to_typed_trees}/declarations/policy_operators.omg;
 use {symbol_resolved_trees_to_typed_trees}/expressions/projection_embeddings.omg as projections;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Single-pass summary of top-level root kinds so Stage 03 and Stage 04 skip
@@ -555,7 +552,14 @@ machine seed_constants_fixpoint(
         false -> {},
         true -> {
             load_binding(entry_binding, resolved);
-            let entry_changed: bool8 = seed_alias_constants(roots, resolved, @entry_binding.root_syms[..], roots.count, typed, false);
+            let entry_changed: bool8 = seed_alias_constants(
+                roots,
+                resolved,
+                |resolve_batch|::symbols(resolved, entry_binding.root_syms),
+                roots.count,
+                typed,
+                false
+            );
             let rest_changed: bool8 = walk_seed(additional, bindings, resolved, typed, restored, 0, entry_changed);
             transition rest_changed {
                 true -> seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, restored, remaining - 1),
@@ -582,7 +586,14 @@ machine seed_constants_fixpoint(
                 let step_changed: bool8 = match loaded {
                     true -> {
                         load_binding(@bindings[index], resolved);
-                        seed_alias_constants(@restored.roots, resolved, @bindings[index].root_syms[..], restored.roots.count, typed, accumulated)
+                        seed_alias_constants(
+                            @restored.roots,
+                            resolved,
+                            |resolve_batch|::symbols(resolved, bindings[index].root_syms),
+                            restored.roots.count,
+                            typed,
+                            accumulated
+                        )
                     },
                     false -> accumulated
                 };
@@ -1901,7 +1912,16 @@ machine root_symbol(
 
 // The type pool and symbol-indexed information belong to the module.
 // These slots instead belong to the syntax tree of one source.
-public data TypedRange {
+// Keep each file's columns contiguous. Columns with the same element type
+// share an allocation, but retain independent ranges and logical lengths.
+public data ColumnSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data TypedRange [copy] {
+    present: bool8;
+    bounded_expressions: bool8;
     start: u64;
     len: u64;
     headers_only: bool8;
@@ -1909,45 +1929,229 @@ public data TypedRange {
     source_id: u64;
     generation: u32;
     module_scope: u32;
-    static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
-    type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
-    fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
-    fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
-    fact_targets: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
     syntax_extent: |rside|::SyntaxExtent;
+    static_types: ColumnSpan;
+    type_ref_types: ColumnSpan;
+    fact_indices: ColumnSpan;
+    fact_values: ColumnSpan;
+    fact_targets: ColumnSpan;
+    expr_types: ColumnSpan;
+    member_fields: ColumnSpan;
+    initializer_fields: ColumnSpan;
+    selection_ids: ColumnSpan;
+    call_targets: ColumnSpan;
+    inferred_calls: ColumnSpan;
+    default_trait_applications: ColumnSpan;
+    membership_domains: ColumnSpan;
+    expr_meaning_kinds: ColumnSpan;
+    expr_result_routes: ColumnSpan;
 }
 
-public data TypedPage {
-    // This covers the columns that are not indexed by an expression.
-    syntax_extent: |rside|::SyntaxExtent;
-    // Only unpacked pages have a file-local expression prefix. A saved
-    // workspace may contain facts at any index.
+public data TypedBatch [linear] {
+    ranges: |dyn|::DynamicBuffer<TypedRange>;
+    words: |dyn|::DynamicBuffer<u32>;
+    tags: |dyn|::DynamicBuffer<u8>;
+    indices: |dyn|::DynamicBuffer<|rel|::PageHandleSpan>;
+    values: |dyn|::DynamicBuffer<|rel|::PageHandle>;
+}
+
+public data BatchAllocation {
+    case Ready(storage: TypedBatch);
+    case Failed;
+}
+
+public data TypedPage<'owner> [copy] {
+    valid: bool8;
+    bounded_expressions: bool8;
+    start: u64;
     expr_count: u64;
-    ranges: [TypedRange; |batch|::RANGES_PER_BLOCK];
     headers_only: bool8;
     member_owner: u32;
     source_id: u64;
     generation: u32;
     module_scope: u32;
-    static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
-    type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
-    expr_types: [u32; |tside|::MAX_EXPR_TYPES];
-    member_fields: [u32; |tside|::MAX_EXPR_TYPES];
-    // Destination of a record initializer, indexed by its value expression.
-    initializer_fields: [u32; |tside|::MAX_EXPR_TYPES];
-    selection_ids: [u32; |tside|::MAX_EXPR_TYPES];
-    call_targets: [u32; |tside|::MAX_EXPR_TYPES];
-    // An application completed from value arguments belongs to this page.
-    inferred_calls: [u32; |tside|::MAX_EXPR_TYPES];
-    // The resolved call identifies the default member and its receiver.
-    // This type supplies the trait arguments before method specialization.
-    default_trait_applications: [u32; |tside|::MAX_EXPR_TYPES];
-    membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
-    fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
-    fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
-    fact_targets: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
-    expr_meaning_kinds: [u8; |tside|::MAX_EXPR_TYPES];
-    expr_result_routes: [u8; |tside|::MAX_EXPR_TYPES];
+    syntax_extent: |rside|::SyntaxExtent;
+    static_types: @'owner [u32];
+    type_ref_types: @'owner [u32];
+    fact_indices: @'owner [|rel|::PageHandleSpan];
+    fact_values: @'owner [|rel|::PageHandle];
+    fact_targets: @'owner [u32];
+    expr_types: @'owner [u32];
+    member_fields: @'owner [u32];
+    initializer_fields: @'owner [u32];
+    selection_ids: @'owner [u32];
+    call_targets: @'owner [u32];
+    inferred_calls: @'owner [u32];
+    default_trait_applications: @'owner [u32];
+    membership_domains: @'owner [u32];
+    expr_meaning_kinds: @'owner [u8];
+    expr_result_routes: @'owner [u8];
+}
+
+public machine create_batch(
+) -> BatchAllocation
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<TypedRange>(0) {
+        |dyn|::CreateOutcome::Failed -> BatchAllocation::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as ranges } ->
+            match |dyn|::allocate::<u32>(0) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<TypedRange>(move ranges);
+                    BatchAllocation::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as words } ->
+                    match |dyn|::allocate::<u8>(0) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move words);
+                            |dyn|::release::<TypedRange>(move ranges);
+                            BatchAllocation::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as tags } ->
+                            match |dyn|::allocate::<|rel|::PageHandleSpan>(0) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u8>(move tags);
+                                    |dyn|::release::<u32>(move words);
+                                    |dyn|::release::<TypedRange>(move ranges);
+                                    BatchAllocation::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as indices } ->
+                                    match |dyn|::allocate::<|rel|::PageHandle>(0) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|rel|::PageHandleSpan>(move indices);
+                                            |dyn|::release::<u8>(move tags);
+                                            |dyn|::release::<u32>(move words);
+                                            |dyn|::release::<TypedRange>(move ranges);
+                                            BatchAllocation::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as values } ->
+                                            BatchAllocation::Ready {
+                                                storage: TypedBatch {
+                                                    ranges: move ranges,
+                                                    words: move words,
+                                                    tags: move tags,
+                                                    indices: move indices,
+                                                    values: move values
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine release_batch(
+    storage: TypedBatch
+)
+    reaches |vm|::OsPageMemory {
+    let { ranges, words, tags, indices, values } = move storage;
+    |dyn|::release::<|rel|::PageHandle>(move values);
+    |dyn|::release::<|rel|::PageHandleSpan>(move indices);
+    |dyn|::release::<u8>(move tags);
+    |dyn|::release::<u32>(move words);
+    |dyn|::release::<TypedRange>(move ranges);
+}
+
+public machine begin_batch(
+    storage: @mutable TypedBatch,
+    files: u64
+) -> bool8 {
+    |dyn|::clear::<TypedRange>(@mutable storage.ranges);
+    |dyn|::clear::<u32>(@mutable storage.words);
+    |dyn|::clear::<u8>(@mutable storage.tags);
+    |dyn|::clear::<|rel|::PageHandleSpan>(@mutable storage.indices);
+    |dyn|::clear::<|rel|::PageHandle>(@mutable storage.values);
+    |dyn|::resize_zeroed_in_place::<TypedRange>(@mutable storage.ranges, files)
+}
+
+machine range_at(
+    storage: @TypedBatch,
+    index: u64
+) -> TypedRange {
+    let ranges: @[TypedRange] = |dyn|::as_slice::<TypedRange>(@storage.ranges);
+    transition index < ranges.length {
+        true -> ranges[index],
+        false -> TypedRange { .. }
+    }
+}
+
+machine column<'owner, Element [copy]>(
+    pool: @'owner |dyn|::DynamicBuffer<Element>,
+    span: ColumnSpan
+) -> @'owner [Element] {
+    let data_rows: @'owner [Element] = |dyn|::as_slice::<Element>(pool);
+    transition span.start <= data_rows.length && span.len <= data_rows.length - span.start {
+        true -> @data_rows[span.start..span.start + span.len],
+        false -> @data_rows[..0]
+    }
+}
+
+public machine page_at<'owner>(
+    storage: @'owner TypedBatch,
+    index: u64
+) -> TypedPage<'owner> {
+    let row: TypedRange = range_at(storage, index);
+    let static_types: @'owner [u32] = column::<u32>(@storage.words, row.static_types);
+    let type_ref_types: @'owner [u32] = column::<u32>(@storage.words, row.type_ref_types);
+    let fact_indices: @'owner [|rel|::PageHandleSpan] = column::<|rel|::PageHandleSpan>(@storage.indices, row.fact_indices);
+    let fact_values: @'owner [|rel|::PageHandle] = column::<|rel|::PageHandle>(@storage.values, row.fact_values);
+    let fact_targets: @'owner [u32] = column::<u32>(@storage.words, row.fact_targets);
+    let expr_types: @'owner [u32] = column::<u32>(@storage.words, row.expr_types);
+    let member_fields: @'owner [u32] = column::<u32>(@storage.words, row.member_fields);
+    let initializer_fields: @'owner [u32] = column::<u32>(@storage.words, row.initializer_fields);
+    let selection_ids: @'owner [u32] = column::<u32>(@storage.words, row.selection_ids);
+    let call_targets: @'owner [u32] = column::<u32>(@storage.words, row.call_targets);
+    let inferred_calls: @'owner [u32] = column::<u32>(@storage.words, row.inferred_calls);
+    let default_trait_applications: @'owner [u32] = column::<u32>(@storage.words, row.default_trait_applications);
+    let membership_domains: @'owner [u32] = column::<u32>(@storage.words, row.membership_domains);
+    let expr_meaning_kinds: @'owner [u8] = column::<u8>(@storage.tags, row.expr_meaning_kinds);
+    let expr_result_routes: @'owner [u8] = column::<u8>(@storage.tags, row.expr_result_routes);
+    TypedPage {
+        bounded_expressions: row.bounded_expressions,
+        valid: row.present && static_types.length == row.static_types.len && type_ref_types.length == row.type_ref_types.len && fact_indices.length == row.fact_indices.len
+            && fact_values.length == row.fact_values.len && fact_targets.length == row.fact_targets.len && expr_types.length == row.expr_types.len
+            && member_fields.length == row.member_fields.len && initializer_fields.length == row.initializer_fields.len && selection_ids.length == row.selection_ids.len
+            && call_targets.length == row.call_targets.len && inferred_calls.length == row.inferred_calls.len && default_trait_applications.length == row.default_trait_applications.len
+            && membership_domains.length == row.membership_domains.len && expr_meaning_kinds.length == row.expr_meaning_kinds.len && expr_result_routes.length == row.expr_result_routes.len,
+        start: row.start,
+        expr_count: row.len,
+        headers_only: row.headers_only,
+        member_owner: row.member_owner,
+        source_id: row.source_id,
+        generation: row.generation,
+        module_scope: row.module_scope,
+        syntax_extent: row.syntax_extent,
+        static_types: static_types,
+        type_ref_types: type_ref_types,
+        fact_indices: fact_indices,
+        fact_values: fact_values,
+        fact_targets: fact_targets,
+        expr_types: expr_types,
+        member_fields: member_fields,
+        initializer_fields: initializer_fields,
+        selection_ids: selection_ids,
+        call_targets: call_targets,
+        inferred_calls: inferred_calls,
+        default_trait_applications: default_trait_applications,
+        membership_domains: membership_domains,
+        expr_meaning_kinds: expr_meaning_kinds,
+        expr_result_routes: expr_result_routes
+    }
+}
+
+public machine matches_additional(
+    storage: @TypedBatch,
+    index: u64,
+    start: u64,
+    count: u64
+) -> bool8 {
+    transition index < storage.ranges.length {
+        false -> false,
+        true -> {
+            let page: TypedPage = page_at(storage, index + 1);
+            page.valid && page.start == start && page.expr_count == count
+        }
+    }
 }
 
 public data ModuleResult [copy] {
@@ -2252,278 +2456,241 @@ public machine load_binding(
     |resolve_batch|::load_binding(binding, resolved);
 }
 
-machine copy_expression_prefix_to_page(
+// On the first visit append just the live rows. Later passes can only
+// update a column of the same length in its original allocation.
+machine write_column<Element [copy]>(
+    pool: @mutable |dyn|::DynamicBuffer<Element>,
+    span: @mutable ColumnSpan,
+    source: @[Element],
+    count: u64,
+    fresh: bool8
+) -> bool8 {
+    transition {
+        count > source.length -> false,
+        fresh -> {
+            span.start = pool.length;
+            span.len = count;
+            |dyn|::extend_from_slice_in_place::<Element>(pool, @source[..count])
+        },
+        span.len != count -> false,
+        _ -> |slice|::copy_range::<Element>(source, |dyn|::as_mut_slice::<Element>(pool), 0, span.start, count)
+    }
+}
+
+machine write_page(
     typed: @|tside|::TypedSyntaxSideTable,
-    page: @mutable TypedPage,
-    count: u64
-)
-    requires count <= |tside|::MAX_EXPR_TYPES {
-    _ = |slice|::copy_range::<u32>(|tside|::expr_types_slice(typed), @mutable page.expr_types[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::member_fields_slice(typed), @mutable page.member_fields[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::initializer_fields_slice(typed), @mutable page.initializer_fields[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::call_targets_slice(typed), @mutable page.call_targets[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::selection_ids_slice(typed), @mutable page.selection_ids[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::inferred_calls_slice(typed), @mutable page.inferred_calls[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::default_trait_applications_slice(typed), @mutable page.default_trait_applications[..], 0, 0, count);
-    _ = |slice|::copy_range::<u32>(|tside|::membership_domains_slice(typed), @mutable page.membership_domains[..], 0, 0, count);
-    _ = |slice|::copy_bytes_range(|tside|::expr_meaning_kinds_slice(typed), @mutable page.expr_meaning_kinds[..], 0, 0, count);
-    _ = |slice|::copy_bytes_range(|tside|::expr_result_routes_slice(typed), @mutable page.expr_result_routes[..], 0, 0, count);
-}
-
-machine copy_expression_prefix_to_typed(
-    page: @TypedPage,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    count: u64
-)
-    requires count <= |tside|::MAX_EXPR_TYPES {
-    _ = |slice|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.member_fields[..], |tside|::member_fields_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.initializer_fields[..], |tside|::initializer_fields_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.call_targets[..], |tside|::call_targets_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.selection_ids[..], |tside|::selection_ids_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.inferred_calls[..], |tside|::inferred_calls_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.default_trait_applications[..], |tside|::default_trait_applications_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_range::<u32>(@page.membership_domains[..], |tside|::membership_domains_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_bytes_range(@page.expr_meaning_kinds[..], |tside|::expr_meaning_kinds_mut_slice(typed), 0, 0, count);
-    _ = |slice|::copy_bytes_range(@page.expr_result_routes[..], |tside|::expr_result_routes_mut_slice(typed), 0, 0, count);
-}
-
-machine clear_expression_tail_in_page(
-    page: @mutable TypedPage,
-    from: u64,
-    to: u64
-)
-    requires from <= to && to <= |tside|::MAX_EXPR_TYPES {
-    transition from < to {
-        false -> {},
+    storage: @mutable TypedBatch,
+    index: u64,
+    description: TypedRange,
+    fresh: bool8
+) -> bool8 {
+    mutable row: TypedRange = description;
+    let known: bool8 = row.syntax_extent in |rside|::SyntaxExtent::Rows;
+    let rows: |rside|::SyntaxRows = match row.syntax_extent {
+        |rside|::SyntaxExtent::Unknown -> |rside|::SyntaxRows { .. },
+        |rside|::SyntaxExtent::Rows { rows as live } -> live
+    };
+    let count: u64 = row.len;
+    let copied: bool8 = write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.static_types,
+        |tside|::static_types_slice(typed),
+        match known {
+            true -> rows.static_arguments,
+            false -> typed.static_types.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.type_ref_types,
+        |tside|::type_ref_types_slice(typed),
+        match known {
+            true -> rows.type_references,
+            false -> typed.type_ref_types.length
+        },
+        fresh
+    ) && write_column::<|rel|::PageHandleSpan>(
+        @mutable storage.indices,
+        @mutable row.fact_indices,
+        |tside|::fact_indices_slice(typed),
+        match known {
+            true -> rows.facts,
+            false -> typed.fact_indices.length
+        },
+        fresh
+    ) && write_column::<|rel|::PageHandle>(
+        @mutable storage.values,
+        @mutable row.fact_values,
+        |tside|::fact_values_slice(typed),
+        match known {
+            true -> rows.facts,
+            false -> typed.fact_values.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.fact_targets,
+        |tside|::fact_targets_slice(typed),
+        match known {
+            true -> rows.facts,
+            false -> typed.fact_targets.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.expr_types,
+        |tside|::expr_types_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.expr_types.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.member_fields,
+        |tside|::member_fields_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.member_fields.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.initializer_fields,
+        |tside|::initializer_fields_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.initializer_fields.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.selection_ids,
+        |tside|::selection_ids_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.selection_ids.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.call_targets,
+        |tside|::call_targets_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.call_targets.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.inferred_calls,
+        |tside|::inferred_calls_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.inferred_calls.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.default_trait_applications,
+        |tside|::default_trait_applications_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.default_trait_applications.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
+        @mutable row.membership_domains,
+        |tside|::membership_domains_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.membership_domains.length
+        },
+        fresh
+    ) && write_column::<u8>(
+        @mutable storage.tags,
+        @mutable row.expr_meaning_kinds,
+        |tside|::expr_meaning_kinds_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.expr_meaning_kinds.length
+        },
+        fresh
+    ) && write_column::<u8>(
+        @mutable storage.tags,
+        @mutable row.expr_result_routes,
+        |tside|::expr_result_routes_slice(typed),
+        match row.bounded_expressions {
+            true -> count,
+            false -> typed.expr_result_routes.length
+        },
+        fresh
+    );
+    let ranges: @mutable [TypedRange] = |dyn|::as_mut_slice::<TypedRange>(@mutable storage.ranges);
+    transition copied && index < ranges.length {
+        false -> false,
         true -> {
-            |tside|::clear_u32_range(@mutable page.expr_types[..], from, to);
-            |tside|::clear_u32_range(@mutable page.member_fields[..], from, to);
-            |tside|::clear_u32_range(@mutable page.initializer_fields[..], from, to);
-            |tside|::clear_u32_range(@mutable page.call_targets[..], from, to);
-            |tside|::clear_u32_range(@mutable page.selection_ids[..], from, to);
-            |tside|::clear_u32_range(@mutable page.inferred_calls[..], from, to);
-            |tside|::clear_u32_range(@mutable page.default_trait_applications[..], from, to);
-            |tside|::clear_u32_range(@mutable page.membership_domains[..], from, to);
-            |tside|::clear_u8_range(@mutable page.expr_meaning_kinds[..], from, to);
-            |tside|::clear_u8_range(@mutable page.expr_result_routes[..], from, to);
+            row.present = true;
+            ranges[index] = row;
+            true
         }
     }
 }
 
-machine clear_expression_tail_in_typed(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    from: u64,
-    to: u64
-)
-    requires from <= to && to <= |tside|::MAX_EXPR_TYPES {
-    |tside|::clear_expression_range(typed, from, to);
-}
-
+// The caller's active workspace can have unknown extents. Preserve every
+// live value in each column, including columns of different lengths.
 public machine save_page(
     typed: @|tside|::TypedSyntaxSideTable,
-    page: @mutable TypedPage
-) {
-    let saved_fast: bool8 = match typed.expression_extent {
-        |rside|::ExpressionExtent::Rows { count } if count < |tside|::MAX_EXPR_TYPES -> {
-            let prev: u64 = page.expr_count;
-            let cleared: bool8 = match page.syntax_extent {
-                |rside|::SyntaxExtent::Rows { rows } ->
-                    match typed.syntax_extent {
-                        |rside|::SyntaxExtent::Rows { rows as next_rows } ->
-                            clear_rows_tail(
-                                @mutable page.static_types[..],
-                                @mutable page.type_ref_types[..],
-                                @mutable page.fact_indices[..],
-                                @mutable page.fact_values[..],
-                                @mutable page.fact_targets[..],
-                                rows,
-                                next_rows
-                            ),
-                        |rside|::SyntaxExtent::Unknown ->
-                            clear_rows(
-                                @mutable page.static_types[..],
-                                @mutable page.type_ref_types[..],
-                                @mutable page.fact_indices[..],
-                                @mutable page.fact_values[..],
-                                @mutable page.fact_targets[..],
-                                rows
-                            )
-                    },
-                |rside|::SyntaxExtent::Unknown -> page.generation == 0 && prev == 0
-            };
-            match cleared {
-                false -> false,
-                true -> {
-                    match prev > count && prev <= |tside|::MAX_EXPR_TYPES {
-                        true -> clear_expression_tail_in_page(page, count, prev),
-                        false ->
-                            match prev > |tside|::MAX_EXPR_TYPES || (page.generation != 0 && prev == 0) {
-                                true -> {
-                                    clear_page_expr_types(page);
-                                    clear_page_member_fields(page);
-                                    clear_page_selection_ids(page);
-                                    clear_page_call_targets(page);
-                                    clear_page_inferred_calls(page);
-                                    clear_page_default_trait_applications(page);
-                                    clear_page_membership_domains(page);
-                                    clear_page_expr_meaning_kinds(page);
-                                    clear_page_expr_result_routes(page);
-                                },
-                                false -> {}
-                            }
-                    };
-                    page.syntax_extent = typed.syntax_extent;
-                    publish_fixed_rows(typed, page);
-                    copy_expression_prefix_to_page(typed, page, count);
-                    page.expr_count = count;
-                    true
-                }
-            }
+    storage: @mutable TypedBatch
+) -> bool8 {
+    save_identified_page(typed, storage, 0, 0, 0)
+}
+
+public machine save_identified_page(
+    typed: @|tside|::TypedSyntaxSideTable,
+    storage: @mutable TypedBatch,
+    source_id: u64,
+    generation: u32,
+    module_scope: u32
+) -> bool8 {
+    let count: u64 = match typed.expression_extent {
+        |rside|::ExpressionExtent::Unknown -> typed.expr_types.length,
+        |rside|::ExpressionExtent::Rows { count as extent } -> extent
+    };
+    begin_batch(storage, 1) && write_page(
+        typed,
+        storage,
+        0,
+        TypedRange {
+            source_id: source_id,
+            generation: generation,
+            module_scope: module_scope,
+            len: count,
+            bounded_expressions: typed.expression_extent in |rside|::ExpressionExtent::Rows,
+            syntax_extent: typed.syntax_extent,
+            ..
         },
-        _ -> false
-    };
-    match saved_fast {
-        true -> {},
-        false -> {
-            clear_page_fixed_columns(page);
-            clear_page_expr_types(page);
-            clear_page_member_fields(page);
-            clear_page_selection_ids(page);
-            clear_page_call_targets(page);
-            clear_page_inferred_calls(page);
-            clear_page_default_trait_applications(page);
-            clear_page_membership_domains(page);
-            clear_page_expr_meaning_kinds(page);
-            clear_page_expr_result_routes(page);
-            page.expr_count = page.expr_types.length;
-            page.syntax_extent = |rside|::SyntaxExtent::Unknown;
-            copy_min_u32(|tside|::static_types_slice(typed), @mutable page.static_types[..]);
-            copy_min_u32(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..]);
-            copy_min_u32(|tside|::expr_types_slice(typed), @mutable page.expr_types[..]);
-            copy_min_u32(|tside|::member_fields_slice(typed), @mutable page.member_fields[..]);
-            copy_min_u32(|tside|::initializer_fields_slice(typed), @mutable page.initializer_fields[..]);
-            copy_min_u32(|tside|::call_targets_slice(typed), @mutable page.call_targets[..]);
-            copy_min_u32(|tside|::selection_ids_slice(typed), @mutable page.selection_ids[..]);
-            copy_min_u32(|tside|::inferred_calls_slice(typed), @mutable page.inferred_calls[..]);
-            copy_min_u32(|tside|::default_trait_applications_slice(typed), @mutable page.default_trait_applications[..]);
-            copy_min_u32(|tside|::membership_domains_slice(typed), @mutable page.membership_domains[..]);
-            copy_min_handle_span(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..]);
-            copy_min_handle(|tside|::fact_values_slice(typed), @mutable page.fact_values[..]);
-            copy_min_u32(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..]);
-            copy_min_u8(|tside|::expr_meaning_kinds_slice(typed), @mutable page.expr_meaning_kinds[..]);
-            copy_min_u8(|tside|::expr_result_routes_slice(typed), @mutable page.expr_result_routes[..]);
-        }
-    };
-}
-
-machine copy_min_u32(
-    src: @[u32],
-    dst: @mutable [u32]
-) {
-    let count: u64 = match src.length <= dst.length {
-        true -> src.length,
-        false -> dst.length
-    };
-    _ = |slice|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
-}
-
-machine copy_min_u8(
-    src: @[u8],
-    dst: @mutable [u8]
-) {
-    let count: u64 = match src.length <= dst.length {
-        true -> src.length,
-        false -> dst.length
-    };
-    _ = |slice|::copy_range::<u8>(src, dst, 0u64, 0u64, count);
-}
-
-machine copy_min_handle_span(
-    src: @[|rel|::PageHandleSpan],
-    dst: @mutable [|rel|::PageHandleSpan]
-) {
-    let count: u64 = match src.length <= dst.length {
-        true -> src.length,
-        false -> dst.length
-    };
-    _ = |slice|::copy_range::<|rel|::PageHandleSpan>(src, dst, 0u64, 0u64, count);
-}
-
-machine copy_min_handle(
-    src: @[|rel|::PageHandle],
-    dst: @mutable [|rel|::PageHandle]
-) {
-    let count: u64 = match src.length <= dst.length {
-        true -> src.length,
-        false -> dst.length
-    };
-    _ = |slice|::copy_range::<|rel|::PageHandle>(src, dst, 0u64, 0u64, count);
-}
-
-// Clear in place without staging `[T; MAX_*]` zero templates on the stack.
-machine clear_handle_span_slice(
-    items: @mutable [|rel|::PageHandleSpan]
-) {
-    let empty: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
-    clear_step(items, empty, items.length);
-
-    machine clear_step(
-        items: @mutable [|rel|::PageHandleSpan],
-        empty: |rel|::PageHandleSpan,
-        remaining: u64
+        true
     )
-        requires remaining <= items.length
-        terminates by remaining {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                let slot: u64 = remaining - 1u64;
-                items[slot] = empty;
-                clear_step(items, empty, slot)
-            }
-        }
-    }
 }
 
-machine clear_handle_slice(
-    items: @mutable [|rel|::PageHandle]
+public machine clear_expressions(
+    typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
-    clear_step(items, empty, items.length);
-
-    machine clear_step(
-        items: @mutable [|rel|::PageHandle],
-        empty: |rel|::PageHandle,
-        remaining: u64
-    )
-        requires remaining <= items.length
-        terminates by remaining {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                let slot: u64 = remaining - 1u64;
-                items[slot] = empty;
-                clear_step(items, empty, slot)
-            }
-        }
-    }
+    |dyn|::clear::<u32>(@mutable typed.expr_types);
+    |dyn|::clear::<u32>(@mutable typed.member_fields);
+    |dyn|::clear::<u32>(@mutable typed.initializer_fields);
+    |dyn|::clear::<u32>(@mutable typed.selection_ids);
+    |dyn|::clear::<u32>(@mutable typed.call_targets);
+    |dyn|::clear::<u32>(@mutable typed.inferred_calls);
+    |dyn|::clear::<u32>(@mutable typed.default_trait_applications);
+    |dyn|::clear::<u32>(@mutable typed.membership_domains);
+    |dyn|::clear::<u8>(@mutable typed.expr_meaning_kinds);
+    |dyn|::clear::<u8>(@mutable typed.expr_result_routes);
+    typed.expr_dirty = 0u32;
 }
 
-machine clear_page_fixed_columns(
-    page: @mutable TypedPage
-) {
-    let static_len: u64 = page.static_types.length;
-    |tside|::clear_u32_range(@mutable page.static_types[..], 0u64, static_len);
-    let type_ref_len: u64 = page.type_ref_types.length;
-    |tside|::clear_u32_range(@mutable page.type_ref_types[..], 0u64, type_ref_len);
-    clear_handle_span_slice(@mutable page.fact_indices[..]);
-    clear_handle_slice(@mutable page.fact_values[..]);
-    let fact_targets_len: u64 = page.fact_targets.length;
-    |tside|::clear_u32_range(@mutable page.fact_targets[..], 0u64, fact_targets_len);
-}
-
-// These short columns fit together in a small frame.
 machine clear_typed_fixed_columns(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
@@ -2534,567 +2701,90 @@ machine clear_typed_fixed_columns(
     |dyn|::clear::<u32>(@mutable typed.fact_targets);
 }
 
-// A wholesale column clear stages its zero value in the frame of the machine
-// that owns it, and that frame is probed on entry whether or not the clear
-// runs. Each helper owns one column, so callers keep small frames.
-machine clear_typed_expr_types(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u32>(@mutable typed.expr_types);
-}
-
-machine clear_typed_member_fields(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u32>(@mutable typed.member_fields);
-    |dyn|::clear::<u32>(@mutable typed.initializer_fields);
-}
-
-machine clear_typed_call_targets(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u32>(@mutable typed.call_targets);
-}
-
-machine clear_typed_selection_ids(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u32>(@mutable typed.selection_ids);
-}
-
-machine clear_typed_inferred_calls(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u32>(@mutable typed.inferred_calls);
-}
-
-machine clear_typed_default_trait_applications(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u32>(@mutable typed.default_trait_applications);
-}
-
-machine clear_typed_membership_domains(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u32>(@mutable typed.membership_domains);
-}
-
-machine clear_typed_expr_meaning_kinds(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u8>(@mutable typed.expr_meaning_kinds);
-}
-
-machine clear_typed_expr_result_routes(
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    |dyn|::clear::<u8>(@mutable typed.expr_result_routes);
-}
-
-machine clear_page_expr_types(
-    page: @mutable TypedPage
-) {
-    let expr_types_len: u64 = page.expr_types.length;
-    |tside|::clear_u32_range(@mutable page.expr_types[..], 0u64, expr_types_len);
-}
-
-machine clear_page_member_fields(
-    page: @mutable TypedPage
-) {
-    let member_fields_len: u64 = page.member_fields.length;
-    |tside|::clear_u32_range(@mutable page.member_fields[..], 0u64, member_fields_len);
-    let initializer_fields_len: u64 = page.initializer_fields.length;
-    |tside|::clear_u32_range(@mutable page.initializer_fields[..], 0u64, initializer_fields_len);
-}
-
-machine clear_page_selection_ids(
-    page: @mutable TypedPage
-) {
-    let selection_ids_len: u64 = page.selection_ids.length;
-    |tside|::clear_u32_range(@mutable page.selection_ids[..], 0u64, selection_ids_len);
-}
-
-machine clear_page_call_targets(
-    page: @mutable TypedPage
-) {
-    let call_targets_len: u64 = page.call_targets.length;
-    |tside|::clear_u32_range(@mutable page.call_targets[..], 0u64, call_targets_len);
-}
-
-machine clear_page_inferred_calls(
-    page: @mutable TypedPage
-) {
-    let inferred_calls_len: u64 = page.inferred_calls.length;
-    |tside|::clear_u32_range(@mutable page.inferred_calls[..], 0u64, inferred_calls_len);
-}
-
-machine clear_page_default_trait_applications(
-    page: @mutable TypedPage
-) {
-    let default_trait_applications_len: u64 = page.default_trait_applications.length;
-    |tside|::clear_u32_range(@mutable page.default_trait_applications[..], 0u64, default_trait_applications_len);
-}
-
-machine clear_page_membership_domains(
-    page: @mutable TypedPage
-) {
-    let membership_domains_len: u64 = page.membership_domains.length;
-    |tside|::clear_u32_range(@mutable page.membership_domains[..], 0u64, membership_domains_len);
-}
-
-machine clear_page_expr_meaning_kinds(
-    page: @mutable TypedPage
-) {
-    let expr_meaning_kinds_len: u64 = page.expr_meaning_kinds.length;
-    |tside|::clear_u8_range(@mutable page.expr_meaning_kinds[..], 0u64, expr_meaning_kinds_len);
-}
-
-machine clear_page_expr_result_routes(
-    page: @mutable TypedPage
-) {
-    let expr_result_routes_len: u64 = page.expr_result_routes.length;
-    |tside|::clear_u8_range(@mutable page.expr_result_routes[..], 0u64, expr_result_routes_len);
-}
-
-machine clear_ranges_slice(
-    items: @mutable [TypedRange]
-) {
-    clear_step(items, items.length);
-
-    machine clear_step(
-        items: @mutable [TypedRange],
-        remaining: u64
-    )
-        requires remaining <= items.length
-        terminates by remaining {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                let slot: u64 = remaining - 1u64;
-                items[slot] = TypedRange { .. };
-                clear_step(items, slot)
-            }
-        }
-    }
-}
-
-public machine reset_typed_page_storage(
-    page: @mutable TypedPage
-) {
-    page.syntax_extent = |rside|::SyntaxExtent::Rows { rows: |rside|::SyntaxRows { .. } };
-    page.expr_count = 0u64;
-    clear_ranges_slice(@mutable page.ranges[..]);
-    page.headers_only = false;
-    page.member_owner = 0u32;
-    page.source_id = 0u64;
-    page.generation = 0u32;
-    page.module_scope = 0u32;
-    clear_page_fixed_columns(page);
-    clear_page_expr_types(page);
-    clear_page_member_fields(page);
-    clear_page_selection_ids(page);
-    clear_page_call_targets(page);
-    clear_page_inferred_calls(page);
-    clear_page_default_trait_applications(page);
-    clear_page_membership_domains(page);
-    clear_page_expr_meaning_kinds(page);
-    clear_page_expr_result_routes(page);
-}
-
 public machine clear_typed_page(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     clear_typed_fixed_columns(typed);
-    clear_typed_expr_types(typed);
-    clear_typed_member_fields(typed);
-    clear_typed_call_targets(typed);
-    clear_typed_selection_ids(typed);
-    clear_typed_inferred_calls(typed);
-    clear_typed_default_trait_applications(typed);
-    clear_typed_membership_domains(typed);
-    clear_typed_expr_meaning_kinds(typed);
-    clear_typed_expr_result_routes(typed);
+    clear_expressions(typed);
     |tside|::begin_page(typed, 0u64, |rside|::SyntaxExtent::Rows { rows: |rside|::SyntaxRows { .. } });
+}
+
+machine restore_column<Element [copy]>(
+    data_rows: @mutable |dyn|::DynamicBuffer<Element>,
+    source: @[Element],
+    count: u64
+) -> bool8 {
+    transition count <= source.length {
+        false -> false,
+        true -> {
+            |dyn|::clear::<Element>(data_rows);
+            |dyn|::extend_from_slice_in_place::<Element>(data_rows, @source[..count])
+        }
+    }
 }
 
 public machine load_page(
     page: @TypedPage,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let loaded_fast: bool8 = match typed.expression_extent {
-        |rside|::ExpressionExtent::Rows { count as prev_count } if prev_count <= |tside|::MAX_EXPR_TYPES && page.expr_count < |tside|::MAX_EXPR_TYPES -> {
-            let count: u64 = page.expr_count;
-            let cleared_fixed: bool8 = match typed.syntax_extent {
-                |rside|::SyntaxExtent::Rows { rows } ->
-                    match page.syntax_extent {
-                        |rside|::SyntaxExtent::Rows { rows as next_rows } ->
-                            clear_rows_tail(
-                                |dyn|::as_mut_slice::<u32>(@mutable typed.static_types),
-                                |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types),
-                                |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices),
-                                |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values),
-                                |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets),
-                                rows,
-                                next_rows
-                            ),
-                        |rside|::SyntaxExtent::Unknown ->
-                            clear_rows(
-                                |dyn|::as_mut_slice::<u32>(@mutable typed.static_types),
-                                |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types),
-                                |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices),
-                                |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values),
-                                |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets),
-                                rows
-                            )
-                    },
-                |rside|::SyntaxExtent::Unknown -> false
-            };
-            match cleared_fixed {
-                false -> false,
-                true -> {
-                    match prev_count > count {
-                        true -> clear_expression_tail_in_typed(typed, count, prev_count),
-                        false -> {}
-                    };
-                    |tside|::begin_page(typed, count, page.syntax_extent);
-                    load_fixed_rows(page, typed);
-                    _ = |tside|::ensure_expr_len(typed, count);
-                    copy_expression_prefix_to_typed(page, typed, count);
-                    true
-                }
-            }
-        },
-        _ -> false
-    };
-    |tside|::mark_expressions_loaded(typed);
-    match loaded_fast {
-        true -> {},
-        false -> {
-            |tside|::forget_page(typed);
-            _ = |tside|::ensure_static_len(typed, page.static_types.length);
-            _ = |tside|::ensure_type_ref_len(typed, page.type_ref_types.length);
-            _ = |tside|::ensure_fact_len(typed, page.fact_targets.length);
-            _ = |tside|::ensure_expr_len(typed, page.expr_types.length);
-            _ = |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
-            _ = |slice|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
-            _ = |slice|::copy_range::<u32>(@page.expr_types[..], |tside|::expr_types_mut_slice(typed), 0, 0, page.expr_types.length);
-            _ = |slice|::copy_range::<u32>(@page.member_fields[..], |tside|::member_fields_mut_slice(typed), 0, 0, page.member_fields.length);
-            _ = |slice|::copy_range::<u32>(@page.initializer_fields[..], |tside|::initializer_fields_mut_slice(typed), 0, 0, page.initializer_fields.length);
-            _ = |slice|::copy_range::<u32>(@page.call_targets[..], |tside|::call_targets_mut_slice(typed), 0, 0, page.call_targets.length);
-            _ = |slice|::copy_range::<u32>(@page.selection_ids[..], |tside|::selection_ids_mut_slice(typed), 0, 0, page.selection_ids.length);
-            _ = |slice|::copy_range::<u32>(@page.inferred_calls[..], |tside|::inferred_calls_mut_slice(typed), 0, 0, page.inferred_calls.length);
-            _ = |slice|::copy_range::<u32>(
-                @page.default_trait_applications[..],
-                |tside|::default_trait_applications_mut_slice(typed),
-                0,
-                0,
-                page.default_trait_applications.length
-            );
-            _ = |slice|::copy_range::<u32>(@page.membership_domains[..], |tside|::membership_domains_mut_slice(typed), 0, 0, page.membership_domains.length);
-            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, page.fact_indices.length);
-            _ = |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
-            _ = |slice|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
-            _ = |slice|::copy_range::<u8>(@page.expr_meaning_kinds[..], |tside|::expr_meaning_kinds_mut_slice(typed), 0, 0, page.expr_meaning_kinds.length);
-            _ = |slice|::copy_range::<u8>(@page.expr_result_routes[..], |tside|::expr_result_routes_mut_slice(typed), 0, 0, page.expr_result_routes.length);
-        }
-    };
-}
-
-// The snapshots above cover a workspace whose expression domain is unknown.
-// During a batch each file owns the prefix [0, count) of every expression
-// column. Initialization leaves the work table's columns empty and every
-// visit empties the rows it used, so a smaller file cannot read facts left
-// by a larger one.
-machine load_fixed_rows(
-    page: @TypedPage,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    let copied: bool8 = match page.syntax_extent {
-        |rside|::SyntaxExtent::Unknown -> false,
-        |rside|::SyntaxExtent::Rows { rows } -> {
-            _ = |tside|::ensure_static_len(typed, rows.static_arguments);
-            _ = |tside|::ensure_type_ref_len(typed, rows.type_references);
-            _ = |tside|::ensure_fact_len(typed, rows.facts);
-            |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
-                @page.type_ref_types[..],
-                |tside|::type_ref_types_mut_slice(typed),
-                0,
-                0,
-                rows.type_references
-            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, rows.facts)
-                && |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, rows.facts) && |slice|::copy_range::<u32>(
-                @page.fact_targets[..],
-                |tside|::fact_targets_mut_slice(typed),
-                0,
-                0,
-                rows.facts
-            )
-        }
-    };
-    match copied {
-        true -> {},
-        false -> {
-            _ = |tside|::ensure_static_len(typed, page.static_types.length);
-            _ = |tside|::ensure_type_ref_len(typed, page.type_ref_types.length);
-            _ = |tside|::ensure_fact_len(typed, page.fact_targets.length);
-            _ = |slice|::copy_range::<u32>(@page.static_types[..], |tside|::static_types_mut_slice(typed), 0, 0, page.static_types.length);
-            _ = |slice|::copy_range::<u32>(@page.type_ref_types[..], |tside|::type_ref_types_mut_slice(typed), 0, 0, page.type_ref_types.length);
-            _ = |slice|::copy_range::<|rel|::PageHandleSpan>(@page.fact_indices[..], |tside|::fact_indices_mut_slice(typed), 0, 0, page.fact_indices.length);
-            _ = |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], |tside|::fact_values_mut_slice(typed), 0, 0, page.fact_values.length);
-            _ = |slice|::copy_range::<u32>(@page.fact_targets[..], |tside|::fact_targets_mut_slice(typed), 0, 0, page.fact_targets.length);
-        }
-    };
-}
-
-// Empty the rows one page could have used. An unknown extent empties all.
-public machine clear_fixed_rows(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    extent: |rside|::SyntaxExtent
-) {
-    let cleared: bool8 = match extent {
-        |rside|::SyntaxExtent::Unknown -> false,
-        |rside|::SyntaxExtent::Rows { rows } ->
-            clear_rows(
-                |dyn|::as_mut_slice::<u32>(@mutable typed.static_types),
-                |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types),
-                |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices),
-                |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values),
-                |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets),
-                rows
-            )
-    };
-    match cleared {
-        true -> {},
-        false -> {
-            clear_typed_fixed_columns(typed);
-        }
-    };
-}
-
-// A reused page starts empty and takes the extent of its next contents.
-// Fresh zeroed pages keep their demand-zero OS backing untouched.
-machine reset_fixed_rows(
-    page: @mutable TypedPage,
-    extent: |rside|::SyntaxExtent,
-    fresh_page: bool8
-) {
-    let cleared: bool8 = match page.syntax_extent {
-        |rside|::SyntaxExtent::Unknown -> fresh_page,
-        |rside|::SyntaxExtent::Rows { rows } ->
-            clear_rows(
-                @mutable page.static_types[..],
-                @mutable page.type_ref_types[..],
-                @mutable page.fact_indices[..],
-                @mutable page.fact_values[..],
-                @mutable page.fact_targets[..],
-                rows
-            )
-    };
-    match cleared {
-        true -> {},
-        false -> {
-            clear_page_fixed_columns(page);
-        }
-    };
-    page.syntax_extent = extent;
-}
-
-machine clear_u32_tail(
-    col: @mutable [u32],
-    from: u64,
-    to: u64
-) -> bool8 {
-    transition to > col.length {
-        true -> false,
-        false -> {
-            transition from < to {
-                true -> {
-                    |tside|::clear_u32_range(col, from, to);
-                    true
-                },
-                false -> true
-            }
-        }
-    }
-}
-
-machine clear_facts_tail(
-    indices: @mutable [|rel|::PageHandleSpan],
-    values: @mutable [|rel|::PageHandle],
-    from: u64,
-    to: u64
-) -> bool8 {
-    transition to > indices.length || to > values.length {
-        true -> false,
-        false -> {
-            transition from < to {
-                true -> {
-                    clear_range_loop(indices, values, from, to);
-                    true
-                },
-                false -> true
-            }
-        }
-    }
-
-    machine clear_range_loop(
-        indices: @mutable [|rel|::PageHandleSpan],
-        values: @mutable [|rel|::PageHandle],
-        from: u64,
-        end: u64
-    )
-        requires from <= end && end <= indices.length && end <= values.length
-        terminates by end - from {
-        transition end >= 4u64 && from <= end - 4u64 {
-            true -> {
-                let empty_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
-                let empty_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
-                indices[end - 1u64] = empty_span;
-                indices[end - 2u64] = empty_span;
-                indices[end - 3u64] = empty_span;
-                indices[end - 4u64] = empty_span;
-                values[end - 1u64] = empty_handle;
-                values[end - 2u64] = empty_handle;
-                values[end - 3u64] = empty_handle;
-                values[end - 4u64] = empty_handle;
-                clear_range_loop(indices, values, from, end - 4u64)
-            },
-            false -> {
-                transition from < end {
-                    true -> {
-                        indices[end - 1u64] = |rel|::PageHandleSpan { .. };
-                        values[end - 1u64] = |rel|::PageHandle { .. };
-                        clear_range_loop(indices, values, from, end - 1u64)
-                    },
-                    false -> {}
-                }
-            }
-        }
-    }
-}
-
-machine clear_rows_tail(
-    static_types: @mutable [u32],
-    type_references: @mutable [u32],
-    indices: @mutable [|rel|::PageHandleSpan],
-    values: @mutable [|rel|::PageHandle],
-    targets: @mutable [u32],
-    prev_rows: |rside|::SyntaxRows,
-    next_rows: |rside|::SyntaxRows
-) -> bool8 {
-    clear_u32_tail(static_types, next_rows.static_arguments, prev_rows.static_arguments) && clear_u32_tail(
-        type_references,
-        next_rows.type_references,
-        prev_rows.type_references
-    ) && clear_u32_tail(targets, next_rows.facts, prev_rows.facts) && clear_facts_tail(indices, values, next_rows.facts, prev_rows.facts)
-}
-
-machine clear_rows(
-    static_types: @mutable [u32],
-    type_references: @mutable [u32],
-    indices: @mutable [|rel|::PageHandleSpan],
-    values: @mutable [|rel|::PageHandle],
-    targets: @mutable [u32],
-    rows: |rside|::SyntaxRows
-) -> bool8 {
-    |rside|::clear_ids(static_types, rows.static_arguments) && |rside|::clear_ids(type_references, rows.type_references) && |rside|::clear_ids(
-        targets,
-        rows.facts
-    ) && clear_facts(indices, values, rows.facts)
-
-    machine clear_facts(
-        indices: @mutable [|rel|::PageHandleSpan],
-        values: @mutable [|rel|::PageHandle],
-        count: u64
-    ) -> bool8
-        terminates by count {
-        transition {
-            count == 0 -> true,
-            count > indices.length || count > values.length -> false,
-            count >= 4u64 -> {
-                let empty_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
-                let empty_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
-                indices[count - 1u64] = empty_span;
-                indices[count - 2u64] = empty_span;
-                indices[count - 3u64] = empty_span;
-                indices[count - 4u64] = empty_span;
-                values[count - 1u64] = empty_handle;
-                values[count - 2u64] = empty_handle;
-                values[count - 3u64] = empty_handle;
-                values[count - 4u64] = empty_handle;
-                clear_facts(indices, values, count - 4u64)
-            },
-            _ -> {
-                indices[count - 1] = |rel|::PageHandleSpan { .. };
-                values[count - 1] = |rel|::PageHandle { .. };
-                clear_facts(indices, values, count - 1)
-            }
-        }
-    }
+    clear_typed_page(typed);
+    load_columns(page, typed, page.expr_count, true);
 }
 
 public machine load_expressions(
     page: @TypedPage,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     count: u64
-)
-    requires count <= |tside|::MAX_EXPR_TYPES {
+) {
+    load_columns(page, typed, count, false);
+}
+
+machine load_columns(
+    page: @TypedPage,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    count: u64,
+    full: bool8
+) {
     |tside|::forget_page(typed);
     |tside|::mark_expressions_loaded(typed);
-    _ = |tside|::ensure_expr_len(typed, count);
-    load_fixed_rows(page, typed);
-    copy_expression_prefix_to_typed(page, typed, count);
+    transition {
+        !page.valid || count > page.expr_count -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        !restore_column::<u32>(@mutable typed.static_types, page.static_types, page.static_types.length) || !restore_column::<u32>(@mutable typed.type_ref_types, page.type_ref_types, page.type_ref_types.length) || !restore_column::<|rel|::PageHandleSpan>(@mutable typed.fact_indices, page.fact_indices, page.fact_indices.length) || !restore_column::<|rel|::PageHandle>(@mutable typed.fact_values, page.fact_values, page.fact_values.length) || !restore_column::<u32>(@mutable typed.fact_targets, page.fact_targets, page.fact_targets.length) || !restore_column::<u32>(@mutable typed.expr_types, page.expr_types, match full { true -> page.expr_types.length, false -> count }) || !restore_column::<u32>(@mutable typed.member_fields, page.member_fields, match full { true -> page.member_fields.length, false -> count }) || !restore_column::<u32>(@mutable typed.initializer_fields, page.initializer_fields, match full { true -> page.initializer_fields.length, false -> count }) || !restore_column::<u32>(@mutable typed.selection_ids, page.selection_ids, match full { true -> page.selection_ids.length, false -> count }) || !restore_column::<u32>(@mutable typed.call_targets, page.call_targets, match full { true -> page.call_targets.length, false -> count }) || !restore_column::<u32>(@mutable typed.inferred_calls, page.inferred_calls, match full { true -> page.inferred_calls.length, false -> count }) || !restore_column::<u32>(@mutable typed.default_trait_applications, page.default_trait_applications, match full { true -> page.default_trait_applications.length, false -> count }) || !restore_column::<u32>(@mutable typed.membership_domains, page.membership_domains, match full { true -> page.membership_domains.length, false -> count }) || !restore_column::<u8>(@mutable typed.expr_meaning_kinds, page.expr_meaning_kinds, match full { true -> page.expr_meaning_kinds.length, false -> count }) || !restore_column::<u8>(@mutable typed.expr_result_routes, page.expr_result_routes, match full { true -> page.expr_result_routes.length, false -> count }) ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        _ -> {
+            typed.syntax_extent = page.syntax_extent;
+            typed.expression_extent = match page.bounded_expressions {
+                true -> |rside|::ExpressionExtent::Rows { count: count },
+                false -> |rside|::ExpressionExtent::Unknown
+            };
+        }
+    }
+}
+
+public machine clear_fixed_rows(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    clear_typed_fixed_columns(typed);
+    typed.syntax_extent = |rside|::syntax_extent(0, 0, 0, 0);
 }
 
 public machine publish_expressions(
     typed: @mutable |tside|::TypedSyntaxSideTable,
-    page: @mutable TypedPage,
-    count: u64
-)
-    requires count <= |tside|::MAX_EXPR_TYPES {
-    publish_fixed_rows(typed, page);
-    clear_fixed_rows(typed, page.syntax_extent);
-    copy_expression_prefix_to_page(typed, page, count);
-    |tside|::clear_expression_rows(typed, count);
-    typed.expr_dirty = 0u32;
-}
-
-machine publish_fixed_rows(
-    typed: @|tside|::TypedSyntaxSideTable,
-    page: @mutable TypedPage
-) {
-    let copied: bool8 = match page.syntax_extent {
-        |rside|::SyntaxExtent::Unknown -> false,
-        |rside|::SyntaxExtent::Rows { rows } ->
-            |slice|::copy_range::<u32>(|tside|::static_types_slice(typed), @mutable page.static_types[..], 0, 0, rows.static_arguments) && |slice|::copy_range::<u32>(
-                |tside|::type_ref_types_slice(typed),
-                @mutable page.type_ref_types[..],
-                0,
-                0,
-                rows.type_references
-            ) && |slice|::copy_range::<|rel|::PageHandleSpan>(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..], 0, 0, rows.facts)
-                && |slice|::copy_range::<|rel|::PageHandle>(|tside|::fact_values_slice(typed), @mutable page.fact_values[..], 0, 0, rows.facts)
-                && |slice|::copy_range::<u32>(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..], 0, 0, rows.facts)
-    };
-    match copied {
-        true -> {},
-        false -> {
-            clear_page_fixed_columns(page);
-            copy_min_u32(|tside|::static_types_slice(typed), @mutable page.static_types[..]);
-            copy_min_u32(|tside|::type_ref_types_slice(typed), @mutable page.type_ref_types[..]);
-            copy_min_handle_span(|tside|::fact_indices_slice(typed), @mutable page.fact_indices[..]);
-            copy_min_handle(|tside|::fact_values_slice(typed), @mutable page.fact_values[..]);
-            copy_min_u32(|tside|::fact_targets_slice(typed), @mutable page.fact_targets[..]);
-        }
-    };
+    storage: @mutable TypedBatch,
+    index: u64,
+    row: TypedRange,
+    fresh: bool8
+) -> bool8 {
+    let saved: bool8 = write_page(typed, storage, index, row, fresh);
+    clear_typed_page(typed);
+    saved
 }
 
 machine retain_policy_operators(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    symbols: @[u32],
+    symbols: |resolve_batch|::SymbolSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     index: u64
 )
@@ -3123,7 +2813,7 @@ machine retain_policy_operators(
                                 @roots.parameters,
                                 declaration,
                                 owner,
-                                symbols[index],
+                                |resolve_batch|::symbol_at(resolved, symbols, index),
                                 resolved,
                                 typed
                             );
@@ -3168,88 +2858,156 @@ machine visit(
     phase: Pass,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
-    page: @mutable TypedPage,
+    storage: @mutable TypedBatch,
+    index: u64,
+    start: u64,
     work: @mutable AliasWork
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
-    page.headers_only = binding.headers_only;
-    page.member_owner = binding.member_owner;
     let count: u64 = roots.count;
     let expressions: u64 = roots.tables.expressions.count;
     let fresh: bool8 = phase in Pass::Aliases && !work.retry;
+    let skipped: bool8 = resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE;
+    let extent: |rside|::SyntaxExtent = match skipped {
+        true -> |rside|::syntax_extent(0, 0, 0, 0),
+        false -> |resolve_batch|::syntax_extent(roots)
+    };
+    let row: TypedRange = match fresh {
+        true ->
+            TypedRange {
+                start: start,
+                len: expressions,
+                source_id: id,
+                generation: binding.generation,
+                module_scope: binding.module_scope,
+                headers_only: binding.headers_only,
+                member_owner: binding.member_owner,
+                syntax_extent: extent,
+                bounded_expressions: true,
+                ..
+            },
+        false -> range_at(storage, index)
+    };
     transition {
-        expressions > |tside|::MAX_EXPR_TYPES -> ModuleResult::Capacity,
         count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0u32 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
+
+        !fresh && (!row.present || row.source_id != id || row.generation != binding.generation || row.module_scope != binding.module_scope || row.headers_only != binding.headers_only || row.member_owner != binding.member_owner || row.start != start || row.len != expressions) ->
+            ModuleResult::InvalidPage { source_id: id },
         phase in Pass::Mathematics && !has_mathematical_definition(roots, count) -> ModuleResult::Complete,
-        resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE -> {
-            match fresh {
-                true -> {
-                    // No stage types this file. Publish empty rows in place
-                    // of those left by the page's previous file.
-                    let fresh_page: bool8 = page.generation == 0 && page.expr_count == 0;
-                    resize_page(page, 0);
-                    reset_fixed_rows(page, |rside|::syntax_extent(0, 0, 0, 0), fresh_page);
-                },
-                false -> {}
-            };
-            page.source_id = id;
-            page.generation = binding.generation;
-            page.module_scope = |rside|::SYMBOL_NONE;
-            ModuleResult::Complete
-        },
-        !fresh && page.expr_count != expressions -> ModuleResult::InvalidPage { source_id: id },
+        skipped && !fresh -> ModuleResult::Complete,
+        !skipped && count != |resolve_batch|::symbols(resolved, binding.root_syms).length -> ModuleResult::InvalidPage { source_id: id },
+        fresh && !begin_file(typed, expressions, extent) -> ModuleResult::Capacity,
+        skipped ->
+            match publish_expressions(typed, storage, index, row, true) {
+                false -> ModuleResult::Capacity,
+                true -> ModuleResult::Complete
+            },
+        !fresh && !restore_file(storage, index, expressions, typed) -> ModuleResult::InvalidPage { source_id: id },
         _ -> {
             load_binding(binding, resolved);
-            match fresh {
-                true -> {
-                    // The first pass publishes this page without reading it.
-                    let fresh_page: bool8 = page.generation == 0 && page.expr_count == 0;
-                    let extent: |rside|::SyntaxExtent = |resolve_batch|::syntax_extent(roots);
-                    resize_page(page, expressions);
-                    reset_fixed_rows(page, extent, fresh_page);
-                    |tside|::begin_page(typed, expressions, extent);
-                },
-                false -> load_expressions(page, typed, expressions)
-            };
             match phase {
                 Pass::Aliases -> {
-                    page.module_scope = binding.module_scope;
-                    page.source_id = id;
-                    page.generation = binding.generation;
                     match work.retry {
                         true -> {},
                         false -> {
-                            _ = seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed, false);
+                            _ = seed_alias_constants(roots, resolved, |resolve_batch|::symbols(resolved, binding.root_syms), count, typed, false);
                         }
                     };
                     alias_work_clear_page(work, work.page);
-                    type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed, work);
+                    type_aliases(roots, resolved, |resolve_batch|::symbols(resolved, binding.root_syms), 0, count, typed, work);
                 },
                 Pass::Members -> {
-                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
+                    type_signatures(
+                        source,
+                        roots,
+                        resolved,
+                        |resolve_batch|::symbols(resolved, binding.root_syms),
+                        0,
+                        count,
+                        binding.member_owner,
+                        binding.headers_only,
+                        phase,
+                        typed
+                    );
                 },
                 Pass::Signatures -> {
-                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
+                    type_signatures(
+                        source,
+                        roots,
+                        resolved,
+                        |resolve_batch|::symbols(resolved, binding.root_syms),
+                        0,
+                        count,
+                        binding.member_owner,
+                        binding.headers_only,
+                        phase,
+                        typed
+                    );
                     match |type_declarations|::installed_numeric_policy(typed, binding.module_scope) && |tside|::is_ok(typed) {
-                        true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
+                        true -> retain_policy_operators(source, roots, resolved, binding.root_syms, typed, 0),
                         false -> {}
                     };
                 },
                 Pass::Mathematics -> {
-                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
+                    type_signatures(
+                        source,
+                        roots,
+                        resolved,
+                        |resolve_batch|::symbols(resolved, binding.root_syms),
+                        0,
+                        count,
+                        binding.member_owner,
+                        binding.headers_only,
+                        phase,
+                        typed
+                    );
                 },
                 Pass::Bodies { headers_only } -> {
-                    type_page_bodies(source, roots, resolved, @binding.root_syms[..], count, headers_only, typed);
+                    type_page_bodies(source, roots, resolved, |resolve_batch|::symbols(resolved, binding.root_syms), count, headers_only, typed);
                 }
             };
-            publish_expressions(typed, page, expressions);
-            transition |tside|::is_ok(typed) {
-                true -> ModuleResult::Complete,
-                false -> ModuleResult::Refused { source_id: id, refusal: typed.refusal }
+
+            transition {
+                !|tside|::is_ok(typed) -> ModuleResult::Refused { source_id: id, refusal: typed.refusal },
+                !publish_expressions(typed, storage, index, row, fresh) -> ModuleResult::Capacity,
+                _ -> ModuleResult::Complete
             }
         }
     }
+}
+
+machine begin_file(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    count: u64,
+    extent: |rside|::SyntaxExtent
+) -> bool8 {
+    transition extent {
+        |rside|::SyntaxExtent::Unknown -> false,
+        |rside|::SyntaxExtent::Rows { rows } -> {
+            let ready: bool8 = |tside|::ensure_static_len(typed, rows.static_arguments) && |tside|::ensure_type_ref_len(typed, rows.type_references)
+                && |tside|::ensure_fact_len(typed, rows.facts) && |tside|::ensure_expr_len(typed, count);
+            transition ready {
+                false -> false,
+                true -> {
+                    typed.expression_extent = |rside|::ExpressionExtent::Rows { count: count };
+                    typed.syntax_extent = extent;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine restore_file(
+    storage: @TypedBatch,
+    index: u64,
+    count: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool8 {
+    let page: TypedPage = page_at(storage, index);
+    load_expressions(@page, typed, count);
+    |tside|::is_ok(typed)
 }
 
 // Use the entry already retained by the command and the other resolved
@@ -3264,50 +3022,29 @@ machine type_with_page_scratch(
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
-    output: @mutable [TypedPage],
+    output: @mutable TypedBatch,
     headers_only: bool8
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
-            transition |vm_pages|::allocate_zeroed::<TypedPage>(1u64) {
-                |vm_pages|::ZeroedAllocation::Failed -> {
-                    |syntax|::parsed_text_release(move created_scratch);
-                    ModuleResult::Capacity
-                },
-                |vm_pages|::ZeroedAllocation::Ready { storage as owned_page } -> {
-                    mutable scratch: |syntax|::ParsedText = move created_scratch;
-                    mutable scratch_buf: |vm_pages|::PageBuffer<TypedPage> = move owned_page;
-                    let scratch_slice: @mutable [TypedPage] = |vm_pages|::as_mut_slice::<TypedPage>(@mutable scratch_buf);
-                    transition scratch_slice.length > 0u64 {
-                        true -> {
-                            let result: ModuleResult = type_imports(
-                                entry,
-                                roots,
-                                entry_binding,
-                                bytes,
-                                additional,
-                                bindings,
-                                resolved,
-                                typed,
-                                output,
-                                headers_only,
-                                @mutable scratch,
-                                @mutable scratch_slice[0u64]
-                            );
-                            |vm_pages|::release_plain::<TypedPage>(move scratch_buf);
-                            |syntax|::parsed_text_release(move scratch);
-                            result
-                        },
-                        false -> {
-                            |vm_pages|::release_plain::<TypedPage>(move scratch_buf);
-                            |syntax|::parsed_text_release(move scratch);
-                            ModuleResult::Capacity
-                        }
-                    }
-                }
-            }
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            let result: ModuleResult = type_imports(
+                entry,
+                roots,
+                entry_binding,
+                bytes,
+                additional,
+                bindings,
+                resolved,
+                typed,
+                output,
+                headers_only,
+                @mutable scratch
+            );
+            |syntax|::parsed_text_release(move scratch);
+            result
         }
     }
 }
@@ -3321,7 +3058,7 @@ public machine type_with_entry(
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
-    output: @mutable [TypedPage]
+    output: @mutable TypedBatch
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
     type_with_page_scratch(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, false)
@@ -3338,7 +3075,7 @@ public machine type_imported_headers(
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
-    output: @mutable [TypedPage]
+    output: @mutable TypedBatch
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
     type_with_page_scratch(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, true)
@@ -3355,16 +3092,16 @@ public machine type_imports(
     bindings: @[|resolve_batch|::ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
-    output: @mutable [TypedPage],
+    output: @mutable TypedBatch,
     headers_only: bool8,
-    scratch: @mutable |syntax|::ParsedText,
-    scratch_page: @mutable TypedPage
+    scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     transition {
         entry_binding.headers_only != headers_only || (!headers_only && entry_binding.member_owner != 0) ->
             ModuleResult::InvalidPage { source_id: entry_binding.source_id },
         !|rside|::is_ok(resolved) -> ModuleResult::ResolutionFailed,
-        |packed|::length(additional) != bindings.length || output.length == 0 || (bindings.length > 0 && output.length == 1) -> ModuleResult::Capacity,
+        |packed|::length(additional) != bindings.length || bindings.length == 18446744073709551615u64 || !begin_batch(output, bindings.length + 1) ->
+            ModuleResult::Capacity,
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
             match active_binding_capture(resolved) {
@@ -3382,8 +3119,7 @@ public machine type_imports(
                         typed,
                         output,
                         headers_only,
-                        scratch,
-                        scratch_page
+                        scratch
                     );
                     restore_binding(@saved, resolved);
                     active_binding_release(move saved);
@@ -3403,19 +3139,18 @@ public machine type_imports(
         bindings: @[|resolve_batch|::ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        output: @mutable [TypedPage],
+        output: @mutable TypedBatch,
         headers_only: bool8,
-        scratch: @mutable |syntax|::ParsedText,
-        scratch_page: @mutable TypedPage
+        scratch: @mutable |syntax|::ParsedText
     ) -> ModuleResult
-        requires output.length > 0 && |packed|::length(additional) == bindings.length {
+        requires |packed|::length(additional) == bindings.length {
         // A read restores one file's live syntax. Only the bindings and
         // typed pages survive the next file or constant propagation round.
         // Chains may cross the same page repeatedly. Each successful
         // sweep closes at least one previously unknown symbol.
         seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, scratch, resolved.symbol_count as u64);
         // Every visit leaves these rows empty for the next file.
-        clear_fixed_rows(typed, |rside|::SyntaxExtent::Unknown);
+        clear_typed_page(typed);
         let phases: [Pass; 5] = [
             Pass::Aliases,
             Pass::Members,
@@ -3438,7 +3173,6 @@ public machine type_imports(
                     typed,
                     output,
                     scratch,
-                    scratch_page,
                     @phases[..],
                     0,
                     @mutable work,
@@ -3459,15 +3193,14 @@ public machine type_imports(
         bindings: @[|resolve_batch|::ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        output: @mutable [TypedPage],
+        output: @mutable TypedBatch,
         restored: @mutable |syntax|::ParsedText,
-        scratch_page: @mutable TypedPage,
         phases: @[Pass],
         phase: u64,
         work: @mutable AliasWork,
         remaining: u64
     ) -> ModuleResult
-        requires phase <= phases.length && output.length > 0
+        requires phase <= phases.length
         terminates by remaining {
         transition {
             phase == phases.length -> {
@@ -3482,12 +3215,12 @@ public machine type_imports(
                 work.page = 0;
                 let first: ModuleResult = match work.retry && !alias_work_is_waiting(work, 0u64) {
                     true -> ModuleResult::Complete,
-                    false -> visit(entry, roots, entry_binding, phases[phase], resolved, typed, @mutable output[0], work)
+                    false -> visit(entry, roots, entry_binding, phases[phase], resolved, typed, output, 0, 0, work)
                 };
                 transition first in ModuleResult::Complete {
                     false -> first,
                     true -> {
-                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, scratch_page, phases[phase], 0, 0, work);
+                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, phases[phase], 0, 0, work);
                         transition {
                             !(rest in ModuleResult::Complete) -> rest,
                             phases[phase] in Pass::Aliases && finish_alias_round(work, typed) ->
@@ -3502,7 +3235,6 @@ public machine type_imports(
                                     typed,
                                     output,
                                     restored,
-                                    scratch_page,
                                     phases,
                                     phase,
                                     work,
@@ -3522,7 +3254,6 @@ public machine type_imports(
                                     typed,
                                     output,
                                     restored,
-                                    scratch_page,
                                     phases,
                                     phase + 1,
                                     work,
@@ -3542,46 +3273,34 @@ public machine type_imports(
         bindings: @[|resolve_batch|::ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        output: @mutable [TypedPage],
+        output: @mutable TypedBatch,
         restored: @mutable |syntax|::ParsedText,
-        scratch_page: @mutable TypedPage,
         phase: Pass,
         index: u64,
         offset: u64,
         work: @mutable AliasWork
     ) -> ModuleResult
-        requires index <= bindings.length && output.length > 0
+        requires index <= bindings.length
         terminates by bindings.length - index {
         transition {
             index == bindings.length -> ModuleResult::Complete,
             work.retry && !alias_work_is_waiting(work, index + 1u64) -> {
-                let block: u64 = 1 + index / |batch|::RANGES_PER_BLOCK;
-                let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
+                let row: TypedRange = range_at(output, index + 1);
                 transition {
-                    block >= output.length || slot >= output[block].ranges.length -> ModuleResult::Capacity,
-                    _ -> {
-                        let storage: @TypedPage = @output[block];
-                        let length: u64 = storage.ranges[slot].len;
-                        transition {
-                            storage.ranges[slot].start != offset || offset > 18446744073709551615u64 - length ->
-                                ModuleResult::InvalidPage { source_id: bindings[index].source_id },
-                            _ -> {
-                                let next: u64 = offset + length;
-                                walk(bytes, additional, bindings, resolved, typed, output, restored, scratch_page, phase, index + 1, next, work)
-                            }
-                        }
-                    }
+                    !row.present || row.start != offset || row.len > 18446744073709551615u64 - offset ->
+                        ModuleResult::InvalidPage { source_id: bindings[index].source_id },
+                    _ -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + row.len, work)
                 }
             },
             _ -> {
                 work.page = index + 1;
                 let id: u64 = |packed|::source_file(additional, index).source_id.index;
-                let prior: PageIdentity = identity(@output[..], index);
+                let prior: PageIdentity = identity(output, index);
                 let loaded: bool8 = |packed|::read(additional, index, restored);
                 let count: u64 = restored.roots.tables.expressions.count;
                 let start: u64 = |packed|::source_file(additional, index).source.start;
                 let byte_length: u64 = |packed|::source_file(additional, index).source.len;
-                transition loaded && bindings[index].member_owner == 0 && bindings[index].headers_only == output[0].headers_only && start <= bytes.length
+                transition loaded && bindings[index].member_owner == 0 && bindings[index].headers_only == identity(output, 0).headers_only && start <= bytes.length
                         && id == bindings[index].source_id && prior.present && id > prior.source_id && bindings[index].generation > prior.generation
                         && offset <= 18446744073709551615u64 - count {
                     false -> ModuleResult::InvalidPage { source_id: id },
@@ -3615,35 +3334,20 @@ public machine type_imports(
                                         ),
                                     false -> {}
                                 };
-                                let result: ModuleResult = visit_packed(
+                                let result: ModuleResult = visit(
                                     @tail[..byte_length],
                                     @restored.roots,
                                     @bindings[index],
                                     phase,
                                     resolved,
                                     typed,
-                                    @mutable output[1..],
-                                    index,
+                                    output,
+                                    index + 1,
                                     offset,
-                                    work,
-                                    scratch_page
+                                    work
                                 );
                                 transition result in ModuleResult::Complete {
-                                    true ->
-                                        walk(
-                                            bytes,
-                                            additional,
-                                            bindings,
-                                            resolved,
-                                            typed,
-                                            output,
-                                            restored,
-                                            scratch_page,
-                                            phase,
-                                            index + 1,
-                                            offset + count,
-                                            work
-                                        ),
+                                    true -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + count, work),
                                     false -> result
                                 }
                             }
@@ -3667,323 +3371,17 @@ public data PageIdentity [copy] {
 // Index zero is the independently reloadable entry. Directory slots for
 // imports are separate from the expression rows they describe.
 public machine identity(
-    pages: @[TypedPage],
+    pages: @TypedBatch,
     index: u64
 ) -> PageIdentity {
-    transition {
-        pages.length == 0 -> PageIdentity { .. },
-        index == 0 ->
-            PageIdentity {
-                present: true,
-                source_id: pages[0].source_id,
-                generation: pages[0].generation,
-                module_scope: pages[0].module_scope,
-                headers_only: pages[0].headers_only,
-                member_owner: pages[0].member_owner
-            },
-        _ -> {
-            let block: u64 = 1 + (index - 1) / |batch|::RANGES_PER_BLOCK;
-            let slot: u64 = (index - 1) % |batch|::RANGES_PER_BLOCK;
-            transition block < pages.length && slot < pages[block].ranges.length {
-                false -> PageIdentity { .. },
-                true -> {
-                    let storage: @TypedPage = @pages[block];
-                    PageIdentity {
-                        present: true,
-                        source_id: storage.ranges[slot].source_id,
-                        generation: storage.ranges[slot].generation,
-                        module_scope: storage.ranges[slot].module_scope,
-                        headers_only: storage.ranges[slot].headers_only,
-                        member_owner: storage.ranges[slot].member_owner
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine unpack(
-    blocks: @[TypedPage],
-    index: u64,
-    start: u64,
-    count: u64,
-    page: @mutable TypedPage
-) -> bool8 {
-    let block: u64 = index / |batch|::RANGES_PER_BLOCK;
-    let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
-    transition {
-        block >= blocks.length || slot >= blocks[block].ranges.length || count > page.expr_types.length -> false,
-        _ -> {
-            let storage: @TypedPage = @blocks[block];
-            transition {
-                storage.ranges[slot].start != start || storage.ranges[slot].len != count || start > 18446744073709551615u64 - count -> false,
-                _ -> {
-                    let fresh_page: bool8 = page.generation == 0 && page.expr_count == 0;
-                    resize_page(page, count);
-                    page.headers_only = storage.ranges[slot].headers_only;
-                    page.member_owner = storage.ranges[slot].member_owner;
-                    page.source_id = storage.ranges[slot].source_id;
-                    page.generation = storage.ranges[slot].generation;
-                    page.module_scope = storage.ranges[slot].module_scope;
-                    unpack_fixed_rows(storage, slot, page, fresh_page) && read_rows(blocks, page, start, count, 0)
-                }
-            }
-        }
-    }
-}
-
-machine unpack_fixed_rows(
-    storage: @TypedPage,
-    slot: u64,
-    page: @mutable TypedPage,
-    fresh_page: bool8
-) -> bool8 {
-    transition slot < storage.ranges.length {
-        false -> false,
-        true -> {
-            reset_fixed_rows(page, storage.ranges[slot].syntax_extent, fresh_page);
-            let copied: bool8 = match storage.ranges[slot].syntax_extent {
-                |rside|::SyntaxExtent::Unknown -> false,
-                |rside|::SyntaxExtent::Rows { rows } ->
-                    |slice|::copy_range::<u32>(@storage.ranges[slot].static_types[..], @mutable page.static_types[..], 0, 0, rows.static_arguments)
-                        && |slice|::copy_range::<u32>(@storage.ranges[slot].type_ref_types[..], @mutable page.type_ref_types[..], 0, 0, rows.type_references)
-                        && |slice|::copy_range::<|rel|::PageHandleSpan>(
-                        @storage.ranges[slot].fact_indices[..],
-                        @mutable page.fact_indices[..],
-                        0,
-                        0,
-                        rows.facts
-                    ) && |slice|::copy_range::<|rel|::PageHandle>(@storage.ranges[slot].fact_values[..], @mutable page.fact_values[..], 0, 0, rows.facts)
-                        && |slice|::copy_range::<u32>(@storage.ranges[slot].fact_targets[..], @mutable page.fact_targets[..], 0, 0, rows.facts)
-            };
-            match copied {
-                true -> {},
-                false -> {
-                    page.static_types = storage.ranges[slot].static_types;
-                    page.type_ref_types = storage.ranges[slot].type_ref_types;
-                    page.fact_indices = storage.ranges[slot].fact_indices;
-                    page.fact_values = storage.ranges[slot].fact_values;
-                    page.fact_targets = storage.ranges[slot].fact_targets;
-                }
-            };
-            true
-        }
-    }
-}
-
-// The first store of a range copies every row, because the range's own
-// extent is unknown until then.
-machine pack_fixed_rows(
-    page: @TypedPage,
-    storage: @mutable TypedPage,
-    slot: u64
-) -> bool8 {
-    transition slot < storage.ranges.length {
-        false -> false,
-        true -> {
-            let cleared: bool8 = match storage.ranges[slot].syntax_extent {
-                |rside|::SyntaxExtent::Unknown -> false,
-                |rside|::SyntaxExtent::Rows { rows } ->
-                    match page.syntax_extent {
-                        |rside|::SyntaxExtent::Rows { rows as next_rows } ->
-                            clear_rows_tail(
-                                @mutable storage.ranges[slot].static_types[..],
-                                @mutable storage.ranges[slot].type_ref_types[..],
-                                @mutable storage.ranges[slot].fact_indices[..],
-                                @mutable storage.ranges[slot].fact_values[..],
-                                @mutable storage.ranges[slot].fact_targets[..],
-                                rows,
-                                next_rows
-                            ),
-                        |rside|::SyntaxExtent::Unknown ->
-                            clear_rows(
-                                @mutable storage.ranges[slot].static_types[..],
-                                @mutable storage.ranges[slot].type_ref_types[..],
-                                @mutable storage.ranges[slot].fact_indices[..],
-                                @mutable storage.ranges[slot].fact_values[..],
-                                @mutable storage.ranges[slot].fact_targets[..],
-                                rows
-                            )
-                    }
-            };
-            let copied: bool8 = match page.syntax_extent {
-                |rside|::SyntaxExtent::Unknown -> false,
-                |rside|::SyntaxExtent::Rows { rows } ->
-                    cleared && |slice|::copy_range::<u32>(@page.static_types[..], @mutable storage.ranges[slot].static_types[..], 0, 0, rows.static_arguments)
-                        && |slice|::copy_range::<u32>(@page.type_ref_types[..], @mutable storage.ranges[slot].type_ref_types[..], 0, 0, rows.type_references)
-                        && |slice|::copy_range::<|rel|::PageHandleSpan>(
-                        @page.fact_indices[..],
-                        @mutable storage.ranges[slot].fact_indices[..],
-                        0,
-                        0,
-                        rows.facts
-                    ) && |slice|::copy_range::<|rel|::PageHandle>(@page.fact_values[..], @mutable storage.ranges[slot].fact_values[..], 0, 0, rows.facts)
-                        && |slice|::copy_range::<u32>(@page.fact_targets[..], @mutable storage.ranges[slot].fact_targets[..], 0, 0, rows.facts)
-            };
-            match copied {
-                true -> {},
-                false -> {
-                    storage.ranges[slot].static_types = page.static_types;
-                    storage.ranges[slot].type_ref_types = page.type_ref_types;
-                    storage.ranges[slot].fact_indices = page.fact_indices;
-                    storage.ranges[slot].fact_values = page.fact_values;
-                    storage.ranges[slot].fact_targets = page.fact_targets;
-                }
-            };
-            storage.ranges[slot].syntax_extent = page.syntax_extent;
-            true
-        }
-    }
-}
-
-// Fresh zeroed pages (`generation == 0 && expr_count == 0`) start empty, so
-// keep their demand-zero OS backing untouched. Reused pages overwrite the new
-// prefix and clear only the rows left over from a longer file.
-machine resize_page(
-    page: @mutable TypedPage,
-    count: u64
-) {
-    let old: u64 = page.expr_count;
-    match page.generation == 0 && old == 0 {
-        true -> {},
-        false ->
-            match page.generation == 0 || old >= page.expr_types.length {
-                true -> {
-                    clear_page_expr_types(page);
-                    clear_page_member_fields(page);
-                    clear_page_selection_ids(page);
-                    clear_page_call_targets(page);
-                    clear_page_inferred_calls(page);
-                    clear_page_default_trait_applications(page);
-                    clear_page_membership_domains(page);
-                    clear_page_expr_meaning_kinds(page);
-                    clear_page_expr_result_routes(page);
-                },
-                false -> {
-                    match count < old && old <= |tside|::MAX_EXPR_TYPES {
-                        true -> clear_expression_tail_in_page(page, count, old),
-                        false -> {}
-                    };
-                }
-            }
-    };
-    page.expr_count = count;
-}
-
-machine read_rows(
-    blocks: @[TypedPage],
-    page: @mutable TypedPage,
-    start: u64,
-    count: u64,
-    index: u64
-) -> bool8
-    requires index <= count
-    terminates by count - index {
-    transition {
-        index == count -> true,
-        index >= |tside|::MAX_EXPR_TYPES || start > 18446744073709551615u64 - index -> false,
-        _ -> {
-            let position: u64 = start + index;
-            let block: u64 = position / |tside|::MAX_EXPR_TYPES;
-            let slot: u64 = position % |tside|::MAX_EXPR_TYPES;
-            transition block < blocks.length && slot < |tside|::MAX_EXPR_TYPES {
-                false -> false,
-                true -> {
-                    let storage: @TypedPage = @blocks[block];
-                    page.expr_types[index] = storage.expr_types[slot];
-                    page.member_fields[index] = storage.member_fields[slot];
-                    page.initializer_fields[index] = storage.initializer_fields[slot];
-                    page.selection_ids[index] = storage.selection_ids[slot];
-                    page.call_targets[index] = storage.call_targets[slot];
-                    page.inferred_calls[index] = storage.inferred_calls[slot];
-                    page.default_trait_applications[index] = storage.default_trait_applications[slot];
-                    page.membership_domains[index] = storage.membership_domains[slot];
-                    page.expr_meaning_kinds[index] = storage.expr_meaning_kinds[slot];
-                    page.expr_result_routes[index] = storage.expr_result_routes[slot];
-                    read_rows(blocks, page, start, count, index + 1)
-                }
-            }
-        }
-    }
-}
-
-machine write_rows(
-    blocks: @mutable [TypedPage],
-    page: @TypedPage,
-    start: u64,
-    count: u64,
-    index: u64
-) -> bool8
-    requires index <= count
-    terminates by count - index {
-    transition {
-        index == count -> true,
-        index >= |tside|::MAX_EXPR_TYPES || start > 18446744073709551615u64 - index -> false,
-        _ -> {
-            let position: u64 = start + index;
-            let block: u64 = position / |tside|::MAX_EXPR_TYPES;
-            let slot: u64 = position % |tside|::MAX_EXPR_TYPES;
-            transition block < blocks.length && slot < |tside|::MAX_EXPR_TYPES {
-                false -> false,
-                true -> {
-                    blocks[block].expr_types[slot] = page.expr_types[index];
-                    blocks[block].member_fields[slot] = page.member_fields[index];
-                    blocks[block].initializer_fields[slot] = page.initializer_fields[index];
-                    blocks[block].selection_ids[slot] = page.selection_ids[index];
-                    blocks[block].call_targets[slot] = page.call_targets[index];
-                    blocks[block].inferred_calls[slot] = page.inferred_calls[index];
-                    blocks[block].default_trait_applications[slot] = page.default_trait_applications[index];
-                    blocks[block].membership_domains[slot] = page.membership_domains[index];
-                    blocks[block].expr_meaning_kinds[slot] = page.expr_meaning_kinds[index];
-                    blocks[block].expr_result_routes[slot] = page.expr_result_routes[index];
-                    write_rows(blocks, page, start, count, index + 1)
-                }
-            }
-        }
-    }
-}
-
-machine visit_packed(
-    source: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    binding: @|resolve_batch|::ResolvedPage,
-    phase: Pass,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    blocks: @mutable [TypedPage],
-    index: u64,
-    start: u64,
-    work: @mutable AliasWork,
-    page: @mutable TypedPage
-) -> ModuleResult {
-    let count: u64 = roots.tables.expressions.count;
-    let block: u64 = index / |batch|::RANGES_PER_BLOCK;
-    let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
-    transition {
-        block >= blocks.length || slot >= blocks[block].ranges.length || count > page.expr_types.length || start > 18446744073709551615u64 - count ->
-            ModuleResult::Capacity,
-        (!(phase in Pass::Aliases) || work.retry) && (!unpack(@blocks[..], index, start, count, page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope || page.headers_only != binding.headers_only || page.member_owner != binding.member_owner) ->
-            ModuleResult::InvalidPage { source_id: binding.source_id },
-        _ -> {
-            let result: ModuleResult = visit(source, roots, binding, phase, resolved, typed, page, work);
-            transition {
-                !(result in ModuleResult::Complete) -> result,
-                !write_rows(blocks, page, start, count, 0) -> ModuleResult::Capacity,
-                _ -> {
-                    blocks[block].ranges[slot].start = start;
-                    blocks[block].ranges[slot].len = count;
-                    blocks[block].ranges[slot].headers_only = page.headers_only;
-                    blocks[block].ranges[slot].member_owner = page.member_owner;
-                    blocks[block].ranges[slot].source_id = page.source_id;
-                    blocks[block].ranges[slot].generation = page.generation;
-                    blocks[block].ranges[slot].module_scope = page.module_scope;
-                    transition pack_fixed_rows(page, @mutable blocks[block], slot) {
-                        true -> result,
-                        false -> ModuleResult::Capacity
-                    }
-                }
-            }
-        }
+    let storage: TypedRange = range_at(pages, index);
+    PageIdentity {
+        present: storage.present,
+        source_id: storage.source_id,
+        generation: storage.generation,
+        module_scope: storage.module_scope,
+        headers_only: storage.headers_only,
+        member_owner: storage.member_owner
     }
 }
 

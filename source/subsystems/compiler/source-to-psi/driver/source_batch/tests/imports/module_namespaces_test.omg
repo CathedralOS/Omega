@@ -85,49 +85,75 @@ machine resolve(
     selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: end, name_end: bytes.length };
     let imports: [|sources|::SourceImportBinding; 0] = [];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    mutable output: [|type_batch|::TypedPage; 3];
-    let entry: @[u8] = @bytes[..split];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-            entry,
-            files[0],
-            @pages_entry.roots,
-            bytes,
-            |packed|::tail(|packed|::view(@pages)),
-            selection,
-            @imports[..],
-            @mutable first,
-            @mutable bindings[..],
-            @mutable symbols
-        );
-    let _wrap_res_typed: Result = check_ns_type_res(res, entry, bytes, @pages_entry, @first, |packed|::tail(|packed|::view(@pages)), @bindings[..], @mutable symbols, @mutable typed, @mutable output[..]);
-            |types|::typed_syntax_side_table_release(move typed);
-            |side|::resolved_syntax_side_table_release(move symbols);
-            |syntax|::parsed_text_release(move pages_entry);
-            |packed|::block_release(move pages);
-            _wrap_res_typed
-        }
-    }
-        }
-    }
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+                    mutable first: |resolve_batch|::ResolvedPage;
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            match |types|::typed_syntax_side_table_create() {
+                                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                                    mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                                        |type_batch|::BatchAllocation::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                                    };
+                                    let entry: @[u8] = @bytes[..split];
+                                    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                                    check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                                    let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                                        entry,
+                                        files[0],
+                                        @pages_entry.roots,
+                                        bytes,
+                                        |packed|::tail(|packed|::view(@pages)),
+                                        selection,
+                                        @imports[..],
+                                        @mutable first,
+                                        @mutable bindings[..],
+                                        @mutable symbols
+                                    );
+                                    let _wrap_res_typed: Result = check_ns_type_res(
+                                        res,
+                                        entry,
+                                        bytes,
+                                        @pages_entry,
+                                        @first,
+                                        |packed|::tail(|packed|::view(@pages)),
+                                        @bindings[..],
+                                        @mutable symbols,
+                                        @mutable typed,
+                                        @mutable output
+                                    );
+                                    |types|::typed_syntax_side_table_release(move typed);
+                                    |side|::resolved_syntax_side_table_release(move symbols);
+                                    |syntax|::parsed_text_release(move pages_entry);
+                                    |packed|::block_release(move pages);
+                                    |type_batch|::release_batch(move output);
+                                    _wrap_res_typed
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -143,7 +169,7 @@ machine resolve(
         bindings: @[|resolve_batch|::ResolvedPage],
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable,
-        output: @mutable [|type_batch|::TypedPage]
+        output: @mutable |type_batch|::TypedBatch
     ) -> Result
         crashes? Trap {
         transition res {
@@ -160,17 +186,7 @@ machine resolve(
                 }
             },
             |resolve_batch|::ModuleResult::Complete -> {
-                transition |type_batch|::type_with_entry(
-                        entry,
-                        @pages_entry.roots,
-                        first,
-                        bytes,
-                        tail,
-                        bindings,
-                        symbols,
-                        typed,
-                        output
-                    ) {
+                transition |type_batch|::type_with_entry(entry, @pages_entry.roots, first, bytes, tail, bindings, symbols, typed, output) {
                     |type_batch|::ModuleResult::Complete -> Result::Typed,
                     |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
                         check(source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
@@ -226,37 +242,54 @@ machine check_import(
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 2 }];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-    mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-            entry,
-            files[0],
-            @pages_entry.roots,
-            bytes,
-            |packed|::tail(|packed|::view(@pages)),
-            |sources|::SourceRoots { shared_count: 1, .. },
-            @imports[..],
-            @mutable first,
-            @mutable bindings[..],
-            @mutable symbols
-        );
-    check_ns_res(res, accepted, entry, bytes, @pages_entry, @first, |packed|::tail(|packed|::view(@pages)), @bindings[..], @mutable symbols);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+                    mutable first: |resolve_batch|::ResolvedPage;
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                            let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                                entry,
+                                files[0],
+                                @pages_entry.roots,
+                                bytes,
+                                |packed|::tail(|packed|::view(@pages)),
+                                |sources|::SourceRoots { shared_count: 1, .. },
+                                @imports[..],
+                                @mutable first,
+                                @mutable bindings[..],
+                                @mutable symbols
+                            );
+                            check_ns_res(
+                                res,
+                                accepted,
+                                entry,
+                                bytes,
+                                @pages_entry,
+                                @first,
+                                |packed|::tail(|packed|::view(@pages)),
+                                @bindings[..],
+                                @mutable symbols
+                            );
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
@@ -282,28 +315,31 @@ machine check_import(
             |resolve_batch|::ModuleResult::Complete -> {
                 check(accepted && bindings[1].module_scope > |side|::ROOT_SYMBOL);
                 check(|side|::name_equals(@symbols.names, symbols.build_names.member_register_bundled_dependency, "register_bundled_dependency"));
-                check(bindings[0].root_syms[0] != 0 && bindings[1].type_syms[0] == bindings[0].root_syms[0]);
+                check(|resolve_batch|::symbol_at(symbols, bindings[0].root_syms, 0) != 0 && |resolve_batch|::symbol_at(symbols, bindings[1].type_syms, 0) == |resolve_batch|::symbol_at(
+                    symbols,
+                    bindings[0].root_syms,
+                    0
+                ));
                 transition |types|::typed_syntax_side_table_create() {
-                    |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+                    |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
                     |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                         mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                        mutable output: [|type_batch|::TypedPage; 3];
-                        check(|type_batch|::type_with_entry(
-                            entry,
-                            @entry_page.roots,
-                            first,
-                            bytes,
-                            tail,
-                            bindings,
-                            symbols,
-                            @mutable typed,
-                            @mutable output[..]
-                        ) in |type_batch|::ModuleResult::Complete);
+                        mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                            |type_batch|::BatchAllocation::Failed -> {
+                                crash Trap;
+                            },
+                            |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                        };
+                        check(|type_batch|::type_with_entry(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, @mutable typed, @mutable output) in |type_batch|::ModuleResult::Complete);
+                        |type_batch|::release_batch(move output);
                         |types|::typed_syntax_side_table_release(move typed);
                     }
                 }
             },
-            |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(!accepted && source_id == 2 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+            |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
+                check(!accepted && source_id == 2 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
             _ -> {
                 crash Trap;
             }

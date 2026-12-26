@@ -1,3 +1,4 @@
+use driver/source_batch/tests/page_rows.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
@@ -77,15 +78,27 @@ machine file(
     }
 }
 
+machine test_program(
+) -> |ir|::LoweredProgram
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    }
+}
+
 data PreparedPair [linear] {
     pages: |packed|::Block;
     entry_page: |syntax|::ParsedText;
     bindings: [|resolve_batch|::ResolvedPage; 2];
     symbols: |side|::ResolvedSyntaxSideTable;
     typed: |types|::TypedSyntaxSideTable;
-    output: [|type_batch|::TypedPage; 2];
+    output: |type_batch|::TypedBatch;
     prepared: |prep|::PreparedSyntaxSideTable;
-    facts: [|prepare|::PreparedPage; 2];
+    facts: |prepare|::PreparedBatch;
 }
 
 data PreparedPairCreateOutcome {
@@ -129,15 +142,40 @@ machine prepared_pair_create(
                                             PreparedPairCreateOutcome::Failed
                                         },
                                         |prep|::PreparedCreateOutcome::Ok { prepared } ->
-                                            PreparedPairCreateOutcome::Ok {
-                                                pair: PreparedPair {
-                                                    pages: move pages,
-                                                    entry_page: move entry_page,
-                                                    symbols: move symbols,
-                                                    typed: move typed,
-                                                    prepared: move prepared,
-                                                    ..
-                                                }
+                                            match |prepare|::create_batch() {
+                                                |prepare|::BatchAllocation::Failed -> {
+                                                    |prep|::prepared_syntax_side_table_release(move prepared);
+                                                    |types|::typed_syntax_side_table_release(move typed);
+                                                    |side|::resolved_syntax_side_table_release(move symbols);
+                                                    |syntax|::parsed_text_release(move entry_page);
+                                                    |packed|::block_release(move pages);
+                                                    PreparedPairCreateOutcome::Failed
+                                                },
+                                                |prepare|::BatchAllocation::Ready { storage as facts } ->
+                                                    match |type_batch|::create_batch() {
+                                                        |type_batch|::BatchAllocation::Failed -> {
+                                                            |prepare|::release_batch(move facts);
+                                                            |prep|::prepared_syntax_side_table_release(move prepared);
+                                                            |types|::typed_syntax_side_table_release(move typed);
+                                                            |side|::resolved_syntax_side_table_release(move symbols);
+                                                            |syntax|::parsed_text_release(move entry_page);
+                                                            |packed|::block_release(move pages);
+                                                            PreparedPairCreateOutcome::Failed
+                                                        },
+                                                        |type_batch|::BatchAllocation::Ready { storage as output } ->
+                                                            PreparedPairCreateOutcome::Ok {
+                                                                pair: PreparedPair {
+                                                                    pages: move pages,
+                                                                    entry_page: move entry_page,
+                                                                    symbols: move symbols,
+                                                                    typed: move typed,
+                                                                    prepared: move prepared,
+                                                                    facts: move facts,
+                                                                    output: move output,
+                                                                    ..
+                                                                }
+                                                            }
+                                                    }
                                             }
                                     }
                                 }
@@ -154,7 +192,18 @@ machine prepared_pair_release(
     pair: PreparedPair
 )
     reaches |vmem|::OsPageMemory {
-    let { pages, entry_page, symbols, typed, prepared, .. } = move pair;
+    let {
+        pages,
+        entry_page,
+        symbols,
+        typed,
+        prepared,
+        facts,
+        output,
+        ..
+    } = move pair;
+    |type_batch|::release_batch(move output);
+    |prepare|::release_batch(move facts);
     |prep|::prepared_syntax_side_table_release(move prepared);
     |types|::typed_syntax_side_table_release(move typed);
     |side|::resolved_syntax_side_table_release(move symbols);
@@ -182,7 +231,9 @@ machine load_entry_from_pair(
     let w_pr: |prep|::PreparedSyntaxSideTable = move work.prepared;
     work.prepared = move p_pr;
     pair.prepared = move w_pr;
-    |envelope|::load_application_entry(@pair.bindings[0], @pair.output[0], @pair.facts[0], work)
+    let first: |prepare|::PreparedPage = |prepare|::page_at(@pair.facts, 0);
+    let first_types: |type_batch|::TypedPage = |type_batch|::page_at(@pair.output, 0);
+    first.valid && |envelope|::load_application_entry(@pair.bindings[0], @first_types, @first, work)
 }
 
 machine prepare_pair(
@@ -221,18 +272,18 @@ machine prepare_files(
         @pair.bindings[1..],
         @mutable pair.symbols,
         @mutable pair.typed,
-        @mutable pair.output[..]
+        @mutable pair.output
     ) in |type_batch|::ModuleResult::Complete);
     check(|prepare|::prepare_with_entry(
         @pair.entry_page.roots,
         @pair.bindings[0],
         |packed|::tail(|packed|::view(@pair.pages)),
         @pair.bindings[1..],
-        @pair.output[..],
+        @pair.output,
         @mutable pair.symbols,
         @mutable pair.typed,
         @mutable pair.prepared,
-        @mutable pair.facts[..]
+        @mutable pair.facts
     ) in |prepare|::ModuleResult::Complete);
 }
 
@@ -259,8 +310,8 @@ machine lower_files(
         bytes,
         |packed|::tail(|packed|::view(@pair.pages)),
         @pair.bindings[1..],
-        @pair.output[..],
-        @pair.facts[..],
+        @pair.output,
+        @pair.facts,
         @mutable pair.symbols,
         @mutable pair.typed,
         @mutable pair.prepared,
@@ -307,7 +358,7 @@ public machine test_boundary_signature_preserves_the_declared_alias_across_files
             mutable pair: PreparedPair = move pair_init;
             check(entry.length <= bytes.length);
             prepare_pair(bytes, entry.length, false, @mutable pair);
-            let owner: u32 = pair.bindings[1].root_syms[1];
+            let owner: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1);
             let member: u32 = |side|::first_child_symbol(@pair.symbols, owner);
             let slot: u64 = (member as u64) -| 1;
             check(member > 0);
@@ -372,11 +423,12 @@ machine check_provider_pair(
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_files(bytes, entry, @files[..], @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-            let subject: u32 = pair.bindings[page].root_syms[0];
-            let actual: u32 = pair.bindings[page].root_syms[1];
-            let other: u32 = pair.bindings[page].root_syms[2];
+            let binding: @|resolve_batch|::ResolvedPage = @pair.bindings[page];
+            let subject: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 0);
+            let actual: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 1);
+            let other: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 2);
             let provider: u64 = actual as u64;
             check(provider > 0);
             check(provider <= pair.symbols.implementation_heads.length);
@@ -400,10 +452,17 @@ machine check_provider_pair(
             check(!|providers|::bind(@pair.symbols, @pair.typed, @mutable program, subject, other));
             check(program.boundary_provider_selection_count == 1);
             check(|ir|::boundary_provider_selections_at(@program, 0).provider_machine == row.provider_machine);
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -439,8 +498,18 @@ public machine test_checked_application_uses_the_selected_entry_alias(
                     mutable pages: |packed|::Block = move pages_init;
                     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
                     mutable first: |resolve_batch|::ResolvedPage;
-                    mutable types: [|type_batch|::TypedPage; 2];
-                    mutable facts: [|prepare|::PreparedPage; 2];
+                    mutable types: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                        |type_batch|::BatchAllocation::Failed -> {
+                            crash Trap;
+                        },
+                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                    };
+                    mutable facts: |prepare|::PreparedBatch = match |prepare|::create_batch() {
+                        |prepare|::BatchAllocation::Failed -> {
+                            crash Trap;
+                        },
+                        |prepare|::BatchAllocation::Ready { storage } -> move storage
+                    };
                     check(|syntax|::parse_text(entry, @mutable work.parsed) in |syntax|::ParseResult::Complete);
                     check(|batch|::parse_selected(@files[..], bytes, @selected, 2u32, @mutable pages) in |batch|::BatchResult::Complete);
                     check(pages.packed_count > 0);
@@ -466,18 +535,18 @@ public machine test_checked_application_uses_the_selected_entry_alias(
                         @bindings[..],
                         @mutable work.resolved,
                         @mutable work.typed,
-                        @mutable types[..]
+                        @mutable types
                     ) in |type_batch|::ModuleResult::Complete);
                     check(|prepare|::prepare_with_entry(
                         @work.parsed.roots,
                         @first,
                         |packed|::view(@pages),
                         @bindings[..],
-                        @types[..],
+                        @types,
                         @mutable work.resolved,
                         @mutable work.typed,
                         @mutable work.prepared,
-                        @mutable facts[..]
+                        @mutable facts
                     ) in |prepare|::ModuleResult::Complete);
                     check(|lower|::lower_with_entry(
                         entry,
@@ -486,16 +555,23 @@ public machine test_checked_application_uses_the_selected_entry_alias(
                         bytes,
                         |packed|::view(@pages),
                         @bindings[..],
-                        @types[..],
-                        @facts[..],
+                        @types,
+                        @facts,
                         @mutable work.resolved,
                         @mutable work.typed,
                         @mutable work.prepared,
                         @mutable work.lowered
                     ) in |lower|::ModuleResult::Complete);
-                    check(!|envelope|::load_application_entry(@first, @types[1], @facts[0], @mutable work));
-                    check(!|envelope|::load_application_entry(@first, @types[0], @facts[1], @mutable work));
-                    check(|envelope|::load_application_entry(@first, @types[0], @facts[0], @mutable work));
+                    let first_facts: |prepare|::PreparedPage = |prepare|::page_at(@facts, 0);
+                    let other_facts: |prepare|::PreparedPage = |prepare|::page_at(@facts, 1);
+                    let first_types: |type_batch|::TypedPage = |type_batch|::page_at(@types, 0);
+                    let other_types: |type_batch|::TypedPage = |type_batch|::page_at(@types, 1);
+                    check(first_facts.valid && other_facts.valid);
+                    check(!|envelope|::load_application_entry(@first, @other_types, @first_facts, @mutable work));
+                    check(!|envelope|::load_application_entry(@first, @first_types, @other_facts, @mutable work));
+                    check(|envelope|::load_application_entry(@first, @first_types, @first_facts, @mutable work));
+                    |prepare|::release_batch(move facts);
+                    |type_batch|::release_batch(move types);
                     check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
                     mutable output: [u8; 65536];
                     let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
@@ -901,7 +977,7 @@ public machine test_record_defaults_follow_the_declaring_page()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 1);
             check(program.field_count == 2);
@@ -913,7 +989,12 @@ public machine test_record_defaults_follow_the_declaring_page()
             check(|ir|::insts_at(@program, 0).arg_b == 0);
             check(|ir|::insts_at(@program, 1).op == |ir|::OP_STORE_LOCAL);
             check(|ir|::insts_at(@program, 1).arg_b == 1);
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             mutable updated_row_828: |ir|::LoweredInst = |ir|::insts_at(@program, 0);
@@ -924,13 +1005,15 @@ public machine test_record_defaults_follow_the_declaring_page()
             mutable updated_row_831: |ir|::LoweredInst = |ir|::insts_at(@program, 0);
             updated_row_831.arg_b = 0;
             _ = |ir|::set_insts_at(@mutable program, 0, updated_row_831);
-            let owner: u64 = pair.bindings[1].root_syms[0] as u64;
+            let owner: u64 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0) as u64;
             check(owner > 0);
             check(owner <= |ir|::MAX_RECORD_SYMBOLS);
             |ir|::set_zeroable_record(@mutable program, owner - 1u64, false);
             |checking|::check_lowered_program(@program, @mutable checked);
             check(!|checking|::is_admitted(@checked));
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -948,18 +1031,25 @@ public machine test_default_dependencies_cross_source_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.record_candidate_count == 0);
             check(|ir|::locals_at(@program, 0).defaulted);
             check(|ir|::insts_at(@program, 0).op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
-            check(|ir|::can_zero_record(@program, pair.bindings[0].root_syms[1]));
-            check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[0]));
-            check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[1]));
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
+            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0)));
+            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1)));
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -977,14 +1067,21 @@ public machine test_evaluated_extents_support_nested_record_defaults()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-            check(|ir|::can_zero_record(@program, pair.bindings[0].root_syms[1]));
-            check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[1]));
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
+            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1)));
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -1002,14 +1099,21 @@ public machine test_record_defaults_follow_named_aliases_across_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-            check(|ir|::can_zero_record(@program, pair.bindings[0].root_syms[1]));
-            check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[2]));
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1)));
+            check(|ir|::can_zero_record(@program, |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 2)));
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -1027,14 +1131,21 @@ public machine test_local_defaults_follow_record_aliases_across_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(|ir|::locals_at(@program, 0).defaulted);
             check(|ir|::locals_at(@program, 1).defaulted);
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -1242,11 +1353,11 @@ public machine test_record_fields_keep_their_page_owner()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-            let first: u32 = pair.bindings[0].root_syms[0];
-            let second: u32 = pair.bindings[1].root_syms[0];
-            let mode: u32 = pair.bindings[1].root_syms[1];
+            let first: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 0);
+            let second: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0);
+            let mode: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1);
             check(first != second);
             check(program.field_count == 3);
             check(|ir|::record_for(@program, first) in |ir|::SourceRecord::Fields);
@@ -1270,6 +1381,7 @@ public machine test_record_fields_keep_their_page_owner()
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.field_count == 0);
             check(|ir|::record_for(@program, first) in |ir|::SourceRecord::Absent);
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
         }
     };
@@ -1293,7 +1405,7 @@ public machine test_cross_page_const_string_array_lowers_and_checks()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.const_string_literal_count == 1);
             check(program.literal_count == 6);
@@ -1303,14 +1415,21 @@ public machine test_cross_page_const_string_array_lowers_and_checks()
             check(|ir|::literal_bytes_at(@program, 3) == 0u8);
             check(|ir|::literal_bytes_at(@program, 4) == 100u8);
             check(|ir|::literal_bytes_at(@program, 5) == 101u8);
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             // Negative twin: out-of-range recorded byte span must fail closed.
             let bad: u32 = |ir|::append_recorded_bytes(@mutable program, 1u32, |types|::TYPE_U8, 0u32, 7u32);
             check(bad == |ir|::VALUE_NONE);
             check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -1932,7 +2051,7 @@ public machine test_structured_operand_identity_across_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(source, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 5);
             check(pair.prepared.specs.type_args_count == 2);
@@ -1943,7 +2062,12 @@ public machine test_structured_operand_identity_across_pages()
             check(|ir|::insts_at(@program, 6).arg_a == first.spec_id);
             check(|ir|::insts_at(@program, 9).arg_a == second.spec_id);
             check(|ir|::insts_at(@program, 12).arg_a == first.spec_id);
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             check(checked.checked_machine_count == 5);
@@ -1968,7 +2092,9 @@ public machine test_structured_operand_identity_across_pages()
                     check(|types|::structured_argument(@pair.symbols, @pair.typed.pool, pair.typed.pool.count) == |types|::TYPE_NONE);
                 }
             };
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -2185,7 +2311,7 @@ public machine test_closed_call_into_another_page()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(source, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 2);
             check(program.local_count == 1);
@@ -2194,11 +2320,18 @@ public machine test_closed_call_into_another_page()
             check(|ir|::insts_at(@program, 1).arg_a == |ir|::machines_at(@program, 1).spec_id);
             check(|ir|::locals_at(@program, 0).type_id == |types|::find_boolean(@pair.typed.pool, 8));
             check(|ir|::machines_at(@program, 1).return_type == |types|::find_boolean(@pair.typed.pool, 8));
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             check(checked.checked_machine_count == 2);
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -2245,24 +2378,25 @@ public machine test_only_installed_headers_can_be_omitted()
         },
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             prepare_pair(bytes, split, true, @mutable pair);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 1);
-            check(|ir|::machines_at(@program, 0).sym_id == pair.bindings[0].root_syms[0]);
+            check(|ir|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 0));
             prepare_pair(bytes, split, false, @mutable pair);
             let result: |lower|::ModuleResult = lower_pair(bytes, split, @mutable pair, @mutable program);
             match result {
                 |lower|::ModuleResult::Refused { source_id, refusal } -> {
                     check(source_id == 1);
                     check(refusal.kind == |ir|::LOWER_REFUSAL_MACHINE_SUPPLY);
-                    check(refusal.related_symbol == pair.bindings[1].root_syms[0]);
+                    check(refusal.related_symbol == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0));
                     check(refusal.kind == program.refusal.kind);
                     check(refusal.related_symbol == program.refusal.related_symbol);
                 },
                 _ -> check(false)
             };
             check(program.machine_count == 0);
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
         }
     };
@@ -2281,15 +2415,15 @@ public machine test_lower_calls_across_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             // Both pages use the same root and expression ordinals. The second
             // page must call h, not repeat f's call to g.
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(|ir|::is_ok(@program));
             check(program.machine_count == 3);
-            check(|ir|::machines_at(@program, 0).sym_id == pair.bindings[0].root_syms[1]);
-            check(|ir|::machines_at(@program, 1).sym_id == pair.bindings[1].root_syms[1]);
-            check(|ir|::machines_at(@program, 2).sym_id == pair.bindings[1].root_syms[2]);
+            check(|ir|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1));
+            check(|ir|::machines_at(@program, 1).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 1));
+            check(|ir|::machines_at(@program, 2).sym_id == |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 2));
             let group: u32 = |ir|::machines_at(@program, 1).spec_id;
             let handle: u32 = |ir|::machines_at(@program, 2).spec_id;
             check(group != 0);
@@ -2304,7 +2438,12 @@ public machine test_lower_calls_across_pages()
             check(|types|::expr_types_get(@pair.typed, 0) == |types|::TYPE_NONE);
             check(|prep|::expr_const_get(@pair.prepared, 0).kind == |prep|::CONST_NONE);
 
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             check(checked.checked_machine_count == 3);
@@ -2315,7 +2454,9 @@ public machine test_lower_calls_across_pages()
             check(!|checking|::is_admitted(@checked));
             check(checked.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 
-            pair.facts[1].ranges[0].generation = pair.facts[0].generation;
+            let ranges: @mutable [|prepare|::PreparedRange] = |dyn|::as_mut_slice::<|prepare|::PreparedRange>(@mutable pair.facts.ranges);
+            check(ranges.length == 2);
+            ranges[1].generation = ranges[0].generation;
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::InvalidPage);
             check(program.machine_count == 0);
             check(program.inst_count == 0);
@@ -2323,12 +2464,16 @@ public machine test_lower_calls_across_pages()
             check(|side|::expr_syms_get(@pair.symbols, 0) == |side|::SYMBOL_NONE);
             check(|types|::expr_types_get(@pair.typed, 0) == |types|::TYPE_NONE);
             check(|prep|::expr_const_get(@pair.prepared, 0).kind == |prep|::CONST_NONE);
-            pair.facts[1].ranges[0].generation = 6;
-            pair.bindings[1].root_syms[1] = 0;
+            let restored_ranges: @mutable [|prepare|::PreparedRange] = |dyn|::as_mut_slice::<|prepare|::PreparedRange>(@mutable pair.facts.ranges);
+            check(restored_ranges.length == 2);
+            restored_ranges[1].generation = 6;
+            |resolve_batch|::set_symbol(@mutable pair.symbols, pair.bindings[1].root_syms, 1, 0);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.machine_count == 0);
             check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -2515,7 +2660,7 @@ machine check_installed_calls(
             ..
         }
     ];
-    mutable program: |ir|::LoweredProgram;
+    mutable program: |ir|::LoweredProgram = test_program();
     match prepared_pair_create() {
         PreparedPairCreateOutcome::Failed -> {
             crash Trap;
@@ -2536,6 +2681,7 @@ machine check_installed_calls(
             prepared_pair_release(move pair);
         }
     };
+    |ir|::lowered_program_release(move program);
 
     machine check_module_intrinsic_file(
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
@@ -2593,7 +2739,7 @@ machine check_installed_calls(
 public machine test_installed_byte_words_preserve_view_offset_and_width()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    mutable program: |ir|::LoweredProgram = test_program();
     match prepared_pair_create() {
         PreparedPairCreateOutcome::Failed -> {
             crash Trap;
@@ -2606,6 +2752,7 @@ public machine test_installed_byte_words_preserve_view_offset_and_width()
             prepared_pair_release(move pair);
         }
     };
+    |ir|::lowered_program_release(move program);
 
     machine accesses(
         program: @|ir|::LoweredProgram,
@@ -2717,7 +2864,7 @@ public machine test_decoded_bytes_from_distinct_pages()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             // Both pages use the same root and expression ordinals. The second
             // page must call h, not repeat f's call to g.
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
@@ -2733,7 +2880,12 @@ public machine test_decoded_bytes_from_distinct_pages()
             check(|ir|::literal_bytes_at(@program, 1) == 10);
             check(|ir|::literal_bytes_at(@program, 2) == 66);
             check(|ir|::literal_bytes_at(@program, 3) == 67);
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(|checking|::is_admitted(@checked));
             let _e_dlen: @mutable [|packed|::DirectoryEntry] = |dyn|::as_mut_slice::<|packed|::DirectoryEntry>(@mutable pair.pages.entries);
@@ -2747,7 +2899,9 @@ public machine test_decoded_bytes_from_distinct_pages()
             check(program.literal_count == 0);
             check(program.inst_count == 0);
             check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -2884,7 +3038,7 @@ public machine test_lower_selected_rankings()
                                     },
                                     |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                         mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                        mutable program: |ir|::LoweredProgram;
+                                        mutable program: |ir|::LoweredProgram = test_program();
                                         check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
                                         |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
                                         check(|side|::is_ok(@symbols));
@@ -2907,6 +3061,7 @@ public machine test_lower_selected_rankings()
                                             }
                                         };
                                         |syntax|::parsed_text_release(move file);
+                                        |ir|::lowered_program_release(move program);
                                         |prep|::prepared_syntax_side_table_release(move prepared);
                                     }
                                 };
@@ -3187,24 +3342,33 @@ public machine test_lower_folded_ranking_pages()
         },
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             prepare_pair(bytes, split, false, @mutable pair);
             // Both upper bounds occupy the fifth expression slot, after the
             // subject, lower bound, and two operands. Only the first must fit u8.
-            check(pair.facts[0].expr_const[4].kind == |prep|::CONST_UINT);
-            check(pair.facts[0].expr_const[4].u64_val == 255);
-            check(pair.facts[1].expr_const[4].kind == |prep|::CONST_UINT);
-            check(pair.facts[1].expr_const[4].u64_val == 65535);
+            let first: |prepare|::PreparedPage = |prepare|::page_at(@pair.facts, 0);
+            let second: |prepare|::PreparedPage = |prepare|::page_at(@pair.facts, 1);
+            check(first.valid && first.start == 0 && first.expr_const.length > 4);
+            check(second.valid && second.expr_const.length > 4);
+            check(|page_rows|::at::<|prep|::ConstValue>(first.expr_const, 4).kind == |prep|::CONST_UINT);
+            check(|page_rows|::at::<|prep|::ConstValue>(first.expr_const, 4).u64_val == 255);
+            check(|page_rows|::at::<|prep|::ConstValue>(second.expr_const, 4).kind == |prep|::CONST_UINT);
+            check(|page_rows|::at::<|prep|::ConstValue>(second.expr_const, 4).u64_val == 65535);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 2);
-            pair.facts[0].expr_const[4] = |prep|::const_uint(256);
+            let invalid_values: @mutable [|prep|::ConstValue] = |dyn|::as_mut_slice::<|prep|::ConstValue>(@mutable pair.facts.expr_const);
+            check(invalid_values.length > 4);
+            invalid_values[4] = |prep|::const_uint(256);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.machine_count == 0);
             check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
-            pair.facts[0].expr_const[4] = |prep|::const_none();
+            let cleared_values: @mutable [|prep|::ConstValue] = |dyn|::as_mut_slice::<|prep|::ConstValue>(@mutable pair.facts.expr_const);
+            check(cleared_values.length > 4);
+            cleared_values[4] = |prep|::const_none();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.machine_count == 0);
             check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
         }
     };
@@ -3242,7 +3406,7 @@ machine check_catalog(
                                 },
                                 |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                     mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                    mutable program: |ir|::LoweredProgram;
+                                    mutable program: |ir|::LoweredProgram = test_program();
                                     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
                                     let roots: @|parser|::ParsedRootItems = @file.roots;
                                     check(roots.count == 2);
@@ -3312,6 +3476,7 @@ machine check_catalog(
                                     check(program.machine_count == 0);
                                     check(program.block_count == 0);
                                     |syntax|::parsed_text_release(move file);
+                                    |ir|::lowered_program_release(move program);
                                     |prep|::prepared_syntax_side_table_release(move prepared);
                                 }
                             };
@@ -3418,7 +3583,7 @@ public machine test_lower_refuses_foreign_ranking_handles()
                                 },
                                 |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                     mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                    mutable program: |ir|::LoweredProgram;
+                                    mutable program: |ir|::LoweredProgram = test_program();
                                     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
                                     |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
                                     check(|side|::is_ok(@symbols));
@@ -3456,6 +3621,7 @@ public machine test_lower_refuses_foreign_ranking_handles()
                                     check(program.machine_count == 0);
                                     check(program.block_count == 0);
                                     |syntax|::parsed_text_release(move file);
+                                    |ir|::lowered_program_release(move program);
                                     |prep|::prepared_syntax_side_table_release(move prepared);
                                 }
                             };
@@ -4126,13 +4292,13 @@ public machine test_scalar_alias_default_is_bound_to_the_declaring_page()
         PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
             mutable pair: PreparedPair = move pair_init;
             prepare_pair(bytes, split, false, @mutable pair);
-            mutable program: |ir|::LoweredProgram;
+            mutable program: |ir|::LoweredProgram = test_program();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.inst_count >= 2);
             check(|ir|::insts_at(@program, 0).op == |ir|::OP_CONST_UINT);
             check(|ir|::insts_at(@program, 1).op == |ir|::OP_STORE_LOCAL);
-            let size: u64 = pair.bindings[0].root_syms[0] as u64;
-            let wrong: u64 = pair.bindings[0].root_syms[1] as u64;
+            let size: u64 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 0) as u64;
+            let wrong: u64 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1) as u64;
             check(size > 0);
             check(wrong > 0);
             let size_slot: u64 = size - 1;
@@ -4146,10 +4312,17 @@ public machine test_scalar_alias_default_is_bound_to_the_declaring_page()
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.inst_count > 0);
             check(|ir|::insts_at(@program, 0).op == |ir|::OP_LOAD_LOCAL);
-            mutable checked: |verdict|::CheckedProgramVerdict;
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
             |checking|::check_lowered_program(@program, @mutable checked);
             check(!|checking|::is_admitted(@checked));
+            |ir|::lowered_program_release(move program);
             prepared_pair_release(move pair);
+            |verdict|::verdict_release(move checked);
         }
     };
 }
@@ -4631,8 +4804,8 @@ data MultiFileLowerWorkspace [linear] {
     imports: [|sources|::SourceImportBinding; 6];
     entry_binding: |resolve_batch|::ResolvedPage;
     bindings: [|resolve_batch|::ResolvedPage; 4];
-    typed_pages: [|type_batch|::TypedPage; 5];
-    facts: [|prepare|::PreparedPage; 5];
+    typed_pages: |type_batch|::TypedBatch;
+    facts: |prepare|::PreparedBatch;
     symbols: |side|::ResolvedSyntaxSideTable;
     typed: |types|::TypedSyntaxSideTable;
     prepared: |prep|::PreparedSyntaxSideTable;
@@ -4680,15 +4853,54 @@ machine multi_file_lower_workspace_create(
                                             MultiFileLowerWorkspaceCreateOutcome::Failed
                                         },
                                         |prep|::PreparedCreateOutcome::Ok { prepared } ->
-                                            MultiFileLowerWorkspaceCreateOutcome::Ok {
-                                                work: MultiFileLowerWorkspace {
-                                                    pages: move pages,
-                                                    entry_page: move entry_page,
-                                                    symbols: move symbols,
-                                                    typed: move typed,
-                                                    prepared: move prepared,
-                                                    ..
-                                                }
+                                            match |prepare|::create_batch() {
+                                                |prepare|::BatchAllocation::Failed -> {
+                                                    |prep|::prepared_syntax_side_table_release(move prepared);
+                                                    |types|::typed_syntax_side_table_release(move typed);
+                                                    |side|::resolved_syntax_side_table_release(move symbols);
+                                                    |syntax|::parsed_text_release(move entry_page);
+                                                    |packed|::block_release(move pages);
+                                                    MultiFileLowerWorkspaceCreateOutcome::Failed
+                                                },
+                                                |prepare|::BatchAllocation::Ready { storage as facts } ->
+                                                    match |ir|::lowered_program_create() {
+                                                        |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                                            |prepare|::release_batch(move facts);
+                                                            |prep|::prepared_syntax_side_table_release(move prepared);
+                                                            |types|::typed_syntax_side_table_release(move typed);
+                                                            |side|::resolved_syntax_side_table_release(move symbols);
+                                                            |syntax|::parsed_text_release(move entry_page);
+                                                            |packed|::block_release(move pages);
+                                                            MultiFileLowerWorkspaceCreateOutcome::Failed
+                                                        },
+                                                        |ir|::LoweredProgramCreateOutcome::Ok { program } ->
+                                                            match |type_batch|::create_batch() {
+                                                                |type_batch|::BatchAllocation::Failed -> {
+                                                                    |ir|::lowered_program_release(move program);
+                                                                    |prepare|::release_batch(move facts);
+                                                                    |prep|::prepared_syntax_side_table_release(move prepared);
+                                                                    |types|::typed_syntax_side_table_release(move typed);
+                                                                    |side|::resolved_syntax_side_table_release(move symbols);
+                                                                    |syntax|::parsed_text_release(move entry_page);
+                                                                    |packed|::block_release(move pages);
+                                                                    MultiFileLowerWorkspaceCreateOutcome::Failed
+                                                                },
+                                                                |type_batch|::BatchAllocation::Ready { storage as typed_pages } ->
+                                                                    MultiFileLowerWorkspaceCreateOutcome::Ok {
+                                                                        work: MultiFileLowerWorkspace {
+                                                                            pages: move pages,
+                                                                            entry_page: move entry_page,
+                                                                            symbols: move symbols,
+                                                                            typed: move typed,
+                                                                            prepared: move prepared,
+                                                                            facts: move facts,
+                                                                            program: move program,
+                                                                            typed_pages: move typed_pages,
+                                                                            ..
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
                                             }
                                     }
                                 }
@@ -4705,7 +4917,20 @@ machine multi_file_lower_workspace_release(
     work: MultiFileLowerWorkspace
 )
     reaches |vmem|::OsPageMemory {
-    let { pages, entry_page, symbols, typed, prepared, .. } = move work;
+    let {
+        pages,
+        entry_page,
+        symbols,
+        typed,
+        prepared,
+        facts,
+        typed_pages,
+        program,
+        ..
+    } = move work;
+    |ir|::lowered_program_release(move program);
+    |type_batch|::release_batch(move typed_pages);
+    |prepare|::release_batch(move facts);
     |prep|::prepared_syntax_side_table_release(move prepared);
     |types|::typed_syntax_side_table_release(move typed);
     |side|::resolved_syntax_side_table_release(move symbols);
@@ -4970,7 +5195,7 @@ machine check_default_call(
                 @work.bindings[..],
                 @mutable work.symbols,
                 @mutable work.typed,
-                @mutable work.typed_pages[..]
+                @mutable work.typed_pages
             );
             check_default_trait_outcome(outcome, valid, entry, @pool[..], @mutable work);
 
@@ -4989,14 +5214,15 @@ machine check_default_call(
         transition outcome {
             |type_batch|::ModuleResult::Complete -> {
                 check(valid);
-                |type_batch|::load_page(@work.typed_pages[0], @mutable work.typed);
+                let entry_types: |type_batch|::TypedPage = |type_batch|::page_at(@work.typed_pages, 0);
+                |type_batch|::load_page(@entry_types, @mutable work.typed);
                 let site: u64 = default_site(|types|::default_trait_applications_slice(@work.typed), 0);
                 let application: u32 = match site < work.typed.default_trait_applications.length {
                     true -> |types|::default_trait_applications_get(@work.typed, site),
                     false -> |types|::TYPE_NONE
                 };
                 check(|types|::type_kind(@work.typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
-                check(|types|::type_data_a(@work.typed.pool, application) == work.bindings[1].root_syms[2]);
+                check(|types|::type_data_a(@work.typed.pool, application) == |resolve_batch|::symbol_at(@work.symbols, work.bindings[1].root_syms, 2));
                 let first: u64 = |types|::type_data_b(@work.typed.pool, application) as u64;
                 match first < work.typed.pool.args.length {
                     false -> check(false),
@@ -5011,25 +5237,30 @@ machine check_default_call(
                     @work.entry_binding,
                     |packed|::tail(|packed|::view(@work.pages)),
                     @work.bindings[..],
-                    @work.typed_pages[..],
+                    @work.typed_pages,
                     @mutable work.symbols,
                     @mutable work.typed,
                     @mutable work.prepared,
-                    @mutable work.facts[..]
+                    @mutable work.facts
                 ) in |prepare|::ModuleResult::Complete);
-                let spec: u64 = match site < work.facts[0].calls.length {
-                    false -> 0,
-                    true ->
-                        match work.facts[0].calls[site].target {
-                            |prep|::CallTarget::Machine { spec as selected } -> selected as u64,
-                            _ -> 0
-                        }
+                let entry_facts: |prepare|::PreparedPage = |prepare|::page_at(@work.facts, 0);
+                check(entry_facts.valid);
+                let call: |prep|::PreparedCall = |page_rows|::at::<|prep|::PreparedCall>(entry_facts.calls, site);
+                let spec: u64 = match call.target {
+                    |prep|::CallTarget::Machine { spec as selected } -> selected as u64,
+                    _ -> {
+                        crash Trap;
+                    }
                 };
                 match spec > 0 && spec <= |prep|::MAX_SPECS && first < work.typed.pool.args.length {
                     false -> check(false),
                     true -> {
                         let start: u64 = |prep|::spec_arg_start_get(@work.prepared.specs, spec - 1) as u64;
-                        check(|prep|::spec_provider_get(@work.prepared.specs, spec - 1) == work.bindings[1].root_syms[3]);
+                        check(|prep|::spec_provider_get(@work.prepared.specs, spec - 1) == |resolve_batch|::symbol_at(
+                            @work.symbols,
+                            work.bindings[1].root_syms,
+                            3
+                        ));
                         check(|prep|::spec_arg_count_get(@work.prepared.specs, spec - 1) == 2);
                         check(|prep|::argument_type(@work.prepared.specs, start, |types|::sym_types_slice(@work.typed)) == |types|::pool_args_get(
                             @work.typed.pool,
@@ -5047,8 +5278,8 @@ machine check_default_call(
                     pool,
                     |packed|::tail(|packed|::view(@work.pages)),
                     @work.bindings[..],
-                    @work.typed_pages[..],
-                    @work.facts[..],
+                    @work.typed_pages,
+                    @work.facts,
                     @mutable work.symbols,
                     @mutable work.typed,
                     @mutable work.prepared,
@@ -5097,7 +5328,7 @@ machine check_imported_case(
                 @work.bindings[..],
                 @mutable work.symbols,
                 @mutable work.typed,
-                @mutable work.typed_pages[..]
+                @mutable work.typed_pages
             );
             match outcome {
                 |type_batch|::ModuleResult::Complete -> check(valid),
@@ -5126,9 +5357,9 @@ public machine test_resolve_imported_generic_alias_in_local_type()
         MultiFileLowerWorkspaceCreateOutcome::Ok { work as work_init } -> {
             mutable work: MultiFileLowerWorkspace = move work_init;
             resolve_imported_application(entry, supplier, @mutable pool[..], @mutable work);
-            let alias: u32 = work.bindings[1].root_syms[0];
+            let alias: u32 = |resolve_batch|::symbol_at(@work.symbols, work.bindings[1].root_syms, 0);
             check(alias != 0);
-            check(refers_to(@work.entry_binding.type_syms[..], alias, 0));
+            check(refers_to(|resolve_batch|::symbols(@work.symbols, work.entry_binding.type_syms), alias, 0));
 
             multi_file_lower_workspace_release(move work);
         }
@@ -5450,9 +5681,6 @@ machine publish_imported_files(
     check(|batch|::parse_selected(files, bytes, @all, first_page, @mutable work.pages) in |batch|::BatchResult::Complete);
     check(|packed|::read(|packed|::view(@work.pages), 0, @mutable work.entry_page));
     let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-    mutable checked: |verdict|::CheckedProgramVerdict;
-    mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
-    mutable artifact: [u8; 32768];
     let lowered: |lower|::ImportedBatchResult = |lower|::lower_imported_batch(
         entry,
         files[0],
@@ -5463,8 +5691,8 @@ machine publish_imported_files(
         @mutable work.imports[..],
         @mutable work.entry_binding,
         @mutable work.bindings[..files.length - 1],
-        @mutable work.typed_pages[..files.length],
-        @mutable work.facts[..files.length],
+        @mutable work.typed_pages,
+        @mutable work.facts,
         @mutable work.symbols,
         @mutable work.typed,
         @mutable work.prepared,
@@ -5472,8 +5700,19 @@ machine publish_imported_files(
     );
     transition lowered {
         |lower|::ImportedBatchResult::Complete { import_count } -> {
+            mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                |verdict|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+            };
+            mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+            mutable artifact: [u8; 32768];
             transition check_program_page_backed(@work.program, @mutable checked) {
-                false -> |lower|::PublishedBatchResult::CheckFailed,
+                false -> {
+                    |verdict|::verdict_release(move checked);
+                    |lower|::PublishedBatchResult::CheckFailed
+                },
                 true -> {
                     let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
                         @work.program,
@@ -5483,6 +5722,7 @@ machine publish_imported_files(
                         @mutable publication,
                         @mutable artifact[..]
                     );
+                    |verdict|::verdict_release(move checked);
                     transition published.result.ok && published.result.written > 0 {
                         true ->
                             |lower|::PublishedBatchResult::Complete {
@@ -5890,7 +6130,7 @@ public machine test_prepared_layout_survives_record_lowering()
                                 },
                                 |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                     mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                    mutable output: |ir|::LoweredProgram;
+                                    mutable output: |ir|::LoweredProgram = test_program();
                                     |side|::init_side_table(@mutable resolved);
                                     |types|::init_typed_side_table(@mutable typed);
                                     |prep|::init_prepared_side_table(@mutable prepared);
@@ -6074,6 +6314,7 @@ public machine test_prepared_layout_survives_record_lowering()
                                     check(output.record_plans.placement_count == 0);
                                     check(output.record_plans.retired_count == 0);
                                     |syntax|::parsed_text_release(move parsed);
+                                    |ir|::lowered_program_release(move output);
                                     |prep|::prepared_syntax_side_table_release(move prepared);
                                 }
                             };

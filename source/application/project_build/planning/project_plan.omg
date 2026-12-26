@@ -41,7 +41,6 @@ use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as executio
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/inputs/build_sources.omg;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
@@ -384,8 +383,8 @@ public machine lower_resolved(
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     workspace: @mutable |frontend|::Stage06Workspace
@@ -405,7 +404,7 @@ public machine lower_resolved(
     );
     transition typed_result {
         |typing|::ModuleResult::Complete ->
-            match lower_batch(inputs, additional, additional_bindings, @typed_pages[..], prepared_pages, scratch, product_pool, workspace) {
+            match lower_batch(inputs, additional, additional_bindings, @$typed_pages, prepared_pages, scratch, product_pool, workspace) {
                 BatchStep::Failed { reason } -> ProductStep::BatchFailure { reason: reason },
                 BatchStep::Ready -> ProductStep::Ready
             },
@@ -415,13 +414,15 @@ public machine lower_resolved(
 
 public machine load_entry_from_slabs(
     entry_binding: @|resolver|::ResolvedPage,
-    typed_pages: @[|typing|::TypedPage],
-    prepared_pages: @[|preparation|::PreparedPage],
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @|preparation|::PreparedBatch,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck {
+    let entry_types: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
+    let entry: |preparation|::PreparedPage = |preparation|::page_at(prepared_pages, 0);
     transition {
-        typed_pages.length == 0 || prepared_pages.length == 0 -> SourceCheck::InvalidImports,
-        !|frontend|::load_application_entry(entry_binding, @typed_pages[0], @prepared_pages[0], workspace) -> SourceCheck::InvalidImports,
+        !entry_types.valid || !entry.valid -> SourceCheck::InvalidImports,
+        !|frontend|::load_application_entry(entry_binding, @entry_types, @entry, workspace) -> SourceCheck::InvalidImports,
         _ -> SourceCheck::Pending
     }
 }
@@ -555,8 +556,8 @@ public machine advance(
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @mutable [u8],
@@ -684,8 +685,8 @@ public machine evaluate_child(
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
@@ -770,8 +771,8 @@ machine evaluate_retained(
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     dec_scratch: @mutable [u8],
@@ -831,8 +832,8 @@ machine evaluate_captured(
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     dec_scratch: @mutable [u8],
@@ -903,8 +904,8 @@ machine evaluate_stage(
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     dec_scratch: @mutable [u8],
@@ -955,7 +956,7 @@ machine evaluate_stage(
                                     inputs,
                                     additional,
                                     @additional_bindings[..],
-                                    @typed_pages[..],
+                                    @$typed_pages,
                                     prepared_pages,
                                     scratch,
                                     @product_pool[..],
@@ -1005,7 +1006,7 @@ public machine analyze_stage(
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
@@ -1056,8 +1057,8 @@ machine prepare_selected(
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @[|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -1090,8 +1091,8 @@ public machine lower_batch(
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @[|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
@@ -1106,8 +1107,8 @@ public machine lower_with_adapters(
     inputs: @mutable |build_sources|::Workspace,
     page_additional: @|packed|::Block,
     page_additional_bindings: @[|resolver|::ResolvedPage],
-    page_typed_pages: @[|typing|::TypedPage],
-    page_prepared_pages: @mutable [|preparation|::PreparedPage],
+    page_typed_pages: @|typing|::TypedBatch,
+    page_prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -1117,11 +1118,11 @@ public machine lower_with_adapters(
     crashes? Trap {
     let additional: |packed|::View = |packed|::view(page_additional);
     let additional_bindings: @[|resolver|::ResolvedPage] = @page_additional_bindings[..];
-    let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
+    let typed_pages: @|typing|::TypedBatch = page_typed_pages;
     let count: u64 = |build_sources|::additional_count(inputs);
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
-    let prepared_pages: @mutable [|preparation|::PreparedPage] = @mutable page_prepared_pages[..];
+    let prepared_pages: @mutable |preparation|::PreparedBatch = page_prepared_pages;
     transition {
         inputs.prepared.file_count == 0 || length > used || used > product_pool.length -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
@@ -1149,8 +1150,8 @@ machine lower_pages(
     additional: @|packed|::Block,
     count: u64,
     additional_bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @[|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     adapters: @[|adapter_requests|::Request],
     scratch: @mutable |slab_views|::Scratch
@@ -1159,12 +1160,7 @@ machine lower_pages(
     crashes? Trap {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
-    let saved_types_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable scratch.saved_types);
-    let saved_facts_slice: @mutable [|preparation|::PreparedPage] = |vm_pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable scratch.saved_facts);
-    let types_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable scratch.types);
-    let facts_slice: @mutable [|preparation|::PreparedPage] = |vm_pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable scratch.facts);
-    transition length > used || used > inputs_pool.length || saved_types_slice.length == 0u64 || saved_facts_slice.length == 0u64 || types_slice.length == 0u64
-            || facts_slice.length == 0u64 {
+    transition length > used || used > inputs_pool.length {
         true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         false -> {
             let additional_view: |packed|::View = |packed|::prefix(|packed|::view(additional), count);
@@ -1179,10 +1175,8 @@ machine lower_pages(
                 @mutable frontend_workspace.prepared,
                 prepared_pages,
                 adapters,
-                @mutable saved_types_slice[0u64],
-                @mutable scratch.parsed,
-                @mutable types_slice[0u64],
-                @mutable facts_slice[0u64]
+                @mutable scratch.saved_types,
+                @mutable scratch.parsed
             );
             transition result in |preparation|::ModuleResult::Complete {
                 true -> {
@@ -1194,16 +1188,14 @@ machine lower_pages(
                         additional_view,
                         additional_bindings,
                         typed_pages,
-                        @prepared_pages[..],
+                        @$prepared_pages,
                         @mutable frontend_workspace.resolved,
                         @mutable frontend_workspace.typed,
                         @mutable frontend_workspace.prepared,
                         @mutable frontend_workspace.lowered,
-                        @mutable saved_types_slice[0u64],
-                        @mutable saved_facts_slice[0u64],
-                        @mutable scratch.parsed,
-                        @mutable types_slice[0u64],
-                        @mutable facts_slice[0u64]
+                        @mutable scratch.saved_types,
+                        @mutable scratch.saved_facts,
+                        @mutable scratch.parsed
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
                         true -> BatchStep::Ready,
@@ -1722,8 +1714,8 @@ public machine check_snapshot(
     target: u8,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
@@ -1793,8 +1785,8 @@ machine prepare_snapshot(
     inventory: @[|member|::Entry],
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable [|typing|::TypedPage],
-    prepared_pages: @mutable [|preparation|::PreparedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
@@ -1861,7 +1853,7 @@ machine prepare_snapshot(
                                 !(lower_resolved(pages, additional, @additional_bindings[..], typed_pages, prepared_pages, scratch, @product_pool[..], checked) in ProductStep::Ready) ->
                                     |bound|::Preparation::InvalidSources,
                                 _ -> {
-                                    let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @typed_pages[..], @prepared_pages[..], checked);
+                                    let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @$typed_pages, @$prepared_pages, checked);
                                     check_bound_member(
                                         loaded,
                                         inputs,

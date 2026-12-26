@@ -27,7 +27,7 @@ use {psi_tokens}/compact.omg as tokens;
 // coordinate, symbol ID, body statement span, and whether generic/comptime
 // specialization requires retaining its body AST/side-table entries.
 public data StreamMachineEntry [copy] {
-    root_index: u32;
+    root_index: u64;
     symbol: u32;
     statements: |rel|::PageHandleSpan;
     retain_body_ast: bool8;
@@ -280,7 +280,7 @@ machine build_manifest(
                             let ok: bool8 = |dyn|::push_in_place::<StreamMachineEntry>(
                                 @mutable manifest.entries,
                                 StreamMachineEntry {
-                                    root_index: index as u32,
+                                    root_index: index,
                                     symbol: root_syms[index],
                                     statements: declaration.statements,
                                     retain_body_ast: requires_body_retention(declaration)
@@ -527,11 +527,11 @@ public machine stream_compile_file(
                     false -> StreamResult::InvalidInput,
                     true -> {
                         let entry: StreamMachineEntry = entries_ro[index];
-                        let root_idx: u64 = entry.root_index as u64;
-                        transition root_idx < parsed.roots.items.length {
+                        let root_index: u64 = entry.root_index;
+                        transition root_index < parsed.roots.items.length {
                             false -> StreamResult::InvalidInput,
                             true -> {
-                                let step: StreamResult = match |parser|::root_items_get(@parsed.roots, root_idx) {
+                                let step: StreamResult = match |parser|::root_items_get(@parsed.roots, root_index) {
                                     |parser|::Root::Machine { declaration } ->
                                         stream_one_machine(source, parsed, member_count, declaration, entry, scratch, program),
                                     _ -> StreamResult::Complete

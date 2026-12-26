@@ -4,7 +4,6 @@ use {build_entry}/publication_inputs.omg as retained_inputs;
 // the author symbol from Build and the requirement symbol from Product.
 use admission/product_pages.omg;
 use {build_entry}/product/group_imports.omg;
-use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
@@ -116,7 +115,7 @@ machine select(
     let members: u64 = roots.used as u64;
     let names: u64 = parsed.used as u64;
     transition {
-        root == count || count > parsed.items.length || count > binding.root_syms.length -> 0,
+        root == count || count > parsed.items.length || count != |resolution|::symbols(@product.resolved, binding.root_syms).length -> 0,
         imports > roots.imports.length || members > roots.members.length || names > parsed.members.length -> 0,
         _ -> {
             let item: |parser|::Root = |parser|::root_items_get(parsed, root);
@@ -152,7 +151,7 @@ machine select(
                         @product.resolved,
                         @product.typed,
                         @parsed.tables.text,
-                        @binding.root_syms[..count],
+                        |resolution|::symbols(@product.resolved, binding.root_syms),
                         root,
                         declaration,
                         @parsed.signatures,
@@ -1024,11 +1023,10 @@ machine additional<'a>(
     fixture: bool8,
     parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> Operands {
-    mutable types: |typing|::TypedPage;
-    mutable facts: |preparation|::PreparedPage;
+    let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, slot);
     transition {
         slot == 0 || slot > pages.bindings.length || slot >= pages.files.length -> Operands { .. },
-        !|product_pages|::read(pages, slot, parsed_scratch, @mutable types, @mutable facts) -> Operands { .. },
+        !|product_pages|::read(pages, slot, parsed_scratch) -> Operands { .. },
         _ ->
             operands(
                 session,

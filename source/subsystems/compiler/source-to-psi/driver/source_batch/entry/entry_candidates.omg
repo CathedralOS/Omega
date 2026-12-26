@@ -13,12 +13,16 @@ use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg as contrac
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
+use driver/source_batch/stages/type_source_batch.omg as pages;
+
 public data Workspace [linear] {
     // Only valid on Selected. Refers to the original source inventory.
     file_index: u64;
     page: |syntax|::ParsedText;
     symbols: |resolve|::ResolvedSyntaxSideTable;
     candidates: |dyn|::DynamicBuffer<|contracts|::BoundaryTraitCandidate>;
+    record_types: |pages|::TypedBatch;
+    provider_types: |pages|::TypedBatch;
 }
 
 public data WorkspaceCreateOutcome {
@@ -38,13 +42,37 @@ machine allocate_candidates_for(
             WorkspaceCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as candidates } ->
-            WorkspaceCreateOutcome::Ok {
-                workspace: Workspace {
-                    file_index: 0u64,
-                    page: move page,
-                    symbols: move symbols,
-                    candidates: move candidates
-                }
+            match |pages|::create_batch() {
+                |pages|::BatchAllocation::Failed -> {
+                    |dyn|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
+                    |rside|::resolved_syntax_side_table_release(move symbols);
+                    |syntax|::parsed_text_release(move page);
+                    WorkspaceCreateOutcome::Failed
+                },
+
+                |pages|::BatchAllocation::Ready { storage as record_types } ->
+                    match |pages|::create_batch() {
+                        |pages|::BatchAllocation::Failed -> {
+                            |pages|::release_batch(move record_types);
+                            |dyn|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
+                            |rside|::resolved_syntax_side_table_release(move symbols);
+                            |syntax|::parsed_text_release(move page);
+                            WorkspaceCreateOutcome::Failed
+                        },
+
+                        |pages|::BatchAllocation::Ready { storage as provider_types } ->
+                            WorkspaceCreateOutcome::Ok {
+                                workspace: Workspace {
+                                    file_index: 0u64,
+                                    page: move page,
+                                    symbols: move symbols,
+
+                                    record_types: move record_types,
+                                    provider_types: move provider_types,
+                                    candidates: move candidates
+                                }
+                            }
+                    }
             }
     }
 }
@@ -70,7 +98,16 @@ public machine workspace_release(
     workspace: Workspace
 )
     reaches |vm|::OsPageMemory {
-    let { file_index as _, page, symbols, candidates } = move workspace;
+    let {
+        file_index as _,
+        page,
+        symbols,
+        candidates,
+        record_types,
+        provider_types
+    } = move workspace;
+    |pages|::release_batch(move provider_types);
+    |pages|::release_batch(move record_types);
     |dyn|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
     |rside|::resolved_syntax_side_table_release(move symbols);
     |syntax|::parsed_text_release(move page);

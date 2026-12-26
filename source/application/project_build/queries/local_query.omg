@@ -143,7 +143,7 @@ machine prepare(
                         scratch,
                         @scratch_slabs.additional,
                         |page_slabs|::slice_resolved(@scratch_slabs.additional_bindings),
-                        |page_slabs|::borrow_typed(@mutable scratch_slabs.typed_pages),
+                        @mutable scratch_slabs.typed_pages,
                         @mutable scratch_slabs.scratch,
                         |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
                         @mutable product.resolved,
@@ -179,7 +179,7 @@ machine answer(
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates? {
-    let typed_pages: @[|typing|::TypedPage] = |page_slabs|::slice_typed(@scratch_slabs.typed_pages);
+    let typed_pages: @|typing|::TypedBatch = @scratch_slabs.typed_pages;
     answer_with_typed_pages(
         activation_id,
         serial,
@@ -216,7 +216,7 @@ machine answer_with_typed_pages(
     joined: |pages|::Pages,
     scratch: @|sources|::Workspace,
     scratch_pool: @[u8],
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     encoded: @mutable [u8],
@@ -231,8 +231,9 @@ machine answer_with_typed_pages(
     transition joined {
         |pages|::Pages::Refused -> refuse(execution, vm, session_buffers),
         |pages|::Pages::Joined { build, member, used } -> {
+            let entry_types: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
             transition {
-                used > scratch_pool.length || scratch.prepared.file_count == 0 || typed_pages.length == 0 -> refuse(execution, vm, session_buffers),
+                used > scratch_pool.length || scratch.prepared.file_count == 0 || !entry_types.valid -> refuse(execution, vm, session_buffers),
                 length == 0 || length > execution.product_text.length || length > work.source.name.length -> refuse(execution, vm, session_buffers),
                 _ -> {
                     match work.source.activation == 0 {
@@ -256,7 +257,7 @@ machine answer_with_typed_pages(
                         member,
                         @scratch_pool[..used],
                         @scratch.entry_binding,
-                        @typed_pages[0],
+                        @entry_types,
                         work,
                         product,
                         encoded,
@@ -376,7 +377,7 @@ machine drive_step(
         roots,
         build,
         @build_slabs.additional,
-        |page_slabs|::slice_typed(@build_slabs.typed_pages),
+        @build_slabs.typed_pages,
         |page_slabs|::slice_bytes(@build_slabs.product_pool),
         @mutable scratch_slabs.scratch.parsed,
         @mutable work.imports
@@ -521,7 +522,7 @@ machine drive_step_with_additional<'a>(
                                                 joined,
                                                 scratch,
                                                 |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
-                                                |page_slabs|::slice_typed(@scratch_slabs.typed_pages),
+                                                @scratch_slabs.typed_pages,
                                                 work,
                                                 product,
                                                 encoded,

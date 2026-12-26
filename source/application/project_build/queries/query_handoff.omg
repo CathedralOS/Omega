@@ -125,14 +125,14 @@ public machine observe(
 machine additional(
     page_additional: @|packed|::Block,
     page_additional_bindings: @[|resolver|::ResolvedPage],
-    page_typed_pages: @[|typing|::TypedPage],
+    page_typed_pages: @|typing|::TypedBatch,
     scratch: @mutable |page_slabs|::Scratch,
     index: u64,
     count: u64
 ) -> bool8
     requires index <= count {
     let additional_bindings: @[|resolver|::ResolvedPage] = @page_additional_bindings[..];
-    let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
+    let typed_pages: @|typing|::TypedBatch = page_typed_pages;
     additional_loop(@mutable scratch.parsed, page_additional, additional_bindings, typed_pages, index, count)
 }
 
@@ -140,7 +140,7 @@ machine additional_loop(
     restored: @mutable |syntax|::ParsedText,
     additional_pages: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     index: u64,
     count: u64
 ) -> bool8
@@ -161,18 +161,19 @@ public machine checked_pages(
     inputs: @|sources|::Workspace,
     page_additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
-    page_typed_pages: @[|typing|::TypedPage],
+    page_typed_pages: @|typing|::TypedBatch,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @[u8]
 ) -> bool8 {
     let count: u64 = inputs.requests.local_count;
-    let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
+    let typed_pages: @|typing|::TypedBatch = page_typed_pages;
     transition {
-        count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > product_pool.length || typed_pages.length == 0 ->
+        count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > product_pool.length || typed_pages.ranges.length == 0 ->
             false,
         // Only the entry can own the queried member. Imported
         // pages contribute declarations, never a substitute owner.
-        !inputs.entry_binding.headers_only || !typed_pages[0].headers_only || typed_pages[0].member_owner != inputs.entry_binding.member_owner -> false,
+        !inputs.entry_binding.headers_only || !|typing|::identity(typed_pages, 0).present || !|typing|::identity(typed_pages, 0).headers_only || |typing|::identity(typed_pages, 0).member_owner != inputs.entry_binding.member_owner ->
+            false,
         inputs.requests.package_count != 0 || !|pages|::record_page(product) -> false,
         _ -> additional(page_additional, additional_bindings, page_typed_pages, scratch, 0, count)
     }

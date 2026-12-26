@@ -1896,7 +1896,7 @@ public machine test_binding_conflict_stops_before_typing()
     };
 }
 
-public machine test_full_root_page_reaches_lowering()
+public machine test_growing_root_page_reaches_lowering()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     match |envelope|::stage05_workspace_create() {
@@ -1905,22 +1905,20 @@ public machine test_full_root_page_reaches_lowering()
         },
         |envelope|::Stage05WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage05Workspace = move workspace_init;
-            mutable source: [u8; 16384];
-            let capacity: u64 = workspace.parsed.roots.items.length;
-            // Put the dependent declaration and its caller in the last two
-            // slots so lowering exercises the entire production symbol page.
-            let prefix: u64 = constants(@mutable source[..], 0, capacity - 2);
+            mutable source: [u8; 20000];
+            // Resolve and lower both declarations beyond the old 768-root limit.
+            let prefix: u64 = constants(@mutable source[..], 0, 805);
             let full: u64 = |src|::append_bytes(@mutable source[..], prefix, "const LAST: u64 = C1 + 1u64; machine read_last() -> u64 { LAST }");
 
-            // Overflow must clear the partial file before the same workspace is reused.
-            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const EXTRA: u64 = 0u64;");
+            // A refused final declaration must clear the grown page before reuse.
+            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "public public const EXTRA: u64 = 0u64;");
             require_ok(extra > full);
             require_ok(extra < source.length);
-            require_ok(|syntax|::parse_text(@source[..extra], @mutable workspace.parsed) in |syntax|::ParseResult::Incomplete);
+            require_ok(|syntax|::parse_text(@source[..extra], @mutable workspace.parsed) in |syntax|::ParseResult::Parse);
             require_ok(workspace.parsed.roots.count == 0);
             require_ok(workspace.parsed.roots.tables.expressions.count == 0);
             require_ok(|envelope|::parse_through_lower_text(@source[..full], @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
-            require_ok(workspace.parsed.roots.count == capacity);
+            require_ok(workspace.parsed.roots.count == 807);
             require_ok(workspace.lowered.machine_count == 1u32);
             require_ok(workspace.lowered.inst_count == 1u32);
             require_ok(|lpir|::insts_at(@workspace.lowered, 0).op == |envelope|::STAGE05_OP_CONST_UINT);
@@ -4092,10 +4090,19 @@ public machine test_build_selected_application_entry()
 
             // An unbound batch cannot inherit the checked entry from this source.
             mutable binding: |resolution|::ResolvedPage;
-            mutable types: |typing|::TypedPage;
-            mutable facts: |preparation|::PreparedPage;
+            mutable empty_types: |typing|::TypedBatch = match |typing|::create_batch() {
+                |typing|::BatchAllocation::Failed -> {
+                    crash Trap;
+                },
+                |typing|::BatchAllocation::Ready { storage as created_types } -> move created_types
+            };
+            let types: |typing|::TypedPage = |typing|::page_at(@empty_types, 0);
+            let empty_constants: [|pside|::ConstValue; 0] = [];
+            let empty_calls: [|pside|::PreparedCall; 0] = [];
+            let facts: |preparation|::PreparedPage = |preparation|::PreparedPage { expr_const: @empty_constants[..], calls: @empty_calls[..], .. };
             require_ok(|envelope|::has_checked_application_entry(@workspace, "main"));
             require_ok(!|envelope|::load_application_entry(@binding, @types, @facts, @mutable workspace));
+            |typing|::release_batch(move empty_types);
             require_ok(!|envelope|::has_checked_application_entry(@workspace, "main"));
             let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
                 "main",

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
@@ -137,9 +138,10 @@ machine emit_atomic_struct_row(
                 ..
             };
             workspace.input.op_count = op_slot + 1u64;
-            match event_tag != |ext_enc|::ATOMIC_EVENT_LOAD && place.id > 0u64 && place.id <= workspace.changed_homes.length {
+            match event_tag != |ext_enc|::ATOMIC_EVENT_LOAD && place.id > 0u64 && place.id <= arenas.block.changed_homes.length {
                 true -> {
-                    workspace.changed_homes[place.id - 1u64] = true;
+                    let changes: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                    changes[place.id - 1u64] = true;
                 },
                 false -> {}
             };

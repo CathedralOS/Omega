@@ -30,6 +30,56 @@ public data Stage07TranslationArenas [linear] {
     local_val: |dyn|::DynamicBuffer<u64>;
     local_types: |dyn|::DynamicBuffer<u16>;
     pending: |roots|::PendingTables;
+    block: BlockScratch;
+}
+
+// Each translation owns a fresh place numbering. A join reuses the
+// marks from the previous block after clearing only the touched prefix.
+public data BlockScratch [linear] {
+    changed_homes: |dyn|::DynamicBuffer<bool8>;
+    join_moved: |dyn|::DynamicBuffer<bool8>;
+    block_byte_values: |dyn|::DynamicBuffer<u64>;
+    dirty_join_place_count: u64;
+    block_byte_values_dirty: bool8;
+}
+
+data BlockAllocation {
+    case Ready(block: BlockScratch);
+    case Failed;
+}
+
+machine create_block_scratch(
+    place_slots: u64
+) -> BlockAllocation
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<bool8>(place_slots) {
+        |dyn|::CreateOutcome::Failed -> BlockAllocation::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as changed_homes } ->
+            match |dyn|::allocate_zeroed::<bool8>(place_slots) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move changed_homes);
+                    BlockAllocation::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as join_moved } ->
+                    // One constant ID per possible u8, shared within a block.
+                    match |dyn|::allocate_zeroed::<u64>(256u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<bool8>(move join_moved);
+                            |dyn|::release::<bool8>(move changed_homes);
+                            BlockAllocation::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as block_byte_values } ->
+                            BlockAllocation::Ready {
+                                block: BlockScratch {
+                                    changed_homes: move changed_homes,
+                                    join_moved: move join_moved,
+                                    block_byte_values: move block_byte_values,
+                                    ..
+                                }
+                            }
+                    }
+            }
+    }
 }
 
 public data TranslationArenasCreateOutcome {
@@ -165,7 +215,8 @@ public machine create(
     local_count: u64,
     type_count: u64,
     machine_count: u64,
-    max_machine_blocks: u64
+    max_machine_blocks: u64,
+    place_slots: u64
 ) -> TranslationArenasCreateOutcome
     reaches |vm|::OsPageMemory {
     let inst_cap: u64 = clamp_min_one(inst_count);
@@ -175,10 +226,11 @@ public machine create(
     let block_cap: u64 = clamp_min_one(max_machine_blocks);
     match |boolean_edges|::create(block_cap) {
         |boolean_edges|::LayoutCreateOutcome::Failed -> TranslationArenasCreateOutcome::Failed,
-        |boolean_edges|::LayoutCreateOutcome::Ok { layout } -> with_ownership(move layout, inst_cap, local_cap, type_cap, machine_cap, block_cap)
+        |boolean_edges|::LayoutCreateOutcome::Ok { layout } -> with_ownership(place_slots, move layout, inst_cap, local_cap, type_cap, machine_cap, block_cap)
     }
 
     machine with_ownership(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         inst_cap: u64,
         local_cap: u64,
@@ -193,11 +245,12 @@ public machine create(
                 TranslationArenasCreateOutcome::Failed
             },
             |cleanup|::ParameterFlowCreateOutcome::Ok { flow as ownership } ->
-                with_storage_types(move layout, move ownership, inst_cap, local_cap, type_cap, machine_cap)
+                with_storage_types(place_slots, move layout, move ownership, inst_cap, local_cap, type_cap, machine_cap)
         }
     }
 
     machine with_storage_types(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         inst_cap: u64,
@@ -213,11 +266,12 @@ public machine create(
                 TranslationArenasCreateOutcome::Failed
             },
             |storage|::TypeMapCreateOutcome::Ok { map as storage_types } ->
-                with_callbacks(move layout, move ownership, move storage_types, inst_cap, local_cap, machine_cap)
+                with_callbacks(place_slots, move layout, move ownership, move storage_types, inst_cap, local_cap, machine_cap)
         }
     }
 
     machine with_callbacks(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -234,11 +288,12 @@ public machine create(
                 TranslationArenasCreateOutcome::Failed
             },
             |callbacks|::BindingsCreateOutcome::Ok { bindings as callbacks } ->
-                with_callers(move layout, move ownership, move storage_types, move callbacks, inst_cap, local_cap, machine_cap)
+                with_callers(place_slots, move layout, move ownership, move storage_types, move callbacks, inst_cap, local_cap, machine_cap)
         }
     }
 
     machine with_callers(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -257,11 +312,12 @@ public machine create(
                 TranslationArenasCreateOutcome::Failed
             },
             |dyn|::CreateOutcome::Ok { buffer as callers } ->
-                with_value_places(move layout, move ownership, move storage_types, move callbacks, move callers, inst_cap, local_cap)
+                with_value_places(place_slots, move layout, move ownership, move storage_types, move callbacks, move callers, inst_cap, local_cap)
         }
     }
 
     machine with_value_places(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -281,11 +337,22 @@ public machine create(
                 TranslationArenasCreateOutcome::Failed
             },
             |dyn|::CreateOutcome::Ok { buffer as value_places } ->
-                with_last_storage_use(move layout, move ownership, move storage_types, move callbacks, move callers, move value_places, inst_cap, local_cap)
+                with_last_storage_use(
+                    place_slots,
+                    move layout,
+                    move ownership,
+                    move storage_types,
+                    move callbacks,
+                    move callers,
+                    move value_places,
+                    inst_cap,
+                    local_cap
+                )
         }
     }
 
     machine with_last_storage_use(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -308,6 +375,7 @@ public machine create(
             },
             |dyn|::CreateOutcome::Ok { buffer as last_storage_use } ->
                 with_needs_value(
+                    place_slots,
                     move layout,
                     move ownership,
                     move storage_types,
@@ -322,6 +390,7 @@ public machine create(
     }
 
     machine with_needs_value(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -346,6 +415,7 @@ public machine create(
             },
             |dyn|::CreateOutcome::Ok { buffer as needs_value } ->
                 with_local_places(
+                    place_slots,
                     move layout,
                     move ownership,
                     move storage_types,
@@ -361,6 +431,7 @@ public machine create(
     }
 
     machine with_local_places(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -387,6 +458,7 @@ public machine create(
             },
             |dyn|::CreateOutcome::Ok { buffer as local_places } ->
                 with_val_remap(
+                    place_slots,
                     move layout,
                     move ownership,
                     move storage_types,
@@ -403,6 +475,7 @@ public machine create(
     }
 
     machine with_val_remap(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -431,6 +504,7 @@ public machine create(
             },
             |dyn|::CreateOutcome::Ok { buffer as val_remap } ->
                 with_val_types(
+                    place_slots,
                     move layout,
                     move ownership,
                     move storage_types,
@@ -448,6 +522,7 @@ public machine create(
     }
 
     machine with_val_types(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -478,6 +553,7 @@ public machine create(
             },
             |dyn|::CreateOutcome::Ok { buffer as val_types } ->
                 with_local_val(
+                    place_slots,
                     move layout,
                     move ownership,
                     move storage_types,
@@ -495,6 +571,7 @@ public machine create(
     }
 
     machine with_local_val(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -526,6 +603,7 @@ public machine create(
             },
             |dyn|::CreateOutcome::Ok { buffer as local_val } ->
                 with_local_types(
+                    place_slots,
                     move layout,
                     move ownership,
                     move storage_types,
@@ -544,6 +622,7 @@ public machine create(
     }
 
     machine with_local_types(
+        place_slots: u64,
         layout: |boolean_edges|::Layout,
         ownership: |cleanup|::ParameterFlow,
         storage_types: |storage|::TypeMap,
@@ -594,23 +673,44 @@ public machine create(
                         TranslationArenasCreateOutcome::Failed
                     },
                     |roots|::PendingTablesOutcome::Ok { tables as pending } ->
-                        TranslationArenasCreateOutcome::Ok {
-                            arenas: Stage07TranslationArenas {
-                                layout: move layout,
-                                ownership: move ownership,
-                                storage_types: move storage_types,
-                                callbacks: move callbacks,
-                                callers: move callers,
-                                value_places: move value_places,
-                                last_storage_use: move last_storage_use,
-                                needs_value: move needs_value,
-                                local_places: move local_places,
-                                val_remap: move val_remap,
-                                val_types: move val_types,
-                                local_val: move local_val,
-                                local_types: move local_types,
-                                pending: move pending
-                            }
+                        match create_block_scratch(place_slots) {
+                            BlockAllocation::Failed -> {
+                                |roots|::pending_tables_release(move pending);
+                                |dyn|::release::<u16>(move local_types);
+                                |dyn|::release::<u64>(move local_val);
+                                |dyn|::release::<u16>(move val_types);
+                                |dyn|::release::<u64>(move val_remap);
+                                |dyn|::release::<|projection|::Place>(move local_places);
+                                |dyn|::release::<bool8>(move needs_value);
+                                |dyn|::release::<u32>(move last_storage_use);
+                                |dyn|::release::<|projection|::Place>(move value_places);
+                                |dyn|::release::<|call_arguments|::Caller>(move callers);
+                                |callbacks|::release(move callbacks);
+                                |storage|::release_type_map(move storage_types);
+                                |cleanup|::release(move ownership);
+                                |boolean_edges|::release(move layout);
+                                TranslationArenasCreateOutcome::Failed
+                            },
+                            BlockAllocation::Ready { block } ->
+                                TranslationArenasCreateOutcome::Ok {
+                                    arenas: Stage07TranslationArenas {
+                                        layout: move layout,
+                                        ownership: move ownership,
+                                        storage_types: move storage_types,
+                                        callbacks: move callbacks,
+                                        callers: move callers,
+                                        value_places: move value_places,
+                                        last_storage_use: move last_storage_use,
+                                        needs_value: move needs_value,
+                                        local_places: move local_places,
+                                        val_remap: move val_remap,
+                                        val_types: move val_types,
+                                        local_val: move local_val,
+                                        local_types: move local_types,
+                                        pending: move pending,
+                                        block: move block
+                                    }
+                                }
                         }
                 }
         }
@@ -635,8 +735,13 @@ public machine release(
         val_types,
         local_val,
         local_types,
-        pending
+        pending,
+        block
     } = move arenas;
+    let { changed_homes, join_moved, block_byte_values, .. } = move block;
+    |dyn|::release::<bool8>(move changed_homes);
+    |dyn|::release::<bool8>(move join_moved);
+    |dyn|::release::<u64>(move block_byte_values);
     |roots|::pending_tables_release(move pending);
     |dyn|::release::<u16>(move local_types);
     |dyn|::release::<u64>(move local_val);

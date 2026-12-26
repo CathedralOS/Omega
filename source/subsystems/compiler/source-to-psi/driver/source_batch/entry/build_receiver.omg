@@ -46,7 +46,8 @@ machine inspect(
             transition {
                 |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_MACHINE || index >= roots.count || index >= roots.items.length || index >= page.root_syms.length ->
                     absent,
-                page.root_syms[index] != selected || |symbols|::machine_name_spans_get(resolved, slot).source_id != page.source_id -> absent,
+                |resolve|::symbol_at(resolved, page.root_syms, index) != selected || |symbols|::machine_name_spans_get(resolved, slot).source_id != page.source_id ->
+                    absent,
                 _ ->
                     match |parser|::root_items_get(roots, index) {
                         |parser|::Root::Machine { declaration } -> admit_machine(roots, page, resolved, info, selected, declaration),

@@ -1,3 +1,4 @@
+use driver/source_batch/tests/page_rows.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {syntax_trees_text}/storage/string_pool.omg;
@@ -73,7 +74,7 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
         },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
             mutable parsed: |syntax|::ParsedText = move parsed_init;
-            mutable page: |resolve_batch|::ResolvedPage;
+            mutable headers: [u32; 3];
             match |side|::resolved_syntax_side_table_create() {
                 |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
@@ -81,10 +82,10 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
                 |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                     mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
                     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
-                    |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable page.root_syms[..], @mutable symbols);
+                    |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable headers[..], @mutable symbols);
                     check(|side|::is_ok(@symbols));
-                    let result: u32 = page.root_syms[0];
-                    let declaration: u32 = page.root_syms[2];
+                    let result: u32 = headers[0];
+                    let declaration: u32 = headers[2];
                     let count: u64 = parsed.roots.tables.expressions.count;
                     check(result > 0);
                     check((result as u64) <= symbols.core_vocabulary.length);
@@ -94,7 +95,7 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
                     check(count > 0);
                     check(count <= symbols.call_routes.length);
                     check(count <= symbols.expr_syms.length);
-                    symbols.selection_protocol = page.root_syms[1];
+                    symbols.selection_protocol = headers[1];
                     |side|::machine_bodies_set(@mutable symbols, (declaration - 1) as u64, |side|::MachineBody::Deferred);
                     |side|::core_vocabulary_set(
                         @mutable symbols,
@@ -159,10 +160,20 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
                                     mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
                                     |prepare|::prepare_typed_file(@parsed.roots, @symbols, @mutable typed, @mutable prepared);
                                     check(|prep|::is_ok(@prepared));
-                                    mutable program: |ir|::LoweredProgram;
+                                    mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+                                        |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
+                                    };
                                     |lower|::lower_prepared_file(source, @parsed, @symbols, @typed, @prepared, @mutable program);
                                     check(|ir|::is_ok(@program));
-                                    mutable checked: |verdict|::CheckedProgramVerdict;
+                                    mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                                        |verdict|::VerdictCreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+                                    };
                                     |checking|::check_lowered_program(@program, @mutable checked);
                                     check(|checking|::is_admitted(@checked));
                                     let at: u64 = occurrence(@program, 0);
@@ -195,6 +206,8 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
 
                                     |syntax|::parsed_text_release(move parsed);
                                     |prep|::prepared_syntax_side_table_release(move prepared);
+                                    |ir|::lowered_program_release(move program);
+                                    |verdict|::verdict_release(move checked);
                                 }
                             };
                             |types|::typed_syntax_side_table_release(move typed);
@@ -534,7 +547,12 @@ machine verify_pages(
                                         },
                                         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                                             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                                            mutable output: [|type_batch|::TypedPage; 3];
+                                            mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
+                                                |type_batch|::BatchAllocation::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                                            };
                                             let result_resolve: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
                                                 entry,
                                                 file(0, 0, entry.length),
@@ -559,11 +577,12 @@ machine verify_pages(
                                                 @first,
                                                 |packed|::prefix(|packed|::view(@pages), count_pages),
                                                 @bindings[..count_pages],
-                                                @mutable output[..count_pages + 1],
+                                                @mutable output,
                                                 @mutable symbols,
                                                 @mutable typed
                                             );
                                             |syntax|::parsed_text_release(move main);
+                                            |type_batch|::release_batch(move output);
                                             |types|::typed_syntax_side_table_release(move typed);
                                         }
                                     };
@@ -591,13 +610,12 @@ machine verify_pages(
         first: @|resolve_batch|::ResolvedPage,
         pages_prefix: |packed|::View,
         bindings: @[|resolve_batch|::ResolvedPage],
-        output: @mutable [|type_batch|::TypedPage],
+        output: @mutable |type_batch|::TypedBatch,
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
         reaches |vm|::OsPageMemory
-        crashes? Trap
-        requires output.length >= 1 && output.length <= 3 {
+        crashes? Trap {
         transition result_resolve {
             |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(resolution_error != 0 && source_id == 0 && refusal.kind == resolution_error),
             |resolve_batch|::ModuleResult::Complete -> {
@@ -624,8 +642,8 @@ machine verify_pages(
                         check(error == 0);
                         let count: u64 = main.roots.tables.expressions.count;
                         check(count > 0);
-                        check(count <= output[0].call_targets.length);
-                        let targets0: @[u32] = @output[0].call_targets[..];
+                        let targets0: @[u32] = |type_batch|::page_at(output, 0).call_targets;
+                        check(count <= targets0.length);
                         let picked: u32 = targets0[count - 1];
                         check(picked != 0);
                         check(picked == |side|::find_child_by_name_and_kind(
@@ -640,7 +658,12 @@ machine verify_pages(
                             },
                             |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                                 mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                mutable facts: [|prepare|::PreparedPage; 3];
+                                mutable facts: |prepare|::PreparedBatch = match |prepare|::create_batch() {
+                                    |prepare|::BatchAllocation::Failed -> {
+                                        crash Trap;
+                                    },
+                                    |prepare|::BatchAllocation::Ready { storage } -> move storage
+                                };
                                 check(|prepare|::prepare_with_entry(
                                     @main.roots,
                                     first,
@@ -650,10 +673,12 @@ machine verify_pages(
                                     symbols,
                                     typed,
                                     @mutable prepared,
-                                    @mutable facts[..output.length]
+                                    @mutable facts
                                 ) in |prepare|::ModuleResult::Complete);
-                                check(count <= facts[0].calls.length);
-                                match facts[0].calls[count - 1].target {
+                                let entry_facts: |prepare|::PreparedPage = |prepare|::page_at(@facts, 0);
+                                check(entry_facts.valid && count > 0 && count <= entry_facts.calls.length);
+                                let selected_call: |prep|::PreparedCall = |page_rows|::at::<|prep|::PreparedCall>(entry_facts.calls, count - 1);
+                                match selected_call.target {
                                     |prep|::CallTarget::Selection { request } -> {
                                         let id: u64 = match request > 0 {
                                             true -> (request - 1) as u64,
@@ -800,7 +825,12 @@ machine verify_pages(
                                                 crash Trap;
                                             }
                                         };
-                                        mutable program: |ir|::LoweredProgram;
+                                        mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+                                            |ir|::LoweredProgramCreateOutcome::Failed -> {
+                                                crash Trap;
+                                            },
+                                            |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
+                                        };
                                         check(|lower|::lower_with_entry(
                                             entry,
                                             main,
@@ -809,7 +839,7 @@ machine verify_pages(
                                             pages_prefix,
                                             bindings,
                                             output,
-                                            @facts[..output.length],
+                                            @facts,
                                             symbols,
                                             typed,
                                             @mutable prepared,
@@ -828,7 +858,12 @@ machine verify_pages(
                                             },
                                             false -> {}
                                         };
-                                        mutable checked: |verdict|::CheckedProgramVerdict;
+                                        mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                                            |verdict|::VerdictCreateOutcome::Failed -> {
+                                                crash Trap;
+                                            },
+                                            |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+                                        };
                                         |checking|::check_lowered_program(@program, @mutable checked);
                                         check(|checking|::is_admitted(@checked));
                                         let at: u64 = find_commit(@program, request, 0);
@@ -838,20 +873,27 @@ machine verify_pages(
                                             true -> check_targeted_pair(@program, at),
                                             false -> {}
                                         };
-                                        match row.receiver in |types|::SelectionReceiver::Tests {
-                                            true -> verify_group_operands(@mutable program, typed, @mutable checked, id, entry),
-                                            false -> {}
-                                        };
+                                        verify_selection_operands(
+                                            row.receiver in |types|::SelectionReceiver::Tests,
+                                            @mutable program,
+                                            typed,
+                                            @mutable checked,
+                                            id,
+                                            entry
+                                        );
                                         mutable updated_row_767: |ir|::LoweredInst = |ir|::insts_at(@program, at - 1);
                                         updated_row_767.selection = 0;
                                         _ = |ir|::set_insts_at(@mutable program, at - 1, updated_row_767);
                                         |checking|::check_lowered_program(@program, @mutable checked);
                                         check(!|checking|::is_admitted(@checked));
+                                        |ir|::lowered_program_release(move program);
+                                        |verdict|::verdict_release(move checked);
                                     },
                                     _ -> {
                                         crash Trap;
                                     }
                                 };
+                                |prepare|::release_batch(move facts);
                                 |prep|::prepared_syntax_side_table_release(move prepared);
                             }
                         }
@@ -941,6 +983,21 @@ machine check_other_operands(
                 false -> check(|side|::name_equals(@typed.selection_names, subject.name, @entry[start..end]))
             }
         }
+    }
+}
+
+machine verify_selection_operands(
+    group: bool8,
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    index: u64,
+    entry: @[u8]
+)
+    crashes? Trap {
+    transition group {
+        true -> verify_group_operands(program, typed, checked, index, entry),
+        false -> {}
     }
 }
 

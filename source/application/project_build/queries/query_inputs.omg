@@ -7,7 +7,6 @@ use {compiler_facade}/publication/build_publication.omg;
 use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg as sources;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
@@ -41,7 +40,7 @@ public machine request(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     additional: @|packed|::Block,
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     product_pool: @[u8],
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
@@ -77,7 +76,7 @@ public machine request_with_loaded_author(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     additional: @|packed|::Block,
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     product_pool: @[u8],
     author_loaded: bool8,
     loaded_author_id: u64,
@@ -119,7 +118,7 @@ machine locate(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     page_additional: @|packed|::Block,
-    page_typed_pages: @[|typing|::TypedPage],
+    page_typed_pages: @|typing|::TypedBatch,
     product_pool: @[u8],
     author_loaded: bool8,
     loaded_author_id: u64,
@@ -127,7 +126,7 @@ machine locate(
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
-    let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
+    let typed_pages: @|typing|::TypedBatch = page_typed_pages;
     locate_in_slabs(
         call,
         publication,
@@ -153,7 +152,7 @@ machine locate_in_slabs(
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
     additional: @|packed|::Block,
-    typed_pages: @[|typing|::TypedPage],
+    typed_pages: @|typing|::TypedBatch,
     author_loaded: bool8,
     loaded_author_id: u64,
     loaded_author_generation: u32,
@@ -167,7 +166,7 @@ machine locate_in_slabs(
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             let keep_loaded: bool8 = author_loaded && id != 0u64 && id == loaded_author_id && owner.generation != 0u32 && owner.generation == loaded_author_generation;
             transition {
-                id >= count || count > inputs.files.length || !owner.present || |batch|::block_count(count) > typed_pages.length -> Request::Refused,
+                id >= count || count > inputs.files.length || !owner.present || count > typed_pages.ranges.length -> Request::Refused,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != count -> Request::Refused,
                 id >= inputs.selection.flags.length || !inputs.selection.flags[id] -> Request::Refused,
                 owner.source_id != id -> Request::Refused,

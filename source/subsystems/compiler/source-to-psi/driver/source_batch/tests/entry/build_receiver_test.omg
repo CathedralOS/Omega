@@ -213,7 +213,12 @@ machine exercise(
                                 @mutable bindings[..],
                                 @mutable work.resolved
                             ) in |resolve|::ModuleResult::Complete);
-                            mutable output: [|typing|::TypedPage; 2];
+                            mutable output: |typing|::TypedBatch = match |typing|::create_batch() {
+                                |typing|::BatchAllocation::Failed -> {
+                                    crash Trap;
+                                },
+                                |typing|::BatchAllocation::Ready { storage as created_types } -> move created_types
+                            };
                             check(|typing|::type_with_entry(
                                 source,
                                 @work.parsed.roots,
@@ -223,9 +228,9 @@ machine exercise(
                                 @bindings[..],
                                 @mutable work.resolved,
                                 @mutable work.typed,
-                                @mutable output[..]
+                                @mutable output
                             ) in |typing|::ModuleResult::Complete);
-                            let selected: u32 = first.root_syms[0];
+                            let selected: u32 = |resolve|::symbol_at(@work.resolved, first.root_syms, 0);
                             let result: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, @first, @work.resolved, @work.typed, selected);
                             check_receiver_result(
                                 result,
@@ -237,10 +242,11 @@ machine exercise(
                                 |packed|::view(@pages),
                                 @mutable first,
                                 @bindings[..],
-                                @output[..],
+                                @output,
                                 @mutable work
                             );
                             |frontend|::stage06_workspace_release(move work);
+                            |typing|::release_batch(move output);
                             |syntax|::parsed_text_release(move pages_entry);
                         }
                     };
@@ -260,7 +266,7 @@ machine exercise(
         view: |packed|::View,
         first: @mutable |resolve|::ResolvedPage,
         bindings: @[|resolve|::ResolvedPage],
-        output: @[|typing|::TypedPage],
+        output: @|typing|::TypedBatch,
         work: @mutable |frontend|::Stage06Workspace
     )
         crashes? Trap
@@ -269,10 +275,10 @@ machine exercise(
             |receiver|::Admission::Refused { status } -> check(expected != |admission|::RECEIVER_OK && status == expected),
             |receiver|::Admission::Admitted { build_symbol } -> {
                 check(expected == |admission|::RECEIVER_OK);
-                check(build_symbol != 0 && build_symbol == (bindings[0].root_syms[0] as u64));
+                check(build_symbol != 0 && build_symbol == (|resolve|::symbol_at(@work.resolved, bindings[0].root_syms, 0) as u64));
                 transition !(scenario in Scenario::Signature) {
                     false -> {
-                        first.root_syms[0] = 0;
+                        |resolve|::set_symbol(@mutable work.resolved, first.root_syms, 0, 0);
                         let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
                         transition changed {
                             |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
@@ -282,7 +288,12 @@ machine exercise(
                         }
                     },
                     true -> {
-                        mutable facts: [|prepare|::PreparedPage; 2];
+                        mutable facts: |prepare|::PreparedBatch = match |prepare|::create_batch() {
+                            |prepare|::BatchAllocation::Failed -> {
+                                crash Trap;
+                            },
+                            |prepare|::BatchAllocation::Ready { storage } -> move storage
+                        };
                         check(|prepare|::prepare_with_entry(
                             @work.parsed.roots,
                             first,
@@ -292,7 +303,7 @@ machine exercise(
                             @mutable work.resolved,
                             @mutable work.typed,
                             @mutable work.prepared,
-                            @mutable facts[..]
+                            @mutable facts
                         ) in |prepare|::ModuleResult::Complete);
                         check(|lower|::lower_with_entry(
                             source,
@@ -302,15 +313,16 @@ machine exercise(
                             view,
                             bindings,
                             output,
-                            @facts[..],
+                            @facts,
                             @mutable work.resolved,
                             @mutable work.typed,
                             @mutable work.prepared,
                             @mutable work.lowered
                         ) in |lower|::ModuleResult::Complete);
+                        |prepare|::release_batch(move facts);
                         let spec: u32 = |prep|::find_monomorphic_spec(@work.prepared.specs, selected);
                         let id: u32 = |ir|::find_machine_by_spec(@work.lowered, spec);
-                        let plan: u32 = bindings[0].root_syms[0];
+                        let plan: u32 = |resolve|::symbol_at(@work.resolved, bindings[0].root_syms, 0);
                         mutable publication: |frontend|::ApplicationPublicationWorkspace;
                         mutable buffer: [u8; 16384];
                         match |requests|::companion_name_pools_create() {
@@ -339,7 +351,7 @@ machine exercise(
                                     @mutable buffer[..]
                                 );
                                 match |frontend|::publish_selected_build(
-                                        first.root_syms[1] as u64,
+                                        |resolve|::symbol_at(@work.resolved, first.root_syms, 1) as u64,
                                         first,
                                         1,
                                         work,
@@ -358,7 +370,7 @@ machine exercise(
                                 |requests|::companion_name_pools_release(move companion_names);
                                 let cleared: @|requests|::Companions = |frontend|::build_request_sites(@publication);
                                 check(cleared.entry_id == 0);
-                                first.root_syms[0] = 0;
+                                |resolve|::set_symbol(@mutable work.resolved, first.root_syms, 0, 0);
                                 let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
                                 transition changed {
                                     |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),

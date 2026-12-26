@@ -709,7 +709,7 @@ machine hosted<'bytes, 'members>(
             roots,
             inputs,
             @input_slabs.additional,
-            |page_slabs|::slice_typed(@input_slabs.typed_pages),
+            @input_slabs.typed_pages,
             |page_slabs|::slice_bytes(@input_slabs.product_pool),
             directory.binding,
             directory.bytes,
@@ -722,7 +722,7 @@ machine hosted<'bytes, 'members>(
             dep_packages_bufs,
             @mutable work_slabs.additional,
             |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
-            |page_slabs|::borrow_typed(@mutable work_slabs.typed_pages),
+            @mutable work_slabs.typed_pages,
             @mutable work_slabs.scratch,
             |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
             product
@@ -790,7 +790,7 @@ machine expanded_reply<'bytes, 'members>(
                         roots,
                         inputs,
                         @input_slabs.additional,
-                        |page_slabs|::slice_typed(@input_slabs.typed_pages),
+                        @input_slabs.typed_pages,
                         |page_slabs|::slice_bytes(@input_slabs.product_pool),
                         directory.binding,
                         directory.bytes,
@@ -803,7 +803,7 @@ machine expanded_reply<'bytes, 'members>(
                         dep_packages_bufs,
                         @mutable storage.additional,
                         |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        |page_slabs|::borrow_typed(@mutable storage.typed_pages),
+                        @mutable storage.typed_pages,
                         @mutable storage.scratch,
                         |page_slabs|::borrow_bytes(@mutable storage.product_pool),
                         product
@@ -895,7 +895,7 @@ public machine check_batch(
                                     dep_packages_bufs,
                                     @mutable work_slabs.additional,
                                     |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
-                                    |page_slabs|::borrow_typed(@mutable work_slabs.typed_pages),
+                                    @mutable work_slabs.typed_pages,
                                     @mutable work_slabs.scratch,
                                     |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
                                     product
@@ -949,7 +949,7 @@ machine expand_batch<'bytes, 'members>(
                         dep_packages_bufs,
                         @mutable storage.additional,
                         |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        |page_slabs|::borrow_typed(@mutable storage.typed_pages),
+                        @mutable storage.typed_pages,
                         @mutable storage.scratch,
                         |page_slabs|::borrow_bytes(@mutable storage.product_pool),
                         product
@@ -1022,7 +1022,7 @@ public machine check_entry(
                                     dep_packages_bufs,
                                     @mutable work_slabs.additional,
                                     |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
-                                    |page_slabs|::borrow_typed(@mutable work_slabs.typed_pages),
+                                    @mutable work_slabs.typed_pages,
                                     @mutable work_slabs.scratch,
                                     |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
                                     product
@@ -1081,7 +1081,7 @@ machine expand<'bytes, 'members>(
                         dep_packages_bufs,
                         @mutable storage.additional,
                         |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        |page_slabs|::borrow_typed(@mutable storage.typed_pages),
+                        @mutable storage.typed_pages,
                         @mutable storage.scratch,
                         |page_slabs|::borrow_bytes(@mutable storage.product_pool),
                         product

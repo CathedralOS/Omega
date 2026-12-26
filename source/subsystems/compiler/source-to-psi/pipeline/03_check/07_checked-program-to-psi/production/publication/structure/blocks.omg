@@ -202,10 +202,10 @@ machine translate_block_fast(
     let source_first_struct_op: u64 = workspace.input.struct_op_count;
     let source_first_arg: u64 = workspace.input.struct_arg_count;
     let consumed_mask: u64 = |cleanup|::enter_block(@mutable arenas.ownership, source_offset);
-    match workspace.block_byte_values_dirty {
+    match arenas.block.block_byte_values_dirty {
         true -> {
-            clear_block_byte_values(@mutable workspace.block_byte_values[..], 0u64);
-            workspace.block_byte_values_dirty = false;
+            clear_block_byte_values(|dyn|::as_mut_slice::<u64>(@mutable arenas.block.block_byte_values), 0u64);
+            arenas.block.block_byte_values_dirty = false;
         },
         false -> {}
     };
@@ -470,10 +470,10 @@ machine translate_block_with_roots(
     requires source_offset < |scalar_body|::MAX_BLOCKS {
     let source_first_op: u64 = workspace.input.op_count;
     mutable roots: |cleanup|::BlockRoots = |cleanup|::enter(@mutable arenas.ownership, source_offset, state.first_storage, workspace.input.struct_arg_count);
-    match workspace.block_byte_values_dirty {
+    match arenas.block.block_byte_values_dirty {
         true -> {
-            clear_block_byte_values(@mutable workspace.block_byte_values[..], 0u64);
-            workspace.block_byte_values_dirty = false;
+            clear_block_byte_values(|dyn|::as_mut_slice::<u64>(@mutable arenas.block.block_byte_values), 0u64);
+            arenas.block.block_byte_values_dirty = false;
         },
         false -> {}
     };
@@ -512,14 +512,14 @@ machine translate_block_with_roots(
     let output_block_slot: u64 = workspace.input.blocks.count;
     match inst_count != 0 && inst_base < program.insts.length && inst_base < arenas.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM {
         true -> {
-            let dirty_joins: u64 = match workspace.dirty_join_place_count <= workspace.join_moved.length {
-                true -> workspace.dirty_join_place_count,
-                false -> workspace.join_moved.length
+            let dirty_joins: u64 = match arenas.block.dirty_join_place_count <= arenas.block.join_moved.length {
+                true -> arenas.block.dirty_join_place_count,
+                false -> arenas.block.join_moved.length
             };
-            clear_join_moved(@mutable workspace.join_moved[..dirty_joins], 0);
-            workspace.dirty_join_place_count = match workspace.input.structural_place_count <= workspace.join_moved.length {
+            clear_join_moved(@mutable |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.join_moved)[..dirty_joins], 0);
+            arenas.block.dirty_join_place_count = match workspace.input.structural_place_count <= arenas.block.join_moved.length {
                 true -> workspace.input.structural_place_count,
-                false -> workspace.join_moved.length
+                false -> arenas.block.join_moved.length
             };
         },
         false -> {}
@@ -527,7 +527,7 @@ machine translate_block_with_roots(
     transition {
         ops_state.error_code != |publisher|::CANONICAL_PUB_OK -> ops_state,
         output_block_slot >= |scalar_body|::MAX_BLOCKS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        inst_count != 0 && inst_base < program.insts.length && inst_base < arenas.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, |arenas_mod|::value_places_at(arenas, inst_base), @mutable roots, @mutable workspace.join_moved) ->
+        inst_count != 0 && inst_base < program.insts.length && inst_base < arenas.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, |arenas_mod|::value_places_at(arenas, inst_base), @mutable roots, |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.join_moved)) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             let first_op: u64 = ops_state.segment_op;
