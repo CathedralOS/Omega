@@ -18,7 +18,10 @@ use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
+use {encoding_and_layout_x86_peephole}/codec.omg as x86_codec;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {encoding_and_layout_aarch64_opt}/arithmetic.omg as a64_opt;
 use {encoding_and_layout_aarch64_opt}/ldpstp.omg as a64_ldp;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
@@ -994,7 +997,8 @@ machine emit_hosted_image_impl(
         requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
         requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
         requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        terminates by blen - boffset {
+        terminates by blen - boffset
+        reaches |vm|::OsPageMemory {
         transition boffset >= blen || cursor.status != |pipeline|::EMIT_OK {
             true -> cursor,
             false -> {
@@ -1036,12 +1040,15 @@ machine emit_hosted_image_impl(
                             true -> ilen,
                             false -> 0u64
                         };
-                        let raw_after_insts: |text|::EncodeCursor = encode_block_insts(
+                        let run_x86_peephole: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slot_count == 0u64 && ilen >= 2u64
+                            && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
+                        let after_insts: |text|::EncodeCursor = encode_block_with_post_alloc_opt(
                             text_store,
                             @flag_events[..events_len],
                             scratch_regs,
                             dead,
-                            |flags|::FlagsLivenessCursor { .. },
+                            run_x86_peephole,
+                            call_patches_before,
                             prog,
                             bf_functions,
                             bf_parameter_moves,
@@ -1052,7 +1059,6 @@ machine emit_hosted_image_impl(
                             bf_arg_rows,
                             spill_slot_count,
                             istart,
-                            0u64,
                             ilen,
                             cursor.text_len,
                             cursor.encoded_count,
@@ -1061,17 +1067,6 @@ machine emit_hosted_image_impl(
                             call_patch_offsets,
                             calls
                         );
-                        let opt_text_len: u64 = match raw_after_insts.status == |pipeline|::EMIT_OK && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64
-                                && ws.call_patch_count == call_patches_before && raw_after_insts.text_len <= text_store.length {
-                            true -> optimize_a64_block_text(text_store, cursor.text_len, raw_after_insts.text_len),
-                            false -> raw_after_insts.text_len
-                        };
-                        let after_insts: |text|::EncodeCursor = |text|::EncodeCursor {
-                            status: raw_after_insts.status,
-                            site: raw_after_insts.site,
-                            text_len: opt_text_len,
-                            encoded_count: raw_after_insts.encoded_count
-                        };
                         transition after_insts.status != |pipeline|::EMIT_OK {
                             true -> after_insts,
                             false -> {
@@ -1203,6 +1198,276 @@ machine emit_hosted_image_impl(
         }
     }
 
+    machine finish_block_post_alloc_opt(
+        text_store: @mutable [u8],
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        istart: u64,
+        ilen: u64,
+        start_len: u64,
+        raw_after: |text|::EncodeCursor,
+        call_patches_before: u64,
+        ws: @|pipeline|::EmitScratch,
+        run_x86_peephole: bool8,
+        dead: bool8,
+        inst_ends: @[u64]
+    ) -> |text|::EncodeCursor
+        requires istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        reaches |vm|::OsPageMemory {
+        let same_patches: bool8 = raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && raw_after.text_len <= text_store.length;
+        let opt_text_len: u64 = match {
+            same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 -> optimize_a64_block_text(text_store, start_len, raw_after.text_len),
+            same_patches && run_x86_peephole && inst_ends.length == ilen ->
+                optimize_x86_64_block_text(text_store, start_len, raw_after.text_len, @bf_instructions[istart..istart + ilen], inst_ends, dead),
+            _ -> raw_after.text_len
+        };
+        |text|::EncodeCursor {
+            status: raw_after.status,
+            site: raw_after.site,
+            text_len: opt_text_len,
+            encoded_count: raw_after.encoded_count
+        }
+    }
+
+    machine encode_block_with_post_alloc_opt(
+        text_store: @mutable [u8],
+        events: @[u8],
+        scratch: |bound_ir|::SpillRegisters,
+        flags_dead_at_end: bool8,
+        run_x86_peephole: bool8,
+        call_patches_before: u64,
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_functions: @[|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @[|bound_ir|::ParameterMove],
+        bf_blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_arg_rows: @[|bound_ir|::CallArgument],
+        spill_slot_count: u64,
+        istart: u64,
+        ilen: u64,
+        text_len: u64,
+        encoded_count: u64,
+        ws: @mutable |pipeline|::EmitScratch,
+        slot_calls: @mutable [|thk|::SlotCallSite],
+        call_patch_offsets: @mutable [u32],
+        calls: @mutable [|physical|::PhysicalStackCall]
+    ) -> |text|::EncodeCursor
+        requires (events.length == ilen || prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64)
+            && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
+        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        reaches |vm|::OsPageMemory {
+        transition {
+            run_x86_peephole && ilen <= 64u64 -> {
+                mutable ends_small: [u64; 64u64];
+                let raw_after: |text|::EncodeCursor = encode_block_insts(
+                    text_store,
+                    events,
+                    scratch,
+                    flags_dead_at_end,
+                    |flags|::FlagsLivenessCursor { .. },
+                    @mutable ends_small[..ilen],
+                    prog,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    spill_slot_count,
+                    istart,
+                    0u64,
+                    ilen,
+                    text_len,
+                    encoded_count,
+                    ws,
+                    slot_calls,
+                    call_patch_offsets,
+                    calls
+                );
+                finish_block_post_alloc_opt(
+                    text_store,
+                    prog,
+                    bf_instructions,
+                    istart,
+                    ilen,
+                    text_len,
+                    raw_after,
+                    call_patches_before,
+                    ws,
+                    true,
+                    flags_dead_at_end,
+                    @ends_small[..ilen]
+                )
+            },
+            run_x86_peephole -> {
+                match |dyn|::allocate_zeroed::<u64>(ilen) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        mutable empty_ends: [u64; 0u64];
+                        encode_block_insts(
+                            text_store,
+                            events,
+                            scratch,
+                            flags_dead_at_end,
+                            |flags|::FlagsLivenessCursor { .. },
+                            @mutable empty_ends[..],
+                            prog,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            spill_slot_count,
+                            istart,
+                            0u64,
+                            ilen,
+                            text_len,
+                            encoded_count,
+                            ws,
+                            slot_calls,
+                            call_patch_offsets,
+                            calls
+                        )
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as raw_ends } -> {
+                        mutable ends_buf: |dyn|::DynamicBuffer<u64> = move raw_ends;
+                        let ends_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable ends_buf);
+                        let use_ends: bool8 = ends_slice.length == ilen;
+                        let raw_after: |text|::EncodeCursor = match use_ends {
+                            true ->
+                                encode_block_insts(
+                                    text_store,
+                                    events,
+                                    scratch,
+                                    flags_dead_at_end,
+                                    |flags|::FlagsLivenessCursor { .. },
+                                    @mutable ends_slice[..ilen],
+                                    prog,
+                                    bf_functions,
+                                    bf_parameter_moves,
+                                    bf_blocks,
+                                    bf_instructions,
+                                    bf_terminators,
+                                    bf_trapping,
+                                    bf_arg_rows,
+                                    spill_slot_count,
+                                    istart,
+                                    0u64,
+                                    ilen,
+                                    text_len,
+                                    encoded_count,
+                                    ws,
+                                    slot_calls,
+                                    call_patch_offsets,
+                                    calls
+                                ),
+                            false -> {
+                                mutable empty_ends: [u64; 0u64];
+                                encode_block_insts(
+                                    text_store,
+                                    events,
+                                    scratch,
+                                    flags_dead_at_end,
+                                    |flags|::FlagsLivenessCursor { .. },
+                                    @mutable empty_ends[..],
+                                    prog,
+                                    bf_functions,
+                                    bf_parameter_moves,
+                                    bf_blocks,
+                                    bf_instructions,
+                                    bf_terminators,
+                                    bf_trapping,
+                                    bf_arg_rows,
+                                    spill_slot_count,
+                                    istart,
+                                    0u64,
+                                    ilen,
+                                    text_len,
+                                    encoded_count,
+                                    ws,
+                                    slot_calls,
+                                    call_patch_offsets,
+                                    calls
+                                )
+                            }
+                        };
+                        let done: |text|::EncodeCursor = finish_block_post_alloc_opt(
+                            text_store,
+                            prog,
+                            bf_instructions,
+                            istart,
+                            ilen,
+                            text_len,
+                            raw_after,
+                            call_patches_before,
+                            ws,
+                            use_ends,
+                            flags_dead_at_end,
+                            |dyn|::as_slice::<u64>(@ends_buf)
+                        );
+                        |dyn|::release::<u64>(move ends_buf);
+                        done
+                    }
+                }
+            },
+            _ -> {
+                mutable empty_ends: [u64; 0u64];
+                let raw_after: |text|::EncodeCursor = encode_block_insts(
+                    text_store,
+                    events,
+                    scratch,
+                    flags_dead_at_end,
+                    |flags|::FlagsLivenessCursor { .. },
+                    @mutable empty_ends[..],
+                    prog,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    spill_slot_count,
+                    istart,
+                    0u64,
+                    ilen,
+                    text_len,
+                    encoded_count,
+                    ws,
+                    slot_calls,
+                    call_patch_offsets,
+                    calls
+                );
+                finish_block_post_alloc_opt(
+                    text_store,
+                    prog,
+                    bf_instructions,
+                    istart,
+                    ilen,
+                    text_len,
+                    raw_after,
+                    call_patches_before,
+                    ws,
+                    false,
+                    flags_dead_at_end,
+                    @empty_ends[..]
+                )
+            }
+        }
+    }
+
     // The Rust post-allocation zero idiom requires dead RFLAGS at the
     // following instruction. Record only definite flag kills. A move or
     // an elided operation must never hide a later consumer of the compare.
@@ -1212,6 +1477,7 @@ machine emit_hosted_image_impl(
         scratch: |bound_ir|::SpillRegisters,
         flags_dead_at_end: bool8,
         flags_cursor: |flags|::FlagsLivenessCursor,
+        inst_ends: @mutable [u64],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         bf_functions: @[|bound_ir|::BoundFunctionEntry],
         bf_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -1232,6 +1498,7 @@ machine emit_hosted_image_impl(
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
         requires (events.length == ilen || prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64)
+            && (inst_ends.length == 0u64 || inst_ends.length == ilen)
             && ioffset <= ilen
             && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
             && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
@@ -1303,6 +1570,7 @@ machine emit_hosted_image_impl(
                                             scratch,
                                             flags_dead_at_end,
                                             flags_cursor,
+                                            inst_ends,
                                             prog,
                                             bf_functions,
                                             bf_parameter_moves,
@@ -1352,6 +1620,7 @@ machine emit_hosted_image_impl(
                                             scratch,
                                             flags_dead_at_end,
                                             flags_cursor,
+                                            inst_ends,
                                             prog,
                                             bf_functions,
                                             bf_parameter_moves,
@@ -1395,13 +1664,20 @@ machine emit_hosted_image_impl(
                                 );
                                 transition next_cursor.status != |pipeline|::EMIT_OK {
                                     true -> next_cursor,
-                                    false ->
+                                    false -> {
+                                        match ioffset < inst_ends.length {
+                                            true -> {
+                                                inst_ends[ioffset] = next_cursor.text_len;
+                                            },
+                                            false -> {}
+                                        };
                                         encode_block_insts(
                                             text_store,
                                             events,
                                             scratch,
                                             flags_dead_at_end,
                                             flags_cursor,
+                                            inst_ends,
                                             prog,
                                             bf_functions,
                                             bf_parameter_moves,
@@ -1421,6 +1697,7 @@ machine emit_hosted_image_impl(
                                             call_patch_offsets,
                                             calls
                                         )
+                                    }
                                 }
                             },
                             false -> {
@@ -1641,6 +1918,7 @@ machine emit_hosted_image_impl(
                                                             scratch,
                                                             flags_dead_at_end,
                                                             live.cursor,
+                                                            inst_ends,
                                                             prog,
                                                             bf_functions,
                                                             bf_parameter_moves,
@@ -1653,7 +1931,7 @@ machine emit_hosted_image_impl(
                                                             istart,
                                                             ioffset + 1u64,
                                                             ilen,
-                                                            final_len,
+                                                            record_inst_end(inst_ends, ioffset, final_len),
                                                             encoded_cursor.encoded_count,
                                                             ws,
                                                             slot_calls,
@@ -1875,6 +2153,503 @@ machine optimize_a64_block_text(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine record_inst_end(
+    inst_ends: @mutable [u64],
+    offset: u64,
+    text_len: u64
+) -> u64 {
+    match offset < inst_ends.length {
+        true -> {
+            inst_ends[offset] = text_len;
+        },
+        false -> {}
+    };
+    text_len
+}
+
+const INVALID_X86_ROW_COUNT: u64 = 18446744073709551615u64;
+
+machine copy_x86_span_bytes(
+    source: @[u8],
+    start: u64,
+    length: u64,
+    destination: @mutable [u8],
+    dest_offset: u64,
+    index: u64
+)
+    requires start <= source.length
+        && length <= source.length - start
+        && dest_offset <= destination.length
+        && length <= destination.length - dest_offset
+        && index <= length
+    terminates by length - index {
+    transition index < length {
+        false -> {},
+        true -> {
+            destination[dest_offset + index] = source[start + index];
+            copy_x86_span_bytes(source, start, length, destination, dest_offset, index + 1u64)
+        }
+    }
+}
+
+machine make_x86_span_row(
+    source: @[u8],
+    start: u64,
+    length: u64
+) -> |x86_codec|::PeepholeSpanRow
+    requires start <= source.length && length <= source.length - start && length > 0u64 && length <= 16u64 {
+    mutable bytes: [u8; 16];
+    copy_x86_span_bytes(source, start, length, @mutable bytes[..], 0u64, 0u64);
+    |x86_codec|::PeepholeSpanRow { len: length as u8, bytes: bytes, is_vex_simd: false }
+}
+
+machine push_x86_row(
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    row_count: u64,
+    source: @[u8],
+    start: u64,
+    length: u64,
+    event_kind: u8
+) -> u64
+    requires row_events.length == rows.length && start <= source.length && length <= source.length - start && length > 0u64 && length <= 16u64 {
+    transition row_count >= rows.length || row_count >= INVALID_X86_ROW_COUNT {
+        true -> INVALID_X86_ROW_COUNT,
+        false -> {
+            rows[row_count] = make_x86_span_row(source, start, length);
+            row_events[row_count] = event_kind;
+            row_count + 1u64
+        }
+    }
+}
+
+machine push_two_x86_rows(
+    out_rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    out_events: @mutable [u8],
+    count: u64,
+    bytes: @[u8],
+    first_start: u64,
+    first_len: u64,
+    first_event: u8,
+    second_len: u64,
+    second_event: u8
+) -> u64
+    requires out_events.length == out_rows.length {
+    transition {
+        first_start > bytes.length || first_len == 0u64 || first_len > 16u64 || second_len == 0u64 || second_len > 16u64 -> INVALID_X86_ROW_COUNT,
+        first_len > bytes.length - first_start -> INVALID_X86_ROW_COUNT,
+        second_len > bytes.length - first_start - first_len -> INVALID_X86_ROW_COUNT,
+        _ -> {
+            let next_count: u64 = push_x86_row(out_rows, out_events, count, bytes, first_start, first_len, first_event);
+            transition next_count > out_rows.length || next_count == INVALID_X86_ROW_COUNT {
+                true -> INVALID_X86_ROW_COUNT,
+                false -> push_x86_row(out_rows, out_events, next_count, bytes, first_start + first_len, second_len, second_event)
+            }
+        }
+    }
+}
+
+machine byte_at_u8(
+    source: @[u8],
+    start: u64,
+    offset: u64
+) -> u8 {
+    transition start > source.length || offset >= source.length - start {
+        true -> 0xffu8,
+        false -> source[start + offset]
+    }
+}
+
+machine push_x86_mat_bool_rows(
+    destination_preg: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length && row_count <= rows.length && start <= source.length && row_len <= source.length - start {
+    transition {
+        destination_preg < 4u8 && row_len == 6u64 -> {
+            let ok6: bool8 = byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 3u64) == 0x0fu8 && byte_at_u8(source, start, 4u64) == 0xb6u8;
+            match ok6 {
+                true -> push_two_x86_rows(rows, row_events, row_count, source, start, 3u64, |flags|::FLAG_EVENT_READ_OR_BARRIER, 3u64, |flags|::FLAG_EVENT_NONE),
+                false -> INVALID_X86_ROW_COUNT
+            }
+        },
+        destination_preg >= 4u8 && destination_preg < 16u8 && row_len == 8u64 -> {
+            let ok8: bool8 = (byte_at_u8(source, start, 0u64) & 0xfeu8) == 0x40u8 && byte_at_u8(source, start, 1u64) == 0x0fu8 && (byte_at_u8(
+                source,
+                start,
+                4u64
+            ) & 0xfau8) == 0x40u8 && byte_at_u8(source, start, 5u64) == 0x0fu8 && byte_at_u8(source, start, 6u64) == 0xb6u8;
+            match ok8 {
+                true -> push_two_x86_rows(rows, row_events, row_count, source, start, 4u64, |flags|::FLAG_EVENT_READ_OR_BARRIER, 4u64, |flags|::FLAG_EVENT_NONE),
+                false -> INVALID_X86_ROW_COUNT
+            }
+        },
+        _ -> INVALID_X86_ROW_COUNT
+    }
+}
+
+machine push_x86_alu_rr_rows(
+    inst: @|bound_ir|::BoundInstructionEntry,
+    is_logic_rr: bool8,
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length && row_count <= rows.length && start <= source.length && row_len <= source.length - start {
+    let operation: u8 = inst.opcode;
+    transition {
+        row_len == 0u64 ->
+            match is_logic_rr && !inst.writes_flags && inst.source_left_preg == inst.source_right_preg && inst.destination_preg == inst.source_left_preg
+                    && (operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR) {
+                true -> row_count,
+                false -> INVALID_X86_ROW_COUNT
+            },
+        row_len == 2u64 ->
+            match (operation == |machine_forms|::OP_XOR_RR || operation == |machine_forms|::OP_SUB_RR) && byte_at_u8(source, start, 0u64) == 0x31u8 {
+                true -> push_x86_row(rows, row_events, row_count, source, start, 2u64, |flags|::FLAG_EVENT_WRITE),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        row_len == 3u64 -> push_x86_row(rows, row_events, row_count, source, start, 3u64, |flags|::FLAG_EVENT_WRITE),
+        row_len == 6u64 ->
+            match (byte_at_u8(source, start, 0u64) & 0xfau8) == 0x48u8 && byte_at_u8(source, start, 1u64) == 0x89u8 {
+                true -> push_two_x86_rows(rows, row_events, row_count, source, start, 3u64, |flags|::FLAG_EVENT_NONE, 3u64, |flags|::FLAG_EVENT_WRITE),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        _ -> INVALID_X86_ROW_COUNT
+    }
+}
+
+machine push_x86_mov_imm64_rows(
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length && row_count <= rows.length && start <= source.length && row_len <= source.length - start {
+    transition {
+        row_len == 2u64 ->
+            match byte_at_u8(source, start, 0u64) == 0x31u8 {
+                true -> push_x86_row(rows, row_events, row_count, source, start, 2u64, |flags|::FLAG_EVENT_WRITE),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        row_len == 3u64 ->
+            match (byte_at_u8(source, start, 0u64) & 0xf8u8) == 0x40u8 && byte_at_u8(source, start, 1u64) == 0x31u8 {
+                true -> push_x86_row(rows, row_events, row_count, source, start, 3u64, |flags|::FLAG_EVENT_WRITE),
+                false -> INVALID_X86_ROW_COUNT
+            },
+        row_len == 5u64 || row_len == 6u64 || row_len == 7u64 || row_len == 10u64 ->
+            push_x86_row(rows, row_events, row_count, source, start, row_len, |flags|::FLAG_EVENT_NONE),
+        _ -> INVALID_X86_ROW_COUNT
+    }
+}
+
+machine push_x86_inst_rows(
+    inst: @|bound_ir|::BoundInstructionEntry,
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length && row_count <= rows.length && start <= source.length && row_len <= source.length - start {
+    let operation: u8 = inst.opcode;
+    let is_logic_rr: bool8 = operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR;
+    let is_add_sub_rr: bool8 = (operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING;
+    let is_logic_ri: bool8 = operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI;
+    let is_cmp_test_3b: bool8 = operation == |machine_forms|::OP_CMP_ZERO || operation == |machine_forms|::OP_CMP_RR || operation == |machine_forms|::OP_TEST_RR;
+    let is_cmp_test_imm: bool8 = operation == |machine_forms|::OP_CMP_RI || operation == |machine_forms|::OP_TEST_RI;
+    transition {
+        inst.high_result.present -> INVALID_X86_ROW_COUNT,
+        inst.reads_flags && operation != |machine_forms|::OP_MAT_BOOL -> INVALID_X86_ROW_COUNT,
+        operation == |machine_forms|::OP_NOP && row_len == 0u64 -> row_count,
+        operation == |machine_forms|::OP_NOP && row_len == 1u64 -> {
+            match byte_at_u8(source, start, 0u64) == 0x90u8 {
+                true -> push_x86_row(rows, row_events, row_count, source, start, 1u64, |flags|::FLAG_EVENT_NONE),
+                false -> INVALID_X86_ROW_COUNT
+            }
+        },
+        operation == |machine_forms|::OP_MAT_BOOL -> push_x86_mat_bool_rows(inst.destination_preg, source, start, row_len, rows, row_events, row_count),
+        is_logic_rr || is_add_sub_rr -> push_x86_alu_rr_rows(inst, is_logic_rr, source, start, row_len, rows, row_events, row_count),
+        is_logic_ri && (row_len == 4u64 || row_len == 7u64) -> push_x86_row(rows, row_events, row_count, source, start, row_len, |flags|::FLAG_EVENT_WRITE),
+        is_cmp_test_3b && row_len == 3u64 -> push_x86_row(rows, row_events, row_count, source, start, 3u64, |flags|::FLAG_EVENT_WRITE),
+        is_cmp_test_imm && row_len >= 3u64 && row_len <= 7u64 -> push_x86_row(rows, row_events, row_count, source, start, row_len, |flags|::FLAG_EVENT_WRITE),
+        operation == |machine_forms|::OP_COPY_I64 && row_len == 0u64 && inst.destination_preg == inst.source_left_preg -> row_count,
+        operation == |machine_forms|::OP_COPY_I64 && row_len == 3u64 -> push_x86_row(rows, row_events, row_count, source, start, 3u64, |flags|::FLAG_EVENT_NONE),
+        operation == |machine_forms|::OP_MOV_IMM64 -> push_x86_mov_imm64_rows(source, start, row_len, rows, row_events, row_count),
+        (operation == |machine_forms|::OP_LOAD_MEM || operation == |machine_forms|::OP_STORE_MEM) && !|machine_forms|::packed_memory(operation, inst.memory_width_bytes) && row_len >= 2u64 && row_len <= 15u64 ->
+            push_x86_row(rows, row_events, row_count, source, start, row_len, |flags|::FLAG_EVENT_NONE),
+        _ -> INVALID_X86_ROW_COUNT
+    }
+}
+
+machine build_x86_peephole_rows(
+    source: @[u8],
+    prev_end: u64,
+    end_limit: u64,
+    insts: @[|bound_ir|::BoundInstructionEntry],
+    inst_ends: @[u64],
+    index: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    row_count: u64
+) -> u64
+    requires inst_ends.length == insts.length
+        && row_events.length == rows.length
+        && index <= insts.length
+        && row_count <= rows.length
+        && end_limit <= source.length
+        && prev_end <= end_limit
+    terminates by insts.length - index {
+    transition index >= insts.length {
+        true ->
+            match prev_end == end_limit {
+                true -> row_count,
+                false -> INVALID_X86_ROW_COUNT
+            },
+        false -> {
+            let next_end: u64 = inst_ends[index];
+            transition next_end < prev_end || next_end > end_limit {
+                true -> INVALID_X86_ROW_COUNT,
+                false -> {
+                    let updated: u64 = push_x86_inst_rows(@insts[index], source, prev_end, next_end - prev_end, rows, row_events, row_count);
+                    transition updated > rows.length || updated == INVALID_X86_ROW_COUNT {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> build_x86_peephole_rows(source, next_end, end_limit, insts, inst_ends, index + 1u64, rows, row_events, updated)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_all_live_gpr(
+    live: @mutable [u16],
+    count: u64,
+    index: u64
+)
+    requires count <= live.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            live[index] = 0xffffu16;
+            fill_all_live_gpr(live, count, index + 1u64)
+        }
+    }
+}
+
+machine measure_x86_rows(
+    rows: @[|x86_codec|::PeepholeSpanRow],
+    count: u64,
+    index: u64,
+    total: u64
+) -> u64
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> total,
+        false -> {
+            let length: u64 = rows[index].len as u64;
+            transition length > 16u64 || total > 18446744073709551599u64 {
+                true -> 18446744073709551615u64,
+                false -> measure_x86_rows(rows, count, index + 1u64, total + length)
+            }
+        }
+    }
+}
+
+machine compact_x86_rows(
+    rows: @[|x86_codec|::PeepholeSpanRow],
+    count: u64,
+    index: u64,
+    destination: @mutable [u8],
+    write_off: u64,
+    end_limit: u64
+) -> u64
+    requires count <= rows.length && index <= count && write_off <= end_limit && end_limit <= destination.length
+    terminates by count - index {
+    transition index >= count {
+        true -> write_off,
+        false -> {
+            let row: |x86_codec|::PeepholeSpanRow = rows[index];
+            let length: u64 = row.len as u64;
+            transition length == 0u64 {
+                true -> compact_x86_rows(rows, count, index + 1u64, destination, write_off, end_limit),
+                false -> {
+                    transition length > 16u64 || end_limit < length || write_off > end_limit - length {
+                        true -> end_limit,
+                        false -> {
+                            let row_bytes: @[u8] = @row.bytes[..];
+                            transition length > row_bytes.length || write_off > destination.length || length > destination.length - write_off {
+                                true -> end_limit,
+                                false -> {
+                                    copy_x86_span_bytes(row_bytes, 0u64, length, destination, write_off, 0u64);
+                                    compact_x86_rows(rows, count, index + 1u64, destination, write_off + length, end_limit)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine optimize_x86_64_block_with_buffers(
+    text_store: @mutable [u8],
+    start_len: u64,
+    end_len: u64,
+    insts: @[|bound_ir|::BoundInstructionEntry],
+    inst_ends: @[u64],
+    flags_dead_at_end: bool8,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    live_gpr: @mutable [u16]
+) -> u64
+    requires start_len < end_len
+        && end_len <= text_store.length
+        && inst_ends.length == insts.length
+        && row_events.length == rows.length
+        && live_gpr.length == rows.length {
+    let row_count: u64 = build_x86_peephole_rows(@text_store[..], start_len, end_len, insts, inst_ends, 0u64, rows, row_events, 0u64);
+    transition row_count < 2u64 || row_count > rows.length || row_count == INVALID_X86_ROW_COUNT {
+        true -> end_len,
+        false -> {
+            fill_all_live_gpr(live_gpr, row_count, 0u64);
+            let changed: bool8 = |flags|::optimize_x86_64_region_core(
+                @mutable rows[..row_count],
+                @row_events[..row_count],
+                @live_gpr[..row_count],
+                flags_dead_at_end
+            );
+            transition !changed {
+                true -> end_len,
+                false -> {
+                    let orig_bytes: u64 = end_len - start_len;
+                    let new_bytes: u64 = measure_x86_rows(@rows[..], row_count, 0u64, 0u64);
+                    transition new_bytes > orig_bytes {
+                        true -> end_len,
+                        false -> compact_x86_rows(@rows[..], row_count, 0u64, text_store, start_len, end_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine optimize_x86_64_block_dynamic(
+    text_store: @mutable [u8],
+    start_len: u64,
+    end_len: u64,
+    insts: @[|bound_ir|::BoundInstructionEntry],
+    inst_ends: @[u64],
+    flags_dead_at_end: bool8
+) -> u64
+    requires start_len < end_len && end_len <= text_store.length && inst_ends.length == insts.length
+    reaches |vm|::OsPageMemory {
+    transition insts.length >(18446744073709551615u64 / 2u64) {
+        true -> end_len,
+        false -> {
+            let row_cap: u64 = insts.length * 2u64;
+            match |dyn|::allocate_zeroed::<|x86_codec|::PeepholeSpanRow>(row_cap) {
+                |dyn|::CreateOutcome::Failed -> end_len,
+                |dyn|::CreateOutcome::Ok { buffer as raw_rows } ->
+                    match |dyn|::allocate_zeroed::<u8>(row_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move raw_rows);
+                            end_len
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as raw_events } ->
+                            match |dyn|::allocate_zeroed::<u16>(row_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u8>(move raw_events);
+                                    |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move raw_rows);
+                                    end_len
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as raw_live } -> {
+                                    mutable rows_buf: |dyn|::DynamicBuffer<|x86_codec|::PeepholeSpanRow> = move raw_rows;
+                                    mutable events_buf: |dyn|::DynamicBuffer<u8> = move raw_events;
+                                    mutable live_buf: |dyn|::DynamicBuffer<u16> = move raw_live;
+                                    let rows_slice: @mutable [|x86_codec|::PeepholeSpanRow] = |dyn|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable rows_buf);
+                                    let events_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable events_buf);
+                                    let live_slice: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable live_buf);
+                                    let result: u64 = match rows_slice.length == row_cap && events_slice.length == row_cap && live_slice.length == row_cap {
+                                        true ->
+                                            optimize_x86_64_block_with_buffers(
+                                                text_store,
+                                                start_len,
+                                                end_len,
+                                                insts,
+                                                inst_ends,
+                                                flags_dead_at_end,
+                                                rows_slice,
+                                                events_slice,
+                                                live_slice
+                                            ),
+                                        false -> end_len
+                                    };
+                                    |dyn|::release::<u16>(move live_buf);
+                                    |dyn|::release::<u8>(move events_buf);
+                                    |dyn|::release::<|x86_codec|::PeepholeSpanRow>(move rows_buf);
+                                    result
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Run `post_alloc_opt/x86_peephole::optimize_x86_64_region_core` over one
+// emitted x86-64 basic block when `OPT_POST_ALLOC_PEEPHOLE` is enabled, keeping
+// all GPRs conservatively live (`0xffff`) and failing closed on any spill, call,
+// multi-instruction op not explicitly split, or length mismatch.
+machine optimize_x86_64_block_text(
+    text_store: @mutable [u8],
+    start_len: u64,
+    end_len: u64,
+    insts: @[|bound_ir|::BoundInstructionEntry],
+    inst_ends: @[u64],
+    flags_dead_at_end: bool8
+) -> u64
+    reaches |vm|::OsPageMemory {
+    transition start_len >= end_len || end_len > text_store.length || insts.length < 2u64 || inst_ends.length != insts.length {
+        true -> end_len,
+        false -> {
+            transition insts.length <= 64u64 {
+                true -> {
+                    mutable rows: [|x86_codec|::PeepholeSpanRow; 128u64];
+                    mutable row_events: [u8; 128u64];
+                    mutable live_gpr: [u16; 128u64];
+                    optimize_x86_64_block_with_buffers(
+                        text_store,
+                        start_len,
+                        end_len,
+                        insts,
+                        inst_ends,
+                        flags_dead_at_end,
+                        @mutable rows[..],
+                        @mutable row_events[..],
+                        @mutable live_gpr[..]
+                    )
+                },
+                false -> optimize_x86_64_block_dynamic(text_store, start_len, end_len, insts, inst_ends, flags_dead_at_end)
             }
         }
     }
