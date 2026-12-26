@@ -1437,15 +1437,21 @@ pub(in super::super) fn compile_product_for_extent_target(
             &prepared_provider_selections,
             None,
         );
+        let mut compiled_layout_plans =
+            crate::compile_time_invocations::CompiledLayoutPlans::default();
+        let layout_inputs = crate::compile_time_invocations::TypedSideTableInputs {
+            syntax: &typed.ast,
+            dense_index: &typed.dense_index,
+            resolved: &typed.resolved,
+            typed: &typed.typed,
+        };
         for target_facts in &layout_targets {
-            crate::compile_time_invocations::settle_demanded_layout_storage_plans_for_target_from_side_tables(
-                &typed.ast,
-                &typed.dense_index,
-                &typed.resolved,
-                &typed.typed,
+            crate::compile_time_invocations::settle_demanded_layout_storage_plans_for_target(
+                layout_inputs,
                 &mut prepared_side_table,
                 target_facts,
                 &demanded,
+                &mut compiled_layout_plans,
             )?;
         }
     } else {
@@ -1587,11 +1593,13 @@ pub(in super::super) fn compile_product_for_extent_target(
                 continue;
             }
             if let Some(target_facts) = &scope.facts {
-                crate::compile_time_invocations::settle_demanded_layout_storage_plans_for_target_with_plans(
-                    &typed.ast,
-                    &typed.dense_index,
-                    &typed.resolved,
-                    &typed.typed,
+                crate::compile_time_invocations::settle_demanded_layout_storage_plans_for_target(
+                    crate::compile_time_invocations::TypedSideTableInputs {
+                        syntax: &typed.ast,
+                        dense_index: &typed.dense_index,
+                        resolved: &typed.resolved,
+                        typed: &typed.typed,
+                    },
                     &mut prepared_side_table,
                     target_facts,
                     &demanded,

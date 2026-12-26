@@ -29,12 +29,20 @@ pub use super::fixed_layouts::side_table::prepare_fixed_layouts_from_side_tables
 pub use super::fixed_layouts::side_table::validate_returned_layout_from_side_tables as validate_layout_from_side_tables;
 pub use super::fixed_layouts::side_table::{
     CompiledLayoutPlans, DemandedLayoutStorage, layout_storage_data_name,
-    settle_demanded_layout_storage_plans_for_target_from_side_tables,
-    settle_demanded_layout_storage_plans_for_target_with_plans,
+    settle_demanded_layout_storage_plans_for_target,
     settle_demanded_layout_storage_plans_from_side_tables,
     settle_layout_storage_plans_from_side_tables,
     validate_layout_storage_applications_from_side_tables,
 };
+
+/// Borrowed frozen frontend syntax and Stage 02–03 additive side-tables.
+#[derive(Clone, Copy)]
+pub struct TypedSideTableInputs<'a> {
+    pub syntax: &'a SyntaxTrees,
+    pub dense_index: &'a DenseSyntaxIndex,
+    pub resolved: &'a ResolvedSideTable,
+    pub typed: &'a TypedSideTable,
+}
 
 /// Borrowed frozen frontend syntax and Stage 02–04 additive side-tables.
 #[derive(Clone, Copy)]
