@@ -11,6 +11,8 @@
 use {stage06_arrivals_and_captured_contracts}/arrivals.omg as c_arrivals;
 use {stage06_arrivals_and_captured_contracts}/callable_arrivals.omg as c_callable;
 use {stage06_arrivals_and_captured_contracts}/captured.omg as c_captured;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use generic_storage.omg as c_gen;
 use machine_inputs.omg as c_min;
 use nominal_calls.omg as c_nom;
@@ -176,8 +178,6 @@ const RESIDENT_MODE_CONTRACT_PREDICATE: u8 = 2u8;
 const EACH_MODE_DENIED: u8 = 0u8;
 const EACH_MODE_EXTRACT_OR_BORROW: u8 = 1u8;
 const EACH_MODE_ESTABLISH: u8 = 2u8;
-
-const MAX_CLOSURE_DOMAINS: u64 = 16u64;
 
 public data StructuralDomainSpec [copy] {
     domain_id: u64;
@@ -367,93 +367,88 @@ machine provider_authorizes_domain(
     }
 }
 
-machine collect_closure_enqueue_deps(
-    required_domains: @[u64],
-    dep_end: u64,
-    dep_cursor: u64,
-    visited: @mutable [u64],
-    visited_count: u64,
-    stack: @mutable [u64],
-    stack_len: u64
-) -> u64
-    requires dep_end <= required_domains.length
-    requires dep_cursor <= dep_end
-    requires visited.length == MAX_CLOSURE_DOMAINS
-    requires stack.length == MAX_CLOSURE_DOMAINS
-    requires visited_count <= MAX_CLOSURE_DOMAINS
-    requires stack_len <= MAX_CLOSURE_DOMAINS
-    terminates by dep_end - dep_cursor {
-    transition dep_cursor < dep_end {
-        false -> (visited_count * 32u64) + stack_len,
-        true -> {
-            let dep_id: u64 = required_domains[dep_cursor];
-            let already_seen: bool8 = u64_range_contains_loop(visited, visited_count, 0u64, dep_id);
-            transition {
-                already_seen -> collect_closure_enqueue_deps(required_domains, dep_end, dep_cursor + 1u64, visited, visited_count, stack, stack_len),
-                visited_count >= MAX_CLOSURE_DOMAINS || stack_len >= MAX_CLOSURE_DOMAINS -> 1024u64,
-                _ -> {
-                    visited[visited_count] = dep_id;
-                    stack[stack_len] = dep_id;
-                    collect_closure_enqueue_deps(required_domains, dep_end, dep_cursor + 1u64, visited, visited_count + 1u64, stack, stack_len + 1u64)
-                }
-            }
-        }
-    }
+// Keep traversal frames, visit marks and the ordered output in separate
+// columns of the same allocation. Each column uses its own dense index.
+// The current path must stay distinct from previously completed subgraphs.
+data DomainWalkRow [copy] {
+    active: bool8;
+    complete: bool8;
+    frame_domain: u64;
+    frame_next: u64;
+    ordered_id: u64;
 }
 
-machine collect_required_domain_closure_loop(
+machine collect_required_domains(
     domains: @[StructuralDomainSpec],
     required_domains: @[u64],
-    visited: @mutable [u64],
-    visited_count: u64,
-    stack: @mutable [u64],
-    stack_len: u64,
-    remaining_steps: u64
-) -> u64
-    requires visited.length == MAX_CLOSURE_DOMAINS
-    requires stack.length == MAX_CLOSURE_DOMAINS
-    requires visited_count <= MAX_CLOSURE_DOMAINS
-    requires stack_len <= MAX_CLOSURE_DOMAINS
-    terminates by remaining_steps {
+    root: u64,
+    rows: @mutable [DomainWalkRow]
+) -> u64 {
+    let slot: u64 = find_domain_index_loop(domains, root, 0u64);
     transition {
-        stack_len == 0u64 -> visited_count,
-        remaining_steps == 0u64 -> MAX_CLOSURE_DOMAINS + 1u64,
+        rows.length != domains.length || slot >= domains.length || slot >= rows.length || rows.length == 0u64 -> 0u64,
+        find_domain_index_loop(domains, root, slot + 1u64) < domains.length -> 0u64,
         _ -> {
-            let next_stack_len: u64 = stack_len - 1u64;
-            let current_id: u64 = stack[next_stack_len];
-            let domain_slot: u64 = find_domain_index_loop(domains, current_id, 0u64);
-            transition domain_slot >= domains.length {
-                true -> MAX_CLOSURE_DOMAINS + 1u64,
-                false -> {
-                    let current_domain: StructuralDomainSpec = domains[domain_slot];
-                    let dep_start: u64 = current_domain.required_domain_start;
-                    let dep_count: u64 = current_domain.required_domain_count;
-                    transition dep_start <= required_domains.length && dep_count <= required_domains.length - dep_start {
-                        false -> MAX_CLOSURE_DOMAINS + 1u64,
-                        true -> {
-                            let packed: u64 = collect_closure_enqueue_deps(
-                                required_domains,
-                                dep_start + dep_count,
-                                dep_start,
-                                visited,
-                                visited_count,
-                                stack,
-                                next_stack_len
-                            );
-                            let next_visited: u64 = packed / 32u64;
-                            let pushed_stack: u64 = packed % 32u64;
-                            transition packed >= 1024u64 || next_visited > MAX_CLOSURE_DOMAINS || pushed_stack > MAX_CLOSURE_DOMAINS {
-                                true -> MAX_CLOSURE_DOMAINS + 1u64,
-                                false ->
-                                    collect_required_domain_closure_loop(
-                                        domains,
-                                        required_domains,
-                                        visited,
-                                        next_visited,
-                                        stack,
-                                        pushed_stack,
-                                        remaining_steps - 1u64
-                                    )
+            rows[slot].active = true;
+            rows[0u64].frame_domain = slot;
+            rows[0u64].ordered_id = root;
+            // Each domain finishes once and visits each of its edges once.
+            // Rows may share ranges of the flattened edge table.
+            let remaining: u64 = domains.length *| (required_domains.length +| 1u64);
+            walk(domains, required_domains, domains[slot].carrier_type, rows, 1u64, 1u64, remaining)
+        }
+    }
+
+    machine walk(
+        domains: @[StructuralDomainSpec],
+        required_domains: @[u64],
+        carrier: u64,
+        rows: @mutable [DomainWalkRow],
+        depth: u64,
+        count: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            depth == 0u64 -> count,
+            remaining == 0u64 || depth > rows.length -> 0u64,
+            _ -> {
+                let frame: u64 = depth - 1u64;
+                let current: u64 = rows[frame].frame_domain;
+                let next: u64 = rows[frame].frame_next;
+                transition current >= domains.length || current >= rows.length {
+                    true -> 0u64,
+                    false -> {
+                        let domain: StructuralDomainSpec = domains[current];
+                        let start: u64 = domain.required_domain_start;
+                        let length: u64 = domain.required_domain_count;
+                        transition {
+                            start > required_domains.length || length > required_domains.length - start || next > length -> 0u64,
+                            next == length -> {
+                                rows[current].active = false;
+                                rows[current].complete = true;
+                                walk(domains, required_domains, carrier, rows, frame, count, remaining - 1u64)
+                            },
+                            _ -> {
+                                let edge: u64 = start + next;
+                                let dependency: u64 = required_domains[edge];
+                                let target: u64 = find_domain_index_loop(domains, dependency, 0u64);
+                                rows[frame].frame_next = next + 1u64;
+                                transition {
+                                    next > 0u64 && required_domains[edge - 1u64] >= dependency -> 0u64,
+                                    target >= domains.length || target >= rows.length -> 0u64,
+                                    domains[target].carrier_type != carrier || rows[target].active -> 0u64,
+                                    rows[target].complete -> walk(domains, required_domains, carrier, rows, depth, count, remaining - 1u64),
+                                    depth >= rows.length || count >= rows.length -> 0u64,
+                                    find_domain_index_loop(domains, dependency, target + 1u64) < domains.length -> 0u64,
+                                    _ -> {
+                                        rows[target].active = true;
+                                        rows[depth].frame_domain = target;
+                                        rows[depth].frame_next = 0u64;
+                                        rows[count].ordered_id = dependency;
+                                        walk(domains, required_domains, carrier, rows, depth + 1u64, count + 1u64, remaining - 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -463,8 +458,35 @@ machine collect_required_domain_closure_loop(
     }
 }
 
+data DomainClosure {
+    case Invalid;
+    case Valid(rows: |dyn|::DynamicBuffer<DomainWalkRow>, count: u64);
+}
+
+machine domain_closure(
+    domain_id: u64,
+    domains: @[StructuralDomainSpec],
+    required_domains: @[u64]
+) -> DomainClosure
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<DomainWalkRow>(domains.length) {
+        |dyn|::CreateOutcome::Failed -> DomainClosure::Invalid,
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable rows: |dyn|::DynamicBuffer<DomainWalkRow> = move buffer;
+            let count: u64 = collect_required_domains(domains, required_domains, domain_id, |dyn|::as_mut_slice::<DomainWalkRow>(@mutable rows));
+            transition count == 0u64 || count > rows.length {
+                true -> {
+                    |dyn|::release::<DomainWalkRow>(move rows);
+                    DomainClosure::Invalid
+                },
+                false -> DomainClosure::Valid { rows: move rows, count: count }
+            }
+        }
+    }
+}
+
 machine closure_all_present_in_root_loop(
-    closure: @[u64],
+    closure: @[DomainWalkRow],
     closure_count: u64,
     cursor: u64,
     present_quals: @[u64],
@@ -476,7 +498,7 @@ machine closure_all_present_in_root_loop(
     terminates by closure_count - cursor {
     transition {
         cursor >= closure_count -> true,
-        !u64_range_contains(present_quals, present_start, present_count, closure[cursor]) -> false,
+        !u64_range_contains(present_quals, present_start, present_count, closure[cursor].ordered_id) -> false,
         _ -> closure_all_present_in_root_loop(closure, closure_count, cursor + 1u64, present_quals, present_start, present_count)
     }
 }
@@ -488,28 +510,23 @@ machine domain_prerequisites_covered_in_root(
     present_quals: @[u64],
     present_start: u64,
     present_count: u64
-) -> bool8 {
-    mutable visited: [u64; 16];
-    mutable stack: [u64; 16];
-    visited[0u64] = domain_id;
-    stack[0u64] = domain_id;
-    let closure_count: u64 = collect_required_domain_closure_loop(
-        domains,
-        required_domains,
-        @mutable visited[..],
-        1u64,
-        @mutable stack[..],
-        1u64,
-        MAX_CLOSURE_DOMAINS
-    );
-    transition closure_count > MAX_CLOSURE_DOMAINS {
-        true -> false,
-        false -> closure_all_present_in_root_loop(@visited[..], closure_count, 0u64, present_quals, present_start, present_count)
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition domain_closure(domain_id, domains, required_domains) {
+        DomainClosure::Invalid -> false,
+        DomainClosure::Valid { rows, count } -> {
+            let covered: bool8 = match count > 0u64 && count <= rows.length {
+                true -> closure_all_present_in_root_loop(|dyn|::as_slice::<DomainWalkRow>(@rows), count, 0u64, present_quals, present_start, present_count),
+                false -> false
+            };
+            |dyn|::release::<DomainWalkRow>(move rows);
+            covered
+        }
     }
 }
 
 machine closure_unconditional_no_projection_loop(
-    closure: @[u64],
+    closure: @[DomainWalkRow],
     closure_count: u64,
     cursor: u64,
     domains: @[StructuralDomainSpec],
@@ -521,7 +538,7 @@ machine closure_unconditional_no_projection_loop(
     transition cursor < closure_count {
         false -> true,
         true -> {
-            let domain_slot: u64 = find_domain_index_loop(domains, closure[cursor], 0u64);
+            let domain_slot: u64 = find_domain_index_loop(domains, closure[cursor].ordered_id, 0u64);
             transition domain_slot >= domains.length {
                 true -> false,
                 false -> {
@@ -541,23 +558,18 @@ machine domain_closure_unconditional_without_projection(
     domains: @[StructuralDomainSpec],
     required_domains: @[u64],
     expected_carrier: u64
-) -> bool8 {
-    mutable visited: [u64; 16];
-    mutable stack: [u64; 16];
-    visited[0u64] = domain_id;
-    stack[0u64] = domain_id;
-    let closure_count: u64 = collect_required_domain_closure_loop(
-        domains,
-        required_domains,
-        @mutable visited[..],
-        1u64,
-        @mutable stack[..],
-        1u64,
-        MAX_CLOSURE_DOMAINS
-    );
-    transition closure_count > MAX_CLOSURE_DOMAINS {
-        true -> false,
-        false -> closure_unconditional_no_projection_loop(@visited[..], closure_count, 0u64, domains, expected_carrier)
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition domain_closure(domain_id, domains, required_domains) {
+        DomainClosure::Invalid -> false,
+        DomainClosure::Valid { rows, count } -> {
+            let covered: bool8 = match count > 0u64 && count <= rows.length {
+                true -> closure_unconditional_no_projection_loop(|dyn|::as_slice::<DomainWalkRow>(@rows), count, 0u64, domains, expected_carrier),
+                false -> false
+            };
+            |dyn|::release::<DomainWalkRow>(move rows);
+            covered
+        }
     }
 }
 
@@ -635,7 +647,7 @@ machine same_path_contains_domain_loop(
 }
 
 machine closure_all_present_on_same_path_loop(
-    closure: @[u64],
+    closure: @[DomainWalkRow],
     closure_count: u64,
     cursor: u64,
     projected_quals: @[ProjectedQualificationRow],
@@ -652,7 +664,8 @@ machine closure_all_present_on_same_path_loop(
     terminates by closure_count - cursor {
     transition {
         cursor >= closure_count -> true,
-        !same_path_contains_domain_loop(projected_quals, path_segments, proj_end, proj_start, target_path_start, target_path_len, closure[cursor]) -> false,
+        !same_path_contains_domain_loop(projected_quals, path_segments, proj_end, proj_start, target_path_start, target_path_len, closure[cursor].ordered_id) ->
+            false,
         _ ->
             closure_all_present_on_same_path_loop(
                 closure,
@@ -678,37 +691,32 @@ machine domain_prerequisites_covered_on_same_path(
     proj_count: u64,
     target_path_start: u64,
     target_path_len: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition proj_start <= projected_quals.length && proj_count <= projected_quals.length - proj_start {
         false -> false,
         true -> {
-            mutable visited: [u64; 16];
-            mutable stack: [u64; 16];
-            visited[0u64] = domain_id;
-            stack[0u64] = domain_id;
-            let closure_count: u64 = collect_required_domain_closure_loop(
-                domains,
-                required_domains,
-                @mutable visited[..],
-                1u64,
-                @mutable stack[..],
-                1u64,
-                MAX_CLOSURE_DOMAINS
-            );
-            transition closure_count > MAX_CLOSURE_DOMAINS {
-                true -> false,
-                false ->
-                    closure_all_present_on_same_path_loop(
-                        @visited[..],
-                        closure_count,
-                        0u64,
-                        projected_quals,
-                        path_segments,
-                        proj_start,
-                        proj_start + proj_count,
-                        target_path_start,
-                        target_path_len
-                    )
+            transition domain_closure(domain_id, domains, required_domains) {
+                DomainClosure::Invalid -> false,
+                DomainClosure::Valid { rows, count } -> {
+                    let covered: bool8 = match count > 0u64 && count <= rows.length {
+                        true ->
+                            closure_all_present_on_same_path_loop(
+                                |dyn|::as_slice::<DomainWalkRow>(@rows),
+                                count,
+                                0u64,
+                                projected_quals,
+                                path_segments,
+                                proj_start,
+                                proj_start + proj_count,
+                                target_path_start,
+                                target_path_len
+                            ),
+                        false -> false
+                    };
+                    |dyn|::release::<DomainWalkRow>(move rows);
+                    covered
+                }
             }
         }
     }
@@ -912,6 +920,7 @@ machine provider_check_root_quals_loop(
     requires boundary.formal_count <= formals.length
     requires qual_end <= result_quals.length
     requires cursor <= qual_end
+    reaches |vm|::OsPageMemory
     terminates by qual_end - cursor {
     transition cursor < qual_end {
         false -> true,
@@ -989,6 +998,7 @@ machine provider_check_projected_quals_loop(
     requires boundary.formal_count <= formals.length
     requires proj_end <= projected_quals.length
     requires cursor <= proj_end
+    reaches |vm|::OsPageMemory
     terminates by proj_end - cursor {
     transition cursor < proj_end {
         false -> true,
@@ -1075,7 +1085,8 @@ public machine provider_forwards_result_memberships(
     formal_quals: @[u64],
     result_quals: @[u64],
     projected_quals: @[ProjectedQualificationRow]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         !boundary.has_declaration || boundary.execution_tag != BOUNDARY_EXEC_PROVIDER -> false,
         boundary.formal_count > formals.length -> false,
@@ -1146,6 +1157,7 @@ machine core_resident_check_quals_loop(
 ) -> bool8
     requires qual_end <= result_quals.length
     requires cursor <= qual_end
+    reaches |vm|::OsPageMemory
     terminates by qual_end - cursor {
     transition cursor < qual_end {
         false -> true,
@@ -1197,7 +1209,8 @@ public machine core_resident_returns_memberships(
     required_domains: @[u64],
     routes: @[|c_captured|::EstablishmentRouteRow],
     result_quals: @[u64]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let mode: u8 = core_resident_operation_mode(boundary.execution_op);
     transition {
         !boundary.has_declaration || boundary.execution_tag != BOUNDARY_EXEC_CORE_RESIDENT || mode == RESIDENT_MODE_DENIED -> false,
@@ -1288,7 +1301,8 @@ public machine core_each_returns_memberships(
     routes: @[|c_captured|::EstablishmentRouteRow],
     formals: @[BoundaryFormalSpec],
     result_quals: @[u64]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let mode: u8 = core_each_operation_mode(boundary.execution_op);
     transition {
         !boundary.has_declaration || boundary.execution_tag != BOUNDARY_EXEC_CORE_EACH || mode == EACH_MODE_DENIED -> false,
@@ -1360,7 +1374,8 @@ public machine boundary_result_memberships_admitted(
     formal_quals: @[u64],
     result_quals: @[u64],
     projected_quals: @[ProjectedQualificationRow]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         result_spec.qual_count == 0u64 && result_spec.proj_count == 0u64 -> true,
         result_spec.qual_count == 0u64 ->
