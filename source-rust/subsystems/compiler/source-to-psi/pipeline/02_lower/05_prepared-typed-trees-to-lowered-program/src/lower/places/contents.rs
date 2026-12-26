@@ -16,9 +16,7 @@ use semantic_vocabulary::{
     CanonicalStructuralPathSegment, MachineId, OperationId, PlaceId, Proposition, ScalarTerm,
     ScalarType, StructuralPlaceKind, StructuralTypeId,
 };
-use terminal_check_tables::bindings::{
-    Content, PlaceOrigin, PlaceRow, Segment, compact_projection_storage, intern_projection,
-};
+use terminal_check_tables::bindings::{Content, PlaceOrigin, PlaceRow, Segment, intern_projection};
 use terminal_check_tables::values::{ValueOrigin, ValueRow};
 use terminal_check_tables::{
     Checked, CheckingRows, Construct, ExactPlaceId, MachineTables, MachineValues, ProgramPoint,
