@@ -850,7 +850,7 @@ fn compare_production_traces() {
         }
         let mut failures = 0;
         enum TraceLines {
-            Memory(std::io::Lines<std::io::Cursor<Vec<u8>>>),
+            Memory(std::io::Lines<std::io::Cursor<String>>),
             File(std::io::Lines<BufReader<std::fs::File>>),
         }
         impl Iterator for TraceLines {
@@ -866,13 +866,13 @@ fn compare_production_traces() {
         let lines = if fixture {
             use std::io::Read;
             const LIMIT: u64 = 16 * 1024 * 1024;
-            let mut bytes = Vec::new();
+            let mut text = String::new();
             flate2::read::MultiGzDecoder::new(file)
                 .take(LIMIT + 1)
-                .read_to_end(&mut bytes)
+                .read_to_string(&mut text)
                 .unwrap();
-            assert!(bytes.len() as u64 <= LIMIT, "oversized dot product trace");
-            TraceLines::Memory(std::io::Cursor::new(bytes).lines())
+            assert!(text.len() as u64 <= LIMIT, "oversized dot product trace");
+            TraceLines::Memory(std::io::Cursor::new(text).lines())
         } else {
             TraceLines::File(BufReader::new(file).lines())
         };
