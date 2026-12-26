@@ -280,7 +280,7 @@ mod tests {
                 bindings: Vec::new(),
                 definitions: Vec::new(),
                 effects: Vec::new(),
-                borrowed_header_ends: Box::new([]),
+                borrowed_header_ends: std::sync::Arc::from([]),
             });
         }
         step

@@ -152,7 +152,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         let mut step = DescriptorFlowStep::default();
         if let Some(&target) = positions.get(index + 1) {
             step.successors.push(DescriptorFlowEdge {
-                borrowed_header_ends: Box::default(),
+                borrowed_header_ends: std::sync::Arc::from([]),
                 effects: Vec::new(),
                 edge: None,
                 definitions: Vec::new(),
@@ -1226,7 +1226,7 @@ fn flow_step(
         successors: targets
             .into_iter()
             .map(|target| DescriptorFlowEdge {
-                borrowed_header_ends: Box::default(),
+                borrowed_header_ends: std::sync::Arc::from([]),
                 target,
                 edge: None,
                 effects: Vec::new(),
@@ -1926,7 +1926,7 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
             BTreeSet::new(),
         );
         let edge = |target| DescriptorFlowEdge {
-            borrowed_header_ends: Box::default(),
+            borrowed_header_ends: std::sync::Arc::from([]),
             effects: Vec::new(),
             edge: None,
             definitions: Vec::new(),
@@ -2381,7 +2381,7 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
     let block = BlockId::new(1).unwrap();
     let point = |index| (block, index);
     let edge = |target| DescriptorFlowEdge {
-        borrowed_header_ends: Box::default(),
+        borrowed_header_ends: std::sync::Arc::from([]),
         effects: Vec::new(),
         edge: None,
         definitions: Vec::new(),
@@ -2594,7 +2594,7 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
                 definitions: vec![location(2)],
                 derivations: vec![(location(1), location(2))],
                 successors: vec![DescriptorFlowEdge {
-                    borrowed_header_ends: Box::default(),
+                    borrowed_header_ends: std::sync::Arc::from([]),
                     definitions: Vec::new(),
                     edge: None,
                     effects: Vec::new(),
@@ -2692,7 +2692,7 @@ fn cleanup_actions_apply_in_order_at_their_real_edge_and_normal_exit() {
                 successors: [(1, left), (2, right)]
                     .into_iter()
                     .map(|(raw, target)| DescriptorFlowEdge {
-                        borrowed_header_ends: Box::default(),
+                        borrowed_header_ends: std::sync::Arc::from([]),
                         effects: Vec::new(),
                         edge: Some(edge(raw)),
                         target,
@@ -2892,7 +2892,7 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
     let exit = (BlockId::new(2).unwrap(), 0);
     let replace = (BlockId::new(3).unwrap(), 0);
     let edge = |target| DescriptorFlowEdge {
-        borrowed_header_ends: Box::default(),
+        borrowed_header_ends: std::sync::Arc::from([]),
         effects: Vec::new(),
         edge: None,
         definitions: Vec::new(),
@@ -3687,7 +3687,7 @@ fn indexed_opaque_array_write_exports_incoming_contents_and_refuses_mismatched_t
     use crate::descriptors::descriptor_lifetimes::DescriptorFlowStep;
     use crate::descriptors::descriptor_results::DescriptorContentsTransfer;
     use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId};
-    let selector = Some(Box::new(ScalarTerm::value(
+    let selector = Some(std::sync::Arc::new(ScalarTerm::value(
         ValueId::new(1).unwrap(),
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
     )));
@@ -3896,7 +3896,7 @@ fn arrival_graph(access: StructuralAccess) -> (DescriptorMachine, DescriptorPosi
         machine.entry,
         DescriptorFlowStep {
             successors: vec![DescriptorFlowEdge {
-                borrowed_header_ends: Box::default(),
+                borrowed_header_ends: std::sync::Arc::from([]),
                 edge: None,
                 effects: Vec::new(),
                 definitions: Vec::new(),
@@ -4080,7 +4080,7 @@ fn check_indexed_arrival_capture(contents_available: bool) {
             entry,
             DescriptorFlowStep {
                 successors: vec![DescriptorFlowEdge {
-                    borrowed_header_ends: Box::default(),
+                    borrowed_header_ends: std::sync::Arc::from([]),
                     edge: None,
                     effects: Vec::new(),
                     definitions: Vec::new(),
@@ -4104,7 +4104,7 @@ fn check_indexed_arrival_capture(contents_available: bool) {
             target,
             DescriptorFlowStep {
                 successors: vec![DescriptorFlowEdge {
-                    borrowed_header_ends: Box::default(),
+                    borrowed_header_ends: std::sync::Arc::from([]),
                     edge: None,
                     effects: Vec::new(),
                     definitions: Vec::new(),
@@ -4373,7 +4373,7 @@ fn mixed_storage_arrival() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine
         .at(entry),
     ));
     let edge = |target, parameter: DescriptorLocation, binding| DescriptorFlowEdge {
-        borrowed_header_ends: Box::default(),
+        borrowed_header_ends: std::sync::Arc::from([]),
         edge: None,
         effects: Vec::new(),
         definitions: Vec::new(),
@@ -5347,7 +5347,7 @@ fn reference_slot_dataflow_treats_untracked_view_scalar_writes_as_untracked_and_
                 entry,
                 DescriptorFlowStep {
                     successors: vec![crate::descriptor_lifetimes::DescriptorFlowEdge {
-                        borrowed_header_ends: Box::default(),
+                        borrowed_header_ends: std::sync::Arc::from([]),
                         edge: None,
                         effects: Vec::new(),
                         definitions: Vec::new(),

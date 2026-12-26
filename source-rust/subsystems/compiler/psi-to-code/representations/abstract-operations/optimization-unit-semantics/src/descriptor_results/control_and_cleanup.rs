@@ -202,7 +202,7 @@ where
         if node.successors.is_empty() {
             if index + 1 < block.nodes.len() {
                 step.successors.push(DescriptorFlowEdge {
-                    borrowed_header_ends: Box::default(),
+                    borrowed_header_ends: std::sync::Arc::from([]),
                     edge: None,
                     effects: Vec::new(),
                     definitions: Vec::new(),
@@ -353,7 +353,7 @@ where
                 definitions.push(self.location(action.place(), action.path(), None)?);
             }
             step.successors.push(DescriptorFlowEdge {
-                borrowed_header_ends: Box::default(),
+                borrowed_header_ends: std::sync::Arc::from([]),
                 edge: Some(edge.psi_edge),
                 effects: Vec::new(),
                 definitions,

@@ -25,7 +25,7 @@ fn hash_descriptor_position(position: DescriptorPosition) -> u64 {
 #[derive(Default)]
 pub(crate) struct CallRestorationTable {
     entries: Vec<(DescriptorPosition, Vec<RestoredMutableArgument>)>, // Append-only per-position restoration rows.
-    slots: Option<Box<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two open-addressed index once promoted.
+    slots: Option<std::sync::Arc<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two open-addressed index once promoted.
 }
 
 impl CallRestorationTable {
@@ -73,7 +73,8 @@ impl CallRestorationTable {
         {
             self.rebuild_slots(slots.len() * 2);
         }
-        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let slots = std::sync::Arc::get_mut(self.slots.as_mut().expect("promoted slots exist"))
+            .expect("call restoration slots are uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_position = (hash_descriptor_position(position) as usize) & mask;
         loop {
@@ -100,7 +101,7 @@ impl CallRestorationTable {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity];
         let mask = capacity - 1;
         for (entry_index, &(entry_position, _)) in self.entries.iter().enumerate() {
             let entry_slot =
@@ -115,7 +116,7 @@ impl CallRestorationTable {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 

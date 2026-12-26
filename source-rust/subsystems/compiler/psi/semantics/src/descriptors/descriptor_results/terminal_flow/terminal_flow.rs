@@ -91,7 +91,7 @@ pub(crate) enum BlockLookup<'machine> {
     Linear(&'machine [Block]), // <= 8 blocks: linear scan with duplicate detection.
     Dense(&'machine [Block]),  // Strictly contiguous `BlockId`s: O(1) offset index.
     Ordered(&'machine [Block]), // Strictly increasing sparse `BlockId`s: binary search.
-    Sorted(Box<[&'machine Block]>), // Unordered input: sorted index that checks adjacent entries for duplicates.
+    Sorted(std::sync::Arc<[&'machine Block]>), // Unordered input: sorted index that checks adjacent entries for duplicates.
 }
 
 impl<'machine> BlockLookup<'machine> {
@@ -102,9 +102,9 @@ impl<'machine> BlockLookup<'machine> {
         let mut dense = true;
         for pair in blocks.windows(2) {
             if pair[0].id >= pair[1].id {
-                let mut sorted: Box<[_]> = blocks.iter().collect();
+                let mut sorted: Vec<_> = blocks.iter().collect();
                 sorted.sort_unstable_by_key(|block| block.id);
-                return Self::Sorted(sorted);
+                return Self::Sorted(std::sync::Arc::from(sorted));
             }
             dense &= pair[1].id.get() - pair[0].id.get() == 1;
         }

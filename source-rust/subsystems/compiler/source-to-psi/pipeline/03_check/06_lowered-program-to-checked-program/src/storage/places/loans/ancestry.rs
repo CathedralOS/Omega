@@ -631,7 +631,7 @@ impl<'a> super::super::Storage<'a> {
                     places.push(*place);
                 }
                 if !places.is_empty() {
-                    edge.borrowed_header_ends = places.clone().into_boxed_slice();
+                    edge.borrowed_header_ends = std::sync::Arc::from(places.as_slice());
                     selected.push(BorrowedHeaderEnd {
                         edge: identity,
                         target: edge.target,

@@ -23,10 +23,10 @@ pub(crate) struct ReturnedLoanOrigin {
 }
 
 pub struct DescriptorLifetime {
-    pub(crate) returned_origin: Option<Box<ReturnedLoanOrigin>>,
+    pub(crate) returned_origin: Option<std::sync::Arc<ReturnedLoanOrigin>>,
     /// At this formation the previous dynamic occurrence, when present,
     /// supplies the new one. The external lender still owns the lineage.
-    pub(crate) recurring_authority: Option<Box<LocationsByPosition>>,
+    pub(crate) recurring_authority: Option<std::sync::Arc<LocationsByPosition>>,
     pub live: FlatIdSet<DescriptorPosition>,
     /// Future demand of each actual carrier spelling. A dead copy can
     /// be released without rewalking the graph from every possible cut.
@@ -202,9 +202,9 @@ const STEP_INDEX_THRESHOLD: usize = 8;
 pub(super) struct StepIndex<'a> {
     observed: Option<LocationCoverage<'a>>, // Present when `observed_inputs` has `>= STEP_INDEX_THRESHOLD` rows.
     definitions: Option<LocationCoverage<'a>>, // Present when `definitions` has `>= STEP_INDEX_THRESHOLD` rows.
-    derivations_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by source location when `derivations.len() >= STEP_INDEX_THRESHOLD`.
-    auth_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by source location when `authority_derivations.len() >= STEP_INDEX_THRESHOLD`.
-    auth_by_dst: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by destination location for reverse authority lookups.
+    derivations_by_src: Option<std::sync::Arc<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by source location when `derivations.len() >= STEP_INDEX_THRESHOLD`.
+    auth_by_src: Option<std::sync::Arc<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by source location when `authority_derivations.len() >= STEP_INDEX_THRESHOLD`.
+    auth_by_dst: Option<std::sync::Arc<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by destination location for reverse authority lookups.
 }
 
 #[inline]
@@ -220,7 +220,7 @@ fn loc_key(
 /// A sorted parent precedes its entire subtree. Observations and definitions
 /// need only the outermost locations. Derivations must keep every pair.
 struct LocationCoverage<'a> {
-    locations: Box<[&'a DescriptorLocation]>,
+    locations: std::sync::Arc<[&'a DescriptorLocation]>,
 }
 
 impl<'a> LocationCoverage<'a> {
@@ -232,7 +232,7 @@ impl<'a> LocationCoverage<'a> {
         }
         rows.dedup_by(|current, previous| previous.contains(current));
         Self {
-            locations: rows.into_boxed_slice(),
+            locations: std::sync::Arc::from(rows),
         }
     }
 
@@ -256,24 +256,24 @@ impl<'a> LocationCoverage<'a> {
 
 fn sorted_pairs_by_src<'a>(
     pairs: &'a [(DescriptorLocation, DescriptorLocation)],
-) -> Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]> {
+) -> std::sync::Arc<[(&'a DescriptorLocation, &'a DescriptorLocation)]> {
     let mut rows: Vec<(&'a DescriptorLocation, &'a DescriptorLocation)> =
         pairs.iter().map(|(s, d)| (s, d)).collect();
     if rows.len() > 1 && !rows.is_sorted_by(|(a, _), (b, _)| loc_key(a) <= loc_key(b)) {
         rows.sort_unstable_by(|(a, _), (b, _)| loc_key(a).cmp(&loc_key(b)));
     }
-    rows.into_boxed_slice()
+    std::sync::Arc::from(rows)
 }
 
 fn sorted_pairs_by_dst<'a>(
     pairs: &'a [(DescriptorLocation, DescriptorLocation)],
-) -> Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]> {
+) -> std::sync::Arc<[(&'a DescriptorLocation, &'a DescriptorLocation)]> {
     let mut rows: Vec<(&'a DescriptorLocation, &'a DescriptorLocation)> =
         pairs.iter().map(|(s, d)| (s, d)).collect();
     if rows.len() > 1 && !rows.is_sorted_by(|(_, a), (_, b)| loc_key(a) <= loc_key(b)) {
         rows.sort_unstable_by(|(_, a), (_, b)| loc_key(a).cmp(&loc_key(b)));
     }
-    rows.into_boxed_slice()
+    std::sync::Arc::from(rows)
 }
 
 #[inline]
@@ -300,7 +300,7 @@ fn for_each_sorted_pair_containing<'a>(
 }
 
 impl<'a> StepIndex<'a> {
-    fn build(step: &'a DescriptorFlowStep) -> Option<Box<Self>> {
+    fn build(step: &'a DescriptorFlowStep) -> Option<Self> {
         let index_observations = step.inputs.len() >= STEP_INDEX_THRESHOLD;
         let index_definitions = step.definitions.len() >= STEP_INDEX_THRESHOLD;
         let index_derivations = step.derivations.len() >= STEP_INDEX_THRESHOLD;
@@ -313,13 +313,13 @@ impl<'a> StepIndex<'a> {
         let derivations_by_src = index_derivations.then(|| sorted_pairs_by_src(&step.derivations));
         let auth_by_src = index_authority.then(|| sorted_pairs_by_src(&step.authority_derivations));
         let auth_by_dst = index_authority.then(|| sorted_pairs_by_dst(&step.authority_derivations));
-        Some(Box::new(Self {
+        Some(Self {
             observed,
             definitions,
             derivations_by_src,
             auth_by_src,
             auth_by_dst,
-        }))
+        })
     }
 }
 
@@ -368,14 +368,15 @@ fn build_pred_edges_csr<'a>(
 }
 
 pub struct FlowPredecessors<'a> {
-    pub(super) positions: Vec<DescriptorPosition>, // Strictly ascending positions; dense index `0..positions.len()` keys every parallel array.
-    pub(super) steps: Vec<&'a DescriptorFlowStep>, // Flow step at each dense position index.
-    pub(super) root_masks: Vec<StepRootMasks>, // Per-step root bloom filters to skip unrelated steps in O(1).
-    pub(super) step_indices: Vec<Option<Box<StepIndex<'a>>>>, // Optional sorted sub-indices for steps with `>= STEP_INDEX_THRESHOLD` rows.
-    edge_target_offsets: Vec<u32>, // CSR offsets (`len == positions.len() + 1`) into `edge_targets`.
-    edge_targets: Vec<u32>, // Dense target index per successor edge, or `u32::MAX` if target is absent from `positions`.
-    pred_edge_offsets: Vec<u32>, // CSR offsets (`len == positions.len() + 1`) into `pred_edges`.
-    pred_edges: Vec<(u32, &'a DescriptorFlowEdge)>, // Incoming `(src_idx, edge)` pairs grouped by target position.
+    pub(super) positions: std::sync::Arc<[DescriptorPosition]>, // Strictly ascending positions; dense index `0..positions.len()` keys every parallel array.
+    pub(super) steps: std::sync::Arc<[&'a DescriptorFlowStep]>, // Flow step at each dense position index.
+    pub(super) root_masks: std::sync::Arc<[StepRootMasks]>, // Per-step root bloom filters to skip unrelated steps in O(1).
+    step_index_slots: std::sync::Arc<[u32]>, // Dense slot per position into `step_indices`, or `u32::MAX` when unindexed.
+    step_indices: std::sync::Arc<[StepIndex<'a>]>, // Contiguous sorted sub-indices for steps with `>= STEP_INDEX_THRESHOLD` rows.
+    edge_target_offsets: std::sync::Arc<[u32]>, // CSR offsets (`len == positions.len() + 1`) into `edge_targets`.
+    edge_targets: std::sync::Arc<[u32]>, // Dense target index per successor edge, or `u32::MAX` if target is absent from `positions`.
+    pred_edge_offsets: std::sync::Arc<[u32]>, // CSR offsets (`len == positions.len() + 1`) into `pred_edges`.
+    pred_edges: std::sync::Arc<[(u32, &'a DescriptorFlowEdge)]>, // Incoming `(src_idx, edge)` pairs grouped by target position.
 }
 
 impl<'a> FlowPredecessors<'a> {
@@ -384,19 +385,25 @@ impl<'a> FlowPredecessors<'a> {
         let mut positions = Vec::with_capacity(count);
         let mut steps = Vec::with_capacity(count);
         let mut root_masks = Vec::with_capacity(count);
-        let mut step_indices = Vec::with_capacity(count);
+        let mut step_index_slots = Vec::with_capacity(count);
+        let mut step_indices = Vec::new();
         let mut total_edges = 0usize;
         for (&position, step) in steps_map {
             positions.push(position);
             steps.push(step);
             root_masks.push(StepRootMasks::for_step(step));
-            step_indices.push(StepIndex::build(step));
+            if let Some(index) = StepIndex::build(step) {
+                step_index_slots.push(step_indices.len() as u32);
+                step_indices.push(index);
+            } else {
+                step_index_slots.push(u32::MAX);
+            }
             total_edges += step.successors.len();
         }
         let mut edge_target_offsets = Vec::with_capacity(count + 1);
         edge_target_offsets.push(0u32);
         let mut edge_targets = Vec::with_capacity(total_edges);
-        for step in &steps {
+        for &step in &steps {
             for edge in &step.successors {
                 let target_idx = positions
                     .binary_search(&edge.target)
@@ -408,15 +415,22 @@ impl<'a> FlowPredecessors<'a> {
         let (pred_edge_offsets, pred_edges) =
             build_pred_edges_csr(&steps, &edge_target_offsets, &edge_targets);
         Self {
-            positions,
-            steps,
-            root_masks,
-            step_indices,
-            edge_target_offsets,
-            edge_targets,
-            pred_edge_offsets,
-            pred_edges,
+            positions: std::sync::Arc::from(positions),
+            steps: std::sync::Arc::from(steps),
+            root_masks: std::sync::Arc::from(root_masks),
+            step_index_slots: std::sync::Arc::from(step_index_slots),
+            step_indices: std::sync::Arc::from(step_indices),
+            edge_target_offsets: std::sync::Arc::from(edge_target_offsets),
+            edge_targets: std::sync::Arc::from(edge_targets),
+            pred_edge_offsets: std::sync::Arc::from(pred_edge_offsets),
+            pred_edges: std::sync::Arc::from(pred_edges),
         }
+    }
+
+    #[inline]
+    fn step_index(&self, position: usize) -> Option<&StepIndex<'a>> {
+        let slot = self.step_index_slots[position];
+        (slot != u32::MAX).then(|| &self.step_indices[slot as usize])
     }
 
     #[inline]
@@ -452,7 +466,7 @@ impl<'a> FlowPredecessors<'a> {
         position: usize,
         location: &DescriptorLocation,
     ) -> bool {
-        if let Some(index) = self.step_indices[position].as_deref()
+        if let Some(index) = self.step_index(position)
             && let Some(observed) = &index.observed
         {
             return observed.covers(location, true);
@@ -478,7 +492,7 @@ impl<'a> FlowPredecessors<'a> {
         location: &DescriptorLocation,
         invalidate_containers: bool,
     ) -> bool {
-        if let Some(index) = self.step_indices[position].as_deref()
+        if let Some(index) = self.step_index(position)
             && let Some(definitions) = &index.definitions
         {
             return definitions.covers(location, invalidate_containers);
@@ -496,7 +510,7 @@ impl<'a> FlowPredecessors<'a> {
         loc: &DescriptorLocation,
         mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation),
     ) {
-        if let Some(index) = self.step_indices[pos_idx].as_deref()
+        if let Some(index) = self.step_index(pos_idx)
             && let Some(sorted) = index.derivations_by_src.as_deref()
         {
             for_each_sorted_pair_containing(sorted, loc, |pair| pair.0, f);
@@ -516,7 +530,7 @@ impl<'a> FlowPredecessors<'a> {
         loc: &DescriptorLocation,
         mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation),
     ) {
-        if let Some(index) = self.step_indices[pos_idx].as_deref()
+        if let Some(index) = self.step_index(pos_idx)
             && let Some(sorted) = index.auth_by_src.as_deref()
         {
             for_each_sorted_pair_containing(sorted, loc, |pair| pair.0, f);
@@ -536,7 +550,7 @@ impl<'a> FlowPredecessors<'a> {
         loc: &DescriptorLocation,
         mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation) -> bool,
     ) {
-        if let Some(index) = self.step_indices[pos_idx].as_deref()
+        if let Some(index) = self.step_index(pos_idx)
             && let Some(sorted) = index.auth_by_dst.as_deref()
         {
             let root = loc.root;
@@ -869,7 +883,7 @@ fn descriptor_lifetime_with_predecessors(
             cutoff,
             &needs_contents,
         )
-        .map(Box::new)
+        .map(std::sync::Arc::new)
     } else {
         None
     };
@@ -1009,13 +1023,19 @@ fn returns_with_previous_authority(
         let mut edge_target_offsets = Vec::with_capacity(reachable.len() + 1);
         edge_target_offsets.push(0u32);
         let mut edge_targets = Vec::new();
-        let mut step_indices = Vec::with_capacity(reachable.len());
+        let mut step_index_slots = Vec::with_capacity(reachable.len());
+        let mut step_indices = Vec::new();
         for &global_idx in &reachable {
             positions.push(index.positions[global_idx]);
             let step = index.steps[global_idx];
             step_refs.push(step);
             root_masks.push(index.root_masks[global_idx]);
-            step_indices.push(StepIndex::build(step));
+            if let Some(step_index) = StepIndex::build(step) {
+                step_index_slots.push(step_indices.len() as u32);
+                step_indices.push(step_index);
+            } else {
+                step_index_slots.push(u32::MAX);
+            }
             for &target_global in index.edge_targets_for(global_idx) {
                 edge_targets.push(remap[target_global as usize]);
             }
@@ -1024,14 +1044,15 @@ fn returns_with_previous_authority(
         let (pred_edge_offsets, pred_edges) =
             build_pred_edges_csr(&step_refs, &edge_target_offsets, &edge_targets);
         FlowPredecessors {
-            positions,
-            steps: step_refs,
-            root_masks,
-            step_indices,
-            edge_target_offsets,
-            edge_targets,
-            pred_edge_offsets,
-            pred_edges,
+            positions: std::sync::Arc::from(positions),
+            steps: std::sync::Arc::from(step_refs),
+            root_masks: std::sync::Arc::from(root_masks),
+            step_index_slots: std::sync::Arc::from(step_index_slots),
+            step_indices: std::sync::Arc::from(step_indices),
+            edge_target_offsets: std::sync::Arc::from(edge_target_offsets),
+            edge_targets: std::sync::Arc::from(edge_targets),
+            pred_edge_offsets: std::sync::Arc::from(pred_edge_offsets),
+            pred_edges: std::sync::Arc::from(pred_edges),
         }
     } else {
         build_unindexed_reachable_predecessors(steps, birth)?
@@ -1117,7 +1138,8 @@ fn build_unindexed_reachable_predecessors<'a>(
     let mut positions = Vec::with_capacity(reachable.len());
     let mut step_refs = Vec::with_capacity(reachable.len());
     let mut root_masks = Vec::with_capacity(reachable.len());
-    let mut step_indices = Vec::with_capacity(reachable.len());
+    let mut step_index_slots = Vec::with_capacity(reachable.len());
+    let mut step_indices = Vec::new();
     let mut edge_target_offsets = Vec::with_capacity(reachable.len() + 1);
     edge_target_offsets.push(0u32);
     let mut edge_targets = Vec::with_capacity(dfs_targets.len());
@@ -1126,7 +1148,12 @@ fn build_unindexed_reachable_predecessors<'a>(
         positions.push(*position);
         step_refs.push(step);
         root_masks.push(StepRootMasks::for_step(step));
-        step_indices.push(StepIndex::build(step));
+        if let Some(step_index) = StepIndex::build(step) {
+            step_index_slots.push(step_indices.len() as u32);
+            step_indices.push(step_index);
+        } else {
+            step_index_slots.push(u32::MAX);
+        }
         for &target_global in &dfs_targets[edge_start as usize..edge_end as usize] {
             edge_targets.push(remap[target_global as usize]);
         }
@@ -1135,14 +1162,15 @@ fn build_unindexed_reachable_predecessors<'a>(
     let (pred_edge_offsets, pred_edges) =
         build_pred_edges_csr(&step_refs, &edge_target_offsets, &edge_targets);
     Some(FlowPredecessors {
-        positions,
-        steps: step_refs,
-        root_masks,
-        step_indices,
-        edge_target_offsets,
-        edge_targets,
-        pred_edge_offsets,
-        pred_edges,
+        positions: std::sync::Arc::from(positions),
+        steps: std::sync::Arc::from(step_refs),
+        root_masks: std::sync::Arc::from(root_masks),
+        step_index_slots: std::sync::Arc::from(step_index_slots),
+        step_indices: std::sync::Arc::from(step_indices),
+        edge_target_offsets: std::sync::Arc::from(edge_target_offsets),
+        edge_targets: std::sync::Arc::from(edge_targets),
+        pred_edge_offsets: std::sync::Arc::from(pred_edge_offsets),
+        pred_edges: std::sync::Arc::from(pred_edges),
     })
 }
 
@@ -1264,7 +1292,7 @@ fn unindexed_reachable_predecessors_compacts_and_orders_subgraph() {
     let p2 = (BlockId::new(2).unwrap(), 0u32);
     let p3 = (BlockId::new(3).unwrap(), 0u32);
     let edge = |id, target| DescriptorFlowEdge {
-        borrowed_header_ends: Box::new([]),
+        borrowed_header_ends: std::sync::Arc::from([]),
         definitions: Vec::new(),
         edge: Some(EdgeId::new(id).unwrap()),
         effects: Vec::new(),
@@ -1286,7 +1314,7 @@ fn unindexed_reachable_predecessors_compacts_and_orders_subgraph() {
     steps.insert(p3, step_with(vec![edge(4, p1)]));
 
     let sub = build_unindexed_reachable_predecessors(&steps, p2).expect("reachable subgraph");
-    assert_eq!(sub.positions, vec![p1, p2, p3]);
+    assert_eq!(sub.positions.as_ref(), &[p1, p2, p3]);
     // Local indices: p1=0, p2=1, p3=2.
     assert_eq!(sub.edge_targets_for(0), &[] as &[u32]);
     assert_eq!(sub.edge_targets_for(1), &[2, 0]);

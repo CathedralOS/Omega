@@ -12,7 +12,7 @@ pub enum DescriptorContentsStep {
         element: StructuralTypeId,
         // The same typed selector term as ScalarReadProjection::Index.
         // Without one the query ranges over all possible elements.
-        selector: Option<Box<ScalarTerm>>,
+        selector: Option<std::sync::Arc<ScalarTerm>>,
     },
 }
 

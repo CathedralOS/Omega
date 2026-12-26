@@ -323,7 +323,7 @@ fn runtime_index_case_dispatch_retains_the_captured_selector() {
             query.steps,
             vec![DescriptorContentsStep::Element {
                 element: sum,
-                selector: Some(Box::new(ScalarTerm::value(index, index_type))),
+                selector: Some(std::sync::Arc::new(ScalarTerm::value(index, index_type))),
             }]
         );
     }

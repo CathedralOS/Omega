@@ -1198,12 +1198,13 @@ fn reference_call_lifetimes_with_index(
             }
             let mut lifetime = compute_lifetime(&descriptor);
             if input_choice {
-                lifetime.returned_origin =
-                    Some(Box::new(crate::descriptor_lifetimes::ReturnedLoanOrigin {
+                lifetime.returned_origin = Some(std::sync::Arc::new(
+                    crate::descriptor_lifetimes::ReturnedLoanOrigin {
                         leaf: (at, descriptor.clone()),
                         alternatives,
                         source: ordinal,
-                    }));
+                    },
+                ));
             }
             if lifetime.live.contains(&at) {
                 return Err(refuse(

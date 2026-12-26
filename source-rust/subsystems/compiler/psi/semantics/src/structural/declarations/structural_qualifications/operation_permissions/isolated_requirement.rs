@@ -289,7 +289,7 @@ fn exposure_follows_repeated_edges_and_backedges_but_spares_siblings() {
                 bindings: Vec::new(),
                 definitions: Vec::new(),
                 effects: Vec::new(),
-                borrowed_header_ends: Box::new([]),
+                borrowed_header_ends: std::sync::Arc::from([]),
             });
         }
         step

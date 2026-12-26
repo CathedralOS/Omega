@@ -1242,7 +1242,7 @@ pub enum ScalarIdList {
     #[default]
     Empty,
     Single(ValueId),
-    Many(Box<[ValueId]>),
+    Many(std::sync::Arc<[ValueId]>),
 }
 
 impl ScalarIdList {
@@ -1270,7 +1270,7 @@ impl From<Vec<ValueId>> for ScalarIdList {
         match values.len() {
             0 => Self::Empty,
             1 => Self::Single(values.pop().expect("len == 1")),
-            _ => Self::Many(values.into_boxed_slice()),
+            _ => Self::Many(std::sync::Arc::from(values)),
         }
     }
 }
@@ -1288,7 +1288,7 @@ impl FromIterator<ValueId> for ScalarIdList {
         values.push(first);
         values.push(second);
         values.extend(iter);
-        Self::Many(values.into_boxed_slice())
+        Self::Many(std::sync::Arc::from(values))
     }
 }
 

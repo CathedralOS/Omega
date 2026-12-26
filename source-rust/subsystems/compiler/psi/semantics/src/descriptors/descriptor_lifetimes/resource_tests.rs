@@ -14,7 +14,7 @@ fn root(number: u64) -> DescriptorLocation {
 
 fn edge(target: u32) -> DescriptorFlowEdge {
     DescriptorFlowEdge {
-        borrowed_header_ends: Box::default(),
+        borrowed_header_ends: std::sync::Arc::from([]),
         edge: None,
         effects: Vec::new(),
         definitions: Vec::new(),
@@ -69,7 +69,7 @@ fn ending_a_borrowed_header_keeps_its_contents_and_captured_successor_argument()
         .path
         .push(DescriptorPathSegment::UnknownContents);
     let mut selected = edge(1);
-    selected.borrowed_header_ends = Box::new([address.root]);
+    selected.borrowed_header_ends = std::sync::Arc::from([address.root]);
     selected.parameters.push(received.clone());
     selected.bindings.push(
         DescriptorFlowBinding::new(

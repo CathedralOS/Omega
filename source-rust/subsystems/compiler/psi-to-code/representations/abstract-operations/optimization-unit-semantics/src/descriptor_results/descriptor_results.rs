@@ -869,7 +869,7 @@ fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<Des
             if node.successors.is_empty() {
                 if index + 1 < block_len {
                     successors.push(DescriptorFlowEdge {
-                        borrowed_header_ends: Box::default(),
+                        borrowed_header_ends: std::sync::Arc::from([]),
                         edge: None,
                         effects: Vec::new(),
                         definitions: Vec::new(),
@@ -882,7 +882,7 @@ fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<Des
                 successors.reserve(node.successors.len());
                 for edge in &node.successors {
                     successors.push(DescriptorFlowEdge {
-                        borrowed_header_ends: Box::default(),
+                        borrowed_header_ends: std::sync::Arc::from([]),
                         edge: Some(edge.psi_edge),
                         effects: Vec::new(),
                         definitions: Vec::new(),

@@ -137,7 +137,7 @@ fn release_order_reuses_scratch_for_branches_pruned_ancestors_and_cycles() {
 
 fn block_edge(target: BlockId, ordinal: u32) -> crate::descriptor_lifetimes::DescriptorFlowEdge {
     crate::descriptor_lifetimes::DescriptorFlowEdge {
-        borrowed_header_ends: Box::default(),
+        borrowed_header_ends: std::sync::Arc::from([]),
         definitions: Vec::new(),
         edge: None,
         effects: Vec::new(),
