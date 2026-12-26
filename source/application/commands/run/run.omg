@@ -204,6 +204,8 @@ machine execution_result(
         // A host operation cannot be discharged by the neutral profile.
         |engine|::RunEvent::Filesystem ->
             present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
+        |engine|::RunEvent::ReadClock ->
+            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
         |engine|::RunEvent::WaitTimer { milliseconds as _ } ->
             present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
         |engine|::RunEvent::ReadStdin { length as _ } ->

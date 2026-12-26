@@ -20,7 +20,7 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/calls_and_control.omg as ctl;
 use engine/fast_loop.omg;
 use engine/descriptor_io.omg as descriptor;
-use engine/timer_wait.omg;
+use engine/clock.omg as host_clock;
 use engine/indexing.omg as idx;
 use engine/op_dispatch.omg as op_disp;
 use engine/owned_provider_boundary.omg as owned_prov;
@@ -79,6 +79,7 @@ public data RunEvent [copy] {
     case SynchronizationRefused;
     case Filesystem;
     case WaitTimer(milliseconds: u32);
+    case ReadClock;
     case ReadStdin(length: u64);
     case WriteStdout(length: u64);
     case WriteStderr(length: u64);
@@ -997,7 +998,7 @@ machine begin_launch(
     vm: @mutable |st|::InterpreterState
 ) {
     |st|::retire_process(vm);
-    vm.remaining_wait_ms = |timer_wait|::CONTAINED_WAIT_MS;
+    vm.remaining_wait_ms = |host_clock|::CONTAINED_WAIT_MS;
     // Boundary IDs are local to the admitted artifact.
     vm.host_adapter_count = 0;
     |st|::opt_clear::<|st|::HostAdapterSlot>(@mutable vm.host_adapters);
@@ -1009,6 +1010,7 @@ machine retire_entry(
 ) {
     vm.waiting.call.available = false;
     vm.waiting.process_stream = false;
+    vm.pending_clock.active = false;
     vm.pending_file.host_kind = 0;
     vm.pending_read.count = 0;
     vm.prepared_record.machine_id = 0;
@@ -1821,8 +1823,12 @@ machine exec_boundary_call_op(
                                                 }
                                             }
                                         },
+                                        (host_kind == |bounds|::HOST_BOUNDARY_TIMER_WAIT || host_kind == |bounds|::HOST_BOUNDARY_CLOCK_READ) && has_pres ->
+                                            yield_op(RunEvent::SynchronizationRefused),
                                         host_kind == |bounds|::HOST_BOUNDARY_TIMER_WAIT ->
-                                            |timer_wait|::execute(vm, counts.scalars, counts.structural, has_sres || has_pres),
+                                            |host_clock|::poll(vm, counts.scalars, counts.structural, site.scalar),
+                                        host_kind == |bounds|::HOST_BOUNDARY_CLOCK_READ ->
+                                            |host_clock|::read(semantic, stypes, vm, counts.scalars, counts.structural, site.scalar),
                                         host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD || host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD
                                                 || host_kind == |bounds|::HOST_BOUNDARY_POSIX_READ_FD ->
                                             |descriptor|::execute(
@@ -4308,7 +4314,7 @@ machine execute_selected(
 }
 
 machine stream_event(event: RunEvent) -> bool8 {
-    event in RunEvent::Filesystem || event in RunEvent::WaitTimer || event in RunEvent::ReadStdin || event in RunEvent::WriteStdout || event in RunEvent::WriteStderr
+    event in RunEvent::Filesystem || event in RunEvent::ReadClock || event in RunEvent::WaitTimer || event in RunEvent::ReadStdin || event in RunEvent::WriteStdout || event in RunEvent::WriteStderr
 }
 
 // Keep the same artifact, catalog and activation alive across transfers.
@@ -4327,7 +4333,7 @@ public machine resume_stream(
     let start: u64 = summary.sections.semantic_start;
     let length: u64 = summary.sections.semantic_len;
     transition {
-        !ready || vm.waiting.call.available || vm.pending_file.host_kind != 0 -> RunEvent::SynchronizationRefused,
+        !ready || vm.waiting.call.available || vm.pending_file.host_kind != 0 || vm.pending_clock.active -> RunEvent::SynchronizationRefused,
         start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
         vm.pending_read.count == 0 && input.length != 0 -> RunEvent::SynchronizationRefused,
         vm.pending_read.count != 0 && !|descriptor|::supply_input(vm, input) -> RunEvent::SynchronizationRefused,

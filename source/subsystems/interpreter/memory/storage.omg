@@ -948,6 +948,15 @@ public data FilesystemMode [copy] {
     case Product;
 }
 
+public data ClockRead [copy] {
+    active: bool8;
+    wall: bool8;
+    root: u64;
+    path: PathKey;
+    seconds_field: u64;
+    nanos_field: u64;
+}
+
 public data PendingFilesystem [copy] {
     host_kind: u8;
     scalar_count: u64;
@@ -988,6 +997,7 @@ public data InterpreterState [linear] {
     // Private snapshots and live Product roots cannot coexist.
     filesystem: FilesystemMode;
     pending_file: PendingFilesystem;
+    pending_clock: ClockRead;
     posix_errno_root: u64;
 
     // Host-installed boundary adapter slots keyed by canonical BoundaryMachineId.
@@ -1154,6 +1164,7 @@ public machine create_interpreter_state(
                             byte_field_mutation_epoch: 0u64,
                             filesystem: FilesystemMode::Disabled,
                             posix_errno_root: 0,
+                            pending_clock: ClockRead { .. },
                             pending_file: PendingFilesystem {
                                 host_kind: 0u8,
                                 scalar_count: 0u64,
@@ -1295,6 +1306,7 @@ public machine release_interpreter_state(
         byte_field_compaction_epoch as _,
         byte_field_mutation_epoch as _,
         filesystem as _,
+        pending_clock as _,
         pending_file as _,
         posix_errno_root as _,
         host_adapter_count as _,
@@ -1633,6 +1645,7 @@ public machine reset_interpreter_state(
     vm.remaining_wait_ms = 0;
     vm.live_stdin = false;
     vm.pending_read.count = 0;
+    vm.pending_clock.active = false;
     vm.pending_file.host_kind = 0;
     vm.posix_errno_root = 0;
     vm.filesystem = FilesystemMode::Disabled;
