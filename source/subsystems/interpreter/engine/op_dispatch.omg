@@ -352,7 +352,7 @@ machine exec_op_payload(
             };
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let second: |st|::PlaceBinding = |st|::PlaceBinding {
-                descriptor_multiplicity: 0,
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -371,7 +371,7 @@ machine exec_op_payload(
         94u8 -> {
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let right_value: |st|::PlaceBinding = |st|::PlaceBinding {
-                descriptor_multiplicity: 0,
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -390,7 +390,7 @@ machine exec_op_payload(
         103u8 -> {
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let second_value: |st|::PlaceBinding = |st|::PlaceBinding {
-                descriptor_multiplicity: 0,
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -415,7 +415,7 @@ machine exec_op_payload(
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let operand_b: |st|::PlaceBinding = |st|::PlaceBinding {
-                        descriptor_multiplicity: 0,
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -520,7 +520,7 @@ machine exec_op_payload(
                     let ok_case: bool8 = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
                     let ok_fields: bool8 = |struct_ops|::exec_scalar_case_fields_loop(reader, semantic, vm, rid, pres_ty, cid.value, fcnt.value as u64);
                     let right_2: |st|::PlaceBinding = |st|::PlaceBinding {
-                        descriptor_multiplicity: 0,
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -571,7 +571,7 @@ machine exec_op_payload(
                         }
                     };
                     let right_3: |st|::PlaceBinding = |st|::PlaceBinding {
-                        descriptor_multiplicity: 0,
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -626,7 +626,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_f: bool8 = |struct_ops|::exec_record_fields_loop(reader, semantic, stypes, vm, rid, pres_ty, 0, 0, fcnt.value as u64);
                     let right_4: |st|::PlaceBinding = |st|::PlaceBinding {
-                        descriptor_multiplicity: 0,
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -653,7 +653,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_e: bool8 = |struct_ops|::exec_scalar_array_loop(reader, semantic, vm, rid, 0u64, ecnt.value as u64);
                     let right_5: |st|::PlaceBinding = |st|::PlaceBinding {
-                        descriptor_multiplicity: 0,
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -802,7 +802,7 @@ machine exec_op_payload(
         113u8 -> |elem_ops|::exec_subslice_op(reader, semantic, stypes, vm, false, has_pres, pres_id, pres_ty, multiplicity),
         114u8 -> |elem_ops|::exec_subslice_op(reader, semantic, stypes, vm, true, has_pres, pres_id, pres_ty, multiplicity),
         // 77: MoveStructuralField
-        77u8 -> |struct_ops|::exec_move_struct_field(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
+        77u8 -> |struct_ops|::exec_move_struct_field(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         // 78, 118, 157: StoreStructuralField
         78u8 -> |struct_ops|::exec_store_struct_field(reader, semantic, stypes, vm, has_sres || has_pres, false),
         118u8 -> |struct_ops|::exec_store_struct_field(reader, semantic, stypes, vm, has_sres || has_pres, true),

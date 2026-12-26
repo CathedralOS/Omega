@@ -513,7 +513,7 @@ machine bind_reference_type(
                 binding.type_id == 0 || stypes[row.index].target_type != binding.type_id || stypes[row.index].target_access != binding.access -> false,
                 _ -> {
                     binding.type_id = reference;
-                    binding.descriptor_multiplicity = multiplicity;
+                    binding.owned_multiplicity = multiplicity;
                     binding.layout.writable = binding.layout.writable && binding.access != |tags|::ACCESS_SHARED_BORROW;
                     true
                 }
@@ -639,7 +639,7 @@ machine read_argument_into(
                 source.path_length > |st|::MAX_PATH_DEPTH || (policy.whole && count.value != 0) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 // The empty operand path selects the descriptor. Its captured
                 // path into the backing home can itself be nonempty.
-                count.value == 0 && request.value == |tags|::ACCESS_OWNED && result.descriptor_multiplicity != 0 -> |codec|::CODEC_OK,
+                count.value == 0 && request.value == |tags|::ACCESS_OWNED && result.owned_multiplicity != 0 -> |codec|::CODEC_OK,
                 !direct && !(copy_descriptor && result.access == |tags|::ACCESS_SHARED_BORROW) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 direct && count.value == 0 && (result.kind != |st|::PLACE_HOME || result.path.len == 0) -> bind_argument(result, request.value),
                 _ -> {
@@ -721,11 +721,17 @@ machine project_argument(
     }
 }
 
+machine consumes_whole(
+    value: @|st|::PlaceBinding
+) -> bool8 {
+    value.owned_multiplicity == |tags|::MULTIPLICITY_AFFINE || value.owned_multiplicity == |tags|::MULTIPLICITY_LINEAR
+}
+
 machine bind_argument(
     result: @mutable |st|::PlaceBinding,
     access: u8
 ) -> u8 {
-    result.descriptor_multiplicity = 0;
+    result.owned_multiplicity = 0;
     result.access = access;
     result.layout.writable = result.layout.writable && access != |tags|::ACCESS_SHARED_BORROW;
     |codec|::CODEC_OK
@@ -826,7 +832,14 @@ machine eval_arguments(
                             ) {
                             false -> false,
                             true -> {
-                                eval_structural_arguments_step(reader, semantic, stypes, vm, changes, machine_id, edge_id, has_quals, index + 1u64, total)
+                                // A successor reuses this frame. Relinquish the
+                                // transferred name after saving the binding and
+                                // evidence, before any destination is rebound.
+                                let consume: bool8 = edge_id != 0 && source.path_length == 0 && consumes_whole(@arg_binding);
+                                match !consume || |st|::frame_release_place(vm, source.place) {
+                                    false -> false,
+                                    true -> eval_structural_arguments_step(reader, semantic, stypes, vm, changes, machine_id, edge_id, has_quals, index + 1u64, total)
+                                }
                             }
                         }
                     }

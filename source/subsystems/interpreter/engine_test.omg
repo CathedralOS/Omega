@@ -50,6 +50,8 @@ use engine/indexing.omg as eng_idx;
 use engine/descriptor_io.omg as descriptor;
 use engine/argument_memberships.omg as domains;
 use engine/paths_and_views.omg as eng_paths;
+use engine/structural_ops.omg as struct_ops;
+use {interpreter_block_bindings}/arrival_memberships.omg as arrivals;
 use engine/scalar_and_atomic_ops.omg as eng_scalar;
 use memory/storage.omg as st;
 use instructions/values.omg as vals;
@@ -4456,7 +4458,7 @@ machine check_view_call(
                     require_ok(call.kind == 1 && bufs.vm.frame_depth == 2);
                     let arg: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
                     require_ok(arg.found && arg.binding.type_id == 34 && arg.binding.access == loan && arg.binding.root_id == vm_place(@bufs.vm, 0).root_id);
-                    require_ok((arg.binding.descriptor_multiplicity != 0) == (mode == |tags|::ACCESS_OWNED));
+                    require_ok((arg.binding.owned_multiplicity != 0) == (mode == |tags|::ACCESS_OWNED));
                     require_ok(loan != |tags|::ACCESS_SHARED_BORROW || !arg.binding.layout.writable);
                     match project {
                         true -> {
@@ -7661,7 +7663,7 @@ public machine test_atomic_access_direct_restricted_and_u128(
         @mutable bufs.vm,
         1u64,
         |st|::PlaceBinding {
-            descriptor_multiplicity: 0,
+            owned_multiplicity: 0,
             access: |tags|::ACCESS_WRITE_ONLY_BORROW,
             kind: |st|::PLACE_HOME,
             layout: |st|::plain_layout(),
@@ -8443,6 +8445,48 @@ public machine test_path_key_overflow_and_rejected_segments(
             }
         }
     }
+}
+
+public machine test_successor_consumes_moved_places(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    bufs.vm.frame_depth = 1;
+    set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { .. });
+    let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
+    let home: |st|::PlaceBinding = |st|::PlaceBinding {
+        root_id: root, kind: |st|::PLACE_HOME, type_id: 7, access: |tags|::ACCESS_OWNED, ..
+    };
+    require_ok(|st|::frame_set_place(@mutable bufs.vm, 1, home));
+    require_ok(|st|::cell_set(@mutable bufs.vm, root, home.path, |vals|::u64_val(31)));
+    let types: [|structural|::StructuralRow; 0] = [];
+    let changes: [|arrivals|::QualificationChangeRow; 0] = [];
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_OWNED);
+    let edge: u64 = writer.offset;
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_SHARED_BORROW);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_OWNED);
+    require_ok(writer.offset == 39);
+    let bytes: @[u8] = @bufs.semantic[..writer.offset];
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    require_ok(|struct_ops|::exec_move_struct_value(@mutable reader, bytes, @types[..], @mutable bufs.vm, true, 2, 7, |tags|::MULTIPLICITY_AFFINE).kind == 0);
+    require_ok(reader.offset == edge && !|st|::frame_get_place(@bufs.vm, 1).found);
+    // Reborrowing keeps the name. Transferring consumes just the name.
+    require_ok(|eng_paths|::eval_arguments(@mutable reader, bytes, @types[..], @mutable bufs.vm, @changes[..], 1, 9, 0, 1));
+    require_ok(|st|::frame_get_place(@bufs.vm, 2).found && vm_tmp_place(@bufs.vm, 0).owned_multiplicity == 0);
+    require_ok(|eng_paths|::eval_arguments(@mutable reader, bytes, @types[..], @mutable bufs.vm, @changes[..], 1, 10, 0, 1));
+    require_ok(!|st|::frame_get_place(@bufs.vm, 2).found);
+    let next: |st|::PlaceBinding = vm_tmp_place(@bufs.vm, 0);
+    require_ok(next.root_id == root && next.owned_multiplicity == |tags|::MULTIPLICITY_AFFINE);
+    require_ok(|st|::frame_set_place(@mutable bufs.vm, 1, next));
+    reader.offset = 0;
+    require_ok(is_malformed(|struct_ops|::exec_move_struct_value(@mutable reader, bytes, @types[..], @mutable bufs.vm, true, 2, 7, |tags|::MULTIPLICITY_LINEAR).event));
+    reader.offset = 0;
+    require_ok(|struct_ops|::exec_move_struct_value(@mutable reader, bytes, @types[..], @mutable bufs.vm, true, 2, 7, |tags|::MULTIPLICITY_AFFINE).kind == 0);
+    require_ok(|st|::cell_get(@bufs.vm, root, home.path).val.lo == 31);
 }
 
 public machine test_selected_argument_memberships(

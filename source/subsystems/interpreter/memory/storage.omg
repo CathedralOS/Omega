@@ -165,9 +165,10 @@ public data PlaceBinding [copy] {
     // The loan follows its place across calls and projections. View layout
     // describes scalar representation only, and is empty for records.
     access: u8;
-    // Zero for ordinary values and borrowed arguments. A nonzero
-    // multiplicity owns the descriptor, never the storage it names.
-    descriptor_multiplicity: u8;
+    // A transfer carries the multiplicity of the whole value. For a
+    // descriptor this says nothing about ownership of its backing.
+    // Zero means the binding has no whole-value transfer information.
+    owned_multiplicity: u8;
     kind: u8;
     layout: ScalarViewLayout;
     root_id: u64;
@@ -1893,7 +1894,7 @@ public machine empty_path(
 public machine empty_place(
 ) -> PlaceBinding {
     PlaceBinding {
-        descriptor_multiplicity: 0,
+        owned_multiplicity: 0,
         access: 0u8,
         kind: PLACE_EMPTY,
         layout: plain_layout(),
@@ -7722,7 +7723,7 @@ public machine copy_projected_element(
             let root: u64 = vm.next_root_id + 1u64;
             let extent: u64 = lookup_array_extent(vm, source.type_id);
             let home: PlaceBinding = PlaceBinding {
-                descriptor_multiplicity: 0,
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: PLACE_HOME,
                 layout: plain_layout(),
