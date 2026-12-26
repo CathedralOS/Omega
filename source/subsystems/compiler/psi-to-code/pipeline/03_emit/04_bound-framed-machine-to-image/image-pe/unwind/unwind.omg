@@ -981,3 +981,485 @@ public machine arm64_append_xdata(
         }
     }
 }
+
+public data PeFunctionUnwindSpan [copy] {
+    begin_text_offset: u32;
+    end_text_offset: u32;
+    prologue_start: u64;
+    prologue_len: u64;
+    epilogue_start: u64;
+    epilogue_len: u64;
+    epilogue_offsets_start: u64;
+    epilogue_offsets_len: u64;
+}
+
+public data PePdataRow [copy] {
+    begin: u32;
+    end: u32;
+    unwind: u32;
+}
+
+public data PeUnwindTablesResult [copy] {
+    ok: bool8;
+    bytes_written: u64;
+    directory_offset: u64;
+    directory_size: u64;
+}
+
+data UnwindBuildCursor [copy] {
+    ok: bool8;
+    xdata_pos: u64;
+    row_count: u64;
+}
+
+machine fail_unwind_build(
+) -> PeUnwindTablesResult
+    ensures result.bytes_written == 0u64 {
+    PeUnwindTablesResult {
+        ok: false,
+        bytes_written: 0u64,
+        directory_offset: 0u64,
+        directory_size: 0u64
+    }
+}
+
+machine checked_add_u32_u64(
+    base: u32,
+    offset: u64
+) -> |cb|::OptU32 {
+    transition offset > 4294967295u64 {
+        true -> |cb|::OptU32 { some: false, value: 0u32 },
+        false -> {
+            let delta: u32 = offset as u32;
+            transition delta > 4294967295u32 - base {
+                true -> |cb|::OptU32 { some: false, value: 0u32 },
+                false -> |cb|::OptU32 { some: true, value: base + delta }
+            }
+        }
+    }
+}
+
+machine count_x64_chunk_steps(
+    steps: @[FrameProtocolStep],
+    region_start: u32,
+    index: u64
+) -> u64
+    requires index <= steps.length
+    ensures result >= index && result <= steps.length
+    terminates by steps.length - index {
+    transition index >= steps.length {
+        true -> index,
+        false -> {
+            let step_end: u32 = steps[index].end_offset;
+            transition step_end < region_start || (step_end - region_start) > X64_MAX_PROLOG_BYTES {
+                true -> index,
+                false -> count_x64_chunk_steps(steps, region_start, index + 1u64)
+            }
+        }
+    }
+}
+
+machine x64_steps_ordered(
+    steps: @[FrameProtocolStep],
+    index: u64,
+    prev_end: u32,
+    func_len: u32
+) -> bool8
+    requires index <= steps.length
+    terminates by steps.length - index {
+    transition index >= steps.length {
+        true -> true,
+        false -> {
+            let step_end: u32 = steps[index].end_offset;
+            transition step_end < prev_end || step_end > func_len {
+                true -> false,
+                false -> x64_steps_ordered(steps, index + 1u64, step_end, func_len)
+            }
+        }
+    }
+}
+
+machine append_x64_chained_rows(
+    func_begin_rva: u32,
+    func_end_rva: u32,
+    steps: @[FrameProtocolStep],
+    step_pos: u64,
+    region_start: u32,
+    has_parent: bool8,
+    parent_begin: u32,
+    parent_end: u32,
+    parent_info: u32,
+    base_rva: u32,
+    out: @mutable [u8],
+    xdata_pos: u64,
+    pdata_rows: @mutable [PePdataRow],
+    row_count: u64
+) -> UnwindBuildCursor
+    requires step_pos <= steps.length && row_count <= pdata_rows.length
+    terminates by steps.length - step_pos {
+    let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_pos, row_count: row_count };
+    let take_end: u64 = count_x64_chunk_steps(steps, region_start, step_pos);
+    transition (take_end == step_pos && step_pos < steps.length) || row_count >= pdata_rows.length {
+        true -> fail_cursor,
+        false -> {
+            let region_end: u32 = match take_end > step_pos {
+                true -> steps[take_end - 1u64].end_offset,
+                false -> region_start
+            };
+            let begin_opt: |cb|::OptU32 = checked_add_u32_u64(func_begin_rva, region_start as u64);
+            let has_more: bool8 = take_end < steps.length;
+            let end_opt: |cb|::OptU32 = match has_more {
+                true -> checked_add_u32_u64(func_begin_rva, region_end as u64),
+                false -> |cb|::OptU32 { some: true, value: func_end_rva }
+            };
+            let info_opt: |cb|::OptU32 = checked_add_u32_u64(base_rva, xdata_pos);
+            transition !begin_opt.some || !end_opt.some || !info_opt.some || end_opt.value <= begin_opt.value {
+                true -> fail_cursor,
+                false -> {
+                    let emitted: UnwindEmitResult = x64_append_unwind_info(
+                        @steps[step_pos..take_end],
+                        region_start,
+                        region_end,
+                        has_parent,
+                        parent_begin,
+                        parent_end,
+                        parent_info,
+                        out,
+                        xdata_pos
+                    );
+                    transition !emitted.ok || emitted.written < xdata_pos || emitted.written > out.length {
+                        true -> fail_cursor,
+                        false -> {
+                            pdata_rows[row_count] = PePdataRow {
+                                begin: begin_opt.value,
+                                end: end_opt.value,
+                                unwind: info_opt.value
+                            };
+                            match !has_more {
+                                true -> UnwindBuildCursor {
+                                        ok: true,
+                                        xdata_pos: emitted.written,
+                                        row_count: row_count + 1u64
+                                    },
+                                false ->
+                                    append_x64_chained_rows(
+                                        func_begin_rva,
+                                        func_end_rva,
+                                        steps,
+                                        take_end,
+                                        region_end,
+                                        true,
+                                        begin_opt.value,
+                                        end_opt.value,
+                                        info_opt.value,
+                                        base_rva,
+                                        out,
+                                        emitted.written,
+                                        pdata_rows,
+                                        row_count + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_one_function_unwind(
+    is_aarch64: bool8,
+    begin_rva: u32,
+    end_rva: u32,
+    span: PeFunctionUnwindSpan,
+    prologue_steps: @[FrameProtocolStep],
+    epilogue_steps: @[FrameProtocolStep],
+    epilogue_offsets: @[u32],
+    base_rva: u32,
+    out: @mutable [u8],
+    xdata_pos: u64,
+    pdata_rows: @mutable [PePdataRow],
+    row_count: u64
+) -> UnwindBuildCursor
+    requires row_count <= pdata_rows.length && xdata_pos <= out.length {
+    let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_pos, row_count: row_count };
+    let bounds_ok: bool8 = span.prologue_start <= prologue_steps.length && span.prologue_len <= prologue_steps.length - span.prologue_start && span.epilogue_start <= epilogue_steps.length
+        && span.epilogue_len <= epilogue_steps.length - span.epilogue_start && span.epilogue_offsets_start <= epilogue_offsets.length && span.epilogue_offsets_len <= epilogue_offsets.length - span.epilogue_offsets_start;
+    transition !bounds_ok || end_rva <= begin_rva {
+        true -> fail_cursor,
+        false -> {
+            let pro: @[FrameProtocolStep] = @prologue_steps[span.prologue_start..span.prologue_start + span.prologue_len];
+            let epi: @[FrameProtocolStep] = @epilogue_steps[span.epilogue_start..span.epilogue_start + span.epilogue_len];
+            let epi_offs: @[u32] = @epilogue_offsets[span.epilogue_offsets_start..span.epilogue_offsets_start + span.epilogue_offsets_len];
+            transition is_aarch64 {
+                true -> {
+                    let info_opt: |cb|::OptU32 = checked_add_u32_u64(base_rva, xdata_pos);
+                    transition !info_opt.some || row_count >= pdata_rows.length {
+                        true -> fail_cursor,
+                        false -> {
+                            let emitted: UnwindEmitResult = arm64_append_xdata(begin_rva, end_rva, pro, epi, epi_offs, out, xdata_pos);
+                            transition !emitted.ok || emitted.written < xdata_pos || emitted.written > out.length {
+                                true -> fail_cursor,
+                                false -> {
+                                    pdata_rows[row_count] = PePdataRow { begin: begin_rva, end: end_rva, unwind: info_opt.value };
+                                    UnwindBuildCursor {
+                                        ok: true,
+                                        xdata_pos: emitted.written,
+                                        row_count: row_count + 1u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let func_len: u32 = end_rva - begin_rva;
+                    transition span.epilogue_len > 0u64 || span.epilogue_offsets_len > 0u64 || !x64_steps_ordered(pro, 0u64, 0u32, func_len) {
+                        true -> fail_cursor,
+                        false ->
+                            append_x64_chained_rows(
+                                begin_rva,
+                                end_rva,
+                                pro,
+                                0u64,
+                                0u32,
+                                false,
+                                0u32,
+                                0u32,
+                                0u32,
+                                base_rva,
+                                out,
+                                xdata_pos,
+                                pdata_rows,
+                                row_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_unwind_functions_loop(
+    is_aarch64: bool8,
+    text_rva: u32,
+    base_rva: u32,
+    text_len: u64,
+    functions: @[PeFunctionUnwindSpan],
+    index: u64,
+    has_prev: bool8,
+    prev_end: u32,
+    prologue_steps: @[FrameProtocolStep],
+    epilogue_steps: @[FrameProtocolStep],
+    epilogue_offsets: @[u32],
+    out: @mutable [u8],
+    xdata_pos: u64,
+    pdata_rows: @mutable [PePdataRow],
+    row_count: u64
+) -> UnwindBuildCursor
+    requires index <= functions.length && row_count <= pdata_rows.length && xdata_pos <= out.length
+    terminates by functions.length - index {
+    let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_pos, row_count: row_count };
+    transition index >= functions.length {
+        true -> UnwindBuildCursor { ok: true, xdata_pos: xdata_pos, row_count: row_count },
+        false -> {
+            let span: PeFunctionUnwindSpan = functions[index];
+            let is_frameless: bool8 = span.prologue_len == 0u64 && span.epilogue_len == 0u64 && span.epilogue_offsets_len == 0u64;
+            transition is_frameless {
+                true ->
+                    build_unwind_functions_loop(
+                        is_aarch64,
+                        text_rva,
+                        base_rva,
+                        text_len,
+                        functions,
+                        index + 1u64,
+                        has_prev,
+                        prev_end,
+                        prologue_steps,
+                        epilogue_steps,
+                        epilogue_offsets,
+                        out,
+                        xdata_pos,
+                        pdata_rows,
+                        row_count
+                    ),
+                false -> {
+                    let begin_opt: |cb|::OptU32 = checked_add_u32_u64(text_rva, span.begin_text_offset as u64);
+                    let end_opt: |cb|::OptU32 = checked_add_u32_u64(text_rva, span.end_text_offset as u64);
+                    transition span.begin_text_offset >= span.end_text_offset || (span.end_text_offset as u64) > text_len || !begin_opt.some || !end_opt.some
+                            || (has_prev && prev_end > begin_opt.value) {
+                        true -> fail_cursor,
+                        false -> {
+                            let next_cur: UnwindBuildCursor = emit_one_function_unwind(
+                                is_aarch64,
+                                begin_opt.value,
+                                end_opt.value,
+                                span,
+                                prologue_steps,
+                                epilogue_steps,
+                                epilogue_offsets,
+                                base_rva,
+                                out,
+                                xdata_pos,
+                                pdata_rows,
+                                row_count
+                            );
+                            transition !next_cur.ok || next_cur.xdata_pos > out.length || next_cur.row_count > pdata_rows.length {
+                                true -> fail_cursor,
+                                false ->
+                                    build_unwind_functions_loop(
+                                        is_aarch64,
+                                        text_rva,
+                                        base_rva,
+                                        text_len,
+                                        functions,
+                                        index + 1u64,
+                                        true,
+                                        end_opt.value,
+                                        prologue_steps,
+                                        epilogue_steps,
+                                        epilogue_offsets,
+                                        out,
+                                        next_cur.xdata_pos,
+                                        pdata_rows,
+                                        next_cur.row_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_pad_unwind(
+    out: @mutable [u8],
+    position: u64,
+    target: u64
+) -> bool8
+    requires position <= target && target <= out.length
+    terminates by target -position {
+    transition position >= target {
+        true -> true,
+        false -> {
+            out[position] = 0u8;
+            zero_pad_unwind(out, position + 1u64, target)
+        }
+    }
+}
+
+machine write_pdata_rows(
+    is_aarch64: bool8,
+    rows: @[PePdataRow],
+    index: u64,
+    count: u64,
+    out: @mutable [u8],
+    position: u64
+) -> UnwindEmitResult
+    requires index <= count && count <= rows.length
+    terminates by count - index {
+    transition index >= count {
+        true -> UnwindEmitResult { ok: true, written: position },
+        false -> {
+            let row: PePdataRow = rows[index];
+            let r_begin: |cb|::WriteResult = |cb|::write_u32(out, position, row.begin);
+            let r_mid: |cb|::WriteResult = match !r_begin.ok || is_aarch64 {
+                true -> r_begin,
+                false -> |cb|::write_u32(out, r_begin.next_pos, row.end)
+            };
+            let r_unwind: |cb|::WriteResult = match !r_mid.ok {
+                true -> r_mid,
+                false -> |cb|::write_u32(out, r_mid.next_pos, row.unwind)
+            };
+            transition !r_unwind.ok {
+                true -> UnwindEmitResult { ok: false, written: position },
+                false -> write_pdata_rows(is_aarch64, rows, index + 1u64, count, out, r_unwind.next_pos)
+            }
+        }
+    }
+}
+
+// Builds `.xdata` (padded to 4 bytes) followed by the sorted `.pdata` table
+// (12-byte rows on x86-64, 8-byte rows on ARM64) anchored at `base_rva`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/unwind/unwind.rs`.
+public machine build_pe_unwind_tables(
+    is_aarch64: bool8,
+    text_rva: u32,
+    base_rva: u32,
+    text_len: u64,
+    functions: @[PeFunctionUnwindSpan],
+    prologue_steps: @[FrameProtocolStep],
+    epilogue_steps: @[FrameProtocolStep],
+    epilogue_offsets: @[u32],
+    pdata_scratch: @mutable [PePdataRow],
+    out: @mutable [u8]
+) -> PeUnwindTablesResult
+    ensures result.bytes_written <= out.length {
+    transition functions.length == 0u64 {
+        true -> PeUnwindTablesResult {
+                ok: true,
+                bytes_written: 0u64,
+                directory_offset: 0u64,
+                directory_size: 0u64
+            },
+        false -> {
+            let built: UnwindBuildCursor = build_unwind_functions_loop(
+                is_aarch64,
+                text_rva,
+                base_rva,
+                text_len,
+                functions,
+                0u64,
+                false,
+                0u32,
+                prologue_steps,
+                epilogue_steps,
+                epilogue_offsets,
+                out,
+                0u64,
+                pdata_scratch,
+                0u64
+            );
+            transition !built.ok || built.xdata_pos > out.length || built.row_count > pdata_scratch.length {
+                true -> fail_unwind_build(),
+                false -> {
+                    transition built.row_count == 0u64 {
+                        true -> PeUnwindTablesResult {
+                                ok: true,
+                                bytes_written: 0u64,
+                                directory_offset: 0u64,
+                                directory_size: 0u64
+                            },
+                        false -> {
+                            let rem4: u64 = built.xdata_pos & 3u64;
+                            let pad: u64 = match rem4 == 0u64 {
+                                true -> 0u64,
+                                false -> 4u64 - rem4
+                            };
+                            transition pad > out.length - built.xdata_pos {
+                                true -> fail_unwind_build(),
+                                false -> {
+                                    let dir_off: u64 = built.xdata_pos + pad;
+                                    _ = zero_pad_unwind(out, built.xdata_pos, dir_off);
+                                    let pdata_res: UnwindEmitResult = write_pdata_rows(is_aarch64, @pdata_scratch[..], 0u64, built.row_count, out, dir_off);
+                                    transition !pdata_res.ok || pdata_res.written < dir_off || pdata_res.written > out.length {
+                                        true -> fail_unwind_build(),
+                                        false ->
+                                            PeUnwindTablesResult {
+                                                ok: true,
+                                                bytes_written: pdata_res.written,
+                                                directory_offset: dir_off,
+                                                directory_size: pdata_res.written - dir_off
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

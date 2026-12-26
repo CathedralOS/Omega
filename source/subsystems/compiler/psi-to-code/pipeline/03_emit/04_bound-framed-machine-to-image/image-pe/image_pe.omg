@@ -198,3 +198,75 @@ public machine pe_emit_executable_with_imports(
         out
     )
 }
+
+public machine pe_build_unwind_tables(
+    is_aarch64: bool8,
+    text_rva: u32,
+    base_rva: u32,
+    text_len: u64,
+    functions: @[|unw|::PeFunctionUnwindSpan],
+    prologue_steps: @[|unw|::FrameProtocolStep],
+    epilogue_steps: @[|unw|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
+    pdata_scratch: @mutable [|unw|::PePdataRow],
+    out: @mutable [u8]
+) -> |unw|::PeUnwindTablesResult
+    ensures result.bytes_written <= out.length {
+    |unw|::build_pe_unwind_tables(is_aarch64, text_rva, base_rva, text_len, functions, prologue_steps, epilogue_steps, epilogue_offsets, pdata_scratch, out)
+}
+
+public machine pe_emit_executable_with_imports_and_unwind(
+    isa: u8,
+    subsystem: u16,
+    stack_reserve: u64,
+    entry_text_offset: u64,
+    bss_size: u64,
+    text_bytes: @mutable [u8],
+    text_length: u64,
+    data_bytes: @[u8],
+    reloc_bytes: @[u8],
+    import_name_pool: @[u8],
+    imports: @[|imp|::PeImportSpec],
+    thunks: @[|imp|::PeImportThunkRecord],
+    iat_call_sites: @[|thk|::SlotCallSite],
+    scratch_groups: @mutable [|imp|::PeLibraryGroup],
+    scratch_next_in_library: @mutable [u64],
+    scratch_hint_name_offsets: @mutable [u64],
+    out_iat_table_offsets: @mutable [u64],
+    unwind_functions: @[|unw|::PeFunctionUnwindSpan],
+    prologue_steps: @[|unw|::FrameProtocolStep],
+    epilogue_steps: @[|unw|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
+    pdata_scratch: @mutable [|unw|::PePdataRow],
+    rdata_scratch: @mutable [u8],
+    out: @mutable [u8]
+) -> |epe|::PeEmitWithUnwindResult
+    requires text_length <= text_bytes.length
+    ensures result.base.bytes_written <= out.length {
+    |epe|::emit_pe_executable_with_imports_and_unwind(
+        isa,
+        subsystem,
+        stack_reserve,
+        entry_text_offset,
+        bss_size,
+        text_bytes,
+        text_length,
+        data_bytes,
+        reloc_bytes,
+        import_name_pool,
+        imports,
+        thunks,
+        iat_call_sites,
+        scratch_groups,
+        scratch_next_in_library,
+        scratch_hint_name_offsets,
+        out_iat_table_offsets,
+        unwind_functions,
+        prologue_steps,
+        epilogue_steps,
+        epilogue_offsets,
+        pdata_scratch,
+        rdata_scratch,
+        out
+    )
+}

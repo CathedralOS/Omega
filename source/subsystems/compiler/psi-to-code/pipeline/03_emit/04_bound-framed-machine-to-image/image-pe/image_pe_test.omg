@@ -2062,3 +2062,379 @@ public machine test_read_pe_function_frames_x64_and_arm64()
         @mutable epi_tmp[..]
     ).status == |ur|::PE_UW_ERR_BAD_ARM64);
 }
+
+public machine test_emit_pe_unwind_x64_chained()
+    satisfies ImagePeTests::run
+    crashes? Trap {
+    mutable secs: [|ur|::PeSectionSpan; 4];
+    mutable frames: [|ur|::PeFunctionFrame; 4];
+    mutable saved: [|ur|::PeSavedRegister; 16];
+    mutable epis: [u32; 8];
+    mutable child_x64: [|ur|::X64SavedRegister; 8];
+    mutable epi_tmp: [|ur|::PeSavedRegister; 8];
+
+    mutable empty_bytes: [u8; 0] = [];
+    mutable empty_specs: [|imp|::PeImportSpec; 0] = [];
+    mutable empty_thunks: [|imp|::PeImportThunkRecord; 0] = [];
+    mutable empty_sites: [|thk|::SlotCallSite; 0] = [];
+    mutable empty_groups: [|imp|::PeLibraryGroup; 0] = [];
+    mutable empty_next: [u64; 0] = [];
+    mutable empty_hints: [u64; 0] = [];
+    mutable empty_iat: [u64; 0] = [];
+    mutable empty_epi_steps: [|unw|::FrameProtocolStep; 0] = [];
+    mutable empty_epi_offs: [u32; 0] = [];
+    mutable pdata_scratch: [|unw|::PePdataRow; 8];
+    mutable rdata_scratch: [u8; 4096];
+    mutable pe_out: [u8; 8192];
+
+    // 1. Positive x64 with 0 imports and >255-byte chained prologue.
+    mutable x64_text: [u8; 512];
+    let x64_spans: [|unw|::PeFunctionUnwindSpan; 1] = [|unw|::PeFunctionUnwindSpan { begin_text_offset: 0u32, end_text_offset: 320u32, prologue_start: 0u64, prologue_len: 3u64, epilogue_start: 0u64, epilogue_len: 0u64, epilogue_offsets_start: 0u64, epilogue_offsets_len: 0u64 }];
+    let x64_steps: [|unw|::FrameProtocolStep; 3] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 1u32,
+            effect_kind: |unw|::EFFECT_PUSH_POP_REGISTER,
+            bytes_or_offset: 0u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 3u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 250u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 48u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 256u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 16u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 7u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    let x64_emitted: |epe|::PeEmitWithUnwindResult = |pe_ep|::pe_emit_executable_with_imports_and_unwind(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        1048576u64,
+        0u64,
+        0u64,
+        @mutable x64_text[..],
+        320u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_specs[..],
+        @empty_thunks[..],
+        @empty_sites[..],
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        @x64_spans[..],
+        @x64_steps[..],
+        @empty_epi_steps[..],
+        @empty_epi_offs[..],
+        @mutable pdata_scratch[..],
+        @mutable rdata_scratch[..],
+        @mutable pe_out[..]
+    );
+    require_true(x64_emitted.base.ok && x64_emitted.exception_directory_rva != 0u32 && x64_emitted.exception_directory_size == 24u32);
+    require_true(read_u32_le(@pe_out[..], 0x120u64) == x64_emitted.exception_directory_rva);
+    require_true(read_u32_le(@pe_out[..], 0x124u64) == 24u32);
+    let x64_dec: |ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+        @pe_out[..x64_emitted.base.bytes_written],
+        @mutable secs[..],
+        @mutable frames[..],
+        @mutable saved[..],
+        @mutable epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..]
+    );
+    require_true(x64_dec.status == |ur|::PE_UW_OK && x64_dec.frame_count == 1u64 && x64_dec.saved_count == 2u64);
+    require_true(frames[0u64].frame_bytes == 56u64);
+    require_true(saved[0u64].reg_class == |ur|::PE_REG_X86_GPR && saved[0u64].reg_num == 3u8 && saved[0u64].offset == 48u64);
+    require_true(saved[1u64].reg_class == |ur|::PE_REG_X86_GPR && saved[1u64].reg_num == 7u8 && saved[1u64].offset == 16u64);
+}
+
+public machine test_emit_pe_unwind_arm64_roundtrip()
+    satisfies ImagePeTests::run
+    crashes? Trap {
+    mutable secs: [|ur|::PeSectionSpan; 4];
+    mutable frames: [|ur|::PeFunctionFrame; 4];
+    mutable saved: [|ur|::PeSavedRegister; 16];
+    mutable epis: [u32; 8];
+    mutable child_x64: [|ur|::X64SavedRegister; 8];
+    mutable epi_tmp: [|ur|::PeSavedRegister; 8];
+    mutable empty_bytes: [u8; 0] = [];
+    mutable empty_specs: [|imp|::PeImportSpec; 0] = [];
+    mutable empty_thunks: [|imp|::PeImportThunkRecord; 0] = [];
+    mutable empty_sites: [|thk|::SlotCallSite; 0] = [];
+    mutable empty_groups: [|imp|::PeLibraryGroup; 0] = [];
+    mutable empty_next: [u64; 0] = [];
+    mutable empty_hints: [u64; 0] = [];
+    mutable empty_iat: [u64; 0] = [];
+    mutable pdata_scratch: [|unw|::PePdataRow; 8];
+    mutable rdata_scratch: [u8; 4096];
+    mutable pe_out: [u8; 8192];
+    // 2. Positive ARM64 with 0 imports, AdjustStack + Register + matching epilogue.
+    mutable arm_text: [u8; 256];
+    let arm_spans: [|unw|::PeFunctionUnwindSpan; 1] = [|unw|::PeFunctionUnwindSpan { begin_text_offset: 0u32, end_text_offset: 64u32, prologue_start: 0u64, prologue_len: 2u64, epilogue_start: 0u64, epilogue_len: 2u64, epilogue_offsets_start: 0u64, epilogue_offsets_len: 1u64 }];
+    let arm_steps: [|unw|::FrameProtocolStep; 2] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 4u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 32u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 8u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 8u32,
+            reg_class: |unw|::REG_ARM64_X,
+            reg_num: 30u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    let arm_epi_steps: [|unw|::FrameProtocolStep; 2] = [arm_steps[1u64], arm_steps[0u64]];
+    let arm_epi_offs: [u32; 1] = [48u32];
+    let arm_emitted: |epe|::PeEmitWithUnwindResult = |pe_ep|::pe_emit_executable_with_imports_and_unwind(
+        |hdr|::PE_ISA_AARCH64,
+        3u16,
+        1048576u64,
+        0u64,
+        0u64,
+        @mutable arm_text[..],
+        64u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_specs[..],
+        @empty_thunks[..],
+        @empty_sites[..],
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        @arm_spans[..],
+        @arm_steps[..],
+        @arm_epi_steps[..],
+        @arm_epi_offs[..],
+        @mutable pdata_scratch[..],
+        @mutable rdata_scratch[..],
+        @mutable pe_out[..]
+    );
+    require_true(arm_emitted.base.ok && arm_emitted.exception_directory_rva != 0u32 && arm_emitted.exception_directory_size == 8u32);
+    let arm_dec: |ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+        @pe_out[..arm_emitted.base.bytes_written],
+        @mutable secs[..],
+        @mutable frames[..],
+        @mutable saved[..],
+        @mutable epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..]
+    );
+    require_true(arm_dec.status == |ur|::PE_UW_OK && arm_dec.frame_count == 1u64 && arm_dec.saved_count == 1u64 && arm_dec.epilogue_count == 1u64);
+    require_true(frames[0u64].frame_bytes == 32u64 && epis[0u64] == 48u32);
+    require_true(saved[0u64].reg_class == |ur|::PE_REG_AARCH64_X && saved[0u64].reg_num == 30u8 && saved[0u64].offset == 8u64);
+}
+
+public machine test_emit_pe_unwind_negative_twins()
+    satisfies ImagePeTests::run
+    crashes? Trap {
+    mutable empty_bytes: [u8; 0] = [];
+    mutable empty_specs: [|imp|::PeImportSpec; 0] = [];
+    mutable empty_thunks: [|imp|::PeImportThunkRecord; 0] = [];
+    mutable empty_sites: [|thk|::SlotCallSite; 0] = [];
+    mutable empty_groups: [|imp|::PeLibraryGroup; 0] = [];
+    mutable empty_next: [u64; 0] = [];
+    mutable empty_hints: [u64; 0] = [];
+    mutable empty_iat: [u64; 0] = [];
+    mutable empty_epi_steps: [|unw|::FrameProtocolStep; 0] = [];
+    mutable empty_epi_offs: [u32; 0] = [];
+    mutable pdata_scratch: [|unw|::PePdataRow; 8];
+    mutable rdata_scratch: [u8; 4096];
+    mutable pe_out: [u8; 8192];
+    mutable x64_text: [u8; 512];
+    mutable arm_text: [u8; 256];
+    let x64_steps: [|unw|::FrameProtocolStep; 3] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 1u32,
+            effect_kind: |unw|::EFFECT_PUSH_POP_REGISTER,
+            bytes_or_offset: 0u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 3u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 250u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 48u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 256u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 16u32,
+            reg_class: |unw|::REG_X86_GPR,
+            reg_num: 7u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    let arm_spans: [|unw|::PeFunctionUnwindSpan; 1] = [|unw|::PeFunctionUnwindSpan { begin_text_offset: 0u32, end_text_offset: 64u32, prologue_start: 0u64, prologue_len: 2u64, epilogue_start: 0u64, epilogue_len: 0u64, epilogue_offsets_start: 0u64, epilogue_offsets_len: 0u64 }];
+    let arm_steps: [|unw|::FrameProtocolStep; 1] = [|unw|::FrameProtocolStep { end_offset: 4u32, effect_kind: |unw|::EFFECT_ADJUST_STACK, bytes_or_offset: 32u32, reg_class: 0u8, reg_num: 0u8, reg2_class: 0u8, reg2_num: 0u8 }];
+    // 3. Negative twins: overlapping spans, out-of-order steps, and ARM64 saved register offset > 504.
+    let overlap_spans: [|unw|::PeFunctionUnwindSpan; 2] = [
+        |unw|::PeFunctionUnwindSpan {
+            begin_text_offset: 0u32,
+            end_text_offset: 100u32,
+            prologue_start: 0u64,
+            prologue_len: 1u64,
+            epilogue_start: 0u64,
+            epilogue_len: 0u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 0u64
+        },
+        |unw|::PeFunctionUnwindSpan {
+            begin_text_offset: 80u32,
+            end_text_offset: 200u32,
+            prologue_start: 0u64,
+            prologue_len: 1u64,
+            epilogue_start: 0u64,
+            epilogue_len: 0u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 0u64
+        }
+    ];
+    let overlap_res: |epe|::PeEmitWithUnwindResult = |pe_ep|::pe_emit_executable_with_imports_and_unwind(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        1048576u64,
+        0u64,
+        0u64,
+        @mutable x64_text[..],
+        320u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_specs[..],
+        @empty_thunks[..],
+        @empty_sites[..],
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        @overlap_spans[..],
+        @x64_steps[..],
+        @empty_epi_steps[..],
+        @empty_epi_offs[..],
+        @mutable pdata_scratch[..],
+        @mutable rdata_scratch[..],
+        @mutable pe_out[..]
+    );
+    require_true(!overlap_res.base.ok && overlap_res.base.status == |epe|::PE_IMPORT_EMIT_ERR_UNWIND);
+
+    let bad_order_steps: [|unw|::FrameProtocolStep; 2] = [
+        |unw|::FrameProtocolStep {
+            end_offset: 10u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 16u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |unw|::FrameProtocolStep {
+            end_offset: 5u32,
+            effect_kind: |unw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 16u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    let bad_order_spans: [|unw|::PeFunctionUnwindSpan; 1] = [|unw|::PeFunctionUnwindSpan { begin_text_offset: 0u32, end_text_offset: 64u32, prologue_start: 0u64, prologue_len: 2u64, epilogue_start: 0u64, epilogue_len: 0u64, epilogue_offsets_start: 0u64, epilogue_offsets_len: 0u64 }];
+    let bad_order_res: |epe|::PeEmitWithUnwindResult = |pe_ep|::pe_emit_executable_with_imports_and_unwind(
+        |hdr|::PE_ISA_X86_64,
+        3u16,
+        1048576u64,
+        0u64,
+        0u64,
+        @mutable x64_text[..],
+        64u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_specs[..],
+        @empty_thunks[..],
+        @empty_sites[..],
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        @bad_order_spans[..],
+        @bad_order_steps[..],
+        @empty_epi_steps[..],
+        @empty_epi_offs[..],
+        @mutable pdata_scratch[..],
+        @mutable rdata_scratch[..],
+        @mutable pe_out[..]
+    );
+    require_true(!bad_order_res.base.ok && bad_order_res.base.status == |epe|::PE_IMPORT_EMIT_ERR_UNWIND);
+
+    let big_off_steps: [|unw|::FrameProtocolStep; 2] = [
+        arm_steps[0u64],
+        |unw|::FrameProtocolStep {
+            end_offset: 8u32,
+            effect_kind: |unw|::EFFECT_REGISTER,
+            bytes_or_offset: 512u32,
+            reg_class: |unw|::REG_ARM64_X,
+            reg_num: 30u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    let big_off_res: |epe|::PeEmitWithUnwindResult = |pe_ep|::pe_emit_executable_with_imports_and_unwind(
+        |hdr|::PE_ISA_AARCH64,
+        3u16,
+        1048576u64,
+        0u64,
+        0u64,
+        @mutable arm_text[..],
+        64u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_specs[..],
+        @empty_thunks[..],
+        @empty_sites[..],
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        @arm_spans[..],
+        @big_off_steps[..],
+        @empty_epi_steps[..],
+        @empty_epi_offs[..],
+        @mutable pdata_scratch[..],
+        @mutable rdata_scratch[..],
+        @mutable pe_out[..]
+    );
+    require_true(!big_off_res.base.ok && big_off_res.base.status == |epe|::PE_IMPORT_EMIT_ERR_UNWIND);
+}
