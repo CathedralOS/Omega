@@ -6,6 +6,7 @@ use {interpreter_element_views}/representation_views.omg as representation;
 use {interpreter_memory_references}/views/capture.omg;
 use {interpreter_memory_references}/views/origin_backings.omg as orig;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/storage/establish_reference.omg as references;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -555,19 +556,28 @@ machine exec_projected_prim_store(
     }
 }
 
+// The cell carries its stored bits. The operation declares which
+// qualifications the loaded value has at this use.
+machine publish_read(
+    vm: @mutable |st|::InterpreterState,
+    result: |contracts|::ScalarDeclaration,
+    value: |vals|::ScalarVal
+) -> bool8 {
+    result.identity != 0 && value.tag != |vals|::VAL_UNIT
+        && |st|::frame_set_scalar(vm, result.identity, |vals|::with_qualifications(value, result.qualifications))
+}
+
 machine exec_struct_field_read(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool8,
-    sres_id: u64,
-    sres_ty: |places|::ScalarTypeWire
+    result: |contracts|::ScalarDeclaration
 ) -> |eng|::OpOutcome {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, pid.value);
     let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
-    let zero: |vals|::ScalarVal = |idx|::zero_scalar_for_type(sres_ty);
+    let zero: |vals|::ScalarVal = |idx|::zero_scalar_for_type(result.scalar_type);
     let has_place: bool8 = pid.status == |codec|::CODEC_OK && slot.found && slot.index < places.length && zero.tag != |vals|::VAL_UNIT;
     let pr: |paths|::PathRead = match has_place {
         true -> {
@@ -580,7 +590,7 @@ machine exec_struct_field_read(
                 type_id: 0u64
             }
     };
-    transition pr.status == |codec|::CODEC_OK && has_place && has_sres {
+    transition pr.status == |codec|::CODEC_OK && has_place && result.identity != 0 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 82u8 }),
         true -> {
             let root_id: u64 = places[slot.index].binding.root_id;
@@ -595,7 +605,7 @@ machine exec_struct_field_read(
                 true -> cell.val,
                 false -> zero
             };
-            match |paths|::same_scalar_type(zero, item_value) && |st|::frame_set_scalar(vm, sres_id, item_value) {
+            match |paths|::same_scalar_type(zero, item_value) && publish_read(vm, result, item_value) {
                 true -> |eng|::cont_op(),
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 83u8 })
             }
@@ -796,8 +806,7 @@ machine read_scalar_reference(
     vm: @mutable |st|::InterpreterState,
     loan: |st|::PlaceBinding,
     projected: bool8,
-    result: u64,
-    ty: |places|::ScalarTypeWire
+    result: |contracts|::ScalarDeclaration
 ) -> |eng|::OpOutcome {
     // If the caller already selected the referent, the callee can read
     // the scalar directly. Otherwise demand one explicit dereference.
@@ -820,10 +829,10 @@ machine read_scalar_reference(
     let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52 });
     transition {
         count.status != |codec|::CODEC_OK || !valid -> invalid,
-        !cell.found || !same_layout(loan.layout, |idx|::scalar_layout(ty)) -> invalid,
+        !cell.found || !same_layout(loan.layout, |idx|::scalar_layout(result.scalar_type)) -> invalid,
         _ -> {
-            let viewed: |vals|::ArithResult = |vals|::scalar_rep_view(cell.val, ty);
-            match viewed.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, result, viewed.val) {
+            let viewed: |vals|::ArithResult = |vals|::scalar_rep_view(cell.val, result.scalar_type);
+            match viewed.status == |vals|::ARITH_OK && publish_read(vm, result, viewed.val) {
                 true -> |eng|::cont_op(),
                 false -> invalid
             }

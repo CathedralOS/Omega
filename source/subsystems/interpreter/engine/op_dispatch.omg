@@ -439,14 +439,14 @@ machine exec_op_payload(
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 50u8 }),
-                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, false, sres_id, sres_ty),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, false, site.scalar),
                 _ -> {
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, pl.binding.path);
                     let item_value: |vals|::ScalarVal = match cell.found {
                         true -> cell.val,
                         false -> |idx|::zero_scalar_for_type(sres_ty)
                     };
-                    match item_value.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, item_value) {
+                    match |struct_ops|::publish_read(vm, site.scalar, item_value) {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 51u8 })
                     }
@@ -458,7 +458,7 @@ machine exec_op_payload(
             mutable pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
-                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, sres_id, sres_ty),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, site.scalar),
                 _ -> {
                     let pr: |paths|::PathRead = |paths|::eval_place_path(reader, semantic, stypes, vm, @mutable pl.binding);
                     transition pr.status == |codec|::CODEC_OK {
@@ -471,7 +471,7 @@ machine exec_op_payload(
                                 true -> cell.val,
                                 false -> |idx|::zero_scalar_for_type(sres_ty)
                             };
-                            match |st|::path_is_valid(@leaf) && current_value.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, current_value) {
+                            match |st|::path_is_valid(@leaf) && |struct_ops|::publish_read(vm, site.scalar, current_value) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 53u8 })
                             }
@@ -501,8 +501,8 @@ machine exec_op_payload(
         90u8 -> |struct_ops|::exec_projected_prim_store(reader, semantic, stypes, vm),
         116u8 -> |struct_ops|::exec_projected_prim_store(reader, semantic, stypes, vm),
         // 38: BooleanStructuralField, 47: ScalarStructuralField
-        38u8 -> |struct_ops|::exec_struct_field_read(reader, semantic, stypes, vm, has_sres, sres_id, sres_ty),
-        47u8 -> |struct_ops|::exec_struct_field_read(reader, semantic, stypes, vm, has_sres, sres_id, sres_ty),
+        38u8 -> |struct_ops|::exec_struct_field_read(reader, semantic, stypes, vm, site.scalar),
+        47u8 -> |struct_ops|::exec_struct_field_read(reader, semantic, stypes, vm, site.scalar),
         // 46, 75: StructuralScalarFieldStore
         46u8 -> |struct_ops|::exec_struct_field_store(reader, semantic, stypes, vm),
         75u8 -> |struct_ops|::exec_struct_field_store(reader, semantic, stypes, vm),
