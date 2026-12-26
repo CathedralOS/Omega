@@ -1450,11 +1450,15 @@ machine audit_local_source_report(
     transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES && report_len <= report_buffer.length {
         false -> {
             |err|::ErrorConsole::write_line("cannot inspect package source: report formatting failed");
-            1i32
+            |command_policies|::package_source_audit_exit_status(true, true, true, false)
         },
         true -> {
             write_stdout_chunks(@report_buffer[0u64..report_len], 0u64);
-            0i32
+            match |command_policies|::package_command_report_needs_newline(@report_buffer[0u64..report_len]) {
+                true -> |console|::Console::write_line(""),
+                false -> {}
+            };
+            |command_policies|::package_source_audit_exit_status(true, true, true, true)
         }
     }
 }
@@ -1470,7 +1474,7 @@ machine audit_local_source_in_scratch(
     transition !req.ok || req.path_start > locator.length || req.path_len > locator.length - req.path_start {
         true -> {
             |err|::ErrorConsole::write_line("invalid package source request");
-            64i32
+            |command_policies|::package_source_audit_exit_status(true, false, false, false)
         },
         false -> {
             let resolved_path: @[u8] = @locator[req.path_start..req.path_start + req.path_len];
@@ -1807,14 +1811,14 @@ public machine run_source_audit(
             match !req.ok {
                 true -> {
                     |err|::ErrorConsole::write_line("invalid package source request");
-                    |process_exit|::ProcessExit::exit_process(64);
+                    |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
                 },
                 false ->
                     match !|pm_driver|::is_git_source_locator_valid(locator) {
                         true -> {
                             |err|::ErrorConsole::write("invalid package source request: ");
                             |err|::ErrorConsole::write_line(|pm_driver|::git_source_locator_error_message(locator));
-                            |process_exit|::ProcessExit::exit_process(64);
+                            |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, false, false, false));
                         },
                         false -> {
                             let git_exit: i32 = blocks? run_hardened_git_source_audit(locator, has_rev, rev);
@@ -1843,7 +1847,7 @@ public machine run_source_audit(
                 },
                 |vm_pages|::ZeroedAllocation::Failed -> {
                     |err|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(1);
+                    |process_exit|::ProcessExit::exit_process(|command_policies|::package_source_audit_exit_status(true, true, false, false));
                 }
             }
         }

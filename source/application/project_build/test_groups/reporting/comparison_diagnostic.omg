@@ -1,5 +1,6 @@
 // Carry the failure of one registered test through group aggregation.
 // Only a stream mismatch has a byte position. Offset zero is significant.
+use {build_registered_tests_observations}/file_observations.omg as files;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {omega_source_text}/source_text.omg as text;
 
@@ -137,11 +138,37 @@ machine append_reason(
 ) -> u64
     requires start <= output.length
     ensures result <= output.length {
-    let cursor: u64 = |text|::append_bytes(output, start, description(reason));
     match reason {
-        Failure::StdoutDiffers { offset } -> |text|::append_u64_decimal(output, cursor, offset),
-        Failure::StderrDiffers { offset } -> |text|::append_u64_decimal(output, cursor, offset),
-        _ -> cursor
+        Failure::TerminationDiffers -> format_comparison(output, start, |assess|::OBS_CMP_TERMINATION_DIFFERS, 0u64),
+        Failure::StdoutDiffers { offset } -> format_comparison(output, start, |assess|::OBS_CMP_STDOUT_DIFFERS, offset),
+        Failure::StderrDiffers { offset } -> format_comparison(output, start, |assess|::OBS_CMP_STDERR_DIFFERS, offset),
+        Failure::TerminationUnverified -> format_comparison(output, start, |assess|::OBS_CMP_TERMINATION_UNVERIFIED, 0u64),
+        Failure::MissingObservation -> format_comparison(output, start, |assess|::OBS_CMP_MISSING_OBSERVATION, 0u64),
+        _ -> |text|::append_bytes(output, start, description(reason))
+    }
+
+    machine format_comparison(
+        buffer: @mutable [u8],
+        position: u64,
+        verdict: u8,
+        offset: u64
+    ) -> u64
+        requires position <= buffer.length
+        ensures result <= buffer.length {
+        let formatted: |files|::ObsFormatResult = |assess|::format_compare_observations_message(
+            buffer,
+            position,
+            |assess|::CompareObservationsResult { verdict: verdict, entry_index: 0u64, diff_offset: offset },
+            "",
+            |files|::FILE_OBS_ABSENT,
+            "",
+            |files|::FILE_OBS_ABSENT,
+            ""
+        );
+        match formatted.status == |files|::OBS_FMT_OK {
+            true -> formatted.len,
+            false -> position
+        }
     }
 }
 
@@ -164,14 +191,9 @@ machine description(
         Failure::NativeStageFailed -> "could not stage registered native test executable",
         Failure::NativeSpawnFailed -> "could not start registered native test executable",
         Failure::NativeIncomplete -> "registered test has an incomplete result on the native engine",
-        Failure::TerminationDiffers -> "native/Psi comparison differs in termination",
-        Failure::StdoutDiffers { .. } -> "native/Psi comparison differs at stdout byte ",
-        Failure::StderrDiffers { .. } -> "native/Psi comparison differs at stderr byte ",
         Failure::FilesDiffer -> "native/Psi comparison differs in observed files",
-        Failure::TerminationUnverified -> "native/Psi comparison unavailable because the host cannot distinguish the exact termination",
-        Failure::MissingObservation -> "native/Psi comparison unavailable because both observations are required",
         Failure::Disabled -> "has no runnable engine (Psi interpreter: explicitly disabled by the Build group); the test run is incomplete",
         Failure::RequiresBuild -> |streams|::requires_build(),
-        Failure::None -> "registered test comparison failed"
+        _ -> "registered test comparison failed"
     }
 }

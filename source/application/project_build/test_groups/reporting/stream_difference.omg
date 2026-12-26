@@ -300,43 +300,20 @@ machine append_stream(
         Difference::Equal -> start,
         Difference::Invalid -> |text|::append_bytes(output, start, "invalid stream expectation"),
         Difference::At { offset, expected, observed } -> {
-            let stream: u64 = |text|::append_bytes(output, start, name);
-            let label: u64 = |text|::append_bytes(output, stream, " byte ");
-            let position: u64 = |text|::append_u64_decimal(output, label, offset);
-            let wanted: u64 = |text|::append_bytes(output, position, ": expected ");
-            let value: u64 = append_byte(output, wanted, expected);
-            let actual: u64 = |text|::append_bytes(output, value, ", observed ");
-            append_byte(output, actual, observed)
-        }
-    }
-}
-
-machine append_byte(
-    output: @mutable [u8],
-    start: u64,
-    byte: Byte
-) -> u64
-    requires start <= output.length
-    ensures result <= output.length {
-    transition byte.present {
-        false -> |text|::append_bytes(output, start, "end of stream"),
-        true -> {
-            let hex: [u8; 4] = [
-                48u8,
-                120u8,
-                digit(byte.value >> 4u8),
-                digit(byte.value & 15u8)
-            ];
-            |text|::append_bytes(output, start, @hex[..])
-        }
-    }
-
-    machine digit(
-        count: u8
-    ) -> u8 {
-        match count < 10u8 {
-            true -> 48u8 +| count,
-            false -> 87u8 +| count
+            let formatted: |files|::ObsFormatResult = |files|::format_stream_byte_mismatch(
+                output,
+                start,
+                name,
+                offset,
+                expected.present,
+                expected.value,
+                observed.present,
+                observed.value
+            );
+            match formatted.status == |files|::OBS_FMT_OK {
+                true -> formatted.len,
+                false -> start
+            }
         }
     }
 }

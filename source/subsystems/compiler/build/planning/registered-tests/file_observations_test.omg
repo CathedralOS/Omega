@@ -1185,3 +1185,211 @@ public machine test_file_observation_and_comparison_message_formatting()
         cmp_names
     ).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
 }
+
+public machine test_stream_and_comparison_verdict_formatting()
+    satisfies FileObservationsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable buf: [u8; 256];
+    let empty_bytes: [u8; 0] = [];
+    let exp_out: [u8; 2] = [0x00u8, 0xffu8];
+    let obs_out: [u8; 2] = [0x00u8, 0x7fu8];
+
+    // Stdout byte diff with lowercase hex bytes.
+    let r_out: |fo|::ObsFormatResult = |fo|::format_stream_byte_mismatch(@mutable buf[..], 0u64, "stdout", 1u64, true, 0xffu8, true, 0x7fu8);
+    let exp_out_msg: @[u8] = "stdout byte 1: expected 0xff, observed 0x7f";
+    require_true(r_out.status == |fo|::OBS_FMT_OK && r_out.len == exp_out_msg.length && |fo|::obs_text_equals(@buf[0u64..r_out.len], exp_out_msg));
+
+    // Stderr EOF diff at offset 0.
+    let r_err: |fo|::ObsFormatResult = |fo|::format_stream_byte_mismatch(@mutable buf[..], 0u64, "stderr", 0u64, false, 0u8, true, 0x00u8);
+    let exp_err_msg: @[u8] = "stderr byte 0: expected end of stream, observed 0x00";
+    require_true(r_err.status == |fo|::OBS_FMT_OK && r_err.len == exp_err_msg.length && |fo|::obs_text_equals(@buf[0u64..r_err.len], exp_err_msg));
+
+    // Negative twins for stream mismatch formatter.
+    require_true(|fo|::format_stream_byte_mismatch(@mutable buf[..], 0u64, "", 1u64, true, 0xffu8, true, 0x7fu8).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|fo|::format_stream_byte_mismatch(@mutable buf[0u64..exp_out_msg.length - 1u64], 0u64, "stdout", 1u64, true, 0xffu8, true, 0x7fu8).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
+
+    // All 9 OBS_CMP_* verdicts via result_assessment::format_compare_observations_message.
+    let cmp_ok: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_AGREES,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_ok: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_ok,
+        "a.txt",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    );
+    require_true(c_ok.status == |fo|::OBS_FMT_OK && c_ok.len == 0u64);
+
+    let cmp_term: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_TERMINATION_DIFFERS,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_term: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_term,
+        "",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    );
+    let exp_term: @[u8] = "native/Psi comparison differs in termination";
+    require_true(c_term.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_term.len], exp_term));
+
+    let cmp_stdout: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_STDOUT_DIFFERS,
+        entry_index: 0u64,
+        diff_offset: 12u64
+    };
+    let c_stdout: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_stdout,
+        "",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    );
+    let exp_stdout: @[u8] = "native/Psi comparison differs at stdout byte 12";
+    require_true(c_stdout.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_stdout.len], exp_stdout));
+
+    let cmp_stderr: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_STDERR_DIFFERS,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_stderr: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_stderr,
+        "",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    );
+    let exp_stderr: @[u8] = "native/Psi comparison differs at stderr byte 0";
+    require_true(c_stderr.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_stderr.len], exp_stderr));
+
+    let cmp_names: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_FILE_NAMES_DIFFER,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_names: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_names,
+        "",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    );
+    let exp_names: @[u8] = "native/Psi comparison unavailable because the observed file names differ";
+    require_true(c_names.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_names.len], exp_names));
+
+    let cmp_pres: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_FILE_PRESENCE_DIFFERS,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_pres: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_pres,
+        "out.txt",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_PRESENT,
+        "hi"
+    );
+    let exp_pres: @[u8] = "native/Psi comparison for file `out.txt`: Psi observed missing, native observed 2 bytes";
+    require_true(c_pres.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_pres.len], exp_pres));
+
+    let cmp_bytes: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_FILE_BYTES_DIFFER,
+        entry_index: 0u64,
+        diff_offset: 1u64
+    };
+    let c_bytes: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_bytes,
+        "out.txt",
+        |fo|::FILE_OBS_PRESENT,
+        @exp_out[..],
+        |fo|::FILE_OBS_PRESENT,
+        @obs_out[..]
+    );
+    let exp_bytes: @[u8] = "native/Psi comparison for file `out.txt`: differs at byte 1: Psi 0xff, native 0x7f";
+    require_true(c_bytes.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_bytes.len], exp_bytes));
+
+    let cmp_unv: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_TERMINATION_UNVERIFIED,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_unv: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_unv,
+        "",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    );
+    let exp_unv: @[u8] = "native/Psi comparison unavailable because the host cannot distinguish the exact termination";
+    require_true(c_unv.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_unv.len], exp_unv));
+
+    let cmp_miss: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
+        verdict: |ra|::OBS_CMP_MISSING_OBSERVATION,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    let c_miss: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_miss,
+        "",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    );
+    let exp_miss: @[u8] = "native/Psi comparison unavailable because both observations are required";
+    require_true(c_miss.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_miss.len], exp_miss));
+
+    let cmp_bad: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult { verdict: 99u8, entry_index: 0u64, diff_offset: 0u64 };
+    require_true(|ra|::format_compare_observations_message(
+        @mutable buf[..],
+        0u64,
+        cmp_bad,
+        "",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    ).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|ra|::format_compare_observations_message(
+        @mutable buf[0u64..exp_term.length - 1u64],
+        0u64,
+        cmp_term,
+        "",
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |fo|::FILE_OBS_ABSENT,
+        @empty_bytes[..]
+    ).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
+}
