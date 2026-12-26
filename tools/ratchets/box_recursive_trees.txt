@@ -84,10 +84,6 @@
 1 source-rust/subsystems/compiler/psi/types/structural/queries.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/postfix.rs
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs
-14 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/program.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/bindings.rs
-2 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/mod.rs
-4 source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/side_table.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection/product.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constants.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/data.rs

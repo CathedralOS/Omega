@@ -1935,7 +1935,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .collect::<Option<_>>()?;
                     ExpressionKind::Array { elements }
                 } else {
-                    ExpressionKind::ByteLiteral(std::sync::Arc::from(bytes.as_ref()))
+                    ExpressionKind::ByteLiteral(std::sync::Arc::clone(bytes))
                 }
             }
             PreparedPayload::Record {
@@ -1974,7 +1974,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return None;
                 }
                 let mut lowered = Vec::with_capacity(fields.len());
-                for (field, value) in fields {
+                for (field, value) in fields.iter() {
                     let ordinal = metadata
                         .field_names
                         .iter()
