@@ -1,0 +1,6 @@
+machine lookup(
+    bytes: @[u8],
+    position: u64
+) -> u8 {
+    bytes[position]
+}

@@ -1,0 +1,18 @@
+data Extent [copy] {
+    base: u64;
+    length: u64;
+}
+
+machine require_adjacent(
+    left: Extent,
+    right: Extent
+)
+    requires embed(right.base) == embed(left.base) + embed(left.length) {
+}
+
+machine forward(
+    left: Extent,
+    right: Extent
+) {
+    require_adjacent(left, right);
+}

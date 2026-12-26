@@ -1,0 +1,46 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "proof_comparison" };
+    let services: [BoundaryServiceReference; 15] = [
+        Build::service::<|proc_auth|::ProcessArguments>(builder),
+        Build::service::<|proc_auth|::StandardInput>(builder),
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|proc_auth|::StandardError>(builder),
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|launch_auth|::ProgramLaunch>(builder),
+        Build::service::<|time_host|::TimeHost>(builder),
+        Build::service::<|virtual_memory|::OsPageMemory>(builder),
+        Build::service::<|fs_auth|::FilesystemContentRead>(builder),
+        Build::service::<|fs_auth|::FilesystemContentWrite>(builder),
+        Build::service::<|fs_auth|::FilesystemMetadataQuery>(builder),
+        Build::service::<|fs_auth|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs_auth|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|fs_auth|::DirectoryEnumeration>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../tools/xtask/samples" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi" }), @services[8..9]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/checked-program" }),
+        @services[8..9]
+    );
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
