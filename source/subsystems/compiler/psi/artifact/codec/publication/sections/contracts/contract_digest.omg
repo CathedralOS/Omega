@@ -10,9 +10,12 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
 use publication/canonical_publish.omg as canon;
 use publication/identities/identity_table.omg;
+use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_enc;
 use publication/machines/graph/machine_graph.omg;
 use publication/sections/tables/publication_lists.omg;
 
@@ -73,6 +76,12 @@ machine publish_empty_frame(
             // IEEE operations. Omit the claim in both the digest and wire.
             tag == |sop_enc|::OP_IEEE_FLOAT_CONSTANT || tag == |sop_enc|::OP_IEEE_FLOAT_COMPARE || tag == |sop_enc|::OP_FLOAT_RESULT_POLICY -> true,
             tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE || tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE ->
+                true,
+            // Atomic accesses/fences (93, 119, 131) and mutating descriptor/FX-state
+            // operations (133 Store, 134, 136, 154 Save) cannot claim an empty write frame.
+            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED || tag == |ext_enc|::OP_ATOMIC_FENCE -> true,
+            tag == |packed_enc|::OP_ACTIVATE_TASK_REGISTER || tag == |packed_enc|::OP_RELOAD_SEGMENT_DESCRIPTORS -> true,
+            (tag == |packed_enc|::OP_GLOBAL_DESCRIPTOR_TABLE && operation.sub_tag == |packed_enc|::GDT_OP_STORE) || (tag == |packed_enc|::OP_FX_STATE && operation.sub_tag == |packed_enc|::FX_STATE_SAVE) ->
                 true,
             |machine_graph|::is_struct_direct_call_tag(tag) -> true,
             tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->

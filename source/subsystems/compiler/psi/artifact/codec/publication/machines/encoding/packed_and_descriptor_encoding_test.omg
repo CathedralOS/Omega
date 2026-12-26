@@ -1,0 +1,992 @@
+// Positive round-trip, fail-closed negative twin, and contract_digest
+// opaque_write_frame tests for EstablishByteSequenceConcatenation (95),
+// descriptor-table/FX-state (133-137, 154), and Packed SIMD (142, 143, 148,
+// 149, 153, 156) encoders in `packed_and_descriptor_encoding.omg`.
+
+use codec_test.omg as fixture;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {psi_wire_block_wire}/block_wire.omg as bwire;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/operation_kinds.omg as op_decode;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/body_fields.omg as mb_fields;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as cat_root;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use publication/canonical_publish.omg as canon;
+use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
+use publication/sections/contracts/contract_digest.omg;
+
+public trait PackedAndDescriptorEncodingTests {
+    machine run(
+        buffers: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reset_args_fixture(
+    input: @mutable |canon|::CanonicalPublishInput
+) {
+    |canon|::reset_publish_input(input);
+    input.path_seg_count = 1u64;
+    input.path_segs[0] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: 1u32, .. };
+    input.struct_id_count = 2u64;
+    input.struct_ids[0] = 51u64;
+    input.struct_ids[1] = 52u64;
+    // Arg 0: SharedBorrow (empty path, 13B)
+    input.struct_args[0] = |canon|::PublishedStructArg {
+        place_id: 10u64,
+        access: |decl_tags|::ACCESS_SHARED_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    // Arg 1: MutableBorrow (empty path, 13B)
+    input.struct_args[1] = |canon|::PublishedStructArg {
+        place_id: 11u64,
+        access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    // Arg 2: WriteOnlyBorrow (empty path, 13B)
+    input.struct_args[2] = |canon|::PublishedStructArg {
+        place_id: 12u64,
+        access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    // Arg 3: SharedBorrow with 1 field segment (13 + 5 = 18B)
+    input.struct_args[3] = |canon|::PublishedStructArg {
+        place_id: 13u64,
+        access: |decl_tags|::ACCESS_SHARED_BORROW,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    input.struct_arg_count = 4u64;
+}
+
+machine verify_decode_exact(
+    bytes: @[u8],
+    encoded_len: u64
+) -> bool8 {
+    transition encoded_len <= bytes.length {
+        false -> false,
+        true -> {
+            mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: 0u64 };
+            mutable selected: |cat_root|::DescriptorSpan = |cat_root|::DescriptorSpan { .. };
+            mutable edges: [u64; 1];
+            let formals: [|contracts|::CallableContractRow; 0] = [];
+            let descriptors: [|contracts|::MachineDescriptorRow; 0] = [];
+            mutable values: [|evidence|::ValueSlot; 0] = [];
+            let keys: [|prefix|::IdentitySlot; 0] = [];
+            mutable sites: |evidence|::SiteMatches = |evidence|::SiteMatches { .. };
+            mutable goals: [|evidence|::GoalLink; 0] = [];
+            let result: |mb_fields|::OperationResult = |mb_fields|::OperationResult { .. };
+            let status: u8 = |op_decode|::decode_operation_kind(
+                @mutable reader,
+                @bytes[0u64..encoded_len],
+                @mutable selected,
+                @mutable edges[..],
+                |cat_root|::CallableScope::Detached,
+                @formals[..],
+                @descriptors[..],
+                @mutable values[..],
+                @keys[..],
+                @mutable sites,
+                1u64,
+                @mutable goals[..],
+                result
+            );
+            status == |decl_err|::CODEC_OK && reader.offset == encoded_len
+        }
+    }
+}
+
+machine round_trip_ok(
+    input: @|canon|::CanonicalPublishInput,
+    artifact: @mutable [u8],
+    sop: |canon|::PublishedStructOp,
+    expected_len: u64
+) -> bool8 {
+    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
+            && expected_len >= 1u64 && expected_len <= artifact.length {
+        false -> false,
+        true -> {
+            let valid: bool8 = |ext_enc|::is_extended_struct_op_tag(sop.op_tag) && |ext_enc|::validate_extended_struct_op(input, sop);
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
+            mutable short_writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let short_status: u8 = |ext_enc|::encode_struct_op_extended(input, @mutable artifact[0u64..expected_len - 1u64], @mutable short_writer, sop);
+            let truncated_ok: bool8 = short_status == |decl_err|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64;
+            valid && enc_status == |decl_err|::CODEC_OK && writer.offset == expected_len && artifact[0] == sop.op_tag && truncated_ok && verify_decode_exact(
+                @artifact[..],
+                expected_len
+            )
+        }
+    }
+}
+
+machine rejects_without_writing(
+    input: @|canon|::CanonicalPublishInput,
+    artifact: @mutable [u8],
+    sop: |canon|::PublishedStructOp
+) -> bool8 {
+    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
+            && artifact.length >= 2u64 {
+        false -> false,
+        true -> {
+            artifact[0] = 0xAAu8;
+            artifact[1] = 0xBBu8;
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let valid: bool8 = |ext_enc|::validate_extended_struct_op(input, sop);
+            let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
+            !valid && enc_status != |decl_err|::CODEC_OK && writer.offset == 0u64 && artifact[0] == 0xAAu8 && artifact[1] == 0xBBu8
+        }
+    }
+}
+
+public machine test_concat_descriptor_and_fxstate_round_trip(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedAndDescriptorEncodingTests::run
+    crashes? Trap {
+    reset_args_fixture(@mutable buffers.input);
+
+    // 95 EstablishByteSequenceConcatenation: Whole+Whole, Field+Whole, Whole+Field, Field+Field.
+    let concat_ww: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        sub_tag: |packed_desc|::pack_byte_operand_tags(|packed_desc|::BYTE_OPERAND_WHOLE, |packed_desc|::BYTE_OPERAND_WHOLE),
+        id_a: 100u64,
+        id_b: 101u64,
+        id_c: 102u64,
+        first_a: 0u32,
+        count_a: 2u32,
+        ..
+    };
+    // tag(1) + left(1+13+8) + right(1+13+8) + cap(8) = 53
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], concat_ww, 53u64));
+
+    let concat_fw: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        sub_tag: |packed_desc|::pack_byte_operand_tags(|packed_desc|::BYTE_OPERAND_FIELD, |packed_desc|::BYTE_OPERAND_WHOLE),
+        id_a: 100u64,
+        id_b: 101u64,
+        id_c: 102u64,
+        first_a: 0u32,
+        count_a: 2u32,
+        first_b: 0u32,
+        count_b: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], concat_fw, 61u64));
+
+    let concat_wf: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        sub_tag: |packed_desc|::pack_byte_operand_tags(|packed_desc|::BYTE_OPERAND_WHOLE, |packed_desc|::BYTE_OPERAND_FIELD),
+        id_a: 100u64,
+        id_b: 101u64,
+        id_c: 102u64,
+        first_a: 0u32,
+        count_a: 2u32,
+        first_b: 0u32,
+        count_b: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], concat_wf, 61u64));
+
+    let concat_ff: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        sub_tag: |packed_desc|::pack_byte_operand_tags(|packed_desc|::BYTE_OPERAND_FIELD, |packed_desc|::BYTE_OPERAND_FIELD),
+        id_a: 100u64,
+        id_b: 101u64,
+        id_c: 102u64,
+        first_a: 0u32,
+        count_a: 2u32,
+        first_b: 0u32,
+        count_b: 2u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], concat_ff, 69u64));
+
+    // 133 GlobalDescriptorTable: Store (Mutable/WriteOnly) and Load (Shared/Mutable).
+    let gdt_store: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        sub_tag: |packed_desc|::GDT_OP_STORE,
+        id_a: 7u64,
+        first_a: 2u32,
+        count_a: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], gdt_store, 23u64));
+
+    let gdt_load: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        sub_tag: |packed_desc|::GDT_OP_LOAD,
+        id_a: 7u64,
+        first_a: 3u32,
+        count_a: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], gdt_load, 28u64));
+
+    // 134 ActivateTaskRegister (entries 2 and 8192).
+    // Args[0]=Shared (task_state), Args[1]=Mutable (gdt), Args[2]=WriteOnly -> use [1,0,1]? Wait: reorder in fixture slots:
+    // Use arg 1 (Mutable) as gdt, task_state, scratch all at args[0..3]? Wait: args[0] is Shared!
+    buffers.input.struct_args[4] = buffers.input.struct_args[1];
+    buffers.input.struct_args[5] = buffers.input.struct_args[0];
+    buffers.input.struct_args[6] = buffers.input.struct_args[1];
+    buffers.input.struct_arg_count = 7u64;
+    let activate_tr: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_ACTIVATE_TASK_REGISTER,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 7u64,
+        id_b: 2u64,
+        id_c: 9u64,
+        first_a: 4u32,
+        count_a: 3u32,
+        ..
+    };
+    // tag(1) + service(8) + entries(2) + gdt(13) + task_state(13) + selector(8) + scratch(13) = 58
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], activate_tr, 58u64));
+
+    // 135 ReadTaskRegister.
+    let read_tr: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_READ_TASK_REGISTER,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 7u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], read_tr, 9u64));
+
+    // 136 ReloadSegmentDescriptors (Code entries=1, Data entries=8192).
+    buffers.input.struct_args[7] = buffers.input.struct_args[1];
+    buffers.input.struct_args[8] = buffers.input.struct_args[1];
+    buffers.input.struct_arg_count = 9u64;
+    let reload_code: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |packed_desc|::SEGMENT_RELOAD_CODE,
+        id_a: 7u64,
+        id_b: 1u64,
+        id_c: 9u64,
+        first_a: 7u32,
+        count_a: 2u32,
+        ..
+    };
+    // tag(1) + service(8) + entries(2) + kind(1) + gdt(13) + selector(8) + scratch(13) = 46
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], reload_code, 46u64));
+
+    let reload_data: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |packed_desc|::SEGMENT_RELOAD_DATA,
+        id_a: 7u64,
+        id_b: 8192u64,
+        id_c: 9u64,
+        first_a: 7u32,
+        count_a: 2u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], reload_data, 46u64));
+
+    // 137 ReadSegmentSelector (Code=0, Gs=5).
+    let read_cs: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_READ_SEGMENT_SELECTOR,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |packed_desc|::SEGMENT_REG_CODE,
+        id_a: 7u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], read_cs, 10u64));
+
+    let read_gs: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_READ_SEGMENT_SELECTOR,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |packed_desc|::SEGMENT_REG_GS,
+        id_a: 7u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], read_gs, 10u64));
+
+    // 154 FxState: Save (WriteOnly) and Restore (Shared).
+    let fx_save: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_FX_STATE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        sub_tag: |packed_desc|::FX_STATE_SAVE,
+        first_a: 2u32,
+        count_a: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], fx_save, 15u64));
+
+    let fx_restore: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_FX_STATE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        sub_tag: |packed_desc|::FX_STATE_RESTORE,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], fx_restore, 15u64));
+}
+
+public machine test_packed_simd_ops_round_trip(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedAndDescriptorEncodingTests::run
+    crashes? Trap {
+    reset_args_fixture(@mutable buffers.input);
+
+    // 142 PackedIntegerBinary: plain(0), ShuffleI16x8(2), AlignRightBytesU8x16(67), AlignRightBytesU8x32(148), Permute2x128(149), max(208).
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 0u8,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        },
+        28u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 2u8,
+            id_a: 0x0f0e0d0c0b0a0100u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        },
+        36u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 67u8,
+            id_a: 15u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        },
+        29u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 148u8,
+            id_a: 0u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        },
+        29u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 149u8,
+            id_a: 0x31u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        },
+        29u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 208u8,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        },
+        28u64
+    ));
+
+    // 143 PackedIntegerUnary: plain(1), max15(0), max31(7), max63(25), max8(36), any8(31), max(87).
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 1u8,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        15u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 0u8,
+            id_a: 15u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        16u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 7u8,
+            id_a: 31u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        16u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 25u8,
+            id_a: 63u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        16u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 36u8,
+            id_a: 8u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        16u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 31u8,
+            id_a: 255u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        16u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 87u8,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        15u64
+    ));
+
+    // 148 PackedFloatBinary (0, 30).
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 0u8,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        },
+        28u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 30u8,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        },
+        28u64
+    ));
+
+    // 149 PackedFloatTernary (0, 3, 5, 8).
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_TERNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 0u8,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        },
+        41u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_TERNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 8u8,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        },
+        41u64
+    ));
+
+    // 153 PackedFloatUnary (0, ShuffleF32x4=7 with control mask, 29).
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 0u8,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        15u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 7u8,
+            id_a: 0xE4u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        16u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: 18u8,
+            first_a: 1u32,
+            count_a: 1u32,
+            ..
+        },
+        15u64
+    ));
+
+    // 156 PackedIntegerTernary (0, 9).
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_TERNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 0u8,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        },
+        41u64
+    ));
+    require_ok(round_trip_ok(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_TERNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 9u8,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        },
+        41u64
+    ));
+}
+
+public machine test_slice_a2_negative_twins_and_opaque_write_frames(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PackedAndDescriptorEncodingTests::run
+    crashes? Trap {
+    reset_args_fixture(@mutable buffers.input);
+
+    // 95 negative twins: bad operand tag nibble, wrong count_b, zero capacity.
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: |packed_desc|::pack_byte_operand_tags(3u8, |packed_desc|::BYTE_OPERAND_WHOLE),
+            id_a: 100u64,
+            id_b: 101u64,
+            id_c: 102u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: |packed_desc|::pack_byte_operand_tags(|packed_desc|::BYTE_OPERAND_FIELD, |packed_desc|::BYTE_OPERAND_WHOLE),
+            id_a: 100u64,
+            id_b: 101u64,
+            id_c: 102u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            count_b: 0u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: |packed_desc|::pack_byte_operand_tags(|packed_desc|::BYTE_OPERAND_WHOLE, |packed_desc|::BYTE_OPERAND_WHOLE),
+            id_a: 0u64,
+            id_b: 101u64,
+            id_c: 102u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+
+    // 133, 134, 136, 137, 154 negative twins: bad access, out-of-range entries/register/op.
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: |packed_desc|::GDT_OP_STORE,
+            id_a: 7u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: |packed_desc|::GDT_OP_LOAD,
+            id_a: 7u64,
+            first_a: 2u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    buffers.input.struct_args[4] = buffers.input.struct_args[1];
+    buffers.input.struct_args[5] = buffers.input.struct_args[0];
+    buffers.input.struct_args[6] = buffers.input.struct_args[1];
+    buffers.input.struct_arg_count = 7u64;
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_ACTIVATE_TASK_REGISTER,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            id_a: 7u64,
+            id_b: 1u64,
+            id_c: 9u64,
+            first_a: 4u32,
+            count_a: 3u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: |packed_desc|::SEGMENT_RELOAD_CODE,
+            id_a: 7u64,
+            id_b: 8193u64,
+            id_c: 9u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_READ_SEGMENT_SELECTOR,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: 6u8,
+            id_a: 7u64,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_FX_STATE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: |packed_desc|::FX_STATE_SAVE,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+
+    // Packed negative twins: bad shuffle nibble, bad shifts, retired selectors, out-of-range selectors.
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 2u8,
+            id_a: 0x10u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 67u8,
+            id_a: 16u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 209u8,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 36u8,
+            id_a: 9u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 88u8,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 3u8,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 7u8,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_TERNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 4u8,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 7u8,
+            id_a: 256u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_TERNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 10u8,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        }
+    ));
+
+    // contract_digest::publish_empty_frame: false (opaque) for 93, 119, 131, 133 Store, 134, 136, 154 Save;
+    // true (empty frame) for 133 Load, 154 Restore, 135, 137, 142.
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1u64, first_op: 0u64, op_count: 1u64, .. };
+    buffers.input.blocks.count = 1u64;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 0u64,
+        ..
+    };
+    buffers.input.op_count = 1u64;
+    buffers.input.struct_op_count = 1u64;
+    let spec: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec { id: 1u64, first_block: 0u64, block_count: 1u64, .. };
+
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |atomic_wire|::OP_ATOMIC_ACCESS, .. };
+    require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |ext_enc|::OP_ATOMIC_FENCE, .. };
+    require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED, .. };
+    require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE,
+        sub_tag: |packed_desc|::GDT_OP_STORE,
+        ..
+    };
+    require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |packed_desc|::OP_ACTIVATE_TASK_REGISTER, .. };
+    require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS, .. };
+    require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_FX_STATE,
+        sub_tag: |packed_desc|::FX_STATE_SAVE,
+        ..
+    };
+    require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
+
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE,
+        sub_tag: |packed_desc|::GDT_OP_LOAD,
+        ..
+    };
+    require_ok(|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |packed_desc|::OP_FX_STATE,
+        sub_tag: |packed_desc|::FX_STATE_RESTORE,
+        ..
+    };
+    require_ok(|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |packed_desc|::OP_READ_TASK_REGISTER, .. };
+    require_ok(|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |packed_desc|::OP_READ_SEGMENT_SELECTOR, .. };
+    require_ok(|contract_digest|::publish_empty_frame(@buffers.input, spec));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY, .. };
+    require_ok(|contract_digest|::publish_empty_frame(@buffers.input, spec));
+}
