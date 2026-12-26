@@ -1,3 +1,7 @@
+use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_build_model}/native_bindings/fields.omg as fields;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/image/foreign_locator.omg as fl;
 use {native_abstract_operations}/abstract_operation_program.omg as admitted;
 use {operation_evidence}/foreign_return.omg as evidence;
 use foreign_return.omg as projection;
@@ -27,103 +31,73 @@ machine require_ok(
     }
 }
 
-machine sample_supply(
-    target_profile: u8,
-    locator_kind: u8,
-    syscall_number: u64
-) -> |nb|::NativeBindingSupplySummary {
-    |nb|::NativeBindingSupplySummary {
-        requirement_identity_hash: 1001u64,
-        service_declaration_hi: 11u64,
-        service_declaration_lo: 22u64,
-        target_profile: target_profile,
-        locator_kind: locator_kind,
-        syscall_number: syscall_number,
-        import_locator_valid: true,
-        function_field_selector_valid: true,
-        evaluation_valid: true,
-        has_supplier_package: true,
-        has_author_identity: true,
-        usage_valid: true,
-        source_occurrence_digest: 55u64,
-        program_fingerprint: 77u64,
-        observation_digest: 99u64
+machine binding(
+    locator: |native|::Locator
+) -> |native|::Binding {
+    |native|::Binding {
+        frame_offset: 3,
+        frame_length: 72,
+        requirement: |fields|::Span { start: 0, end: 4 },
+        service: |fields|::Span { start: 4, end: 36 },
+        target: |fields|::Span { start: 36, end: 48 },
+        locator: locator,
+        ..
     }
 }
 
-public machine test_native_binding_target_and_contract_normalization()
+public machine test_reviewed_declaration_join()
     satisfies NativeBindingsTests::run
     crashes? Trap {
-    // 1. Mirrors `a_target_that_is_not_selected_still_refuses_its_invalid_locator`:
-    // Windows target with Linux syscall locator must fail closed.
-    let win_refused: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
-        sample_supply(|nb|::TARGET_WINDOWS_X86_64, |nb|::LOCATOR_SYSCALL, 60u64),
-        1001u64,
-        11u64,
-        22u64
-    );
-    require_ok(win_refused.status == |nb|::BINDING_ERR_SYSCALL_TARGET_INAPPLICABLE);
+    let storage: [u8; 75] = "padread0123456789abcdef0123456789ABCDEFlinux_x86_64libc.so.6readGLIBC_2.2.5";
+    let name: [u8; 4] = "read";
+    let contract: [u8; 32] = "0123456789abcdef0123456789ABCDEF";
+    let zero: [u8; 32] = zero_value::<[u8; 32]>();
+    let target: u8 = |tp|::PROFILE_LINUX_X64;
+    let call: |native|::Binding = binding(|native|::Locator::Syscall { number: 0 });
+    mutable rows: [|native|::Binding; 2] = [call, call];
+    match |nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..1]) {
+        |nb|::Resolution::Syscall { index, number } -> require_ok(index == 0 && number == 0),
+        _ -> { crash Trap; }
+    };
+    require_ok(|nb|::resolve("reaD", @contract[..], target, @storage[..], @rows[..1]) in |nb|::Resolution::Missing);
+    require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..0]) in |nb|::Resolution::Missing);
+    require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Ambiguous);
+    require_ok(|nb|::resolve(@name[..], @zero[..], target, @storage[..], @rows[..1]) in |nb|::Resolution::Invalid);
+    require_ok(|nb|::resolve(@name[..], @contract[..31], target, @storage[..], @rows[..1]) in |nb|::Resolution::Invalid);
+    require_ok(|nb|::resolve(@name[..], "0123456789abcdef0123456789ABCDEf", target, @storage[..], @rows[..1]) in |nb|::Resolution::Invalid);
+    require_ok(|nb|::resolve(@name[..], @contract[..], |tp|::PROFILE_LINUX_ARM64, @storage[..], @rows[..1]) in |nb|::Resolution::Invalid);
+    require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..74], @rows[..1]) in |nb|::Resolution::Invalid);
+    rows[0].requirement = |fields|::Span { start: 48, end: 57 };
+    match |nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) {
+        |nb|::Resolution::Syscall { index, .. } -> require_ok(index == 1),
+        _ -> { crash Trap; }
+    };
+    rows[0].frame_offset = 18446744073709551615u64;
+    require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
+}
 
-    // 2. Mirrors `a_native_locator_receipt_retains_its_authored_target`:
-    // LinuxArm64 syscall 60 retains LinuxArm64 target, mechanism, u32 number, schema v2, and origin.
-    let arm_ok: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
-        sample_supply(|nb|::TARGET_LINUX_ARM64, |nb|::LOCATOR_SYSCALL, 60u64),
-        1001u64,
-        11u64,
-        22u64
-    );
-    require_ok(arm_ok.status == |nb|::BINDING_OK && arm_ok.authored_target == |nb|::TARGET_LINUX_ARM64 && arm_ok.locator_kind == |nb|::LOCATOR_SYSCALL
-        && arm_ok.syscall_number_u32 == 60u32 && arm_ok.receipt_schema_version == |nb|::RECEIPT_SCHEMA_VERSION && arm_ok.has_build_origin);
-
-    let rv_ok: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
-        sample_supply(|nb|::TARGET_LINUX_RISCV64, |nb|::LOCATOR_SYSCALL, 94u64),
-        1001u64,
-        11u64,
-        22u64
-    );
-    require_ok(rv_ok.status == |nb|::BINDING_OK && rv_ok.authored_target == |nb|::TARGET_LINUX_RISCV64 && rv_ok.locator_kind == |nb|::LOCATOR_SYSCALL
-        && rv_ok.syscall_number_u32 == 94u32 && rv_ok.receipt_schema_version == |nb|::RECEIPT_SCHEMA_VERSION && rv_ok.has_build_origin);
-
-    // 3. Mirrors `a_completed_build_binding_requires_its_own_callable_and_service_contract`:
-    // Different requirement or different/zero service contract must fail closed.
-    let arm_supply: |nb|::NativeBindingSupplySummary = sample_supply(|nb|::TARGET_LINUX_ARM64, |nb|::LOCATOR_SYSCALL, 60u64);
-    require_ok(|nb|::normalize_native_binding_plan(arm_supply, 2002u64, 11u64, 22u64).status == |nb|::BINDING_ERR_DIFFERENT_REQUIREMENT);
-    require_ok(|nb|::normalize_native_binding_plan(arm_supply, 0u64, 11u64, 22u64).status == |nb|::BINDING_ERR_DIFFERENT_REQUIREMENT);
-    require_ok(|nb|::normalize_native_binding_plan(arm_supply, 1001u64, 11u64, 23u64).status == |nb|::BINDING_ERR_DIFFERENT_SERVICE_CONTRACT);
-    require_ok(|nb|::normalize_native_binding_plan(arm_supply, 1001u64, 0u64, 0u64).status == |nb|::BINDING_ERR_DIFFERENT_SERVICE_CONTRACT);
-
-    // 4. Syscall number > u32::MAX, invalid foreign import, unknown locator kind, and missing receipt evidence fail closed.
-    let overflow_sysc: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
-        sample_supply(|nb|::TARGET_LINUX_X86_64, |nb|::LOCATOR_SYSCALL, 4294967296u64),
-        1001u64,
-        11u64,
-        22u64
-    );
-    require_ok(overflow_sysc.status == |nb|::BINDING_ERR_SYSCALL_NUMBER_OVERFLOW);
-
-    let import_ok: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
-        sample_supply(|nb|::TARGET_MACOS_ARM64, |nb|::LOCATOR_IMPORT, 0u64),
-        1001u64,
-        11u64,
-        22u64
-    );
-    require_ok(import_ok.status == |nb|::BINDING_OK && import_ok.authored_target == |nb|::TARGET_MACOS_ARM64);
-
-    mutable bad_import: |nb|::NativeBindingSupplySummary = sample_supply(|nb|::TARGET_MACOS_ARM64, |nb|::LOCATOR_IMPORT, 0u64);
-    bad_import.import_locator_valid = false;
-    require_ok(|nb|::normalize_native_binding_plan(bad_import, 1001u64, 11u64, 22u64).status == |nb|::BINDING_ERR_INVALID_IMPORT_LOCATOR);
-
-    let unknown_loc: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
-        sample_supply(|nb|::TARGET_LINUX_X86_64, 99u8, 0u64),
-        1001u64,
-        11u64,
-        22u64
-    );
-    require_ok(unknown_loc.status == |nb|::BINDING_ERR_UNKNOWN_LOCATOR_KIND);
-
-    mutable bad_evidence: |nb|::NativeBindingSupplySummary = sample_supply(|nb|::TARGET_LINUX_X86_64, |nb|::LOCATOR_FUNCTION_FIELD, 0u64);
-    bad_evidence.observation_digest = 0u64;
-    require_ok(|nb|::normalize_native_binding_plan(bad_evidence, 1001u64, 11u64, 22u64).status == |nb|::BINDING_ERR_INVALID_RECEIPT_EVIDENCE);
+public machine test_physical_coordinates()
+    satisfies NativeBindingsTests::run
+    crashes? Trap {
+    let storage: [u8; 75] = "padread0123456789abcdef0123456789ABCDEFlinux_x86_64libc.so.6readGLIBC_2.2.5";
+    let contract: [u8; 32] = "0123456789abcdef0123456789ABCDEF";
+    let target: u8 = |tp|::PROFILE_LINUX_X64;
+    let library: |fields|::Span = |fields|::Span { start: 48, end: 57 };
+    let symbol: |fields|::Span = |fields|::Span { start: 57, end: 61 };
+    let version: |fields|::Span = |fields|::Span { start: 61, end: 72 };
+    mutable rows: [|native|::Binding; 1] = [binding(|native|::Locator::ElfVersioned { object: library, symbol: symbol, version: version })];
+    match |nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) {
+        |nb|::Resolution::Import { index, locator } -> require_ok(index == 0 && locator.target == target && locator.kind == |fl|::FOREIGN_LOC_ELF_VERSIONED),
+        _ -> { crash Trap; }
+    };
+    rows[0].locator = |native|::Locator::PeByName { library: library, symbol: symbol };
+    require_ok(|nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
+    rows[0].locator = |native|::Locator::Syscall { number: 4294967296u64 };
+    require_ok(|nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
+    rows[0].locator = |native|::Locator::Invalid;
+    require_ok(|nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
+    require_ok(|nb|::target_supports_linux_syscall(|tp|::PROFILE_LINUX_RISCV64));
+    require_ok(!|nb|::target_supports_linux_syscall(|tp|::PROFILE_MACOS_ARM64));
 }
 
 public machine test_foreign_projection()
