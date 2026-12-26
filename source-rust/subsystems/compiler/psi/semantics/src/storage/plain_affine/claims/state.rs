@@ -35,13 +35,15 @@ impl ClaimsState {
             windows: Vec::new(),
         })
     }
-    pub(in crate::storage::plain_affine) fn live(&self) -> impl Iterator<Item = &ClaimLocation> {
+    pub(in crate::storage::plain_affine) fn live(
+        &self,
+    ) -> impl Iterator<Item = &Arc<ClaimLocation>> {
         let slice = if self.place_claims.is_empty() {
             &[][..]
         } else {
             self.claims.as_slice()
         };
-        slice.iter().filter_map(Option::as_deref)
+        slice.iter().flatten()
     }
     #[inline]
     pub(super) fn has_any(&self) -> bool {
