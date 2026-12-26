@@ -245,7 +245,7 @@ pub fn admit_target_layouts<'artifact>(
         } = &mut record.shape
             && *storage == terminal_psi::StructuralSumStorage::Target(application.id)
         {
-            *storage = terminal_psi::StructuralSumStorage::Resolved(Box::new(
+            *storage = terminal_psi::StructuralSumStorage::Resolved(std::sync::Arc::new(
                 realization
                     .sum_geometry(fields, cases)
                     .map_err(|_| stale())?,

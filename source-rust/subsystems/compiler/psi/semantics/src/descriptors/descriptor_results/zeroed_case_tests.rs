@@ -271,7 +271,7 @@ fn zero_storage_establishes_only_the_case_mapped_to_zero_on_the_selected_target(
                 .to_vec(),
         };
         geometry.validate().unwrap();
-        types[1].shape = represented(StructuralSumStorage::Resolved(Box::new(
+        types[1].shape = represented(StructuralSumStorage::Resolved(std::sync::Arc::new(
             geometry.sum_geometry(),
         )));
         let leaves = crate::zeroed_structural_leaves(types.iter(), id(CHOICE));

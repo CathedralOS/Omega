@@ -744,7 +744,7 @@ pub fn schema_carrier_region_count(
         ..Default::default()
     };
     let mut reader = framing::Reader::new(declared);
-    reader.erased_schema = Some(Box::default());
+    reader.erased_schema = Some(ErasedSchema::default());
     grammar::type_identity(&mut reader, &mut syntax).ok()?;
     reader.finish().ok()?;
     let mut schema = reader.erased_schema?;
@@ -791,7 +791,7 @@ pub fn erase_schema_regions(declared: &str) -> Option<(String, u32)> {
         ..Default::default()
     };
     let mut reader = framing::Reader::new(declared);
-    reader.erased_schema = Some(Box::default());
+    reader.erased_schema = Some(ErasedSchema::default());
     grammar::type_identity(&mut reader, &mut syntax).ok()?;
     reader.finish().ok()?;
     let mut schema = reader.erased_schema?;
@@ -818,7 +818,7 @@ pub fn rebind_schema_regions(declared: &str, first_region: u32) -> Option<(Strin
         ..Default::default()
     };
     let mut reader = framing::Reader::new(declared);
-    reader.erased_schema = Some(Box::default());
+    reader.erased_schema = Some(ErasedSchema::default());
     grammar::type_identity(&mut reader, &mut syntax).ok()?;
     reader.finish().ok()?;
     let schema = reader.erased_schema?;

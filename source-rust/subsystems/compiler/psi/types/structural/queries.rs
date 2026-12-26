@@ -168,7 +168,7 @@ impl SmallTypeStack {
 // where `0` is the empty sentinel (valid `StructuralTypeId` values are non-zero).
 struct SmallTypeSet {
     inline_words: [u64; 4], // 256-bit inline bitset for raw IDs in 1..256.
-    overflow_slots: Option<Box<[u64]>>, // Power-of-two open-addressed table for raw IDs >= 256; 0 = empty.
+    overflow_slots: Option<std::sync::Arc<[u64]>>, // Power-of-two open-addressed table for raw IDs >= 256; 0 = empty.
     overflow_count: usize,
 }
 
@@ -211,6 +211,7 @@ impl SmallTypeSet {
         let slots = self
             .overflow_slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("overflow structural type set initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_structural_type_raw(raw) as usize) & slot_mask;
@@ -229,7 +230,7 @@ impl SmallTypeSet {
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
             for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -240,7 +241,7 @@ impl SmallTypeSet {
                 next_slots[slot_position] = existing;
             }
         }
-        self.overflow_slots = Some(next_slots);
+        self.overflow_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 
