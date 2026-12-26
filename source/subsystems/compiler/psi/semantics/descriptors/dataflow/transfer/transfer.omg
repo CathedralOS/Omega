@@ -99,3 +99,17 @@ public machine validate_cleanup_sequence(
     requires target_edge != 0u64 {
     |tp|::validate_cleanup_sequence(calls, target_edge)
 }
+
+public machine classify_unresolved_indirect_write(
+    has_resolved_indirect_storage: bool8,
+    slot_kind_tracks_views: bool8,
+    destination_tracked_slots_resolved: bool8,
+    destination_tracked_slot_count: u64
+) -> u8 {
+    |tp|::classify_unresolved_indirect_write(
+        has_resolved_indirect_storage,
+        slot_kind_tracks_views,
+        destination_tracked_slots_resolved,
+        destination_tracked_slot_count
+    )
+}

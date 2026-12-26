@@ -1,0 +1,568 @@
+// Positive and negative twin tests for `PSIDBG\0\0` verification and the
+// semantic verifier wrappers in `psi/verify/semantic_aspects.omg`.
+
+use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/debug_map.omg;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {psi_ownership_and_sync_verifier}/pillars/affine_verifier.omg;
+use {plain_affine}/permissions.omg as affine_permissions;
+use {psi_callables_packages_and_content_verifier}/pillars/callables_verifier.omg;
+use {caller_matching}/caller_matching.omg;
+use {psi_semantics_sync_linear}/flow_state.omg as sync_flow_state;
+use {psi_semantics_sync_linear}/verdict.omg as sync_verdict;
+use {sync_model}/token_wait.omg;
+use {bounded_vocabulary_and_bound_rules}/vocabulary_and_bound_rules.omg as bound_rules;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as math_int;
+use refusals.omg;
+use debug_map_verify.omg;
+use semantic_aspects.omg;
+use verify.omg;
+
+public trait SemanticAndDebugVerifyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_fingerprint(
+    seed: u8
+) -> [u8; 32]
+    requires seed <= 200u8 {
+    mutable out: [u8; 32] = |wire_loading|::bytes32_zero();
+    fill(@mutable out, seed, 0u64);
+    out
+
+    machine fill(
+        out: @mutable [u8; 32],
+        seed: u8,
+        byte_index: u64
+    )
+        requires seed <= 200u8 && byte_index <= 32u64
+        terminates by 32u64 - byte_index {
+        transition byte_index < 32u64 {
+            true -> {
+                out[byte_index] = seed + (byte_index as u8);
+                fill(out, seed, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine outcome_is_admitted(
+    outcome: |refusals|::AspectVerifyOutcome
+) -> bool8 {
+    match outcome {
+        |refusals|::AspectVerifyOutcome::Admitted -> true,
+        |refusals|::AspectVerifyOutcome::Refused { .. } -> false
+    }
+}
+
+machine outcome_debug_status(
+    outcome: |refusals|::AspectVerifyOutcome
+) -> u8 {
+    match outcome {
+        |refusals|::AspectVerifyOutcome::Refused { reason } ->
+            match reason {
+                |refusals|::VerifyRefusal::DebugMapInvalid { status } -> status,
+                _ -> 255u8
+            },
+        |refusals|::AspectVerifyOutcome::Admitted -> 255u8
+    }
+}
+
+machine outcome_refusal_code(
+    outcome: |refusals|::AspectVerifyOutcome
+) -> u8 {
+    match outcome {
+        |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason),
+        |refusals|::AspectVerifyOutcome::Admitted -> 0u8
+    }
+}
+
+machine copy_prefix(
+    destination: @mutable [u8],
+    source: @[u8],
+    byte_index: u64
+)
+    requires source.length <= destination.length && byte_index <= source.length
+    terminates by source.length - byte_index {
+    transition byte_index < source.length {
+        true -> {
+            destination[byte_index] = source[byte_index];
+            copy_prefix(destination, source, byte_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_debug_envelope_via_psiart(
+    artifact_bytes: @[u8]
+) -> u8 {
+    mutable workspace: |verify|::VerificationState;
+    let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    let result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(artifact_bytes, @policy, @mutable workspace);
+    match result {
+        |refusals|::ArtifactVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason),
+        |refusals|::ArtifactVerifyOutcome::Verified { .. } -> 0u8
+    }
+}
+
+public machine test_psidbg_verification_roundtrip_and_refusals()
+    satisfies SemanticAndDebugVerifyTests::run
+    crashes? Trap {
+    let semantic: |wire_loading|::TerminalPsiIdentity = |wire_loading|::TerminalPsiIdentity {
+        vocabulary_marker: |wire_loading|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: sample_fingerprint(41u8)
+    };
+    let path_pool: [u8; 16] = "app.omgstd/a.omg";
+    let digest_a: [u8; 32] = sample_fingerprint(11u8);
+    let digest_b: [u8; 32] = sample_fingerprint(22u8);
+    let files: [|debug_map|::DebugSourceFileRecord; 2] = [
+        |debug_map|::DebugSourceFileRecord {
+            id: 2u32,
+            origin: |wire_loading|::DEBUG_ORIGIN_USER,
+            byte_len: 100u64,
+            digest: digest_a,
+            path_start: 0u64,
+            path_len: 7u64
+        },
+        |debug_map|::DebugSourceFileRecord {
+            id: 5u32,
+            origin: |wire_loading|::DEBUG_ORIGIN_TOOLCHAIN,
+            byte_len: 50u64,
+            digest: digest_b,
+            path_start: 7u64,
+            path_len: 9u64
+        }
+    ];
+    let sites: [|debug_map|::DebugSiteRecord; 3] = [
+        |debug_map|::DebugSiteRecord {
+            subject: |debug_map|::DebugSubjectRecord {
+                tag: |wire_loading|::DEBUG_SUBJECT_MACHINE,
+                primary_id: 10u64,
+                claim_id: 0u64
+            },
+            span: |wire_loading|::DebugSourceSpan { file: 2u32, start: 0u64, end: 42u64 }
+        },
+        |debug_map|::DebugSiteRecord {
+            subject: |debug_map|::DebugSubjectRecord {
+                tag: |wire_loading|::DEBUG_SUBJECT_OPERATION,
+                primary_id: 77u64,
+                claim_id: 0u64
+            },
+            span: |wire_loading|::DebugSourceSpan { file: 5u32, start: 10u64, end: 50u64 }
+        },
+        |debug_map|::DebugSiteRecord {
+            subject: |debug_map|::DebugSubjectRecord {
+                tag: |wire_loading|::DEBUG_SUBJECT_CLAIM,
+                primary_id: 10u64,
+                claim_id: 3u64
+            },
+            span: |wire_loading|::DebugSourceSpan { file: 2u32, start: 12u64, end: 24u64 }
+        }
+    ];
+
+    mutable debug_buf: [u8; 512];
+    let encoded: |debug_map|::DebugMapEncodeResult = |debug_map|::encode_debug_map(semantic, @files[..], @path_pool[..], @sites[..], @mutable debug_buf[..]);
+    require_true(encoded.status == |debug_map|::DEBUG_MAP_OK && encoded.written_bytes > |debug_map|::DEBUG_MAP_HEADER_BYTES && encoded.written_bytes <= 512u64);
+    let debug_len: u64 = encoded.written_bytes;
+
+    mutable files_out: [|debug_map|::DebugSourceFileRecord; 4];
+    mutable path_out: [u8; 256];
+    mutable sites_out: [|debug_map|::DebugSiteRecord; 8];
+    let known_machines: [u64; 2] = [10u64, 99u64];
+
+    // Positive: valid PSIDBG passes both module-bound and structural verification.
+    let valid_bound: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_psidbg_section(
+        semantic,
+        true,
+        @debug_buf[0u64..debug_len],
+        @known_machines[..],
+        @mutable files_out[..],
+        @mutable path_out[..],
+        @mutable sites_out[..]
+    );
+    require_true(outcome_is_admitted(valid_bound));
+    require_true(outcome_is_admitted(|debug_map_verify|::verify_psidbg_structural_slice(@debug_buf[0u64..debug_len])));
+
+    // Wrap valid PSIDBG in a PSIART v4 envelope with publication section present.
+    let empty_bytes: [u8; 0] = [];
+    let pub_bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable env_buf: [u8; 1024];
+    let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    let env_ok: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+        @empty_bytes[..],
+        @empty_bytes[..],
+        true,
+        @debug_buf[0u64..debug_len],
+        true,
+        @pub_bytes[..],
+        @mutable env_buf[..]
+    );
+    require_true(env_ok.status == |artifact_envelope|::ENV_OK && env_ok.written <= 1024u64);
+    let art_ok: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_artifact_debug_section(
+        @env_buf[0u64..env_ok.written],
+        semantic,
+        true,
+        limits,
+        @known_machines[..],
+        @mutable files_out[..],
+        @mutable path_out[..],
+        @mutable sites_out[..]
+    );
+    require_true(outcome_is_admitted(art_ok));
+    require_true(verify_debug_envelope_via_psiart(@env_buf[0u64..env_ok.written]) == |refusals|::REFUSAL_UNSUPPORTED_DEBUG);
+
+    // Positive: artifact without a debug section is admitted by verify_artifact_debug_section.
+    let env_no_dbg: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+        @empty_bytes[..],
+        @empty_bytes[..],
+        false,
+        @empty_bytes[..],
+        true,
+        @pub_bytes[..],
+        @mutable env_buf[..]
+    );
+    require_true(env_no_dbg.status == |artifact_envelope|::ENV_OK && env_no_dbg.written <= 1024u64);
+    let no_dbg_outcome: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_artifact_debug_section(
+        @env_buf[0u64..env_no_dbg.written],
+        semantic,
+        true,
+        limits,
+        @known_machines[..],
+        @mutable files_out[..],
+        @mutable path_out[..],
+        @mutable sites_out[..]
+    );
+    require_true(outcome_is_admitted(no_dbg_outcome));
+
+    // Negative twin: semantic fingerprint mismatch.
+    let wrong_semantic: |wire_loading|::TerminalPsiIdentity = |wire_loading|::TerminalPsiIdentity {
+        vocabulary_marker: |wire_loading|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: sample_fingerprint(42u8)
+    };
+    let sem_err: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_psidbg_section(
+        wrong_semantic,
+        true,
+        @debug_buf[0u64..debug_len],
+        @known_machines[..],
+        @mutable files_out[..],
+        @mutable path_out[..],
+        @mutable sites_out[..]
+    );
+    require_true(outcome_debug_status(sem_err) == |debug_map|::DEBUG_MAP_ERR_SEMANTIC_MISMATCH);
+
+    // Negative twin: DEBUG_SUBJECT_MACHINE references missing machine ID.
+    let other_machines: [u64; 1] = [99u64];
+    let unknown_mach: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_psidbg_section(
+        semantic,
+        true,
+        @debug_buf[0u64..debug_len],
+        @other_machines[..],
+        @mutable files_out[..],
+        @mutable path_out[..],
+        @mutable sites_out[..]
+    );
+    require_true(outcome_refusal_code(unknown_mach) == |refusals|::REFUSAL_DEBUG_MAP_UNKNOWN_MACHINE);
+
+    // Negative twins on tampered bytes (magic, format, vocab, trailing byte, truncation).
+    mutable tampered: [u8; 512];
+    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_len], 0u64);
+    tampered[0u64] = 88u8;
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_len])) == |debug_map|::DEBUG_MAP_ERR_INVALID_MAGIC);
+    let env_bad_dbg: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+        @empty_bytes[..],
+        @empty_bytes[..],
+        true,
+        @tampered[0u64..debug_len],
+        true,
+        @pub_bytes[..],
+        @mutable env_buf[..]
+    );
+    require_true(env_bad_dbg.status == |artifact_envelope|::ENV_OK && env_bad_dbg.written <= 1024u64);
+    require_true(verify_debug_envelope_via_psiart(@env_buf[0u64..env_bad_dbg.written]) == |refusals|::REFUSAL_DEBUG_MAP_INVALID);
+
+    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_len], 0u64);
+    tampered[8u64] = 9u8;
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_len])) == |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_FORMAT);
+
+    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_len], 0u64);
+    tampered[10u64] = 0u8;
+    tampered[11u64] = 0u8;
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_len])) == |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_VOCABULARY);
+
+    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_len], 0u64);
+    require_true(debug_len < 512u64);
+    tampered[debug_len] = 7u8;
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_len + 1u64])) == |debug_map|::DEBUG_MAP_ERR_TRAILING_BYTES);
+
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@debug_buf[0u64..12u64])) == |debug_map|::DEBUG_MAP_ERR_TRUNCATED);
+}
+
+public machine test_ownership_and_callables_aspects()
+    satisfies SemanticAndDebugVerifyTests::run
+    crashes? Trap {
+    // 1. ownership_and_sync_verifier: valid copyable parent holding copyable child.
+    let perm_cfg: |affine_verifier|::AffineFencesAndPermissionsScalarConfig = |affine_verifier|::AffineFencesAndPermissionsScalarConfig {
+        fence_has_checked_and_envelope: true,
+        fence_has_invocations: false,
+        fence_has_published_entries: false,
+        fence_has_service_reach: false,
+        fence_has_fixed_service: false,
+        fence_has_published_ceiling: false,
+        fence_envelope_suspends: false,
+        fence_published_may_suspend: false,
+        allow_nonzero_fence: false
+    };
+    let perm_children: [u64; 1] = [1u64];
+    mutable perm_types: [|affine_permissions|::TypePermDesc; 2] = [
+        |affine_permissions|::TypePermDesc {
+            id: 1u64,
+            shape: |affine_permissions|::SHAPE_OTHER,
+            multiplicity: |affine_permissions|::MULT_UNRESTRICTED,
+            is_copyable: true,
+            has_nominal_cleanup: false,
+            nominal_cleanup_valid: true,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_literal_array_len: false,
+            array_element: 0u64,
+            has_erased_field: false,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |affine_permissions|::TypePermDesc {
+            id: 2u64,
+            shape: |affine_permissions|::SHAPE_RECORD_SUM_MIXED,
+            multiplicity: |affine_permissions|::MULT_UNRESTRICTED,
+            is_copyable: true,
+            has_nominal_cleanup: false,
+            nominal_cleanup_valid: true,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_literal_array_len: false,
+            array_element: 0u64,
+            has_erased_field: false,
+            child_start: 0u64,
+            child_len: 1u64
+        }
+    ];
+    require_true(outcome_is_admitted(|semantic_aspects|::verify_affine_fences_and_permissions_aspect(@perm_cfg, @perm_types[..], @perm_children[..])));
+    // Negative twin: non-copyable child inside copyable parent fails closed.
+    perm_types[0u64].is_copyable = false;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_affine_fences_and_permissions_aspect(@perm_cfg, @perm_types[..], @perm_children[..])) == |refusals|::REFUSAL_OWNERSHIP_AND_SYNC);
+
+    // 2. callables_packages_and_content_verifier: valid caller nominal & authorized domain.
+    let nominal: |caller_matching|::CallerNominal = |caller_matching|::CallerNominal {
+        owner: |caller_matching|::OWNER_PACKAGE,
+        has_digest: true,
+        digest: 42u64,
+        path_id: 9u64
+    };
+    let caller_input: |caller_matching|::MachineCallerInput = |caller_matching|::MachineCallerInput {
+        is_exact_machine_route: true,
+        description_is_boundary: false,
+        route_owner: |caller_matching|::OWNER_PACKAGE,
+        expected_owner: |caller_matching|::OWNER_PACKAGE,
+        route_semantic: 5u64,
+        expected_semantic: 5u64,
+        route_machine_identity: 11u64,
+        expected_machine_identity: 11u64,
+        described_sig: 3u64,
+        expected_sig: 3u64,
+        actual_decl: nominal,
+        described_decl: nominal,
+        actual_entry: nominal,
+        described_entry: nominal,
+        revision_digest: 42u64,
+        has_specialization: false,
+        has_closed_reach_app: false,
+        spec_has_capture: false,
+        app_has_capture: false,
+        spec_commitment: 0u64,
+        app_commitment: 0u64,
+        spec_template_id: 0u64,
+        app_template_id: 0u64
+    };
+    let caller_cfg: |callables_verifier|::CallableCallerAndLayoutScalarConfig = |callables_verifier|::CallableCallerAndLayoutScalarConfig {
+        caller_actual_nominal: nominal,
+        caller_declared_nominal: nominal,
+        caller_revision_digest: 42u64,
+        caller_machine_input: caller_input,
+        caller_closure_fuel: 32u64,
+        layout_arg_access: 0u64,
+        layout_expected_access: 0u64,
+        layout_expected_has_projected_quals: false,
+        layout_path_empty: false,
+        layout_expected_is_shared_byte_view: true,
+        layout_field_carrier: 2u64,
+        layout_sealed_decl_matches: true,
+        layout_pure_contract_matches: true,
+        layout_single_structural_param: true,
+        layout_input_is_shared_opaque_target: true,
+        layout_result_is_copyable_packed_4_fields: true,
+        layout_all_fields_relevant_and_typed: true
+    };
+    let empty_u64: [u64; 0] = [];
+    let empty_tel: [|caller_matching|::TelescopeParamRow; 0] = [];
+    mutable domains: [|caller_matching|::DomainDeclRow; 1] = [|caller_matching|::DomainDeclRow { id: 1u64, req_start: 0u64, req_len: 0u64, has_routes: true, caller_authorized: true }];
+    let req_seeds: [u64; 1] = [1u64];
+    mutable req_closure: [u64; 4];
+    mutable deliv_closure: [u64; 4];
+    require_true(outcome_is_admitted(|semantic_aspects|::verify_caller_and_layout_aspect(
+        @caller_cfg,
+        @empty_u64[..],
+        @empty_tel[..],
+        @domains[..],
+        @empty_u64[..],
+        @req_seeds[..],
+        @empty_u64[..],
+        @mutable req_closure[..],
+        @mutable deliv_closure[..]
+    )));
+    // Negative twin: unauthorized required domain fails closed.
+    domains[0u64].caller_authorized = false;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_caller_and_layout_aspect(
+        @caller_cfg,
+        @empty_u64[..],
+        @empty_tel[..],
+        @domains[..],
+        @empty_u64[..],
+        @req_seeds[..],
+        @empty_u64[..],
+        @mutable req_closure[..],
+        @mutable deliv_closure[..]
+    )) == |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT);
+}
+
+public machine test_linear_flow_bounded_and_math_aspects()
+    satisfies SemanticAndDebugVerifyTests::run
+    crashes? Trap {
+    // 1. linear/flow: valid empty summary vs capacity error and out-of-bounds site span.
+    let zero_path: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 0u64, start: 0u64, length: 0u64 };
+    let empty_sites: [|sync_flow_state|::FlowSite; 0] = [];
+    let empty_live: [|sync_flow_state|::FlowLiveToken; 0] = [];
+    let empty_proj: [|token_wait|::Projection; 0] = [];
+    let empty_handlers: [|token_wait|::PlacePath; 0] = [];
+    mutable tokens_scratch: [|token_wait|::LiveToken; 1];
+    mutable edges_scratch: [|token_wait|::WaitEdge; 1];
+    let ok_summary: |sync_flow_state|::FlowSummaryMeta = |sync_flow_state|::FlowSummaryMeta {
+        status: |sync_flow_state|::FLOW_STATUS_OK,
+        input_count: 0u64,
+        site_start: 0u64,
+        site_len: 0u64,
+        has_handlers: false,
+        has_returned_origin: false,
+        returned_origin: zero_path,
+        has_returned_task_pool: false,
+        returned_task_pool: zero_path
+    };
+    require_true(outcome_is_admitted(|semantic_aspects|::verify_linear_flow_summary_aspect(
+        ok_summary,
+        @empty_sites[..],
+        @empty_live[..],
+        @empty_proj[..],
+        |sync_verdict|::SCOPE_EXECUTABLE,
+        @empty_handlers[..],
+        @mutable tokens_scratch[..],
+        @mutable edges_scratch[..]
+    )));
+    mutable bad_summary: |sync_flow_state|::FlowSummaryMeta = ok_summary;
+    bad_summary.status = |sync_flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_linear_flow_summary_aspect(
+        bad_summary,
+        @empty_sites[..],
+        @empty_live[..],
+        @empty_proj[..],
+        |sync_verdict|::SCOPE_EXECUTABLE,
+        @empty_handlers[..],
+        @mutable tokens_scratch[..],
+        @mutable edges_scratch[..]
+    )) == |refusals|::REFUSAL_LINEAR_SYNC_FLOW);
+    mutable oob_summary: |sync_flow_state|::FlowSummaryMeta = ok_summary;
+    oob_summary.site_len = 1u64;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_linear_flow_summary_aspect(
+        oob_summary,
+        @empty_sites[..],
+        @empty_live[..],
+        @empty_proj[..],
+        |sync_verdict|::SCOPE_EXECUTABLE,
+        @empty_handlers[..],
+        @mutable tokens_scratch[..],
+        @mutable edges_scratch[..]
+    )) == |refusals|::REFUSAL_LINEAR_SYNC_FLOW);
+
+    // 2. bounded_vocabulary_and_bound_rules: valid rule tuple and negative twins.
+    let rule_ok: |semantic_aspects|::BoundedRuleCheckInput = |semantic_aspects|::BoundedRuleCheckInput {
+        magnitude_negative: false,
+        magnitude_bit_length: 64u64,
+        magnitude_word_count: 1u64,
+        magnitude_word0: 7u64,
+        magnitude_word1: 0u64,
+        first_is_value: true,
+        second_matches_op: true,
+        second_is_value: false,
+        first_matches_op: false,
+        witness_def_count: 2u64,
+        semantic_len: 2u64,
+        assumption_len: 2u64,
+        max_cited_semantic: 1u64,
+        has_semantic_citations: true,
+        lower_bound_ledger: 2u64,
+        upper_bound_ledger: 3u64,
+        cited_rule_kind: |bound_rules|::RULE_AFFINE_BOUND,
+        is_math_remainder_zero: false,
+        is_multiple_remainder: true
+    };
+    require_true(outcome_is_admitted(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@rule_ok)));
+
+    mutable bad_bits: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
+    bad_bits.magnitude_bit_length = 129u64;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_bits)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
+
+    mutable bad_orient: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
+    bad_orient.second_matches_op = false;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_orient)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
+
+    mutable bad_ledger: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
+    bad_ledger.witness_def_count = 3u64;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_ledger)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
+
+    mutable bad_cited: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
+    bad_cited.cited_rule_kind = |bound_rules|::RULE_INT_MATH_REMAINDER_ZERO;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_cited)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
+
+    mutable bad_rem: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
+    bad_rem.is_multiple_remainder = false;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_rem)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
+
+    // 3. psi_mathematical_integer_arithmetic: valid prefix vs out-of-bounds term_count.
+    let empty_terms: [|math_terms|::TermNode; 0] = [];
+    let empty_decls: [|math_terms|::Declaration; 0] = [];
+    mutable arena: |math_int|::IntegerProofState = |math_int|::IntegerProofState {
+        shift_steps: 0u64,
+        term_count: 0u64,
+        declaration_count: 0u64,
+        status: |math_int|::ARITH_STATUS_OK
+    };
+    require_true(outcome_is_admitted(|semantic_aspects|::verify_mathematical_integer_prefix_aspect(@mutable arena, @empty_terms[..], @empty_decls[..])));
+    arena.term_count = 1u64;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_mathematical_integer_prefix_aspect(@mutable arena, @empty_terms[..], @empty_decls[..])) == |refusals|::REFUSAL_MATHEMATICAL_PROOF);
+}

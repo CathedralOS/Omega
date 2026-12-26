@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use verify_test.omg;
+use semantic_and_debug_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -8,6 +9,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../identities/program" }));
@@ -30,5 +32,35 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access/lifecycles" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access/referent" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/supply/module-analyses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/verifiers/ownership_and_sync_verifier" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/verifiers/callables_packages_and_content_verifier" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/storage/plain_affine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/storage/plain_affine/liveness-transferred" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/structural/partial-affine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/structural/owned-shape-transfers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/storage/plain_affine/affine-schedule-and-prepared-owner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/storage/synchronization/model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/storage/synchronization/linear" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/references/suspension-loans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/storage/borrows/native-borrows" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/references/returned-addresses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/structural/shared-mutation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/invocations/calls/caller-matching" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access/boundary-access-permissions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/invocations/boundary-invocations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/invocations/boundary-results" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/supply/packages/opening" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/supply/packages/restoration" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/supply/packages/subjects-and-owned" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../semantics/structural/content_transformations/intervals-and-quotients" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/structural/content_transformations/quotient-opacity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/structural/content_transformations/forwarding-and-shape" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/proofs/bounded/kernel/vocabulary_and_bound_rules" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/proofs/mathematical/term/arena" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/proofs/mathematical/arithmetic/integer_arithmetic" }));
     _ = builder.tests.group::<|verify_test|::PsiVerifyTests::run, |verify_test|::with_verify_test_buffers>();
+    _ = builder.tests.group::<|semantic_and_debug_test|::SemanticAndDebugVerifyTests::run>();
 }

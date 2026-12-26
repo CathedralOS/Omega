@@ -29,6 +29,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_program_identity}/identity.omg as program_identity;
 use {control_graph}/control_graph.omg;
 use refusals.omg;
+use debug_map_verify.omg;
 
 // Saved programs supply a separately sized identity index. Keep the same
 // verifier and the same target, manifest and body checks for both callers.
@@ -496,7 +497,18 @@ machine verify_psiart_v4_module_inner(
                             },
                         false -> {
                             transition decoded.slices.has_debug {
-                                true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::UnsupportedDebugSection },
+                                true -> {
+                                    let debug_outcome: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_artifact_debug_slice(
+                                        artifact_bytes,
+                                        decoded.slices.debug_start,
+                                        decoded.slices.debug_len
+                                    );
+                                    match debug_outcome {
+                                        |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
+                                        |refusals|::AspectVerifyOutcome::Admitted ->
+                                            |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::UnsupportedDebugSection }
+                                    }
+                                },
                                 false ->
                                     verify_decoded_module(
                                         artifact_bytes,
