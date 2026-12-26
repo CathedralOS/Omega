@@ -982,15 +982,37 @@ impl TerminalExecution<'_> {
         Ok(Some(OperationFlow::Advance))
     }
 
+    /// A whole move needs one complete affine owner with no companion storage.
+    fn plain_move_root(&self, place: PlaceId, ty: StructuralTypeId) -> Option<(usize, u64)> {
+        let value = self.structural_values.get(&place)?;
+        if value.structural_type != ty
+            || !value.path.is_empty()
+            || !value.qualifications.is_empty()
+            || !value.projected_qualifications.is_empty()
+            || self.scalar_array_values.contains_key(&place)
+            || self.byte_sequence_values.contains_key(&place)
+            || self.element_view_values.contains_key(&place)
+            || self.primitive_loan_values.contains_key(&place)
+            || self.is_borrowed_entry_identity(value.opaque_identity)
+        {
+            return None;
+        }
+        let range = crate::engine::custody::frontier_place_range(&self.live_affine_frontier, place);
+        let [owner] = &self.live_affine_frontier.as_slice()[range.clone()] else {
+            return None;
+        };
+        (owner.path.is_empty() && owner.structural_type == ty)
+            .then_some((range.start, value.opaque_identity))
+    }
+
     #[inline]
     pub(super) fn exec_fast_move_plain_value(
         &mut self,
         source: &PlaceId,
-        result_place: &PlaceId,
+        target: PlainMoveTarget,
         structural_type: &StructuralTypeId,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        if self.result_place_in_use(*result_place)
-            || !self.live_claims.is_empty()
+        if !self.live_claims.is_empty()
             || !self.linear_homes.is_empty()
             || self.may_have_descriptor_cells()
             || !self.reference_referents.is_empty()
@@ -1005,47 +1027,55 @@ impl TerminalExecution<'_> {
             || !self.access_view_occurrences.is_empty()
             || !self.aggregate_argument_backings.is_empty()
             || !self.structural_byte_descriptors.is_empty()
-            || self.scalar_array_values.contains_key(source)
-            || self.byte_sequence_values.contains_key(source)
-            || self.element_view_values.contains_key(source)
         {
             return Ok(None);
         }
-        let Some(source_val) = self.structural_values.get(source) else {
+        let Some((index, from)) = self.plain_move_root(*source, *structural_type) else {
             return Ok(None);
         };
-        if source_val.structural_type != *structural_type
-            || !source_val.path.is_empty()
-            || !source_val.qualifications.is_empty()
-            || !source_val.projected_qualifications.is_empty()
-            || self.is_borrowed_entry_identity(source_val.opaque_identity)
-        {
-            return Ok(None);
-        }
-        let range =
-            crate::engine::custody::frontier_place_range(&self.live_affine_frontier, *source);
-        if range.len() != 1 {
-            return Ok(None);
-        }
-        let entry = &self.live_affine_frontier.as_slice()[range.start];
-        if !entry.path.is_empty() || entry.structural_type != *structural_type {
-            return Ok(None);
-        }
-        let mut budget = self.reserve_cell_budget(1)?;
+        let mut budget = match target {
+            PlainMoveTarget::Result(place) => {
+                if self.result_place_in_use(place) {
+                    return Ok(None);
+                }
+                self.reserve_cell_budget(1)?
+            }
+            PlainMoveTarget::VacantLocal(place) => {
+                let Some((_, to)) = self.plain_move_root(place, *structural_type) else {
+                    return Ok(None);
+                };
+                if !self.borrowed_entry_storage.is_empty()
+                    || !self.exclusive_move_roots(*source, from, place, to)
+                {
+                    return Ok(None);
+                }
+                None
+            }
+        };
         let moved = self
             .structural_values
             .remove(source)
             .expect("checked live source");
-        self.live_affine_frontier
-            .remove_range(range.start..range.start + 1);
-        self.structural_values
-            .insert_funded(*result_place, moved, &mut budget)?;
-        self.live_affine_frontier
-            .insert(terminal_psi::StructuralAffineDiscard {
-                place: *result_place,
-                path: Vec::new(),
-                structural_type: *structural_type,
-            });
+        self.live_affine_frontier.remove_range(index..index + 1);
+        match target {
+            PlainMoveTarget::Result(place) => {
+                self.structural_values
+                    .insert_funded(place, moved, &mut budget)?;
+                self.live_affine_frontier
+                    .insert(terminal_psi::StructuralAffineDiscard {
+                        place,
+                        path: Vec::new(),
+                        structural_type: *structural_type,
+                    });
+            }
+            PlainMoveTarget::VacantLocal(place) => {
+                // Keep the destination's paid row and whole frontier entry.
+                *self
+                    .structural_values
+                    .get_mut(&place)
+                    .expect("checked local") = moved;
+            }
+        }
         Ok(Some(OperationFlow::Advance))
     }
 

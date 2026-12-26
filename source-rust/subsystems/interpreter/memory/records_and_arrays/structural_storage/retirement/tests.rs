@@ -236,3 +236,41 @@ fn final_owner_releases_a_chain_of_descriptor_loans_without_recursing() {
     assert!(execution.storage_lifetimes.allocations.is_empty());
     assert!(execution.storage_lifetimes.frames.is_empty());
 }
+
+#[test]
+fn published_alias_or_projection_on_either_root_prevents_a_local_move() {
+    use crate::engine::calls::frames::tests::empty_program;
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+
+    let mut execution =
+        TerminalExecution::start_with_program(empty_program(), &[], Default::default(), None, None)
+            .unwrap();
+    let mut bind = |slot| {
+        let place = PlaceId::new(slot).unwrap();
+        let id = execution.local_structural_identities.allocate().unwrap();
+        execution
+            .structural_values
+            .insert(
+                place,
+                TerminalStructuralValue::minted(id, StructuralTypeId::new(1).unwrap(), Vec::new()),
+            )
+            .unwrap();
+        (place, id)
+    };
+    let (src, from) = bind(1);
+    let (dst, to) = bind(2);
+    execution.settle_storage_transfers();
+    assert!(execution.exclusive_move_roots(src, from, dst, to));
+    for id in [from, to] {
+        for path in [&[][..], &[1][..]] {
+            let mut loan = StorageLoans::default();
+            loan.place_ref(&place(id, path));
+            execution.storage_lifetimes.frame(1, loan);
+            assert!(!execution.exclusive_move_roots(src, from, dst, to));
+            execution
+                .storage_lifetimes
+                .frame(1, StorageLoans::default());
+            assert!(execution.exclusive_move_roots(src, from, dst, to));
+        }
+    }
+}

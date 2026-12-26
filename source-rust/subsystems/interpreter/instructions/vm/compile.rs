@@ -1352,21 +1352,14 @@ pub(super) fn compile_op(
                 )
                 && let Some(expected_source_type) = machine.structural_place_type(value.place)
                 && let Some(expected_destination_type) = machine.structural_place_type(*destination)
+                && let Some(source_mult) = place_multiplicity(machine, value.place)
+                && source_mult != StructuralMultiplicity::Linear
+                && package_sites.is_some_and(|sites| {
+                    sites.projected_field(machine.id, operation.id).is_none()
+                        && sites.stored_type(machine.id, operation.id).is_none()
+                })
             {
-                let source_multiplicity = machine
-                    .structural_parameter(value.place)
-                    .map(|parameter| parameter.multiplicity)
-                    .or_else(|| {
-                        machine
-                            .producing_operation(value.place)
-                            .and_then(|(producer, _)| {
-                                producer
-                                    .result
-                                    .structural()
-                                    .map(|result| result.multiplicity)
-                            })
-                    });
-                let dest_info = machine
+                let Some((destination_is_affine, is_local)) = machine
                     .structural_parameter(*destination)
                     .filter(|parameter| {
                         matches!(
@@ -1394,7 +1387,44 @@ pub(super) fn compile_op(
                             result.multiplicity == StructuralMultiplicity::Affine,
                             matches!(producer.kind, OperationKind::EstablishStructuralLocal {}),
                         ))
-                    });
+                    })
+                else {
+                    return CompiledOp::Generic;
+                };
+                let source_is_affine = source_mult == StructuralMultiplicity::Affine;
+                let is_vacant = *disposition == terminal_psi::StructuralStoreDisposition::Vacant;
+                let returns_references = machine
+                    .result
+                    .structural()
+                    .is_some_and(|s| !s.reference_sources.is_empty());
+                // A vacant local already owns its binding. Initializing its whole
+                // value is a move, unless the constructor leaves holes whose
+                // projected ownership must be reconstructed by the generic store.
+                if is_vacant
+                    && is_local
+                    && destination_is_affine
+                    && source_is_affine
+                    && path.is_empty()
+                    && field.is_none()
+                    && expected_destination_type == expected_source_type
+                    && !returns_references
+                    && let Some((producer, _)) = machine.producing_operation(value.place)
+                    && !producer
+                        .kind
+                        .constructor_fields()
+                        .is_some_and(|(_, fields)| {
+                            fields
+                                .iter()
+                                .any(|f| f.value == terminal_psi::RecordFieldValue::Uninitialized)
+                        })
+                    && is_plain_inline_value_type(types, expected_source_type, 0)
+                {
+                    return CompiledOp::FastMovePlainValue {
+                        source: value.place,
+                        target: PlainMoveTarget::VacantLocal(*destination),
+                        structural_type: expected_source_type,
+                    };
+                }
                 if let Some(fields) = plain_scalar_record_fields(types, expected_source_type, pools)
                 {
                     let parent_field = match (path.as_slice(), field) {
@@ -1419,44 +1449,22 @@ pub(super) fn compile_op(
                         }
                         _ => None,
                     };
-                    if let Some(parent_field) = parent_field
-                        && let Some(source_mult) = source_multiplicity
-                        && source_mult != StructuralMultiplicity::Linear
-                        && let Some((destination_is_affine, _is_local)) = dest_info
-                        && package_sites.is_some_and(|sites| {
-                            sites.projected_field(machine.id, operation.id).is_none()
-                                && sites.stored_type(machine.id, operation.id).is_none()
-                        })
-                    {
+                    if let Some(parent_field) = parent_field {
                         return CompiledOp::FastStoreScalarRecord {
                             destination: *destination,
                             expected_destination_type,
                             parent_field,
                             source: value.place,
                             expected_source_type,
-                            is_vacant: *disposition
-                                == terminal_psi::StructuralStoreDisposition::Vacant,
+                            is_vacant,
                             destination_is_affine,
-                            source_is_affine: source_mult == StructuralMultiplicity::Affine,
+                            source_is_affine,
                             fields,
                         };
                     }
-                } else if *destination != value.place
-                    && machine.content_entry_claims.is_empty()
-                    && !machine
-                        .result
-                        .structural()
-                        .is_some_and(|signature| !signature.reference_sources.is_empty())
+                } else if !returns_references
+                    && !(is_vacant && destination_is_affine)
                     && is_plain_inline_value_type(types, expected_source_type, 0)
-                    && let Some(source_mult) = source_multiplicity
-                    && source_mult != StructuralMultiplicity::Linear
-                    && let Some((destination_is_affine, _is_local)) = dest_info
-                    && !(*disposition == terminal_psi::StructuralStoreDisposition::Vacant
-                        && destination_is_affine)
-                    && package_sites.is_some_and(|sites| {
-                        sites.projected_field(machine.id, operation.id).is_none()
-                            && sites.stored_type(machine.id, operation.id).is_none()
-                    })
                     && let Some(steps) = resolve_inline_store_steps(
                         types,
                         expected_destination_type,
@@ -1472,8 +1480,8 @@ pub(super) fn compile_op(
                         steps,
                         source: value.place,
                         expected_source_type,
-                        is_vacant: *disposition == terminal_psi::StructuralStoreDisposition::Vacant,
-                        source_is_affine: source_mult == StructuralMultiplicity::Affine,
+                        is_vacant,
+                        source_is_affine,
                     };
                 }
             }
@@ -2136,7 +2144,7 @@ pub(super) fn compile_op(
             {
                 return CompiledOp::FastMovePlainValue {
                     source: source.place,
-                    result_place: result.place,
+                    target: PlainMoveTarget::Result(result.place),
                     structural_type: result.structural_type,
                 };
             }

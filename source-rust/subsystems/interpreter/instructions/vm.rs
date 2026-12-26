@@ -131,6 +131,12 @@ pub(crate) enum FastPlainFieldInit {
     },
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PlainMoveTarget {
+    Result(PlaceId),
+    VacantLocal(PlaceId),
+}
+
 #[derive(Debug)]
 pub(crate) enum CompiledOp {
     IntegerConstant {
@@ -375,10 +381,10 @@ pub(crate) enum CompiledOp {
         is_affine: bool,
         fields: std::sync::Arc<[FastPlainFieldInit]>,
     },
-    /// Pre-validated O(1) whole-place affine move of a plain inline value without cloning cells.
+    /// Transfer a complete affine value without copying its backing rows.
     FastMovePlainValue {
         source: PlaceId,
-        result_place: PlaceId,
+        target: PlainMoveTarget,
         structural_type: StructuralTypeId,
     },
     /// Pre-validated whole or single-field copy of an unrestricted plain inline value.

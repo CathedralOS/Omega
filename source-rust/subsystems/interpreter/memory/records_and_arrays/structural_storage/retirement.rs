@@ -497,6 +497,42 @@ impl TerminalExecution<'_> {
             || self.structural_byte_descriptors.has_changed_owners()
     }
 
+    /// Published loans account for other frames. Check the current bindings
+    /// separately because they may have changed since the last transfer.
+    pub(crate) fn exclusive_move_roots(
+        &self,
+        source: semantic_vocabulary::PlaceId,
+        from: u64,
+        destination: semantic_vocabulary::PlaceId,
+        to: u64,
+    ) -> bool {
+        if from == to
+            || self.call_stack.has_changed_slots()
+            || self.core_residents.has_ownership_transfers()
+        {
+            return false;
+        }
+        // With only the two distinct operands there is no other active binding.
+        if self.structural_values.len() > 2
+            && self.structural_values.iter().any(|(&place, value)| {
+                (place != source && value.opaque_identity == from)
+                    || (place != destination && value.opaque_identity == to)
+            })
+        {
+            return false;
+        }
+        let life = &self.storage_lifetimes;
+        let active = life.frames.get(&self.call_stack.current());
+        [from, to].into_iter().all(|id| {
+            self.local_structural_identities.owns_allocated(id)
+                && life.allocations.get(&id).is_none_or(|a| {
+                    a.owners == 1
+                        && a.borrowed.is_empty()
+                        && active.is_some_and(|loans| loans.regions.contains(&Region::Whole(id)))
+                })
+        })
+    }
+
     pub(crate) fn settle_storage_transfers(&mut self) {
         if self.awaiting_effect.is_none() {
             self.transfer_storage(None, None);
