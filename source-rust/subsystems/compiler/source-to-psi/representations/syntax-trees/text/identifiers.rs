@@ -41,8 +41,8 @@ enum IdentifierRepr {
         start: u32,
         end: u32,
     },
-    /// Cold boxed representation for longer owned spellings or spans exceeding `u32::MAX`.
-    Heap(Box<HeapIdentifier>),
+    /// Cold shared representation for longer owned spellings or spans exceeding `u32::MAX`.
+    Heap(std::sync::Arc<HeapIdentifier>),
 }
 
 #[derive(Clone)]
@@ -54,7 +54,7 @@ struct HeapIdentifier {
 #[derive(Clone)]
 enum HeapIdentifierText {
     Missing,
-    Owned(Box<str>),
+    Owned(std::sync::Arc<str>),
     SourceBacked(Handle<RetainedSource>),
 }
 
@@ -109,7 +109,7 @@ impl record_storage::Record for Identifier {
                     }
                     HeapIdentifierText::Owned(text) => {
                         1u8.write(output)?;
-                        text.write(output)?;
+                        std::borrow::Cow::Borrowed(text.as_ref()).write(output)?;
                     }
                     HeapIdentifierText::SourceBacked(source) => {
                         2u8.write(output)?;
@@ -132,9 +132,9 @@ impl record_storage::Record for Identifier {
                     Ok(Self::missing_with_span(source_span))
                 }
                 1 => {
-                    let text = Box::<str>::read(input)?;
+                    let text = std::sync::Arc::<str>::from(String::read(input)?);
                     let source_span = SourceSpan::read(input)?;
-                    Ok(Self::from_owned_box(text, source_span))
+                    Ok(Self::from_owned_arc(text, source_span))
                 }
                 2 => {
                     let source = Handle::<RetainedSource>::read(input)?;
@@ -185,7 +185,12 @@ impl crate::SyntaxRelocate for Identifier {
                 }
             }
             IdentifierRepr::Heap(heap) => {
-                crate::SyntaxRelocate::relocate(&mut heap.source_span, relocation);
+                if heap.source_span.source_id == relocation.from_source {
+                    crate::SyntaxRelocate::relocate(
+                        &mut std::sync::Arc::make_mut(heap).source_span,
+                        relocation,
+                    );
+                }
             }
         }
     }
@@ -207,16 +212,16 @@ impl Identifier {
             IdentifierRepr::InlineGenerated { length, bytes } => {
                 let text = std::str::from_utf8(&bytes[..usize::from(*length)])
                     .expect("inline identifier bytes are valid UTF-8");
-                HeapIdentifierText::Owned(Box::<str>::from(text))
+                HeapIdentifierText::Owned(std::sync::Arc::<str>::from(text))
             }
             IdentifierRepr::InlineSpanned { length, bytes, .. } => {
                 let text = std::str::from_utf8(&bytes[..usize::from(*length)])
                     .expect("inline identifier bytes are valid UTF-8");
-                HeapIdentifierText::Owned(Box::<str>::from(text))
+                HeapIdentifierText::Owned(std::sync::Arc::<str>::from(text))
             }
             IdentifierRepr::Heap(_) => unreachable!(),
         };
-        self.repr = IdentifierRepr::Heap(Box::new(HeapIdentifier {
+        self.repr = IdentifierRepr::Heap(std::sync::Arc::new(HeapIdentifier {
             text,
             source_span: updated,
         }));
@@ -246,7 +251,7 @@ impl Identifier {
     #[inline(never)]
     fn missing_heap(source_span: SourceSpan) -> Self {
         Self {
-            repr: IdentifierRepr::Heap(Box::new(HeapIdentifier {
+            repr: IdentifierRepr::Heap(std::sync::Arc::new(HeapIdentifier {
                 text: HeapIdentifierText::Missing,
                 source_span,
             })),
@@ -254,7 +259,7 @@ impl Identifier {
     }
 
     #[inline]
-    fn from_owned_box(text: Box<str>, source_span: SourceSpan) -> Self {
+    fn from_owned_arc(text: std::sync::Arc<str>, source_span: SourceSpan) -> Self {
         let raw = text.as_bytes();
         if raw.is_empty() {
             return Self::missing_with_span(source_span);
@@ -289,7 +294,7 @@ impl Identifier {
             };
         }
         Self {
-            repr: IdentifierRepr::Heap(Box::new(HeapIdentifier {
+            repr: IdentifierRepr::Heap(std::sync::Arc::new(HeapIdentifier {
                 text: HeapIdentifierText::Owned(text),
                 source_span,
             })),
@@ -434,8 +439,8 @@ impl Identifier {
     #[inline(never)]
     fn owned_heap(text: &str, source_span: SourceSpan) -> Self {
         Self {
-            repr: IdentifierRepr::Heap(Box::new(HeapIdentifier {
-                text: HeapIdentifierText::Owned(Box::<str>::from(text)),
+            repr: IdentifierRepr::Heap(std::sync::Arc::new(HeapIdentifier {
+                text: HeapIdentifierText::Owned(std::sync::Arc::<str>::from(text)),
                 source_span,
             })),
         }
@@ -466,7 +471,7 @@ impl Identifier {
     #[inline(never)]
     fn source_backed_heap(source: Handle<RetainedSource>, source_span: SourceSpan) -> Self {
         Self {
-            repr: IdentifierRepr::Heap(Box::new(HeapIdentifier {
+            repr: IdentifierRepr::Heap(std::sync::Arc::new(HeapIdentifier {
                 text: HeapIdentifierText::SourceBacked(source),
                 source_span,
             })),
@@ -576,12 +581,12 @@ impl Identifier {
                     .expect("inline identifier bytes are valid UTF-8")
                     .to_owned()
             }
-            IdentifierRepr::Heap(heap) => match heap.text {
+            IdentifierRepr::Heap(heap) => match &heap.text {
                 HeapIdentifierText::Missing => String::new(),
-                HeapIdentifierText::Owned(text) => text.into_string(),
+                HeapIdentifierText::Owned(text) => text.to_string(),
                 HeapIdentifierText::SourceBacked(source) => {
                     let span = heap.source_span.span;
-                    context.source_text(source)[span.start..span.end].to_owned()
+                    context.source_text(*source)[span.start..span.end].to_owned()
                 }
             },
         }

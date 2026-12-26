@@ -291,16 +291,15 @@ impl<K: Eq + Hash> FlatHandleSet<K> {
 #[derive(Debug)]
 enum InlineHandleBucket<T> {
     Single(Handle<T>),
-    // Boxed so the dominant single-handle bucket stays compact inline.
-    #[allow(clippy::box_collection)]
-    Multiple(Box<Vec<Handle<T>>>),
+    // Shared handle list so the dominant single-handle bucket stays compact inline.
+    Multiple(Arc<Vec<Handle<T>>>),
 }
 
 impl<T> Clone for InlineHandleBucket<T> {
     fn clone(&self) -> Self {
         match self {
             Self::Single(handle) => Self::Single(*handle),
-            Self::Multiple(handles) => Self::Multiple(handles.clone()),
+            Self::Multiple(handles) => Self::Multiple(Arc::clone(handles)),
         }
     }
 }
@@ -310,7 +309,7 @@ impl<T> InlineHandleBucket<T> {
         match handles.len() {
             0 => None,
             1 => Some(Self::Single(handles.pop().unwrap())),
-            _ => Some(Self::Multiple(Box::new(handles))),
+            _ => Some(Self::Multiple(Arc::new(handles))),
         }
     }
 
@@ -324,9 +323,9 @@ impl<T> InlineHandleBucket<T> {
     fn push(&mut self, handle: Handle<T>) {
         match self {
             Self::Single(existing) => {
-                *self = Self::Multiple(Box::new(vec![*existing, handle]));
+                *self = Self::Multiple(Arc::new(vec![*existing, handle]));
             }
-            Self::Multiple(handles) => handles.push(handle),
+            Self::Multiple(handles) => Arc::make_mut(handles).push(handle),
         }
     }
 
@@ -339,9 +338,9 @@ impl<T> InlineHandleBucket<T> {
                 let mut handles = Vec::with_capacity(1 + additional.len());
                 handles.push(*existing);
                 handles.extend_from_slice(additional);
-                *self = Self::Multiple(Box::new(handles));
+                *self = Self::Multiple(Arc::new(handles));
             }
-            Self::Multiple(handles) => handles.extend_from_slice(additional),
+            Self::Multiple(handles) => Arc::make_mut(handles).extend_from_slice(additional),
         }
     }
 }
@@ -373,7 +372,7 @@ fn extend_bucket_map<T>(
     } else {
         map.insert(
             key,
-            InlineHandleBucket::Multiple(Box::new(handles.to_vec())),
+            InlineHandleBucket::Multiple(Arc::new(handles.to_vec())),
         );
     }
 }
@@ -549,13 +548,11 @@ impl TypePreparationArenas {
 pub(super) struct TypePreparation {
     first_generation: u32,
     current_generation: u32,
-    arenas: Option<Box<TypePreparationArenas>>, // Lazily allocated; `None` throughout Stage 01 parsing.
+    arenas: Option<Arc<TypePreparationArenas>>, // Lazily allocated; `None` throughout Stage 01 parsing.
     index: Option<Arc<TypePreparationIndex>>, // Lazily allocated; `None` when no preparation rows exist.
 }
 
-pub(super) struct TypePreparationAppendCheckpoint(
-    Option<Box<TypePreparationArenasAppendCheckpoint>>,
-);
+pub(super) struct TypePreparationAppendCheckpoint(Option<TypePreparationArenasAppendCheckpoint>);
 
 impl crate::SyntaxEquivalent for TypePreparation {
     fn same_syntax(
@@ -598,7 +595,7 @@ impl record_storage::Record for TypePreparation {
             if first_generation == 0 || current_generation < first_generation {
                 return Err(input.error("type preparation has invalid page generations"));
             }
-            let arenas = Option::<Box<TypePreparationArenas>>::read(input)?;
+            let arenas = Option::<Arc<TypePreparationArenas>>::read(input)?;
             let index = arenas.as_deref().and_then(|arenas| {
                 let rebuilt = TypePreparationIndex::rebuild(arenas);
                 (!rebuilt.is_empty()).then(|| Arc::new(rebuilt))
@@ -624,13 +621,14 @@ impl TypePreparation {
     fn materialize_arenas(&mut self) -> &mut TypePreparationArenas {
         let first = self.first_generation;
         let current = self.current_generation;
-        self.arenas.get_or_insert_with(|| {
-            let mut arenas = Box::new(TypePreparationArenas::new_with_generation(first));
+        let arc = self.arenas.get_or_insert_with(|| {
+            let mut arenas = TypePreparationArenas::new_with_generation(first);
             if current > first {
                 arenas.begin_page(current);
             }
-            arenas
-        })
+            Arc::new(arenas)
+        });
+        Arc::make_mut(arc)
     }
 
     #[inline]
@@ -638,9 +636,11 @@ impl TypePreparation {
         if self.arenas.is_none() {
             return self.materialize_arenas();
         }
-        self.arenas
-            .as_deref_mut()
-            .expect("materialized type preparation arenas")
+        Arc::make_mut(
+            self.arenas
+                .as_mut()
+                .expect("materialized type preparation arenas"),
+        )
     }
 
     #[inline]
@@ -661,10 +661,11 @@ impl TypePreparation {
         if self.arenas.is_none() {
             let _ = self.materialize_arenas();
         }
-        let arenas = self
-            .arenas
-            .as_deref_mut()
-            .expect("materialized type preparation arenas");
+        let arenas = Arc::make_mut(
+            self.arenas
+                .as_mut()
+                .expect("materialized type preparation arenas"),
+        );
         let arc = self
             .index
             .get_or_insert_with(|| Arc::new(TypePreparationIndex::default()));
@@ -676,7 +677,7 @@ impl TypePreparation {
         TypePreparationAppendCheckpoint(
             self.arenas
                 .as_deref()
-                .map(|arenas| Box::new(arenas.append_checkpoint())),
+                .map(TypePreparationArenas::append_checkpoint),
         )
     }
 
@@ -684,18 +685,19 @@ impl TypePreparation {
     pub(crate) fn rewind_appended(&mut self, checkpoint: TypePreparationAppendCheckpoint) {
         match checkpoint.0 {
             Some(cp) => {
-                let arenas = self
-                    .arenas
-                    .as_deref_mut()
-                    .expect("type preparation checkpoint requires materialized arenas");
-                arenas.rewind_appended(*cp);
+                let arenas = Arc::make_mut(
+                    self.arenas
+                        .as_mut()
+                        .expect("type preparation checkpoint requires materialized arenas"),
+                );
+                arenas.rewind_appended(cp);
                 if self.index.is_some() {
                     let rebuilt = TypePreparationIndex::rebuild(arenas);
                     self.index = (!rebuilt.is_empty()).then(|| Arc::new(rebuilt));
                 }
             }
             None => {
-                if let Some(arenas) = self.arenas.as_deref_mut() {
+                if let Some(arenas) = self.arenas.as_mut().map(Arc::make_mut) {
                     if self.current_generation == self.first_generation {
                         arenas.reset_retain_capacity_with_generation(self.first_generation);
                     } else {
@@ -711,7 +713,7 @@ impl TypePreparation {
     }
 
     pub(crate) fn share_pages(&mut self) {
-        if let Some(arenas) = self.arenas.as_deref_mut() {
+        if let Some(arenas) = self.arenas.as_mut().map(Arc::make_mut) {
             arenas.share_pages();
         }
     }
@@ -735,12 +737,12 @@ impl TypePreparation {
         let other_first = other.first_generation;
         match (&mut self.arenas, other.arenas) {
             (None, None) => {}
-            (Some(left), Some(right)) => left.adopt(*right),
+            (Some(left), Some(right)) => Arc::make_mut(left).adopt(Arc::unwrap_or_clone(right)),
             (None, Some(right)) => {
-                self.materialize_arenas().adopt(*right);
+                self.materialize_arenas().adopt(Arc::unwrap_or_clone(right));
             }
             (Some(left), None) => {
-                left.adopt(TypePreparationArenas::new_with_generation(other_first));
+                Arc::make_mut(left).adopt(TypePreparationArenas::new_with_generation(other_first));
             }
         }
         self.current_generation = self.current_generation.max(other_current);
@@ -770,7 +772,7 @@ impl TypePreparation {
             generation > self.first_generation,
             "type preparation extension must exceed first generation"
         );
-        if let Some(arenas) = self.arenas.as_deref_mut() {
+        if let Some(arenas) = self.arenas.as_mut().map(Arc::make_mut) {
             arenas.begin_page(generation);
         }
         self.current_generation = generation;
@@ -780,7 +782,7 @@ impl TypePreparation {
         &mut self,
         relocation: &crate::PageRelocation,
     ) -> Result<(), &'static str> {
-        if let Some(arenas) = self.arenas.as_deref_mut() {
+        if let Some(arenas) = self.arenas.as_mut().map(Arc::make_mut) {
             arenas.relocate_page(relocation)?;
             if self.index.is_some() {
                 let rebuilt = TypePreparationIndex::rebuild(arenas);
@@ -801,7 +803,7 @@ impl TypePreparation {
         );
         self.first_generation = generation;
         self.current_generation = generation;
-        if let Some(arenas) = self.arenas.as_deref_mut() {
+        if let Some(arenas) = self.arenas.as_mut().map(Arc::make_mut) {
             arenas.reset_retain_capacity_with_generation(generation);
         }
         self.index = None;
@@ -1100,7 +1102,7 @@ impl TypeReferenceTable {
         frontier: usize,
         declarations: &[(ItemHandle, ItemHandle)],
     ) {
-        let Some(arenas) = self.preparation.arenas.as_deref_mut() else {
+        let Some(arenas) = self.preparation.arenas.as_mut().map(Arc::make_mut) else {
             return;
         };
         if arenas.supplied_operand_owners.len() <= frontier {
