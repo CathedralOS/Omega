@@ -327,100 +327,39 @@ machine compress_slice_in_place(
         block_len,
         flags
     ];
-    // Decode the block once in four little-endian vectors. Each schedule index is constant.
-    mutable words_0: [u32; 4];
-    load_u32x4(@write words_0, @block[0u64..16u64] as @[u8; 16]);
-    mutable words_1: [u32; 4];
-    load_u32x4(@write words_1, @block[16u64..32u64] as @[u8; 16]);
-    mutable words_2: [u32; 4];
-    load_u32x4(@write words_2, @block[32u64..48u64] as @[u8; 16]);
-    mutable words_3: [u32; 4];
-    load_u32x4(@write words_3, @block[48u64..64u64] as @[u8; 16]);
+    let words: [u32; 16] = [
+        |byte_obs|::load_u32_le(block, 0u64),
+        |byte_obs|::load_u32_le(block, 4u64),
+        |byte_obs|::load_u32_le(block, 8u64),
+        |byte_obs|::load_u32_le(block, 12u64),
+        |byte_obs|::load_u32_le(block, 16u64),
+        |byte_obs|::load_u32_le(block, 20u64),
+        |byte_obs|::load_u32_le(block, 24u64),
+        |byte_obs|::load_u32_le(block, 28u64),
+        |byte_obs|::load_u32_le(block, 32u64),
+        |byte_obs|::load_u32_le(block, 36u64),
+        |byte_obs|::load_u32_le(block, 40u64),
+        |byte_obs|::load_u32_le(block, 44u64),
+        |byte_obs|::load_u32_le(block, 48u64),
+        |byte_obs|::load_u32_le(block, 52u64),
+        |byte_obs|::load_u32_le(block, 56u64),
+        |byte_obs|::load_u32_le(block, 60u64)
+    ];
     // 0x39, 0x4e and 0x93 select lanes 1230, 2301 and 3012.
-    mix_rows::<0x39u64, 0x93u64>(
-        @columns,
-        @mutable diagonals,
-        [words_0[0], words_0[2], words_1[0], words_1[2]],
-        [words_0[1], words_0[3], words_1[1], words_1[3]]
-    );
-    mix_rows::<0x93u64, 0x39u64>(
-        @diagonals,
-        @mutable columns,
-        [words_2[0], words_2[2], words_3[0], words_3[2]],
-        [words_2[1], words_2[3], words_3[1], words_3[3]]
-    );
-    mix_rows::<0x39u64, 0x93u64>(
-        @columns,
-        @mutable diagonals,
-        [words_0[2], words_0[3], words_1[3], words_1[0]],
-        [words_1[2], words_2[2], words_0[0], words_3[1]]
-    );
-    mix_rows::<0x93u64, 0x39u64>(
-        @diagonals,
-        @mutable columns,
-        [words_0[1], words_3[0], words_2[1], words_3[3]],
-        [words_2[3], words_1[1], words_3[2], words_2[0]]
-    );
-    mix_rows::<0x39u64, 0x93u64>(
-        @columns,
-        @mutable diagonals,
-        [words_0[3], words_2[2], words_3[1], words_1[3]],
-        [words_1[0], words_3[0], words_0[2], words_3[2]]
-    );
-    mix_rows::<0x93u64, 0x39u64>(
-        @diagonals,
-        @mutable columns,
-        [words_1[2], words_2[1], words_2[3], words_2[0]],
-        [words_1[1], words_0[0], words_3[3], words_0[1]]
-    );
-    mix_rows::<0x39u64, 0x93u64>(
-        @columns,
-        @mutable diagonals,
-        [words_2[2], words_3[0], words_3[2], words_3[1]],
-        [words_1[3], words_2[1], words_0[3], words_3[3]]
-    );
-    mix_rows::<0x93u64, 0x39u64>(
-        @diagonals,
-        @mutable columns,
-        [words_1[0], words_2[3], words_1[1], words_0[1]],
-        [words_0[0], words_0[2], words_2[0], words_1[2]]
-    );
-    mix_rows::<0x39u64, 0x93u64>(
-        @columns,
-        @mutable diagonals,
-        [words_3[0], words_2[1], words_3[3], words_3[2]],
-        [words_3[1], words_2[3], words_2[2], words_2[0]]
-    );
-    mix_rows::<0x93u64, 0x39u64>(
-        @diagonals,
-        @mutable columns,
-        [words_1[3], words_1[1], words_0[0], words_1[2]],
-        [words_0[2], words_0[3], words_0[1], words_1[0]]
-    );
-    mix_rows::<0x39u64, 0x93u64>(
-        @columns,
-        @mutable diagonals,
-        [words_2[1], words_2[3], words_2[0], words_3[3]],
-        [words_3[2], words_1[1], words_3[0], words_0[1]]
-    );
-    mix_rows::<0x93u64, 0x39u64>(
-        @diagonals,
-        @mutable columns,
-        [words_3[1], words_0[0], words_0[2], words_1[0]],
-        [words_0[3], words_2[2], words_1[2], words_1[3]]
-    );
-    mix_rows::<0x39u64, 0x93u64>(
-        @columns,
-        @mutable diagonals,
-        [words_2[3], words_1[1], words_0[1], words_2[0]],
-        [words_3[3], words_0[0], words_2[1], words_1[2]]
-    );
-    mix_rows::<0x93u64, 0x39u64>(
-        @diagonals,
-        @mutable columns,
-        [words_3[2], words_0[2], words_0[3], words_1[3]],
-        [words_2[2], words_3[0], words_1[0], words_3[1]]
-    );
+    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words[0], words[2], words[4], words[6]], [words[1], words[3], words[5], words[7]]);
+    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words[8], words[10], words[12], words[14]], [words[9], words[11], words[13], words[15]]);
+    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words[2], words[3], words[7], words[4]], [words[6], words[10], words[0], words[13]]);
+    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words[1], words[12], words[9], words[15]], [words[11], words[5], words[14], words[8]]);
+    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words[3], words[10], words[13], words[7]], [words[4], words[12], words[2], words[14]]);
+    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words[6], words[9], words[11], words[8]], [words[5], words[0], words[15], words[1]]);
+    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words[10], words[12], words[14], words[13]], [words[7], words[9], words[3], words[15]]);
+    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words[4], words[11], words[5], words[1]], [words[0], words[2], words[8], words[6]]);
+    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words[12], words[9], words[15], words[14]], [words[13], words[11], words[10], words[8]]);
+    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words[7], words[5], words[0], words[6]], [words[2], words[3], words[1], words[4]]);
+    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words[9], words[11], words[8], words[15]], [words[14], words[5], words[12], words[1]]);
+    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words[13], words[0], words[2], words[4]], [words[3], words[10], words[6], words[7]]);
+    mix_rows::<0x39u64, 0x93u64>(@columns, @mutable diagonals, [words[11], words[5], words[1], words[8]], [words[15], words[0], words[9], words[6]]);
+    mix_rows::<0x93u64, 0x39u64>(@diagonals, @mutable columns, [words[14], words[2], words[3], words[7]], [words[10], words[12], words[4], words[13]]);
     mutable low: [u32; 4];
     mutable high: [u32; 4];
     xor4(@write low, @columns.top, @columns.bottom);
@@ -1179,7 +1118,6 @@ machine transpose4_quarter(
     high_pairs4(out3, @pair_2, @pair_3);
 }
 
-// Write each final vector in the lane order consumed by the next half round.
 machine half_round4(
     state: @ParallelState4,
     next: @mutable ParallelState4,
@@ -1217,14 +1155,26 @@ machine half_round4(
     add4(@write top_0_3, @top_0_2, message_1);
     mutable top_1_3: [u32; 4];
     add4(@write top_1_3, @top_1_2, message_3);
-    add4(@write next.word_0, @top_0_3, @middle_0_2);
-    add4(@write next.word_3, @top_1_3, @middle_1_2);
-    xor_rotr4::<8u64, 24u64>(@write next.word_15, @control_0_2, @next.word_0);
-    xor_rotr4::<8u64, 24u64>(@write next.word_14, @control_1_2, @next.word_3);
-    add4(@write next.word_10, @bottom_0_1, @next.word_15);
-    add4(@write next.word_9, @bottom_1_1, @next.word_14);
-    xor_rotr4::<7u64, 25u64>(@write next.word_5, @middle_0_2, @next.word_10);
-    xor_rotr4::<7u64, 25u64>(@write next.word_4, @middle_1_2, @next.word_9);
+    mutable top_0_4: [u32; 4];
+    add4(@write top_0_4, @top_0_3, @middle_0_2);
+    mutable top_1_4: [u32; 4];
+    add4(@write top_1_4, @top_1_3, @middle_1_2);
+    mutable control_0_4: [u32; 4];
+    xor_rotr4::<8u64, 24u64>(@write control_0_4, @control_0_2, @top_0_4);
+    mutable control_1_4: [u32; 4];
+    xor_rotr4::<8u64, 24u64>(@write control_1_4, @control_1_2, @top_1_4);
+    mutable bottom_0_2: [u32; 4];
+    add4(@write bottom_0_2, @bottom_0_1, @control_0_4);
+    mutable bottom_1_2: [u32; 4];
+    add4(@write bottom_1_2, @bottom_1_1, @control_1_4);
+    xor_rotr4::<7u64, 25u64>(@write next.word_5, @middle_0_2, @bottom_0_2);
+    xor_rotr4::<7u64, 25u64>(@write next.word_4, @middle_1_2, @bottom_1_2);
+    next.word_0 = top_0_4;
+    next.word_3 = top_1_4;
+    next.word_10 = bottom_0_2;
+    next.word_9 = bottom_1_2;
+    next.word_15 = control_0_4;
+    next.word_14 = control_1_4;
     mutable top_2_1: [u32; 4];
     add4(@write top_2_1, @state.word_2, message_4);
     mutable top_3_1: [u32; 4];
@@ -1249,14 +1199,26 @@ machine half_round4(
     add4(@write top_2_3, @top_2_2, message_5);
     mutable top_3_3: [u32; 4];
     add4(@write top_3_3, @top_3_2, message_7);
-    add4(@write next.word_2, @top_2_3, @middle_2_2);
-    add4(@write next.word_1, @top_3_3, @middle_3_2);
-    xor_rotr4::<8u64, 24u64>(@write next.word_13, @control_2_2, @next.word_2);
-    xor_rotr4::<8u64, 24u64>(@write next.word_12, @control_3_2, @next.word_1);
-    add4(@write next.word_8, @bottom_2_1, @next.word_13);
-    add4(@write next.word_11, @bottom_3_1, @next.word_12);
-    xor_rotr4::<7u64, 25u64>(@write next.word_7, @middle_2_2, @next.word_8);
-    xor_rotr4::<7u64, 25u64>(@write next.word_6, @middle_3_2, @next.word_11);
+    mutable top_2_4: [u32; 4];
+    add4(@write top_2_4, @top_2_3, @middle_2_2);
+    mutable top_3_4: [u32; 4];
+    add4(@write top_3_4, @top_3_3, @middle_3_2);
+    mutable control_2_4: [u32; 4];
+    xor_rotr4::<8u64, 24u64>(@write control_2_4, @control_2_2, @top_2_4);
+    mutable control_3_4: [u32; 4];
+    xor_rotr4::<8u64, 24u64>(@write control_3_4, @control_3_2, @top_3_4);
+    mutable bottom_2_2: [u32; 4];
+    add4(@write bottom_2_2, @bottom_2_1, @control_2_4);
+    mutable bottom_3_2: [u32; 4];
+    add4(@write bottom_3_2, @bottom_3_1, @control_3_4);
+    xor_rotr4::<7u64, 25u64>(@write next.word_7, @middle_2_2, @bottom_2_2);
+    xor_rotr4::<7u64, 25u64>(@write next.word_6, @middle_3_2, @bottom_3_2);
+    next.word_2 = top_2_4;
+    next.word_1 = top_3_4;
+    next.word_8 = bottom_2_2;
+    next.word_11 = bottom_3_2;
+    next.word_13 = control_2_4;
+    next.word_12 = control_3_4;
 }
 
 machine compress_four_rounds(
@@ -1333,12 +1295,12 @@ machine compress_four(
 )
     requires bytes.length >= 3136u64 && counter <= 0xfffffffbu64
     reaches none {
-    state.word_8 = [IV0, IV0, IV0, IV0];
-    state.word_9 = [IV1, IV1, IV1, IV1];
-    state.word_10 = [IV2, IV2, IV2, IV2];
-    state.word_11 = [IV3, IV3, IV3, IV3];
+    state.word_8 = broadcast_word4(IV0);
+    state.word_9 = broadcast_word4(IV1);
+    state.word_10 = broadcast_word4(IV2);
+    state.word_11 = broadcast_word4(IV3);
     state.word_12 = [
-        counter as u32,
+        (counter + 0u64) as u32,
         (counter + 1u64) as u32,
         (counter + 2u64) as u32,
         (counter + 3u64) as u32
@@ -1346,7 +1308,7 @@ machine compress_four(
     state.word_13 = [0u32, 0u32, 0u32, 0u32];
     state.word_14 = [64u32, 64u32, 64u32, 64u32];
     state.word_15 = broadcast_word4(flags);
-    transpose4(bytes, @mutable message[0..4]);
+    transpose4(@bytes[0..], @mutable message[0..4]);
     transpose4(@bytes[16..], @mutable message[4..8]);
     transpose4(@bytes[32..], @mutable message[8..12]);
     transpose4(@bytes[48..], @mutable message[12..16]);
