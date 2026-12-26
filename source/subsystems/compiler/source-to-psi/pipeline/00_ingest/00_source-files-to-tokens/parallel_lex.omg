@@ -971,8 +971,7 @@ public machine lex_corpus_drain_parallel(
         let start: u64 = file_starts[cur_file];
         let length: u64 = file_lens[cur_file];
         transition {
-            start > corpus.length || length > corpus.length - start -> failed_wave(cur_file, accumulator),
-            length > SLOT_IN_CAP -> {
+            start <= corpus.length && length <= corpus.length - start && length > SLOT_IN_CAP -> {
                 let cursor: |ing|::TokenCursor = |cur00|::cursor_drain_count(@corpus[start..start + length], 0u64, length);
                 let count: u64 = cursor.tokens_yielded as u64;
                 out_counts[cur_file] = count;
@@ -2442,10 +2441,9 @@ public machine lex_corpus_soa_packed_parallel(
         let start: u64 = file_starts[cur_file];
         let length: u64 = file_lens[cur_file];
         transition {
-            start > corpus.length || length > corpus.length - start -> failed_wave(cur_file, accumulator),
-            length > SLOT_SOA_SAFE_IN_CAP -> {
+            start <= corpus.length && length <= corpus.length - start && length > SLOT_SOA_SAFE_IN_CAP -> {
                 let offset: u64 = accumulator.total_tokens;
-                transition offset <= out_kinds.length && offset <= out_packed_spans.length / 8u64 && offset <= 2305843009213693951u64 {
+                transition offset <= out_kinds.length && offset <= 2305843009213693951u64 && offset * 8u64 <= out_packed_spans.length {
                     false -> failed_wave(cur_file, accumulator),
                     true -> {
                         let tokens: |cur00|::CompactLexResult = lex_wide_packed(

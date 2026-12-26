@@ -2200,7 +2200,12 @@ public machine lex_compact_soa_packed(
 ) -> CompactLexResult
     requires start <= end, end <= source.length {
     mutable masks: |scan_tm|::ChunkMasks;
-    let span_cap: u64 = packed_spans.length / 8u64;
+    let raw_span_cap: u64 = packed_spans.length / 8u64;
+    // Packed spans occupy eight bytes. This is the largest representable byte offset.
+    let span_cap: u64 = match raw_span_cap <= 2305843009213693951u64 {
+        true -> raw_span_cap,
+        false -> 2305843009213693951u64
+    };
     let capacity: u64 = match kinds.length < span_cap {
         true -> kinds.length,
         _ -> span_cap
