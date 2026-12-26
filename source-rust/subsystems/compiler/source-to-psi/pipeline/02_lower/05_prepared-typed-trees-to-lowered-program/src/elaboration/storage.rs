@@ -8,50 +8,48 @@ use crate::{
 };
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
+use sum_disposal::StorageModuleMut;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
+
+#[derive(Clone, Copy)]
+pub(super) struct StorageFinishOptions<'a> {
+    pub finished_slots: &'a [bool],
+    pub spliced_origins: &'a [(MachineId, semantic_vocabulary::OperationId, u32, u32)],
+    pub spliced_contract_updates:
+        &'a [((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
+    pub keep_retained_analyses: bool,
+    pub parallel: bool,
+}
 
 /// `further` receives every machine whose storage plan is refused as not
 /// supported after the first, which is the refusal returned; the plan of
 /// each later machine is still made, so one compilation names them all.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn finish_storage(
     diagnostic: MachineId,
     elaboration: &mut Elaboration,
     further: &mut Vec<Refusal>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    finished_slots: &[bool],
-    spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
-    spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
-    keep_retained_analyses: bool,
-    parallel: bool,
+    options: StorageFinishOptions<'_>,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     elaboration.with_provisional_provider_candidates(|elaboration| {
-        finish_storage_inner(
-            diagnostic,
-            elaboration,
-            further,
-            carried,
-            finished_slots,
-            spliced_origins,
-            spliced_contract_updates,
-            keep_retained_analyses,
-            parallel,
-        )
+        finish_storage_inner(diagnostic, elaboration, further, carried, options)
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn finish_storage_inner(
     diagnostic: MachineId,
     elaboration: &mut Elaboration,
     further: &mut Vec<Refusal>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    finished_slots: &[bool],
-    spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
-    spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
-    keep_retained_analyses: bool,
-    parallel: bool,
+    options: StorageFinishOptions<'_>,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
+    let StorageFinishOptions {
+        finished_slots,
+        spliced_origins,
+        spliced_contract_updates,
+        keep_retained_analyses,
+        parallel,
+    } = options;
     let mut unsupported: Vec<Refusal> = Vec::new();
     let names = &elaboration.names;
     let module = &mut elaboration.module;
@@ -83,10 +81,12 @@ fn finish_storage_inner(
     }
     let mut ledger = PlanLedger::new(module.machines.len());
     let (carried, dirty) = sum_disposal::expand_unmatched_sums(
-        module,
-        &elaboration.nominal_calls,
-        tables,
-        sources,
+        &mut StorageModuleMut {
+            module,
+            nominal_calls: &elaboration.nominal_calls,
+            tables,
+            sources,
+        },
         carried,
         Vec::new(),
         has_finished.then_some(unfinished_slots.as_slice()),
@@ -143,10 +143,12 @@ fn finish_storage_inner(
     // `ends_dirty` as `local_only` to avoid cascading invalidation across all
     // callers in `ModuleSummaries`.
     let (carried, displaced_dirty, type_has_borrowed_storage) = expand_displaced_stores(
-        module,
-        &elaboration.nominal_calls,
-        tables,
-        sources,
+        &mut StorageModuleMut {
+            module,
+            nominal_calls: &elaboration.nominal_calls,
+            tables,
+            sources,
+        },
         carried,
         &ends_dirty,
         finished_slots,
@@ -160,10 +162,12 @@ fn finish_storage_inner(
         .collect();
     let (carried, dirty) = if !displaced_dirty.is_empty() {
         sum_disposal::expand_unmatched_sums(
-            module,
-            &elaboration.nominal_calls,
-            tables,
-            sources,
+            &mut StorageModuleMut {
+                module,
+                nominal_calls: &elaboration.nominal_calls,
+                tables,
+                sources,
+            },
             carried,
             displaced_dirty,
             None,
@@ -172,10 +176,12 @@ fn finish_storage_inner(
         )?
     } else if !ends_dirty.is_empty() {
         sum_disposal::expand_unmatched_sums(
-            module,
-            &elaboration.nominal_calls,
-            tables,
-            sources,
+            &mut StorageModuleMut {
+                module,
+                nominal_calls: &elaboration.nominal_calls,
+                tables,
+                sources,
+            },
             carried,
             Vec::new(),
             Some(&ends_dirty),
@@ -530,10 +536,12 @@ fn finish_storage_inner(
         }
         settled = unchanged;
         let (next_carried, next_dirty) = sum_disposal::expand_unmatched_sums(
-            module,
-            &elaboration.nominal_calls,
-            tables,
-            sources,
+            &mut StorageModuleMut {
+                module,
+                nominal_calls: &elaboration.nominal_calls,
+                tables,
+                sources,
+            },
             carried,
             follow_up_ends_dirty.clone(),
             Some(&follow_up_ends_dirty),
@@ -1372,12 +1380,8 @@ fn install_storage_plan_detail(
 /// on the following edge (where `sum_disposal::expand_unmatched_sums` expands
 /// runtime-selected sum cleanup). Un-droppable linear values are not expanded
 /// so `validate_structural_store_values` still rejects them.
-#[allow(clippy::too_many_arguments)]
 fn expand_displaced_stores(
-    module: &mut terminal_psi::TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    tables: &mut terminal_check_tables::CheckTables,
-    sources: &mut IdTable<MachineId, MachineSources>,
+    state: &mut StorageModuleMut<'_>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty_in: &[usize],
     finished_slots: &[bool],
@@ -1388,6 +1392,12 @@ fn expand_displaced_stores(
     Vec<usize>,
     Vec<bool>,
 )> {
+    let StorageModuleMut {
+        module,
+        nominal_calls,
+        tables,
+        sources,
+    } = state;
     use semantic_vocabulary::{OperationId, PlaceId, StructuralFieldId, StructuralPlaceKind};
     use terminal_check_tables::ProgramPoint;
     use terminal_check_tables::bindings::{PlaceOrigin, PlaceRow};

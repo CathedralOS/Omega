@@ -171,19 +171,21 @@ pub(super) fn compute_live_fingerprint(
 }
 
 impl FinishedPreludeKey {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn capture(
         fingerprint: u64,
         machine_id: MachineId,
         module_env: Arc<NormalizedPreludeModuleEnv>,
-        elaboration: &Elaboration,
-        tables: &MachineTables,
-        sources: &MachineSources,
-        sub_slots: &[usize],
-        sub_machine_ids: &[MachineId],
-        referenced_boundary_ids: &[BoundaryMachineId],
-        referenced_type_ids: &[StructuralTypeId],
+        live: LivePreludeMachine<'_>,
     ) -> Option<Self> {
+        let LivePreludeMachine {
+            elaboration,
+            tables,
+            sources,
+            sub_slots,
+            sub_machine_ids,
+            referenced_boundary_ids,
+            referenced_type_ids,
+        } = live;
         let module = &elaboration.module;
         let machine_tables = MachineTablesSnapshot::capture(tables, sub_machine_ids)?;
         let machine_sources = MachineSourcesSnapshot::capture(sources);
@@ -331,18 +333,20 @@ impl FinishedPreludeKey {
     }
 
     /// Zero-clone exact structural comparison against live `TerminalModule` and `MachineTables`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn matches_live(
         &self,
-        elaboration: &Elaboration,
-        tables: &MachineTables,
-        sources: &MachineSources,
-        sub_slots: &[usize],
-        sub_machine_ids: &[MachineId],
-        referenced_boundary_ids: &[BoundaryMachineId],
-        referenced_type_ids: &[StructuralTypeId],
+        live: LivePreludeMachine<'_>,
         verified_envs: &mut Vec<usize>,
     ) -> bool {
+        let LivePreludeMachine {
+            elaboration,
+            tables,
+            sources,
+            sub_slots,
+            sub_machine_ids,
+            referenced_boundary_ids,
+            referenced_type_ids,
+        } = live;
         let module = &elaboration.module;
         if !self.machine_sources.matches_live(sources) {
             return false;

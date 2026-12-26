@@ -113,7 +113,6 @@ pub(crate) fn lower_side_table_program(
         bodies,
         &mut machine_signatures,
         theorems,
-        std::iter::empty(),
         publication,
         entry,
         &|machine| eligible.contains(machine),
@@ -132,7 +131,7 @@ pub(crate) fn lower_side_table_program(
         machines: &machine_signatures,
         boundaries,
     };
-    let mut program = lower_program_with_parallel(
+    let mut program = lower_program(
         entry,
         bodies,
         &components,
@@ -159,12 +158,10 @@ pub(crate) fn lower_side_table_program(
 
 /// Validate call positions and prepare the graph once for this body closure.
 /// Progress inference and lowering borrow the same component/ranking data.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare_call_components<'a>(
+pub(crate) fn prepare_call_components(
     bodies: &IdTable<MachineId, Body>,
     signatures: &mut IdTable<MachineId, Signature>,
     theorems: &[terminal_psi::TheoremParameter],
-    const_scopes: impl Iterator<Item = (MachineId, &'a [read::ConstBinding])>,
     publication: terminal_codec::TerminalPublication,
     runtime_entry: Option<MachineId>,
     sync_retry_eligible: &impl Fn(MachineId) -> bool,
@@ -177,7 +174,7 @@ pub(crate) fn prepare_call_components<'a>(
         bodies,
         signatures,
         theorems,
-        const_scopes,
+        std::iter::empty(),
         publication != terminal_codec::TerminalPublication::Portable,
         runtime_entry,
         sync_retry_eligible,
@@ -189,7 +186,7 @@ pub(crate) fn prepare_call_components<'a>(
 /// remap any opaque callback result-relation declarations in the callee's published
 /// `ensures` from the callee's binder identities to the caller's binder identities,
 /// scoped to that exact invocation site.
-pub(super) fn lower_program_with_parallel(
+pub(super) fn lower_program(
     entry: Option<MachineId>,
     bodies: &IdTable<MachineId, Body>,
     components: &components::Components,
@@ -1296,11 +1293,13 @@ pub(crate) fn finish_side_table_storage(
         program,
         &mut Vec::new(),
         carried,
-        finished_slots,
-        spliced_origins,
-        spliced_updates,
-        keep_retained,
-        parallel,
+        super::storage::StorageFinishOptions {
+            finished_slots,
+            spliced_origins,
+            spliced_contract_updates: spliced_updates,
+            keep_retained_analyses: keep_retained,
+            parallel,
+        },
     )?;
     // Use the same local alternatives as the checker. Receivers recompute
     // these demands against the final published provider candidates.

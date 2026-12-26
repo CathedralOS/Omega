@@ -52,6 +52,28 @@ use terminal_psi::{
 const BUCKET_COUNT: usize = 64;
 const MAX_ENTRIES_PER_BUCKET: usize = 16;
 
+#[derive(Clone, Copy)]
+pub(super) struct LivePreludeMachine<'a> {
+    pub elaboration: &'a Elaboration,
+    pub tables: &'a MachineTables,
+    pub sources: &'a MachineSources,
+    pub sub_slots: &'a [usize],
+    pub sub_machine_ids: &'a [MachineId],
+    pub referenced_boundary_ids: &'a [BoundaryMachineId],
+    pub referenced_type_ids: &'a [StructuralTypeId],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PublishedBoundaryContext<'a> {
+    pub rows: &'a arena::IdTable<BoundaryMachineId, crate::declare::boundaries::BoundarySource>,
+    pub structural_types: &'a [StructuralTypeDeclaration],
+    pub domain_sources: &'a arena::IdTable<
+        semantic_vocabulary::DomainSemanticId,
+        terminal_check_tables::program::DomainSource,
+    >,
+    pub services: &'a [ServiceDeclaration],
+}
+
 /// Thread-safe ledger of Stage 05 finished closed prelude machines shared across
 /// Build activations that reuse the same immutable `BuildPrelude`.
 #[derive(Debug)]
@@ -101,34 +123,18 @@ impl FinishedPreludeStorageLedger {
         (fingerprint as usize) & (BUCKET_COUNT - 1)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn lookup_live(
         &self,
         fingerprint: u64,
         machine_id: MachineId,
-        elaboration: &Elaboration,
-        tables: &MachineTables,
-        sources: &MachineSources,
-        sub_slots: &[usize],
-        sub_machine_ids: &[MachineId],
-        referenced_boundary_ids: &[BoundaryMachineId],
-        referenced_type_ids: &[StructuralTypeId],
+        live: LivePreludeMachine<'_>,
         verified_envs: &mut Vec<usize>,
     ) -> Option<Arc<FinishedPreludeEntry>> {
         let bucket = self.buckets[Self::bucket_index(fingerprint)].read().ok()?;
         for stored in bucket.iter() {
             if stored.key.fingerprint == fingerprint
                 && stored.key.machine_id == machine_id
-                && stored.key.matches_live(
-                    elaboration,
-                    tables,
-                    sources,
-                    sub_slots,
-                    sub_machine_ids,
-                    referenced_boundary_ids,
-                    referenced_type_ids,
-                    verified_envs,
-                )
+                && stored.key.matches_live(live, verified_envs)
             {
                 return Some(Arc::clone(&stored.entry));
             }
@@ -202,20 +208,19 @@ impl FinishedPreludeStorageLedger {
         None
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_published_boundaries(
         &self,
-        rows: &arena::IdTable<BoundaryMachineId, crate::declare::boundaries::BoundarySource>,
-        structural_types: &[StructuralTypeDeclaration],
-        domain_sources: &arena::IdTable<
-            semantic_vocabulary::DomainSemanticId,
-            terminal_check_tables::program::DomainSource,
-        >,
-        services: &[ServiceDeclaration],
+        context: PublishedBoundaryContext<'_>,
         pre_identities: TerminalIdentityTable,
         added_identities: Vec<Arc<str>>,
         declarations: &[BoundaryMachineDeclaration],
     ) {
+        let PublishedBoundaryContext {
+            rows,
+            structural_types,
+            domain_sources,
+            services,
+        } = context;
         let Ok(mut guard) = self.published_boundaries.write() else {
             return;
         };
