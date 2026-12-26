@@ -1214,33 +1214,43 @@ fn try_analyze_header(
         Some(position)
     };
 
-    let intern_broadcast =
-        |broadcasts: &mut Vec<BroadcastSource>, source: BroadcastSource| -> usize {
-            if let Some(position) = broadcasts.iter().position(|&existing| existing == source) {
-                return position;
-            }
-            let position = broadcasts.len();
-            broadcasts.push(source);
-            position
-        };
+    fn intern_broadcast(broadcasts: &mut Vec<BroadcastSource>, source: BroadcastSource) -> usize {
+        if let Some(position) = broadcasts.iter().position(|&existing| existing == source) {
+            return position;
+        }
+        let position = broadcasts.len();
+        broadcasts.push(source);
+        position
+    }
 
-    #[allow(clippy::too_many_arguments)]
-    fn build_expr(
-        value: ValueId,
+    struct VecExprEnv<'a> {
         iv: ValueId,
         width: VectorElementWidth,
         is_float: bool,
-        selector: &Selector<'_>,
-        body_insts: &[&LegalizedScalarInstruction],
-        body_defs: &[(ValueId, usize)],
-        place_aliases: &[(PlaceId, PlaceId)],
+        selector: &'a Selector<'a>,
+        body_insts: &'a [&'a LegalizedScalarInstruction],
+        body_defs: &'a [(ValueId, usize)],
+        place_aliases: &'a [(PlaceId, PlaceId)],
+    }
+
+    fn build_expr(
+        value: ValueId,
+        env: &VecExprEnv<'_>,
         visited_insts: &mut [bool],
         intern_place: &mut impl FnMut(PlaceId, PlaceAccessKind) -> Option<usize>,
         broadcasts: &mut Vec<BroadcastSource>,
         exprs: &mut Vec<VecExpr>,
         value_to_expr: &mut Vec<(ValueId, usize)>,
-        intern_broadcast: &impl Fn(&mut Vec<BroadcastSource>, BroadcastSource) -> usize,
     ) -> Option<usize> {
+        let VecExprEnv {
+            iv,
+            width,
+            is_float,
+            selector,
+            body_insts,
+            body_defs,
+            place_aliases,
+        } = *env;
         if let Some(&(_, expr_idx)) = value_to_expr
             .iter()
             .find(|&&(value_id, _)| value_id == value)
@@ -1461,35 +1471,21 @@ fn try_analyze_header(
                 };
                 let left_expr = build_expr(
                     *left,
-                    iv,
-                    width,
-                    is_float,
-                    selector,
-                    body_insts,
-                    body_defs,
-                    place_aliases,
+                    env,
                     visited_insts,
                     intern_place,
                     broadcasts,
                     exprs,
                     value_to_expr,
-                    intern_broadcast,
                 )?;
                 let right_expr = build_expr(
                     *right,
-                    iv,
-                    width,
-                    is_float,
-                    selector,
-                    body_insts,
-                    body_defs,
-                    place_aliases,
+                    env,
                     visited_insts,
                     intern_place,
                     broadcasts,
                     exprs,
                     value_to_expr,
-                    intern_broadcast,
                 )?;
                 VecExpr::Binary {
                     op: binary_op,
@@ -1532,35 +1528,21 @@ fn try_analyze_header(
                 };
                 let left_expr = build_expr(
                     left,
-                    iv,
-                    width,
-                    is_float,
-                    selector,
-                    body_insts,
-                    body_defs,
-                    place_aliases,
+                    env,
                     visited_insts,
                     intern_place,
                     broadcasts,
                     exprs,
                     value_to_expr,
-                    intern_broadcast,
                 )?;
                 let right_expr = build_expr(
                     right,
-                    iv,
-                    width,
-                    is_float,
-                    selector,
-                    body_insts,
-                    body_defs,
-                    place_aliases,
+                    env,
                     visited_insts,
                     intern_place,
                     broadcasts,
                     exprs,
                     value_to_expr,
-                    intern_broadcast,
                 )?;
                 VecExpr::Binary {
                     op: binary_op,
@@ -1679,25 +1661,28 @@ fn try_analyze_header(
         Some(e_idx)
     }
 
+    let expr_env = VecExprEnv {
+        iv,
+        width,
+        is_float,
+        selector,
+        body_insts: &body_insts,
+        body_defs: &body_defs,
+        place_aliases: &place_aliases,
+    };
+
     let output = match (store_info, reduction_binding) {
         (Some((store_idx, dst_place, dst_kind, stored_val, _)), None) => {
             visited_insts[store_idx] = true;
             let dst_place_index = intern_place(dst_place, dst_kind)?;
             let root_expr = build_expr(
                 stored_val,
-                iv,
-                width,
-                is_float,
-                selector,
-                &body_insts,
-                &body_defs,
-                &place_aliases,
+                &expr_env,
                 &mut visited_insts,
                 &mut intern_place,
                 &mut broadcasts,
                 &mut exprs,
                 &mut value_to_expr,
-                &intern_broadcast,
             )?;
             if !is_float {
                 fuse_map_vmacc(&mut exprs);
@@ -1723,19 +1708,12 @@ fn try_analyze_header(
             };
             let addend_expr = build_expr(
                 addend_val,
-                iv,
-                width,
-                is_float,
-                selector,
-                &body_insts,
-                &body_defs,
-                &place_aliases,
+                &expr_env,
                 &mut visited_insts,
                 &mut intern_place,
                 &mut broadcasts,
                 &mut exprs,
                 &mut value_to_expr,
-                &intern_broadcast,
             )?;
             let macc_operands = match exprs[addend_expr] {
                 VecExpr::Binary {

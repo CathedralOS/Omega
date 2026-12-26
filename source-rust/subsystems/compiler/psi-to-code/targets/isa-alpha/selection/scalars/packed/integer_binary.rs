@@ -139,8 +139,7 @@ impl Selector<'_> {
             }
             BinaryOp::WrappingAddU8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 false,
@@ -148,8 +147,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddU8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 false,
@@ -157,8 +155,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddI8x64 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 64,
                 true,
@@ -166,8 +163,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -175,8 +171,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddU16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 false,
@@ -184,8 +179,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -193,8 +187,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddU16x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 32,
                 false,
@@ -202,8 +195,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddU32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 false,
@@ -211,8 +203,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddI32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 true,
@@ -220,8 +211,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddI32x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 8,
                 true,
@@ -229,8 +219,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddU64x2 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 2,
                 false,
@@ -238,8 +227,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddI64x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 4,
                 true,
@@ -247,8 +235,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingAddI64x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 8,
                 true,
@@ -257,8 +244,7 @@ impl Selector<'_> {
 
             BinaryOp::WrappingSubU8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 false,
@@ -266,8 +252,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubU8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 false,
@@ -275,8 +260,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubI8x64 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 64,
                 true,
@@ -284,8 +268,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -293,8 +276,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubU16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 false,
@@ -302,8 +284,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -311,8 +292,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubU16x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 32,
                 false,
@@ -320,8 +300,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubU32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 false,
@@ -329,8 +308,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubI32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 true,
@@ -338,8 +316,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubI32x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 8,
                 true,
@@ -347,8 +324,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubU64x2 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 2,
                 false,
@@ -356,8 +332,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubI64x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 4,
                 true,
@@ -365,8 +340,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingSubI64x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 8,
                 true,
@@ -375,8 +349,7 @@ impl Selector<'_> {
 
             BinaryOp::WrappingMulI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -384,8 +357,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingMulU16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 false,
@@ -393,8 +365,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingMulI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -402,8 +373,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingMulU16x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 32,
                 false,
@@ -411,8 +381,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingMulI32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 true,
@@ -420,8 +389,7 @@ impl Selector<'_> {
             ),
             BinaryOp::WrappingMulI32x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 8,
                 true,
@@ -430,8 +398,7 @@ impl Selector<'_> {
 
             BinaryOp::SaturatingAddU8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 false,
@@ -439,8 +406,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingAddI8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 true,
@@ -448,8 +414,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingAddU8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 false,
@@ -457,8 +422,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingAddI8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 true,
@@ -466,8 +430,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingAddI8x64 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 64,
                 true,
@@ -475,8 +438,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingAddU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -484,8 +446,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingAddI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -493,8 +454,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingAddU16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 false,
@@ -502,8 +462,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingAddU16x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 32,
                 false,
@@ -512,8 +471,7 @@ impl Selector<'_> {
 
             BinaryOp::SaturatingSubU8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 false,
@@ -521,8 +479,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingSubI8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 true,
@@ -530,8 +487,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingSubU8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 false,
@@ -539,8 +495,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingSubI8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 true,
@@ -548,8 +503,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingSubI8x64 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 64,
                 true,
@@ -557,8 +511,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingSubU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -566,8 +519,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingSubI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -575,8 +527,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingSubU16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 false,
@@ -584,8 +535,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SaturatingSubU16x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 32,
                 false,
@@ -594,8 +544,7 @@ impl Selector<'_> {
 
             BinaryOp::MinU8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 false,
@@ -603,8 +552,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinI8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 true,
@@ -612,8 +560,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinU8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 false,
@@ -621,8 +568,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinI8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 true,
@@ -630,8 +576,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinI8x64 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 64,
                 true,
@@ -639,8 +584,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -648,8 +592,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -657,8 +600,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinU16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 false,
@@ -666,8 +608,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -675,8 +616,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinU16x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 32,
                 false,
@@ -684,8 +624,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinU32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 false,
@@ -693,8 +632,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinI32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 true,
@@ -702,8 +640,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MinI32x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 8,
                 true,
@@ -712,8 +649,7 @@ impl Selector<'_> {
 
             BinaryOp::MaxU8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 false,
@@ -721,8 +657,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxI8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 true,
@@ -730,8 +665,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxU8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 false,
@@ -739,8 +673,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxI8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 true,
@@ -748,8 +681,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxI8x64 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 64,
                 true,
@@ -757,8 +689,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -766,8 +697,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -775,8 +705,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxU16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 false,
@@ -784,8 +713,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -793,8 +721,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxU16x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 32,
                 false,
@@ -802,8 +729,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxU32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 false,
@@ -811,8 +737,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxI32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 true,
@@ -820,8 +745,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MaxI32x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 8,
                 true,
@@ -830,8 +754,7 @@ impl Selector<'_> {
 
             BinaryOp::CmpEqU8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 false,
@@ -839,8 +762,7 @@ impl Selector<'_> {
             ),
             BinaryOp::EqualU8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 false,
@@ -848,8 +770,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpEqI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -857,8 +778,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpEqU16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 false,
@@ -866,8 +786,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpEqU32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 false,
@@ -875,8 +794,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpEqU64x2 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 2,
                 false,
@@ -884,8 +802,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpEqI64x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 4,
                 true,
@@ -894,8 +811,7 @@ impl Selector<'_> {
 
             BinaryOp::CmpGtI8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 true,
@@ -903,8 +819,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpGtI8x32 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 32,
                 true,
@@ -912,8 +827,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpGtU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -921,8 +835,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpGtI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -930,8 +843,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpGtI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -939,8 +851,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpGtI32x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 4,
                 4,
                 true,
@@ -948,8 +859,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpGtI64x2 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 2,
                 true,
@@ -957,8 +867,7 @@ impl Selector<'_> {
             ),
             BinaryOp::CmpGtI64x4 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 8,
                 4,
                 true,
@@ -967,8 +876,7 @@ impl Selector<'_> {
 
             BinaryOp::CmpGeU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -977,8 +885,7 @@ impl Selector<'_> {
 
             BinaryOp::AbsDiffI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -986,8 +893,7 @@ impl Selector<'_> {
             ),
             BinaryOp::AbsDiffI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -996,8 +902,7 @@ impl Selector<'_> {
 
             BinaryOp::AvgU8x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 8,
                 false,
@@ -1005,8 +910,7 @@ impl Selector<'_> {
             ),
             BinaryOp::AvgU8x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 1,
                 16,
                 false,
@@ -1014,8 +918,7 @@ impl Selector<'_> {
             ),
             BinaryOp::AvgU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -1124,8 +1027,7 @@ impl Selector<'_> {
             }
             BinaryOp::MulHighI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -1133,8 +1035,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MulHighU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -1142,8 +1043,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MulHighI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -1151,8 +1051,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MulHighRoundScaleI16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 true,
@@ -1160,8 +1059,7 @@ impl Selector<'_> {
             ),
             BinaryOp::MulHighRoundScaleI16x16 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 16,
                 true,
@@ -1169,8 +1067,7 @@ impl Selector<'_> {
             ),
             BinaryOp::SubHalvingU16x8 => self.emit_packed_lane_binary(
                 result_place,
-                left,
-                right,
+                (left, right),
                 2,
                 8,
                 false,
@@ -1189,60 +1086,82 @@ impl Selector<'_> {
                 result_place,
                 left,
                 right,
-                4,
-                2,
-                4,
-                i64::from(i16::MIN) as u64,
-                i16::MAX as u64,
-                1,
+                super::shuffles_and_widen::PackedPairNarrowSpec {
+                    src_bytes: 4,
+                    dst_bytes: 2,
+                    half_count: 4,
+                    min_val: i64::from(i16::MIN) as u64,
+                    max_val: i16::MAX as u64,
+                    lanes_128: 1,
+                },
             ),
             BinaryOp::NarrowPairI16x8ToU8x16Saturating => self.emit_packed_pair_narrow_saturating(
                 result_place,
                 left,
                 right,
-                2,
-                1,
-                8,
-                0,
-                255,
-                1,
+                super::shuffles_and_widen::PackedPairNarrowSpec {
+                    src_bytes: 2,
+                    dst_bytes: 1,
+                    half_count: 8,
+                    min_val: 0,
+                    max_val: 255,
+                    lanes_128: 1,
+                },
             ),
             BinaryOp::PackI32x8PairToI16x16Saturating => self.emit_packed_pair_narrow_saturating(
                 result_place,
                 left,
                 right,
-                4,
-                2,
-                8,
-                i64::from(i16::MIN) as u64,
-                i16::MAX as u64,
-                1,
+                super::shuffles_and_widen::PackedPairNarrowSpec {
+                    src_bytes: 4,
+                    dst_bytes: 2,
+                    half_count: 8,
+                    min_val: i64::from(i16::MIN) as u64,
+                    max_val: i16::MAX as u64,
+                    lanes_128: 1,
+                },
             ),
             BinaryOp::NarrowPairI16x16ToU8x32Saturating => self.emit_packed_pair_narrow_saturating(
                 result_place,
                 left,
                 right,
-                2,
-                1,
-                16,
-                0,
-                255,
-                1,
+                super::shuffles_and_widen::PackedPairNarrowSpec {
+                    src_bytes: 2,
+                    dst_bytes: 1,
+                    half_count: 16,
+                    min_val: 0,
+                    max_val: 255,
+                    lanes_128: 1,
+                },
             ),
             BinaryOp::PackI32x8PairInLanesToI16x16Saturating => self
                 .emit_packed_pair_narrow_saturating(
                     result_place,
                     left,
                     right,
-                    4,
-                    2,
-                    4,
-                    i64::from(i16::MIN) as u64,
-                    i16::MAX as u64,
-                    2,
+                    super::shuffles_and_widen::PackedPairNarrowSpec {
+                        src_bytes: 4,
+                        dst_bytes: 2,
+                        half_count: 4,
+                        min_val: i64::from(i16::MIN) as u64,
+                        max_val: i16::MAX as u64,
+                        lanes_128: 2,
+                    },
                 ),
             BinaryOp::NarrowPairInLanesI16x16ToU8x32Saturating => self
-                .emit_packed_pair_narrow_saturating(result_place, left, right, 2, 1, 8, 0, 255, 2),
+                .emit_packed_pair_narrow_saturating(
+                    result_place,
+                    left,
+                    right,
+                    super::shuffles_and_widen::PackedPairNarrowSpec {
+                        src_bytes: 2,
+                        dst_bytes: 1,
+                        half_count: 8,
+                        min_val: 0,
+                        max_val: 255,
+                        lanes_128: 2,
+                    },
+                ),
             BinaryOp::MulAddWordsToI32x4 => {
                 self.emit_packed_mul_add_words(result_place, left, right, 4)
             }

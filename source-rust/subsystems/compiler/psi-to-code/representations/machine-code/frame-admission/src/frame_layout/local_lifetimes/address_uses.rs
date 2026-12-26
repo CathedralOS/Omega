@@ -279,22 +279,34 @@ fn constant_count_equals(
     false
 }
 
+struct TrackedPointer<'a> {
+    pointer: &'a PhysicalOperandFootprint,
+    pointer_units: &'a PointerUnitMask<'a>,
+    slot: LocalStorageSlotId,
+    base_offset: u32,
+    slot_byte_size: u32,
+    in_origin_block: bool,
+    indexed: bool,
+}
+
 /// Admit only confined memory and non-escaping internal call uses through this pointer.
-#[allow(clippy::too_many_arguments)]
 fn classify_pointer_use(
     inst: &PostAllocationMachineInstruction,
     selected_inst: &SelectedInstruction,
     selected: &SelectedFunction,
     block: usize,
     position: usize,
-    pointer: &PhysicalOperandFootprint,
-    pointer_units: &PointerUnitMask<'_>,
-    slot: LocalStorageSlotId,
-    base_offset: u32,
-    slot_byte_size: u32,
-    in_origin_block: bool,
-    indexed: bool,
+    tracked: TrackedPointer<'_>,
 ) -> Option<(u32, u32, bool)> {
+    let TrackedPointer {
+        pointer,
+        pointer_units,
+        slot,
+        base_offset,
+        slot_byte_size,
+        in_origin_block,
+        indexed,
+    } = tracked;
     match inst.address() {
         Some(
             Op::Load { base_operand, .. }
@@ -803,13 +815,15 @@ pub(super) fn confined_accesses(
                 selected,
                 origin,
                 position,
-                pointer,
-                &pointer_units,
-                slot,
-                byte_offset,
-                size,
-                !crossed_direct_call_clobber,
-                indexed,
+                TrackedPointer {
+                    pointer,
+                    pointer_units: &pointer_units,
+                    slot,
+                    base_offset: byte_offset,
+                    slot_byte_size: size,
+                    in_origin_block: !crossed_direct_call_clobber,
+                    indexed,
+                },
             )?;
             accesses.push(super::Access {
                 block: origin as u32,
@@ -883,13 +897,15 @@ pub(super) fn confined_accesses(
                     selected,
                     block,
                     position,
-                    block_pointer,
-                    &pointer_units,
-                    slot,
-                    byte_offset,
-                    size,
-                    false,
-                    indexed,
+                    TrackedPointer {
+                        pointer: block_pointer,
+                        pointer_units: &pointer_units,
+                        slot,
+                        base_offset: byte_offset,
+                        slot_byte_size: size,
+                        in_origin_block: false,
+                        indexed,
+                    },
                 )?;
                 accesses.push(super::Access {
                     block: block as u32,

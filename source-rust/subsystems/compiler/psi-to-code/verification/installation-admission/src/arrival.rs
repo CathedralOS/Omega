@@ -243,14 +243,18 @@ pub fn compose(
         let key = (entry.placement.application_index, row.entry);
         let gate = resolve_arrival_gate(
             key,
-            acks,
-            ack_index.as_deref(),
-            |ack| (ack.application(), ack.machine()),
-            |ack| ack.gate_byte_offset(),
-            fatals,
-            fatal_index.as_deref(),
-            |fatal| (fatal.application(), fatal.machine()),
-            |fatal| fatal.gate_byte_offset(),
+            GateTable::new(
+                acks,
+                ack_index.as_deref(),
+                |ack| (ack.application(), ack.machine()),
+                |ack| ack.gate_byte_offset(),
+            ),
+            GateTable::new(
+                fatals,
+                fatal_index.as_deref(),
+                |fatal| (fatal.application(), fatal.machine()),
+                |fatal| fatal.gate_byte_offset(),
+            ),
         )?;
         if gate % 16 != 0 || gate / 16 > 255 {
             return Err(Error::Mismatch(
@@ -396,17 +400,37 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct GateTable<'a, T, K, G> {
+    entries: &'a [T],
+    index: Option<&'a [(ArrivalIdentityKey, usize)]>,
+    key_of: K,
+    gate_of: G,
+}
+
+impl<'a, T, K, G> GateTable<'a, T, K, G>
+where
+    K: Fn(&T) -> ArrivalIdentityKey,
+    G: Fn(&T) -> u32,
+{
+    fn new(
+        entries: &'a [T],
+        index: Option<&'a [(ArrivalIdentityKey, usize)]>,
+        key_of: K,
+        gate_of: G,
+    ) -> Self {
+        Self {
+            entries,
+            index,
+            key_of,
+            gate_of,
+        }
+    }
+}
+
 fn resolve_arrival_gate<A, F, KA, GA, KF, GF>(
     key: ArrivalIdentityKey,
-    acks: &[A],
-    ack_index: Option<&[(ArrivalIdentityKey, usize)]>,
-    ack_key: KA,
-    ack_gate: GA,
-    fatals: &[F],
-    fatal_index: Option<&[(ArrivalIdentityKey, usize)]>,
-    fatal_key: KF,
-    fatal_gate: GF,
+    acks: GateTable<'_, A, KA, GA>,
+    fatals: GateTable<'_, F, KF, GF>,
 ) -> Result<u32, Error>
 where
     KA: Fn(&A) -> ArrivalIdentityKey,
@@ -415,19 +439,19 @@ where
     GF: Fn(&F) -> u32,
 {
     let resolved_ack = lookup_unique_gate(
-        acks,
-        ack_index,
+        acks.entries,
+        acks.index,
         key,
-        ack_key,
-        ack_gate,
+        acks.key_of,
+        acks.gate_of,
         "acknowledgement arrival identity is duplicated",
     )?;
     let resolved_fatal = lookup_unique_gate(
-        fatals,
-        fatal_index,
+        fatals.entries,
+        fatals.index,
         key,
-        fatal_key,
-        fatal_gate,
+        fatals.key_of,
+        fatals.gate_of,
         "fatal arrival identity is duplicated",
     )?;
     match (resolved_ack, resolved_fatal) {
@@ -576,7 +600,7 @@ fn histories(
 #[cfg(test)]
 mod tests {
     use super::{
-        ArrivalCompositionError, DomainPeakTable, Entry, SimultaneousPlacementPlan,
+        ArrivalCompositionError, DomainPeakTable, Entry, GateTable, SimultaneousPlacementPlan,
         build_identity_index, resolve_arrival_gate,
     };
     use semantic_vocabulary::MachineId;
@@ -594,14 +618,18 @@ mod tests {
             let fatal_index = build_identity_index(fatals, |row| (row.0, row.1));
             resolve_arrival_gate(
                 key,
-                acks,
-                ack_index.as_deref(),
-                |row| (row.0, row.1),
-                |row| row.2,
-                fatals,
-                fatal_index.as_deref(),
-                |row| (row.0, row.1),
-                |row| row.2,
+                GateTable::new(
+                    acks,
+                    ack_index.as_deref(),
+                    |row| (row.0, row.1),
+                    |row| row.2,
+                ),
+                GateTable::new(
+                    fatals,
+                    fatal_index.as_deref(),
+                    |row| (row.0, row.1),
+                    |row| row.2,
+                ),
             )
         };
 
