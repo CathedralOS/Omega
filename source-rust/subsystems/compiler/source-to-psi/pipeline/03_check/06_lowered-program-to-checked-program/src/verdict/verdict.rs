@@ -147,7 +147,15 @@ pub(super) fn judge_owing_with_activity(
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<RouteVerdict> {
     let mut further = Vec::new();
-    match examination::examine(elaborated, &[], &[], None, activity, &mut further) {
+    match examination::examine(
+        elaborated,
+        &[],
+        &[],
+        None,
+        examination::ExamineOptions::default(),
+        activity,
+        &mut further,
+    ) {
         Ok(examined) => examination::conclude(
             examined,
             applied,

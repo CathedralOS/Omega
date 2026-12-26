@@ -4,7 +4,7 @@ use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Refusal, RefusalReason};
 
 use super::diagnostics::reject_formations;
-use super::examination::{JudgmentSubject, conclude, examine_with_retention_and_reuse};
+use super::examination::{ExamineOptions, JudgmentSubject, conclude, examine};
 use super::witnesses::{
     CheckedForm, CheckedPart, GenericForm, WitnessExamination, carried, carried_from_parts,
     examine_generic_forms, examine_witnesses, witnesses, witnesses_from_parts,
@@ -244,19 +244,20 @@ pub(crate) fn rejudge_optimized_closure(
             eager_branch_warnings: false,
             fact_accounting,
         };
-        examine_with_retention_and_reuse(
+        examine(
             Ok(optimized),
             &carried_list,
             &reuse.laws,
             None,
-            retention,
-            match machine_reuse {
-                Some(cached) => crate::PassOneDischargeReuse::Reuse(cached),
-                None => crate::PassOneDischargeReuse::None,
+            ExamineOptions {
+                retention,
+                pass_one_reuse: match machine_reuse {
+                    Some(cached) => crate::PassOneDischargeReuse::Reuse(cached),
+                    None => crate::PassOneDischargeReuse::None,
+                },
+                verified_prelude: None,
+                policy,
             },
-            None,
-            policy,
-            &mut None,
             &mut activity,
             &mut further,
         )
@@ -400,21 +401,22 @@ pub(crate) fn judge_compilation_judgment(
             } else {
                 crate::PassOneDischargeReuse::None
             };
-            let mut pending_prelude = None;
-            match examine_with_retention_and_reuse(
+            match examine(
                 Ok(closure),
                 &carried,
                 laws,
                 None,
-                retention,
-                reuse_mode,
-                verified_prelude,
-                policy,
-                &mut pending_prelude,
+                ExamineOptions {
+                    retention,
+                    pass_one_reuse: reuse_mode,
+                    verified_prelude,
+                    policy,
+                },
                 activity,
                 &mut further,
             ) {
-                Ok(examined) => {
+                Ok(mut examined) => {
+                    let pending_prelude = examined.pending_prelude.take();
                     let verdict = conclude(
                         examined,
                         AppliedContracts::Undecided,

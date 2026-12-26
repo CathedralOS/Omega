@@ -5,7 +5,7 @@ use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 
 use super::diagnostics::Roster;
-use super::examination::{Examined, examine, examine_with_retention};
+use super::examination::{ExamineOptions, Examined, examine};
 use super::{AppliedContracts, RouteVerdict, judge_owing_with_activity};
 use crate::refusal;
 
@@ -63,12 +63,15 @@ pub(super) fn examine_witnesses(
                 fact_accounting: crate::FactAccountingMode::Disabled,
             }
         };
-        let examined = examine_with_retention(
+        let examined = examine(
             witness,
             &witness_carried,
             laws,
             None,
-            retention,
+            ExamineOptions {
+                retention,
+                ..ExamineOptions::default()
+            },
             local,
             &mut further,
         );
@@ -697,7 +700,15 @@ pub(super) fn examine_generic_forms(
             Ok(forms) => examined.extend(forms.into_iter().enumerate().map(|(position, form)| {
                 // The Identity table stage 05 wrote for this form.
                 let table = identity_lookup.find(declaration, position);
-                match examine(Ok(form), &[], laws, table, activity, further) {
+                match examine(
+                    Ok(form),
+                    &[],
+                    laws,
+                    table,
+                    ExamineOptions::default(),
+                    activity,
+                    further,
+                ) {
                     Ok(examined) => GenericForm::Examined { template, examined },
                     Err(decided) => GenericForm::Decided(decided),
                 }
