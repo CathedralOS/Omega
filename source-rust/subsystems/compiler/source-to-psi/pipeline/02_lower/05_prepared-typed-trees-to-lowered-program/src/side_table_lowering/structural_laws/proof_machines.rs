@@ -260,16 +260,18 @@ pub(super) fn lower_proof_law_machine<'syntax>(
     let formal_names: Vec<String> = reader.binders.into_iter().map(str::to_owned).collect();
 
     let proof = match lower_law_proof(
-        context,
-        carrier,
+        FuelLoweringEnv { context, carrier },
         signature,
-        law_symbol,
-        machine,
-        state,
-        &parameters,
-        count,
+        FuelMachineTarget {
+            symbol: law_symbol,
+            machine,
+            state,
+            parameters: &parameters,
+            formals_count: count,
+        },
         function_conformance_keys,
         in_progress,
+        &mut FuelContext::default(),
     ) {
         Some(proof) => proof,
         None => {
@@ -357,46 +359,21 @@ pub(super) fn lower_proof_law_machine<'syntax>(
 }
 
 pub(super) fn lower_law_proof<'syntax>(
-    context: &SideTableContext<'syntax>,
-    carrier: &Inductive<'syntax>,
+    env: FuelLoweringEnv<'_, 'syntax>,
     signature: &mut MathematicalSignature,
-    law_symbol: u32,
-    machine: &'syntax Machine,
-    state: &'syntax State,
-    parameters: &[&'syntax syntax_trees::item::StateParameterNode],
-    formals_count: usize,
-    function_conformance_keys: &[(u32, ConformanceKey)],
-    in_progress: &mut Vec<u32>,
-) -> Option<LawProof> {
-    lower_law_proof_with_fuel(
-        context,
-        carrier,
-        signature,
-        law_symbol,
-        machine,
-        state,
-        parameters,
-        formals_count,
-        function_conformance_keys,
-        in_progress,
-        &mut FuelContext::default(),
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn lower_law_proof_with_fuel<'syntax>(
-    context: &SideTableContext<'syntax>,
-    carrier: &Inductive<'syntax>,
-    signature: &mut MathematicalSignature,
-    law_symbol: u32,
-    machine: &'syntax Machine,
-    state: &'syntax State,
-    parameters: &[&'syntax syntax_trees::item::StateParameterNode],
-    formals_count: usize,
+    target: FuelMachineTarget<'_, 'syntax>,
     function_conformance_keys: &[(u32, ConformanceKey)],
     in_progress: &mut Vec<u32>,
     fuel_ctx: &mut FuelContext,
 ) -> Option<LawProof> {
+    let FuelLoweringEnv { context, carrier } = env;
+    let FuelMachineTarget {
+        symbol: law_symbol,
+        machine,
+        state,
+        parameters,
+        formals_count,
+    } = target;
     let syntax = context.syntax;
     let statements = syntax.items.statements(state.statements);
     let base_bindings: Vec<(String, Value)> = parameters

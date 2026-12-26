@@ -1037,13 +1037,15 @@ pub(super) fn append_law(
             .any(|(kind, _)| *kind == CapabilityContractKind::Ensures)
         && !machine.boundary
     {
-        let decl = declare_carrier_function_with_fuel(
+        let decl = declare_carrier_function_fueled(
             context,
             &carrier,
             signature,
-            owner,
-            id,
-            machine,
+            FuelOwner {
+                symbol: owner,
+                id,
+                machine,
+            },
             &mut Vec::new(),
             fuel_ctx,
         );
@@ -1144,13 +1146,15 @@ pub(super) fn append_law(
         None
     } else if use_law_proof {
         if mentions_result {
-            let fn_decl = declare_carrier_function_with_fuel(
+            let fn_decl = declare_carrier_function_fueled(
                 context,
                 &carrier,
                 reader.signature,
-                owner,
-                id,
-                machine,
+                FuelOwner {
+                    symbol: owner,
+                    id,
+                    machine,
+                },
                 &mut Vec::new(),
                 fuel_ctx,
             );
@@ -1418,14 +1422,18 @@ pub(super) fn append_law(
             machine_symbol: owner,
         });
         let script = collect_body_script(
-            context,
-            &carrier,
+            FuelLoweringEnv {
+                context,
+                carrier: &carrier,
+            },
             signature,
-            owner,
-            machine,
-            state,
-            &parameters,
-            count,
+            FuelMachineTarget {
+                symbol: owner,
+                machine,
+                state,
+                parameters: &parameters,
+                formals_count: count,
+            },
             0,
             &function_conformance_keys,
             &mut license_in_progress,
@@ -1450,17 +1458,23 @@ pub(super) fn append_law(
         let computed_self_law = !mentions_result
             && !is_dispatch_on_formal(syntax, state, &parameters)
             && body_calls_machine(context, machine, owner);
+        let env = FuelLoweringEnv {
+            context,
+            carrier: &carrier,
+        };
+        let target = FuelMachineTarget {
+            symbol: owner,
+            machine,
+            state,
+            parameters: &parameters,
+            formals_count: count,
+        };
         if computed_self_law {
             let within_info = build_within_info(
-                context,
-                &carrier,
+                env,
                 signature,
-                owner,
                 id,
-                machine,
-                state,
-                &parameters,
-                count,
+                target,
                 &function_conformance_keys,
                 &mut license_in_progress,
                 fuel_ctx,
@@ -1468,15 +1482,10 @@ pub(super) fn append_law(
             within_law_data = Some(within_info);
             LawProof::Direct(LawCase::default())
         } else {
-            let proof_result = lower_law_proof_with_fuel(
-                context,
-                &carrier,
+            let proof_result = lower_law_proof(
+                env,
                 signature,
-                owner,
-                machine,
-                state,
-                &parameters,
-                count,
+                target,
                 &function_conformance_keys,
                 &mut license_in_progress,
                 fuel_ctx,
@@ -1611,15 +1620,17 @@ pub(super) fn append_law(
             let within_stmt = emit_within_law(
                 &carrier,
                 signature,
-                owner,
                 within,
-                &formals,
-                &premises,
-                goal,
-                &formal_names,
-                &name,
+                WithinLawSpec {
+                    owner,
+                    types: &formals,
+                    own_premises: &premises,
+                    goal,
+                    formal_names: &formal_names,
+                    machine_name: &name,
+                    source: Some(machine.name.source_span()),
+                },
                 render_expr_text(syntax, *expr_handle),
-                Some(machine.name.source_span()),
             )
             .ok_or_else(invalid)?;
             let ranked = signature

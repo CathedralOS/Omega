@@ -2,6 +2,98 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct FuelLoweringEnv<'a, 'syntax> {
+    pub context: &'a SideTableContext<'syntax>,
+    pub carrier: &'a Inductive<'syntax>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FuelOwner<'syntax> {
+    pub symbol: u32,
+    pub id: MachineId,
+    pub machine: &'syntax Machine,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FuelMachineTarget<'a, 'syntax> {
+    pub symbol: u32,
+    pub machine: &'syntax Machine,
+    pub state: &'syntax State,
+    pub parameters: &'a [&'syntax syntax_trees::item::StateParameterNode],
+    pub formals_count: usize,
+}
+
+#[derive(Clone, Copy)]
+struct NaturalLemmaSpec<'a> {
+    kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind,
+    formals_count: usize,
+    premises: &'a [TermHandle],
+    goal: TermHandle,
+    refused_msg: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FuelExprContext<'a, 'syntax> {
+    pub context: &'a SideTableContext<'syntax>,
+    pub carrier: &'a Inductive<'syntax>,
+    pub enclosing_machine: &'syntax Machine,
+    pub machine_symbol: u32,
+    pub ret_ty: TermHandle,
+    pub scope_types: &'a [TermHandle],
+    pub depth: u32,
+}
+
+impl<'a, 'syntax> FuelExprContext<'a, 'syntax> {
+    #[inline]
+    fn deeper(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            ..self
+        }
+    }
+
+    #[inline]
+    fn in_scope<'b>(self, scope_types: &'b [TermHandle]) -> FuelExprContext<'b, 'syntax>
+    where
+        'a: 'b,
+    {
+        FuelExprContext {
+            context: self.context,
+            carrier: self.carrier,
+            enclosing_machine: self.enclosing_machine,
+            machine_symbol: self.machine_symbol,
+            ret_ty: self.ret_ty,
+            scope_types,
+            depth: self.depth + 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GuardedDefinitionSpec<'a> {
+    machine_name: &'a str,
+    order: u32,
+    result_ty: TermHandle,
+    ranked: TermHandle,
+    rest: TermHandle,
+    step: TermHandle,
+    all: u32,
+    scope: &'a [TermHandle],
+    body: TermHandle,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct WithinLawSpec<'a> {
+    pub owner: u32,
+    pub types: &'a [TermHandle],
+    pub own_premises: &'a [TermHandle],
+    pub goal: TermHandle,
+    pub formal_names: &'a [&'a str],
+    pub machine_name: &'a str,
+    pub source: Option<source_text::SourceSpan>,
+}
+
 pub(super) fn ranking_formal_index(
     syntax: &syntax_trees::SyntaxTrees,
     machine: &Machine,
@@ -342,19 +434,21 @@ pub(super) fn find_natural_order<'syntax>(
     Err(refused())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn find_natural_lemma<'syntax>(
+fn find_natural_lemma<'syntax>(
     context: &SideTableContext<'syntax>,
     carrier: &Inductive<'syntax>,
     signature: &mut MathematicalSignature,
     id: MachineId,
     owner_machine: &'syntax Machine,
-    kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind,
-    formals_count: usize,
-    premises: &[TermHandle],
-    goal: TermHandle,
-    refused_msg: &str,
+    spec: NaturalLemmaSpec<'_>,
 ) -> Checked<u32> {
+    let NaturalLemmaSpec {
+        kind,
+        formals_count,
+        premises,
+        goal,
+        refused_msg,
+    } = spec;
     let syntax = context.syntax;
     let nat = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
@@ -469,11 +563,13 @@ pub(super) fn find_order_lemma<'syntax>(
         signature,
         id,
         owner_machine,
-        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::SuccOfSubBetween,
-        3,
-        &[above, within],
-        goal,
-        "recursive call at a computed value whose natural order has no lemma `succ_of_sub_between(a, k, w)`: `saturating_sub(a, k) = Succ w` and `saturating_sub(a, Succ k) = Zero` give `a = Succ k`",
+        NaturalLemmaSpec {
+            kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind::SuccOfSubBetween,
+            formals_count: 3,
+            premises: &[above, within],
+            goal,
+            refused_msg: "recursive call at a computed value whose natural order has no lemma `succ_of_sub_between(a, k, w)`: `saturating_sub(a, k) = Succ w` and `saturating_sub(a, Succ k) = Zero` give `a = Succ k`",
+        },
     )
 }
 
@@ -546,11 +642,13 @@ pub(super) fn find_equation_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotSuccLeSelf,
-        1,
-        &[at_self],
-        absurd,
-        "recursive call at a computed value whose natural order has no lemma `not_succ_le_self(p)`: `saturating_sub(Succ p, p) = Zero` gives `Succ Zero = Zero`",
+        NaturalLemmaSpec {
+            kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotSuccLeSelf,
+            formals_count: 1,
+            premises: &[at_self],
+            goal: absurd,
+            refused_msg: "recursive call at a computed value whose natural order has no lemma `not_succ_le_self(p)`: `saturating_sub(Succ p, p) = Zero` gives `Succ Zero = Zero`",
+        },
     )?;
     let exhausted = find_natural_lemma(
         context,
@@ -558,11 +656,13 @@ pub(super) fn find_equation_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotSuccLeZero,
-        1,
-        &[at_zero],
-        absurd,
-        "recursive call at a computed value whose natural order has no lemma `not_succ_le_zero(e)`: `saturating_sub(Succ e, Zero) = Zero` gives `Succ Zero = Zero`",
+        NaturalLemmaSpec {
+            kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotSuccLeZero,
+            formals_count: 1,
+            premises: &[at_zero],
+            goal: absurd,
+            refused_msg: "recursive call at a computed value whose natural order has no lemma `not_succ_le_zero(e)`: `saturating_sub(Succ e, Zero) = Zero` gives `Succ Zero = Zero`",
+        },
     )?;
     let step = find_natural_lemma(
         context,
@@ -570,11 +670,13 @@ pub(super) fn find_equation_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::LeOfSuccLeSucc,
-        2,
-        &[below],
-        stepped,
-        "recursive call at a computed value whose natural order has no lemma `le_of_succ_le_succ(e, p)`: `saturating_sub(Succ e, Succ p) = Zero` gives `saturating_sub(e, p) = Zero`",
+        NaturalLemmaSpec {
+            kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind::LeOfSuccLeSucc,
+            formals_count: 2,
+            premises: &[below],
+            goal: stepped,
+            refused_msg: "recursive call at a computed value whose natural order has no lemma `le_of_succ_le_succ(e, p)`: `saturating_sub(Succ e, Succ p) = Zero` gives `saturating_sub(e, p) = Zero`",
+        },
     )?;
     Ok([guard, exhausted, step])
 }
@@ -671,11 +773,13 @@ pub(super) fn find_within_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotLtOfLeZero,
-        2,
-        &[at_zero, below],
-        absurd,
-        "recursive call at a computed value whose natural order has no lemma `not_lt_of_le_zero(e, a)`: `saturating_sub(a, Zero) = Zero` and `saturating_sub(Succ e, a) = Zero` give `Succ Zero = Zero`",
+        NaturalLemmaSpec {
+            kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotLtOfLeZero,
+            formals_count: 2,
+            premises: &[at_zero, below],
+            goal: absurd,
+            refused_msg: "recursive call at a computed value whose natural order has no lemma `not_lt_of_le_zero(e, a)`: `saturating_sub(a, Zero) = Zero` and `saturating_sub(Succ e, a) = Zero` give `Succ Zero = Zero`",
+        },
     )?;
     let step = find_natural_lemma(
         context,
@@ -683,11 +787,13 @@ pub(super) fn find_within_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::LeOfLtOfSubBetween,
-        4,
-        &[above, within, below4],
-        reached,
-        "recursive call at a computed value whose natural order has no lemma `le_of_lt_of_sub_between(e, a, k, w)`: `saturating_sub(a, k) = Succ w`, `saturating_sub(a, Succ k) = Zero` and `saturating_sub(Succ e, a) = Zero` give `saturating_sub(e, k) = Zero`",
+        NaturalLemmaSpec {
+            kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind::LeOfLtOfSubBetween,
+            formals_count: 4,
+            premises: &[above, within, below4],
+            goal: reached,
+            refused_msg: "recursive call at a computed value whose natural order has no lemma `le_of_lt_of_sub_between(e, a, k, w)`: `saturating_sub(a, k) = Succ w`, `saturating_sub(a, Succ k) = Zero` and `saturating_sub(Succ e, a) = Zero` give `saturating_sub(e, k) = Zero`",
+        },
     )?;
     let sub_self = find_natural_lemma(
         context,
@@ -695,26 +801,30 @@ pub(super) fn find_within_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::SubSelf,
-        1,
-        &[],
-        itself,
-        "recursive call at a computed value whose natural order has no lemma `sub_self(a)`: `saturating_sub(a, a) = Zero`",
+        NaturalLemmaSpec {
+            kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind::SubSelf,
+            formals_count: 1,
+            premises: &[],
+            goal: itself,
+            refused_msg: "recursive call at a computed value whose natural order has no lemma `sub_self(a)`: `saturating_sub(a, a) = Zero`",
+        },
     )?;
     Ok([exhausted, step, sub_self])
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn declare_carrier_function_with_fuel<'syntax>(
+pub(super) fn declare_carrier_function_fueled<'syntax>(
     context: &SideTableContext<'syntax>,
     carrier: &Inductive<'syntax>,
     signature: &mut MathematicalSignature,
-    machine_symbol: u32,
-    id: MachineId,
-    machine: &'syntax Machine,
+    owner: FuelOwner<'syntax>,
     in_progress: &mut Vec<u32>,
     fuel_ctx: &mut FuelContext,
 ) -> Option<u32> {
+    let FuelOwner {
+        symbol: machine_symbol,
+        id,
+        machine,
+    } = owner;
     if let Some(existing) = find_existing_function(signature, machine_symbol) {
         return Some(existing);
     }
@@ -759,14 +869,16 @@ pub(super) fn declare_carrier_function_with_fuel<'syntax>(
     }
     in_progress.push(machine_symbol);
     let result = declare_carrier_function_by_fuel(
-        context,
-        carrier,
+        FuelLoweringEnv { context, carrier },
         signature,
-        machine_symbol,
         id,
-        machine,
-        state,
-        &parameters,
+        FuelMachineTarget {
+            symbol: machine_symbol,
+            machine,
+            state,
+            parameters: &parameters,
+            formals_count: parameters.len(),
+        },
         measure,
         in_progress,
         fuel_ctx,
@@ -781,25 +893,26 @@ pub(super) fn declare_carrier_function_with_fuel<'syntax>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_fuel_state_body<'syntax>(
-    context: &SideTableContext<'syntax>,
-    carrier: &Inductive<'syntax>,
+    env: FuelExprContext<'_, 'syntax>,
     signature: &mut MathematicalSignature,
-    enclosing_machine: &'syntax Machine,
-    machine_symbol: u32,
     state: &'syntax State,
-    ret_ty: TermHandle,
-    scope_types: &[TermHandle],
     bindings: &[(String, TermHandle)],
     value_bindings: &[(String, Value)],
     mode: &mut FuelCallMode<'_>,
     in_progress: &mut Vec<u32>,
-    depth: u32,
 ) -> Option<TermHandle> {
-    if depth >= 64 {
+    if env.depth >= 64 {
         return None;
     }
+    let FuelExprContext {
+        context,
+        carrier,
+        enclosing_machine,
+        ret_ty,
+        scope_types,
+        ..
+    } = env;
     let syntax = context.syntax;
     let statements = syntax.items.statements(state.statements);
     let (tail_statement, leading) = statements.split_last()?;
@@ -820,19 +933,13 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                     return None;
                 }
                 let term = lower_fuel_expr(
-                    context,
-                    carrier,
+                    env.deeper(),
                     signature,
-                    enclosing_machine,
-                    machine_symbol,
-                    ret_ty,
-                    scope_types,
                     local.initial_value,
                     &local_bindings,
                     &local_values,
                     mode,
                     in_progress,
-                    depth + 1,
                 )?;
                 let mut reader = Reader {
                     context,
@@ -899,35 +1006,23 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                 .transition_target(transfer.target)
                 .expression()?;
             lower_fuel_expr(
-                context,
-                carrier,
+                env.deeper(),
                 signature,
-                enclosing_machine,
-                machine_symbol,
-                ret_ty,
-                scope_types,
                 expr,
                 &local_bindings,
                 &local_values,
                 mode,
                 in_progress,
-                depth + 1,
             )
         }
         StatementNode::Expression(expr) => lower_fuel_expr(
-            context,
-            carrier,
+            env.deeper(),
             signature,
-            enclosing_machine,
-            machine_symbol,
-            ret_ty,
-            scope_types,
             *expr,
             &local_bindings,
             &local_values,
             mode,
             in_progress,
-            depth + 1,
         ),
         StatementNode::Dispatch(dispatch_h) => {
             let dispatch = syntax.statements.dispatch(*dispatch_h);
@@ -943,38 +1038,26 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                     .transition_target(arm.target)
                     .expression()?;
                 lower_fuel_expr(
-                    context,
-                    carrier,
+                    env.deeper(),
                     signature,
-                    enclosing_machine,
-                    machine_symbol,
-                    ret_ty,
-                    scope_types,
                     expr,
                     &local_bindings,
                     &local_values,
                     mode,
                     in_progress,
-                    depth + 1,
                 )
             } else {
                 let [subject_expr] = syntax.statements.expression_handles(dispatch.subjects) else {
                     return None;
                 };
                 let subject_term = lower_fuel_expr(
-                    context,
-                    carrier,
+                    env.deeper(),
                     signature,
-                    enclosing_machine,
-                    machine_symbol,
-                    ret_ty,
-                    scope_types,
                     *subject_expr,
                     &local_bindings,
                     &local_values,
                     mode,
                     in_progress,
-                    depth + 1,
                 )?;
                 let subject_operand = {
                     let mut reader = Reader {
@@ -1138,19 +1221,13 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                         }
                     }
                     let branch_body = lower_fuel_expr(
-                        context,
-                        carrier,
+                        env.in_scope(&branch_scope_types),
                         signature,
-                        enclosing_machine,
-                        machine_symbol,
-                        ret_ty,
-                        &branch_scope_types,
                         target_expr,
                         &arm_bindings,
                         &arm_values,
                         mode,
                         in_progress,
-                        depth + 1,
                     );
                     if let Some((old_extra, old_facts, old_cites)) = saved_fact_shift
                         && let FuelCallMode::Zero {
@@ -1251,25 +1328,25 @@ pub(super) fn lower_fuel_state_body<'syntax>(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_fuel_expr<'syntax>(
-    context: &SideTableContext<'syntax>,
-    carrier: &Inductive<'syntax>,
+    env: FuelExprContext<'_, 'syntax>,
     signature: &mut MathematicalSignature,
-    enclosing_machine: &'syntax Machine,
-    machine_symbol: u32,
-    ret_ty: TermHandle,
-    scope_types: &[TermHandle],
     expression: ExpressionHandle,
     bindings: &[(String, TermHandle)],
     value_bindings: &[(String, Value)],
     mode: &mut FuelCallMode<'_>,
     in_progress: &mut Vec<u32>,
-    depth: u32,
 ) -> Option<TermHandle> {
-    if depth >= 64 {
+    if env.depth >= 64 {
         return None;
     }
+    let FuelExprContext {
+        context,
+        carrier,
+        enclosing_machine,
+        machine_symbol,
+        ..
+    } = env;
     let syntax = context.syntax;
     match syntax.expressions.expression(expression) {
         ExpressionNode::Name { members, .. } => {
@@ -1328,19 +1405,13 @@ pub(super) fn lower_fuel_expr<'syntax>(
                     .iter()
                     .position(|&name| name == member.member.as_str(syntax))?;
                 let recv = lower_fuel_expr(
-                    context,
-                    carrier,
+                    env.deeper(),
                     signature,
-                    enclosing_machine,
-                    machine_symbol,
-                    ret_ty,
-                    scope_types,
                     member.receiver,
                     bindings,
                     value_bindings,
                     mode,
                     in_progress,
-                    depth + 1,
                 )?;
                 return Some(
                     signature
@@ -1373,19 +1444,13 @@ pub(super) fn lower_fuel_expr<'syntax>(
                         .iter()
                         .find(|field| field.name.as_str(syntax) == expected)?;
                     let arg = lower_fuel_expr(
-                        context,
-                        carrier,
+                        env.deeper(),
                         signature,
-                        enclosing_machine,
-                        machine_symbol,
-                        ret_ty,
-                        scope_types,
                         field.value,
                         bindings,
                         value_bindings,
                         mode,
                         in_progress,
-                        depth + 1,
                     )?;
                     function = signature.arena.insert(Term::Apply {
                         function,
@@ -1421,19 +1486,13 @@ pub(super) fn lower_fuel_expr<'syntax>(
                     let mut nested_values = Vec::with_capacity(nested_params.len());
                     for (&param, &arg_expr) in nested_params.iter().zip(arg_handles.iter()) {
                         let arg_term = lower_fuel_expr(
-                            context,
-                            carrier,
+                            env.deeper(),
                             signature,
-                            enclosing_machine,
-                            machine_symbol,
-                            ret_ty,
-                            scope_types,
                             arg_expr,
                             bindings,
                             value_bindings,
                             mode,
                             in_progress,
-                            depth + 1,
                         )?;
                         nested_bindings.push((param.name.as_str(syntax).to_owned(), arg_term));
                         let mut reader = Reader {
@@ -1450,19 +1509,13 @@ pub(super) fn lower_fuel_expr<'syntax>(
                         }
                     }
                     return lower_fuel_state_body(
-                        context,
-                        carrier,
+                        env.deeper(),
                         signature,
-                        enclosing_machine,
-                        machine_symbol,
                         nested_state,
-                        ret_ty,
-                        scope_types,
                         &nested_bindings,
                         &nested_values,
                         mode,
                         in_progress,
-                        depth + 1,
                     );
                 }
             }
@@ -1485,19 +1538,13 @@ pub(super) fn lower_fuel_expr<'syntax>(
                 let mut arg_terms = Vec::with_capacity(arg_handles.len());
                 for &arg_h in arg_handles {
                     arg_terms.push(lower_fuel_expr(
-                        context,
-                        carrier,
+                        env.deeper(),
                         signature,
-                        enclosing_machine,
-                        machine_symbol,
-                        ret_ty,
-                        scope_types,
                         arg_h,
                         bindings,
                         value_bindings,
                         mode,
                         in_progress,
-                        depth + 1,
                     )?);
                 }
                 match mode {
@@ -1655,19 +1702,13 @@ pub(super) fn lower_fuel_expr<'syntax>(
             });
             for &arg_h in arg_handles {
                 let arg = lower_fuel_expr(
-                    context,
-                    carrier,
+                    env.deeper(),
                     signature,
-                    enclosing_machine,
-                    machine_symbol,
-                    ret_ty,
-                    scope_types,
                     arg_h,
                     bindings,
                     value_bindings,
                     mode,
                     in_progress,
-                    depth + 1,
                 )?;
                 function = signature.arena.insert(Term::Apply {
                     function,
@@ -1680,21 +1721,22 @@ pub(super) fn lower_fuel_expr<'syntax>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_guarded_definition(
+fn build_guarded_definition(
     carrier: &Inductive<'_>,
     signature: &mut MathematicalSignature,
-    _machine_symbol: u32,
-    machine_name: &str,
-    order: u32,
-    result_ty: TermHandle,
-    ranked: TermHandle,
-    rest: TermHandle,
-    step: TermHandle,
-    all: u32,
-    scope: &[TermHandle],
-    body: TermHandle,
+    spec: GuardedDefinitionSpec<'_>,
 ) -> Option<TermHandle> {
+    let GuardedDefinitionSpec {
+        machine_name,
+        order,
+        result_ty,
+        ranked,
+        rest,
+        step,
+        all,
+        scope,
+        body,
+    } = spec;
     let outer = scope.len() as u32;
     let monus = signature.arena.insert(Term::Constant {
         declaration: order,
@@ -1791,21 +1833,23 @@ pub(super) fn build_guarded_definition(
     Some(signature.arena.apply_arguments(head, &operands))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn collect_body_script<'syntax>(
-    context: &SideTableContext<'syntax>,
-    carrier: &Inductive<'syntax>,
+    env: FuelLoweringEnv<'_, 'syntax>,
     signature: &mut MathematicalSignature,
-    law_symbol: u32,
-    machine: &'syntax Machine,
-    state: &'syntax State,
-    parameters: &[&'syntax syntax_trees::item::StateParameterNode],
-    formals_count: usize,
+    target: FuelMachineTarget<'_, 'syntax>,
     extra_fields: usize,
     function_conformance_keys: &[(u32, ConformanceKey)],
     in_progress: &mut Vec<u32>,
     fuel_ctx: &mut FuelContext,
 ) -> Option<LawCase> {
+    let FuelLoweringEnv { context, carrier } = env;
+    let FuelMachineTarget {
+        symbol: law_symbol,
+        machine,
+        state,
+        parameters,
+        formals_count,
+    } = target;
     let syntax = context.syntax;
     let mut bindings: Vec<(String, Value)> = parameters
         .iter()
@@ -1866,20 +1910,23 @@ pub(super) fn collect_body_script<'syntax>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn collect_equation_case_script<'syntax>(
-    context: &SideTableContext<'syntax>,
-    carrier: &Inductive<'syntax>,
+fn collect_equation_case_script<'syntax>(
+    env: FuelLoweringEnv<'_, 'syntax>,
     signature: &mut MathematicalSignature,
-    law_symbol: u32,
-    machine: &'syntax Machine,
-    state: &'syntax State,
-    parameters: &[&'syntax syntax_trees::item::StateParameterNode],
+    target: FuelMachineTarget<'_, 'syntax>,
     measure: usize,
     ranked_case: usize,
     extra_fields: usize,
     fuel_ctx: &mut FuelContext,
 ) -> Option<LawCase> {
+    let FuelLoweringEnv { context, carrier } = env;
+    let FuelMachineTarget {
+        symbol: law_symbol,
+        machine,
+        state,
+        parameters,
+        ..
+    } = target;
     let syntax = context.syntax;
     let count = parameters.len();
     let statements = syntax.items.statements(state.statements);
@@ -1981,14 +2028,12 @@ pub(super) fn collect_equation_case_script<'syntax>(
     }
     let mut in_progress = vec![law_symbol];
     collect_body_script(
-        context,
-        carrier,
+        env,
         signature,
-        law_symbol,
-        machine,
-        state,
-        parameters,
-        count,
+        FuelMachineTarget {
+            formals_count: count,
+            ..target
+        },
         extra_fields,
         &[],
         &mut in_progress,
@@ -1996,20 +2041,23 @@ pub(super) fn collect_equation_case_script<'syntax>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn declare_carrier_function_by_fuel<'syntax>(
-    context: &SideTableContext<'syntax>,
-    carrier: &Inductive<'syntax>,
+fn declare_carrier_function_by_fuel<'syntax>(
+    env: FuelLoweringEnv<'_, 'syntax>,
     signature: &mut MathematicalSignature,
-    machine_symbol: u32,
     id: MachineId,
-    machine: &'syntax Machine,
-    state: &'syntax State,
-    parameters: &[&'syntax syntax_trees::item::StateParameterNode],
+    target: FuelMachineTarget<'_, 'syntax>,
     measure: usize,
     in_progress: &mut Vec<u32>,
     fuel_ctx: &mut FuelContext,
 ) -> Checked<Option<u32>> {
+    let FuelLoweringEnv { context, carrier } = env;
+    let FuelMachineTarget {
+        symbol: machine_symbol,
+        machine,
+        state,
+        parameters,
+        ..
+    } = target;
     let syntax = context.syntax;
     let order = find_natural_order(context, carrier, signature, id, machine)?;
     let (zero_idx, succ_idx) = natural_zero_and_succ(carrier).expect("natural data");
@@ -2124,19 +2172,21 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
             }
         };
         let Some(mut branch) = lower_fuel_state_body(
-            context,
-            carrier,
+            FuelExprContext {
+                context,
+                carrier,
+                enclosing_machine: machine,
+                machine_symbol,
+                ret_ty: nat,
+                scope_types: &scope_types,
+                depth: 0,
+            },
             signature,
-            machine,
-            machine_symbol,
             state,
-            nat,
-            &scope_types,
             &initial_bindings,
             &base_values,
             &mut mode,
             in_progress,
-            0,
         ) else {
             return Ok(None);
         };
@@ -2148,16 +2198,17 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
             let Some(guarded) = build_guarded_definition(
                 carrier,
                 signature,
-                machine_symbol,
-                machine_name,
-                order,
-                nat,
-                ranked,
-                rest,
-                step_hyp,
-                all,
-                &scope_types,
-                branch,
+                GuardedDefinitionSpec {
+                    machine_name,
+                    order,
+                    result_ty: nat,
+                    ranked,
+                    rest,
+                    step: step_hyp,
+                    all,
+                    scope: &scope_types,
+                    body: branch,
+                },
             ) else {
                 return Ok(None);
             };
@@ -2328,19 +2379,21 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
         find_equation_lemmas(context, carrier, signature, id, machine, order)?;
     let mut ranked_mode = FuelCallMode::Ranked { over_fuel, measure };
     let Some(unfolded) = lower_fuel_state_body(
-        context,
-        carrier,
+        FuelExprContext {
+            context,
+            carrier,
+            enclosing_machine: machine,
+            machine_symbol,
+            ret_ty: nat,
+            scope_types: &types,
+            depth: 0,
+        },
         signature,
-        machine,
-        machine_symbol,
         state,
-        nat,
-        &types,
         &initial_bindings,
         &base_values,
         &mut ranked_mode,
         in_progress,
-        0,
     ) else {
         return Ok(None);
     };
@@ -2360,19 +2413,8 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
         step: step_lemma,
         successor: false,
     });
-    let at_zero = collect_equation_case_script(
-        context,
-        carrier,
-        signature,
-        machine_symbol,
-        machine,
-        state,
-        parameters,
-        measure,
-        zero_idx,
-        0,
-        fuel_ctx,
-    );
+    let at_zero =
+        collect_equation_case_script(env, signature, target, measure, zero_idx, 0, fuel_ctx);
     fuel_ctx.unfolding = Some(UnfoldingMode::Equation {
         machine_symbol,
         measure,
@@ -2381,19 +2423,8 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
         step: step_lemma,
         successor: true,
     });
-    let at_succ = collect_equation_case_script(
-        context,
-        carrier,
-        signature,
-        machine_symbol,
-        machine,
-        state,
-        parameters,
-        measure,
-        succ_idx,
-        2,
-        fuel_ctx,
-    );
+    let at_succ =
+        collect_equation_case_script(env, signature, target, measure, succ_idx, 2, fuel_ctx);
     fuel_ctx.unfolding = saved_unf;
     let (Some(at_zero), Some(at_succ)) = (at_zero, at_succ) else {
         return Ok(None);
@@ -2533,21 +2564,22 @@ pub(super) fn lower_fuel_law_goal<'syntax>(
     Some(carrier.equation(signature, &eq, 1 + count))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_within_info<'syntax>(
-    context: &SideTableContext<'syntax>,
-    carrier: &Inductive<'syntax>,
+    env: FuelLoweringEnv<'_, 'syntax>,
     signature: &mut MathematicalSignature,
-    law_symbol: u32,
     id: MachineId,
-    machine: &'syntax Machine,
-    state: &'syntax State,
-    parameters: &[&'syntax syntax_trees::item::StateParameterNode],
-    count: usize,
+    target: FuelMachineTarget<'_, 'syntax>,
     function_conformance_keys: &[(u32, ConformanceKey)],
     in_progress: &mut Vec<u32>,
     fuel_ctx: &mut FuelContext,
 ) -> Checked<WithinInfo> {
+    let FuelLoweringEnv { context, carrier } = env;
+    let FuelMachineTarget {
+        symbol: law_symbol,
+        machine,
+        parameters,
+        ..
+    } = target;
     let syntax = context.syntax;
     let measure = ranking_formal_index(syntax, machine, parameters).ok_or_else(|| {
         crate::reject(
@@ -2567,14 +2599,9 @@ pub(super) fn build_within_info<'syntax>(
         successor: false,
     });
     let zero = collect_body_script(
-        context,
-        carrier,
+        env,
         signature,
-        law_symbol,
-        machine,
-        state,
-        parameters,
-        count,
+        target,
         0,
         function_conformance_keys,
         in_progress,
@@ -2588,14 +2615,9 @@ pub(super) fn build_within_info<'syntax>(
         successor: true,
     });
     let successor = collect_body_script(
-        context,
-        carrier,
+        env,
         signature,
-        law_symbol,
-        machine,
-        state,
-        parameters,
-        count,
+        target,
         2,
         function_conformance_keys,
         in_progress,
@@ -2618,20 +2640,22 @@ pub(super) fn build_within_info<'syntax>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_within_law(
     carrier: &Inductive<'_>,
     signature: &mut MathematicalSignature,
-    owner: u32,
     within: &WithinInfo,
-    types: &[TermHandle],
-    own_premises: &[TermHandle],
-    goal: TermHandle,
-    formal_names: &[&str],
-    machine_name: &str,
+    spec: WithinLawSpec<'_>,
     text: String,
-    source: Option<source_text::SourceSpan>,
 ) -> Option<u32> {
+    let WithinLawSpec {
+        owner,
+        types,
+        own_premises,
+        goal,
+        formal_names,
+        machine_name,
+        source,
+    } = spec;
     let (zero_idx, succ_idx) = natural_zero_and_succ(carrier)?;
     let count = types.len();
     let nat = signature.arena.insert(Term::Constant {
