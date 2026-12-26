@@ -108,8 +108,7 @@ pub(crate) fn physical_definition(
 
 pub(super) fn is_pure_copy_instruction(
     inst: &SelectedInstruction,
-    mem_bits: &[u64],
-    call_bits: &[u64],
+    effect_bits: &[InstEffectWord],
 ) -> Option<(VirtualRegisterId, VirtualRegisterId)> {
     if !matches!(
         inst.kind,
@@ -124,8 +123,7 @@ pub(super) fn is_pure_copy_instruction(
         || !inst.provenance.work.is_empty()
         || inst.provenance.has_any_obligations()
         || !inst.provenance.edges.is_empty()
-        || inst_bit_contains(mem_bits, inst.id)
-        || inst_bit_contains(call_bits, inst.id)
+        || inst_has_mem_or_call(effect_bits, inst.id)
     {
         return None;
     }
@@ -397,20 +395,25 @@ pub(super) fn find_forward_spill_store_chain(
     block_index: usize,
     use_pos: usize,
     victim: VirtualRegisterId,
-    mem_bits: &[u64],
-    call_bits: &[u64],
+    effect_bits: &[InstEffectWord],
 ) -> Option<ForwardStoreChain> {
     let block = &function.blocks[block_index];
     let first_inst = block.instructions.get(use_pos)?;
     if let Some((val_reg, target_slot)) = is_compiler_spill_store64(first_inst)
         && val_reg == victim
-        && !inst_bit_contains(mem_bits, first_inst.id)
+        && !inst_has_mem(effect_bits, first_inst.id)
     {
         return Some(ForwardStoreChain {
             target_slot,
             store_pos: use_pos,
-            chain_ids: vec![first_inst.id],
-            dead_regs: Vec::new(),
+            chain_ids: [
+                first_inst.id,
+                SelectedInstructionId(0),
+                SelectedInstructionId(0),
+            ],
+            chain_len: 1,
+            dead_regs: [VirtualRegisterId(0); 2],
+            dead_len: 0,
             binding_rewrite: None,
         });
     }
@@ -418,16 +421,17 @@ pub(super) fn find_forward_spill_store_chain(
     let victim_source_value = register_source_value(victim_reg);
     let mut curr_pos = use_pos;
     let mut curr_reg = victim;
-    let mut chain_ids = Vec::with_capacity(3);
-    let mut dead_regs = Vec::with_capacity(2);
-    for _step in 0..2 {
+    let mut chain_ids = [SelectedInstructionId(0); 3];
+    let mut dead_regs = [VirtualRegisterId(0); 2];
+    for step in 0..2u8 {
         let inst = block.instructions.get(curr_pos)?;
-        let (src, dst) = is_pure_copy_instruction(inst, mem_bits, call_bits)?;
+        let (src, dst) = is_pure_copy_instruction(inst, effect_bits)?;
         if src != curr_reg || dst == victim {
             return None;
         }
-        chain_ids.push(inst.id);
-        dead_regs.push(dst);
+        chain_ids[step as usize] = inst.id;
+        dead_regs[step as usize] = dst;
+        let dead_len = step + 1;
         for other_block in 0..function.blocks.len() {
             if other_block != block_index
                 && function.blocks.block_references_register(other_block, dst)
@@ -496,14 +500,16 @@ pub(super) fn find_forward_spill_store_chain(
         let next_inst = &block.instructions[next_pos];
         if let Some((val_reg, target_slot)) = is_compiler_spill_store64(next_inst)
             && val_reg == dst
-            && !inst_bit_contains(mem_bits, next_inst.id)
+            && !inst_has_mem(effect_bits, next_inst.id)
         {
-            chain_ids.push(next_inst.id);
+            chain_ids[dead_len as usize] = next_inst.id;
             return Some(ForwardStoreChain {
                 target_slot,
                 store_pos: next_pos,
                 chain_ids,
+                chain_len: dead_len + 1,
                 dead_regs,
+                dead_len,
                 binding_rewrite,
             });
         }
@@ -611,8 +617,7 @@ pub(super) struct BackwardLoadChainInputs<'a> {
     pub(super) victim_dead_after_spill: bool,
     pub(super) already_elided: &'a [(usize, SelectedInstructionId)],
     pub(super) protected_registers: &'a [VirtualRegisterId],
-    pub(super) mem_bits: &'a [u64],
-    pub(super) call_bits: &'a [u64],
+    pub(super) effect_bits: &'a [InstEffectWord],
 }
 
 pub(super) fn find_backward_spill_load_chain(
@@ -630,14 +635,15 @@ pub(super) fn find_backward_spill_load_chain(
         victim_dead_after_spill,
         already_elided,
         protected_registers,
-        mem_bits,
-        call_bits,
+        effect_bits,
     } = *inputs;
     let block = &function.blocks[block_index];
     let def_pos = function
         .blocks
         .instruction_index_in_block(block_index, def_id)?;
-    let mut steps: Vec<(usize, SelectedInstructionId, VirtualRegisterId)> = Vec::with_capacity(3);
+    let mut step_insts = [SelectedInstructionId(0); 3];
+    let mut step_regs = [VirtualRegisterId(0); 3];
+    let mut step_len = 0usize;
     let mut curr_pos = def_pos;
     let mut curr_reg = def_reg;
     let mut source_slot = None;
@@ -646,21 +652,25 @@ pub(super) fn find_backward_spill_load_chain(
         let inst = block.instructions.get(curr_pos)?;
         if let Some((dst, src)) = is_compiler_spill_load64(inst)
             && dst == curr_reg
-            && !inst_bit_contains(mem_bits, inst.id)
+            && !inst_has_mem(effect_bits, inst.id)
         {
-            steps.push((curr_pos, inst.id, curr_reg));
+            step_insts[step_len] = inst.id;
+            step_regs[step_len] = curr_reg;
+            step_len += 1;
             source_slot = Some(src);
             load_pos = curr_pos;
             break;
         }
-        if steps.len() == 2 {
+        if step_len == 2 {
             return None;
         }
-        let (prev_reg, dst) = is_pure_copy_instruction(inst, mem_bits, call_bits)?;
+        let (prev_reg, dst) = is_pure_copy_instruction(inst, effect_bits)?;
         if dst != curr_reg {
             return None;
         }
-        steps.push((curr_pos, inst.id, curr_reg));
+        step_insts[step_len] = inst.id;
+        step_regs[step_len] = curr_reg;
+        step_len += 1;
         let (owner, prev_inst) = physical_definition(function, prev_reg).ok()?;
         if owner != block_index {
             return None;
@@ -675,12 +685,15 @@ pub(super) fn find_backward_spill_load_chain(
         curr_reg = prev_reg;
     }
     let source_slot = source_slot?;
-    let mut dead_ids = Vec::with_capacity(steps.len());
-    let mut dead_regs = Vec::with_capacity(steps.len());
+    let mut dead_ids = [SelectedInstructionId(0); 3];
+    let mut dead_regs = [VirtualRegisterId(0); 3];
+    let mut dead_len = 0u8;
     let mut binding_rewrite = None;
-    let step_regs: Vec<VirtualRegisterId> = steps.iter().map(|&(_, _, r)| r).collect();
-    let step_insts: Vec<SelectedInstructionId> = steps.iter().map(|&(_, id, _)| id).collect();
-    for (k, &(_pos, inst_id, reg)) in steps.iter().enumerate() {
+    let step_regs_slice = &step_regs[..step_len];
+    let step_insts_slice = &step_insts[..step_len];
+    for k in 0..step_len {
+        let inst_id = step_insts[k];
+        let reg = step_regs[k];
         if reg == victim || protected_registers.contains(&reg) {
             break;
         }
@@ -706,7 +719,7 @@ pub(super) fn find_backward_spill_load_chain(
         if used_elsewhere || terminator_non_binding_references(&block.terminator, reg) {
             break;
         }
-        let allowed_consumer = (k > 0).then(|| steps[k - 1].1);
+        let allowed_consumer = (k > 0).then(|| step_insts[k - 1]);
         let extra_inst_use = block.instructions.iter().any(|candidate| {
             candidate.id != inst_id
                 && Some(candidate.id) != allowed_consumer
@@ -760,8 +773,8 @@ pub(super) fn find_backward_spill_load_chain(
                         semantic_argument: binding.semantic.argument,
                         scalar_type: binding.semantic.scalar_type,
                         class: param_reg.class,
-                        excluded_regs: &step_regs,
-                        excluded_insts: &step_insts,
+                        excluded_regs: step_regs_slice,
+                        excluded_insts: step_insts_slice,
                         already_elided,
                     })
                 else {
@@ -780,8 +793,9 @@ pub(super) fn find_backward_spill_load_chain(
         if let Some(rewrite) = step_rewrite {
             binding_rewrite = Some(rewrite);
         }
-        dead_ids.push(inst_id);
-        dead_regs.push(reg);
+        dead_ids[dead_len as usize] = inst_id;
+        dead_regs[dead_len as usize] = reg;
+        dead_len += 1;
     }
     Some(BackwardLoadChain {
         source_slot,
@@ -789,6 +803,7 @@ pub(super) fn find_backward_spill_load_chain(
         def_pos,
         dead_ids,
         dead_regs,
+        dead_len,
         binding_rewrite,
     })
 }
@@ -879,8 +894,7 @@ pub(super) struct SameSlotElisionContext<'a> {
     pub(super) window_uses: &'a [WindowUse],
     pub(super) dominance: &'a super::super::BlockDominance,
     pub(super) victim_dead_after_spill: bool,
-    pub(super) mem_bits: &'a [u64],
-    pub(super) call_bits: &'a [u64],
+    pub(super) effect_bits: &'a [InstEffectWord],
     pub(super) origin_index_table:
         Option<selected_instructions::compaction::OriginInstructionIndex>,
     pub(super) settlement_blocks_table: Option<Vec<bool>>,
@@ -904,8 +918,7 @@ pub(super) fn plan_same_slot_elisions(
         window_uses,
         dominance,
         victim_dead_after_spill,
-        mem_bits,
-        call_bits,
+        effect_bits,
         mut origin_index_table,
         mut settlement_blocks_table,
     } = context;
@@ -977,14 +990,9 @@ pub(super) fn plan_same_slot_elisions(
         let Some(accesses) = classified.get(slot_idx) else {
             continue;
         };
-        let Some(chain) = find_forward_spill_store_chain(
-            function,
-            block_index,
-            use_pos,
-            victim,
-            mem_bits,
-            call_bits,
-        ) else {
+        let Some(chain) =
+            find_forward_spill_store_chain(function, block_index, use_pos, victim, effect_bits)
+        else {
             continue;
         };
         if chain.target_slot != load_slot {
@@ -994,7 +1002,7 @@ pub(super) fn plan_same_slot_elisions(
             function.blocks[block_index]
                 .instructions
                 .get(a_idx)
-                .is_some_and(|inst| chain.chain_ids.contains(&inst.id))
+                .is_some_and(|inst| chain.chain_ids().contains(&inst.id))
         });
         if touches_anchor {
             continue;
@@ -1027,14 +1035,14 @@ pub(super) fn plan_same_slot_elisions(
             function,
             block_index,
             origins,
-            &chain.chain_ids,
-            &chain.dead_regs,
+            chain.chain_ids(),
+            chain.dead_regs(),
             victim,
             victim_rebound_at_block_start,
         ) {
             continue;
         }
-        for id in chain.chain_ids {
+        for &id in chain.chain_ids() {
             push_unique_indexed(
                 &mut assignment.elided_instructions,
                 &mut elided_instruction_slots,
@@ -1082,8 +1090,7 @@ pub(super) fn plan_same_slot_elisions(
             victim_dead_after_spill,
             already_elided: &assignment.elided_instructions,
             protected_registers: &protected_replacement_regs,
-            mem_bits,
-            call_bits,
+            effect_bits,
         }) else {
             continue;
         };
@@ -1113,7 +1120,8 @@ pub(super) fn plan_same_slot_elisions(
             continue;
         }
         assignment.elided_stores.push(def_idx);
-        let dead_touches_victim = chain.dead_ids.iter().any(|&id| {
+        let dead_ids = chain.dead_ids();
+        let dead_touches_victim = dead_ids.iter().any(|&id| {
             function
                 .blocks
                 .instruction_index_in_block(block_index, id)
@@ -1124,7 +1132,7 @@ pub(super) fn plan_same_slot_elisions(
                         .any(|op| op.virtual_register == victim)
                 })
         });
-        let dead_touches_protected_origin = !chain.dead_ids.is_empty() && {
+        let dead_touches_protected_origin = !dead_ids.is_empty() && {
             let origins = origin_index.get_or_insert_with(|| {
                 selected_instructions::compaction::OriginInstructionIndex::from_function(function)
             });
@@ -1132,8 +1140,8 @@ pub(super) fn plan_same_slot_elisions(
                 function,
                 block_index,
                 origins,
-                &chain.dead_ids,
-                &chain.dead_regs,
+                dead_ids,
+                chain.dead_regs(),
                 victim,
                 victim_rebound_at_block_start,
             )
@@ -1147,10 +1155,10 @@ pub(super) fn plan_same_slot_elisions(
                         && function.blocks[block_index]
                             .instructions
                             .get(a_idx)
-                            .is_some_and(|inst| chain.dead_ids.contains(&inst.id))
+                            .is_some_and(|inst| dead_ids.contains(&inst.id))
                 });
         if !dead_touches_victim && !dead_touches_other_anchor && !dead_touches_protected_origin {
-            for id in chain.dead_ids {
+            for &id in dead_ids {
                 push_unique_indexed(
                     &mut assignment.elided_instructions,
                     &mut elided_instruction_slots,

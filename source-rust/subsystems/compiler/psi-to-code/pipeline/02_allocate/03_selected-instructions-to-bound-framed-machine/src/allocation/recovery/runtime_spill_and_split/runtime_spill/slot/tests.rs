@@ -279,7 +279,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
 
     // 3. When victim is NOT dead after spilling (retained uses exist), Direction B
     // must not rewrite the edge binding or elide inst 1.
-    let (mem_bits, call_bits) = build_inst_mem_and_call_bits(&function);
+    let effect_bits = build_inst_effect_bits(&function);
     let live_victim_chain = find_backward_spill_load_chain(&BackwardLoadChainInputs {
         function: &function,
         block_index: 1,
@@ -292,11 +292,10 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
         victim_dead_after_spill: false,
         already_elided: &[],
         protected_registers: &[],
-        mem_bits: &mem_bits,
-        call_bits: &call_bits,
+        effect_bits: &effect_bits,
     })
     .expect("chain found");
-    assert!(live_victim_chain.dead_ids.is_empty());
+    assert!(live_victim_chain.dead_ids().is_empty());
     assert_eq!(live_victim_chain.binding_rewrite, None);
 
     // 4. When victim IS dead after spilling, inst 1 is elided and rewritten to dominating r0,
@@ -313,11 +312,10 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
         victim_dead_after_spill: true,
         already_elided: &[],
         protected_registers: &[],
-        mem_bits: &mem_bits,
-        call_bits: &call_bits,
+        effect_bits: &effect_bits,
     })
     .expect("chain found");
-    assert_eq!(dead_victim_chain.dead_ids, vec![SelectedInstructionId(1)]);
+    assert_eq!(dead_victim_chain.dead_ids(), &[SelectedInstructionId(1)]);
     assert_eq!(
         dead_victim_chain.binding_rewrite,
         Some((VirtualRegisterId(1), VirtualRegisterId(0), victim))
@@ -335,11 +333,10 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
         victim_dead_after_spill: true,
         already_elided: &[],
         protected_registers: &[VirtualRegisterId(1)],
-        mem_bits: &mem_bits,
-        call_bits: &call_bits,
+        effect_bits: &effect_bits,
     })
     .expect("chain found");
-    assert!(protected_chain.dead_ids.is_empty());
+    assert!(protected_chain.dead_ids().is_empty());
     assert_eq!(protected_chain.binding_rewrite, None);
 }
 
