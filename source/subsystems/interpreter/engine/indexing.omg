@@ -101,7 +101,7 @@ machine admitted_operation(
 ) -> bool8 {
     transition {
         site.error != |codec|::CODEC_OK || site.crossing -> false,
-        site.tag == 139u8 -> site.place == 0 && |dispatch|::scalar_payload(semantic, site.payload_start, site.payload_end),
+        site.tag == 139u8 -> |dispatch|::supported_result(@site) && |dispatch|::scalar_payload(semantic, site.payload_start, site.payload_end),
         direct_operation(site.tag) -> {
             mutable call: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
             let callee: |wire|::ReadU64Result = |wire|::read_id(@mutable call, semantic);

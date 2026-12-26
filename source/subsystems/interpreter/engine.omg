@@ -1581,13 +1581,10 @@ machine exec_call_op(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
-    tag: u8,
-    has_sres: bool8,
-    sres_id: u64,
-    has_pres: bool8,
-    pres_id: u64
+    site: @|operations|::Operation
 ) -> OpOutcome
     requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    let tag: u8 = site.tag;
     let has_scalars: bool8 = tag != 41u8;
     let has_structs: bool8 = tag != 33u8;
     let operand: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
@@ -1640,7 +1637,9 @@ machine exec_call_op(
                             |dispatch|::resolve(
                                 got.val,
                                 contract.value,
-                                |dispatch|::CallShape { scalars: in_sc, structural: in_st, scalar_result: has_sres },
+                                |dispatch|::CallShape { scalars: in_sc, structural: in_st },
+                                semantic,
+                                site,
                                 @summary.counts,
                                 catalog_bufs
                             ),
@@ -1653,10 +1652,10 @@ machine exec_call_op(
                 false -> yield_op(RunEvent::Malformed { code: 91u8 }),
                 true -> {
                     let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                    frames_mut[fidx].has_scalar_result = has_sres;
-                    frames_mut[fidx].result_value_id = sres_id;
-                    frames_mut[fidx].has_struct_result = has_pres;
-                    frames_mut[fidx].result_place_id = pres_id;
+                    frames_mut[fidx].has_scalar_result = site.scalar.identity != 0;
+                    frames_mut[fidx].result_value_id = site.scalar.identity;
+                    frames_mut[fidx].has_struct_result = site.place != 0;
+                    frames_mut[fidx].result_place_id = site.place;
                     match push_call_frame(semantic, |st|::catalog_machines_prefix(catalog_bufs, mcount), stypes, vm, machine_id, in_sc, in_st, false) {
                         true -> pushed_op(),
                         false -> yield_op(RunEvent::Malformed { code: 92u8 })
