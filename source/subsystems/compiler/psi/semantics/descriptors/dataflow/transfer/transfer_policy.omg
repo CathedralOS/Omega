@@ -121,3 +121,32 @@ public machine validate_cleanup_sequence(
         }
     }
 }
+
+// Indirect-write transfer destination verdicts (`transfer.rs::TransferDestination`):
+// 0 = refused (fail closed), 1 = untracked family (zero tracked slots under slot kind),
+// 2 = resolved storage location.
+public const TRANSFER_DEST_REFUSED: u8 = 0u8;
+public const TRANSFER_DEST_UNTRACKED_FAMILY: u8 = 1u8;
+public const TRANSFER_DEST_RESOLVED: u8 = 2u8;
+
+// Port of `transfer.rs` unresolved indirect-write handling (#28528).
+// Under slot kinds that do not track view descriptors (such as `References`),
+// a borrowed block arrival with missing `arrival_backing` cannot modify any
+// tracked slot when the destination carries zero tracked slots. Writes with
+// tracked slots, view-tracking slot kinds, or unresolved inventories fail closed.
+public machine classify_unresolved_indirect_write(
+    has_resolved_indirect_storage: bool8,
+    slot_kind_tracks_views: bool8,
+    destination_tracked_slots_resolved: bool8,
+    destination_tracked_slot_count: u64
+) -> u8 {
+    transition has_resolved_indirect_storage {
+        true -> TRANSFER_DEST_RESOLVED,
+        false -> {
+            transition (!slot_kind_tracks_views) && destination_tracked_slots_resolved && destination_tracked_slot_count == 0u64 {
+                true -> TRANSFER_DEST_UNTRACKED_FAMILY,
+                false -> TRANSFER_DEST_REFUSED
+            }
+        }
+    }
+}

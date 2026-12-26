@@ -1,0 +1,576 @@
+// Fine-grained semantic verifier wrappers composing `ownership_and_sync_verifier`,
+// `callables_packages_and_content_verifier`, linear-token CFG flow analysis,
+// bounded integer bound-rule checks, and mathematical integer proof-arena checks
+// behind `psi_verify`'s `AspectVerifyOutcome` contract.
+
+use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as ownership_sync;
+use {psi_ownership_and_sync_verifier}/refusals.omg as ownership_refusals;
+use {psi_ownership_and_sync_verifier}/pillars/affine_verifier.omg;
+use {psi_ownership_and_sync_verifier}/pillars/sync_and_borrows_verifier.omg;
+use {psi_callables_packages_and_content_verifier}/callables_packages_and_content_verifier.omg as cpc_refusals;
+use {psi_callables_packages_and_content_verifier}/pillars/callables_verifier.omg;
+use {psi_callables_packages_and_content_verifier}/pillars/packages_and_supply_verifier.omg;
+use {psi_callables_packages_and_content_verifier}/pillars/membership_and_content_verifier.omg;
+use {plain_affine}/permissions.omg as affine_permissions;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as transferred_moves;
+use {partial_affine}/partial_affine.omg as partial_core;
+use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
+use {partial_affine}/return_claims.omg as claim_catalog;
+use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
+use {sync_model}/token_wait.omg;
+use {psi_semantics_sync_linear}/linear.omg as sync_linear;
+use {psi_semantics_sync_linear}/flow.omg as sync_flow;
+use {psi_semantics_sync_linear}/flow_state.omg as sync_flow_state;
+use {psi_semantics_sync_linear}/flow_classification.omg as sync_flow_classification;
+use {psi_semantics_sync_linear}/verdict.omg as sync_verdict;
+use {suspension_loans}/suspension_loans.omg;
+use {native_borrows}/native_borrows.omg;
+use {psi_semantics_returned_addresses}/returned_addresses.omg;
+use {psi_semantics_shared_mutation}/inline_carriers.omg;
+use {psi_semantics_shared_mutation}/shared_mutation.omg;
+use {caller_matching}/caller_matching.omg;
+use {psi_semantics_boundary_access_permissions}/boundary_access_rules.omg as boundary_access;
+use {psi_semantics_boundary_invocations}/boundary.omg as boundary_invocations;
+use {boundary_results}/boundary_results.omg;
+use {psi_semantics_package_opening}/versions.omg as package_versions;
+use {psi_semantics_package_restoration}/fields.omg as restoration_fields;
+use {psi_semantics_package_restoration}/restoration.omg as restoration_homes;
+use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as package_owned;
+use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as content_intervals;
+use {content_quotient_opacity}/content_quotient_opacity.omg as quotient_opacity;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
+use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as content_shape;
+use {bounded_vocabulary_and_bound_rules}/vocabulary_and_bound_rules.omg as bound_rules;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as math_remap;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as math_int;
+use refusals.omg;
+
+public const BOUNDED_RULE_ERR_MAGNITUDE_OVERFLOW: u8 = 1u8;
+public const BOUNDED_RULE_ERR_ORIENTATION_MISMATCH: u8 = 2u8;
+public const BOUNDED_RULE_ERR_LEDGER_BOUNDARY: u8 = 3u8;
+public const BOUNDED_RULE_ERR_CITED_RULE_REJECTED: u8 = 4u8;
+public const BOUNDED_RULE_ERR_REMAINDER_CLASS_INVALID: u8 = 5u8;
+
+machine map_ownership_outcome(
+    outcome: |ownership_refusals|::PillarVerifyOutcome
+) -> |refusals|::AspectVerifyOutcome {
+    match outcome {
+        |ownership_refusals|::PillarVerifyOutcome::Admitted -> |refusals|::AspectVerifyOutcome::Admitted,
+        |ownership_refusals|::PillarVerifyOutcome::Refused { reason } ->
+            |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::OwnershipAndSyncInvalid { code: |ownership_sync|::verifier_refusal_code(reason) }
+            }
+    }
+}
+
+machine map_cpc_outcome(
+    outcome: |cpc_refusals|::Verification
+) -> |refusals|::AspectVerifyOutcome {
+    match outcome {
+        |cpc_refusals|::Verification::Admitted -> |refusals|::AspectVerifyOutcome::Admitted,
+        |cpc_refusals|::Verification::Refused { reason } ->
+            |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::CallablePackageOrContentInvalid { code: reason.code, detail: reason.detail }
+            }
+    }
+}
+
+machine map_wait_failure(
+    failure: |sync_verdict|::PrivateWaitFailure
+) -> |refusals|::AspectVerifyOutcome {
+    match failure.failed {
+        false -> |refusals|::AspectVerifyOutcome::Admitted,
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::LinearSyncFlowInvalid { code: failure.cause }
+            }
+    }
+}
+
+// --- Ownership and linear-token synchronization verifier wrappers (8/8) ---
+
+public machine verify_affine_fences_and_permissions_aspect(
+    config: @|affine_verifier|::AffineFencesAndPermissionsScalarConfig,
+    perm_types: @[|affine_permissions|::TypePermDesc],
+    perm_children: @[u64]
+) -> |refusals|::AspectVerifyOutcome {
+    map_ownership_outcome(|ownership_sync|::verifier_verify_affine_fences_and_permissions_slices(config, perm_types, perm_children))
+}
+
+public machine verify_affine_moves_and_access_aspect(
+    config: @|affine_verifier|::AffineMovesAndAccessScalarConfig,
+    dom_matrix: @[bool8],
+    op_events: @[|transferred_moves|::OpEventRow],
+    moves: @[|transferred_moves|::MoveRow],
+    move_paths: @[u64]
+) -> |refusals|::AspectVerifyOutcome {
+    map_ownership_outcome(|ownership_sync|::verifier_verify_affine_moves_and_access_slices(config, dom_matrix, op_events, moves, move_paths))
+}
+
+public machine verify_affine_partial_and_shapes_aspect(
+    config: @|affine_verifier|::AffinePartialAndShapeScalarConfig,
+    partial_segments: @[|partial_core|::PathSeg],
+    partial_missing_paths: @[|partial_core|::PathSlice],
+    shape_types: @[|shape_transfers|::ShapeType],
+    shape_fields: @[|shape_transfers|::ShapeField],
+    shape_state_scratch: @mutable [u8],
+    shape_stack_idx_scratch: @mutable [u64],
+    shape_stack_cur_scratch: @mutable [u64],
+    domains: @[|shape_transfers|::DomainInfo],
+    domain_edges: @[|shape_transfers|::DomainReqEdge],
+    claimed_domains: @[u64],
+    supplied_domains: @[u64],
+    supplied_closure_scratch: @mutable [u64],
+    claim_closure_scratch: @mutable [u64],
+    out_routed_domains: @mutable [u64]
+) -> |refusals|::AspectVerifyOutcome {
+    map_ownership_outcome(|ownership_sync|::verifier_verify_affine_partial_and_shapes_slices(
+        config,
+        partial_segments,
+        partial_missing_paths,
+        shape_types,
+        shape_fields,
+        shape_state_scratch,
+        shape_stack_idx_scratch,
+        shape_stack_cur_scratch,
+        domains,
+        domain_edges,
+        claimed_domains,
+        supplied_domains,
+        supplied_closure_scratch,
+        claim_closure_scratch,
+        out_routed_domains
+    ))
+}
+
+public machine verify_affine_claim_catalog_aspect(
+    config: @|affine_verifier|::AffineClaimCatalogScalarConfig,
+    claim_path_pool: @[|partial_core|::PathSeg],
+    claim_path_spans: @mutable [|partial_core|::PathSlice],
+    return_bindings: @[|claim_catalog|::ReturnBinding],
+    catalog_seen_scratch: @mutable [u8]
+) -> |refusals|::AspectVerifyOutcome {
+    map_ownership_outcome(|ownership_sync|::verifier_verify_affine_claim_catalog_slices(
+        config,
+        claim_path_pool,
+        claim_path_spans,
+        return_bindings,
+        catalog_seen_scratch
+    ))
+}
+
+public machine verify_affine_cleanup_and_schedule_aspect(
+    config: @|affine_verifier|::AffineCleanupAndScheduleScalarConfig,
+    schedule_actions: @[|affine_schedule|::CleanupActionRow],
+    schedule_expected: @[|affine_schedule|::CleanupActionRow]
+) -> |refusals|::AspectVerifyOutcome {
+    map_ownership_outcome(|ownership_sync|::verifier_verify_affine_cleanup_and_schedule_slices(config, schedule_actions, schedule_expected))
+}
+
+public machine verify_linear_sync_aspect(
+    live_tokens: @[|token_wait|::LiveToken],
+    sites: @[|sync_linear|::TokenSiteMeta],
+    projections: @[|token_wait|::Projection],
+    interrupt_locks: @[|token_wait|::PlacePath],
+    wait_edges: @mutable [|token_wait|::WaitEdge]
+) -> |refusals|::AspectVerifyOutcome
+    requires live_tokens.length == sites.length {
+    map_ownership_outcome(|ownership_sync|::verifier_verify_linear_sync_slices(live_tokens, sites, projections, interrupt_locks, wait_edges))
+}
+
+public machine verify_suspension_loans_and_frontier_aspect(
+    config: @|sync_and_borrows_verifier|::SyncSuspensionScalarConfig,
+    loan_arg_path: @[|suspension_loans|::ArgPathSeg],
+    loan_births: @[|suspension_loans|::BirthNode],
+    loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
+    materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
+    birth_handles_scratch: @mutable [u64],
+    birth_emitted_scratch: @mutable [bool8],
+    parent_handles_scratch: @mutable [u64],
+    frontier_op_defs: @[u64],
+    frontier_op_uses: @[u64]
+) -> |refusals|::AspectVerifyOutcome {
+    map_ownership_outcome(|ownership_sync|::verifier_verify_suspension_loans_and_frontier_slices(
+        config,
+        loan_arg_path,
+        loan_births,
+        loan_surviving,
+        materialized_loans_scratch,
+        birth_handles_scratch,
+        birth_emitted_scratch,
+        parent_handles_scratch,
+        frontier_op_defs,
+        frontier_op_uses
+    ))
+}
+
+public machine verify_native_borrows_escape_and_shared_mutation_aspect(
+    config: @|sync_and_borrows_verifier|::SyncBorrowsAndSharedMutScalarConfig,
+    native_homes: @[|native_borrows|::HomeRow],
+    native_segments: @[|native_borrows|::SegmentRow],
+    returned_summary_header: @mutable |returned_addresses|::SummaryTableHeader,
+    returned_summaries: @mutable [|returned_addresses|::SummaryEntry],
+    returned_slots: @mutable [u64],
+    returned_bodies: @[|returned_addresses|::AddressReturnBody],
+    returned_active_scratch: @mutable [bool8],
+    returned_active_slots_scratch: @mutable [u64],
+    returned_edges_scratch: @mutable [|returned_addresses|::AddressCallEdge],
+    returned_discover_scratch: @mutable [u64],
+    returned_in_work_scratch: @mutable [bool8],
+    returned_queue_scratch: @mutable [u64],
+    shared_types: @[|shared_mutation|::SharedMutTypeRow],
+    shared_fields: @[|shared_mutation|::SharedMutFieldRow],
+    shared_mut_frames_scratch: @mutable [|shared_mutation|::MutFrame],
+    shared_mut_marks_scratch: @mutable [u8],
+    inline_carrier_types: @[|inline_carriers|::InlineCarrierTypeRow],
+    inline_carrier_fields: @[|inline_carriers|::InlineCarrierFieldRow]
+) -> |refusals|::AspectVerifyOutcome {
+    map_ownership_outcome(|ownership_sync|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
+        config,
+        native_homes,
+        native_segments,
+        returned_summary_header,
+        returned_summaries,
+        returned_slots,
+        returned_bodies,
+        returned_active_scratch,
+        returned_active_slots_scratch,
+        returned_edges_scratch,
+        returned_discover_scratch,
+        returned_in_work_scratch,
+        returned_queue_scratch,
+        shared_types,
+        shared_fields,
+        shared_mut_frames_scratch,
+        shared_mut_marks_scratch,
+        inline_carrier_types,
+        inline_carrier_fields
+    ))
+}
+
+// --- Callables, packages, and content verifier pillar wrappers ---
+
+public machine verify_caller_and_layout_aspect(
+    config: @|callables_verifier|::CallableCallerAndLayoutScalarConfig,
+    caller_static_args: @[u64],
+    caller_telescope: @[|caller_matching|::TelescopeParamRow],
+    caller_domains: @[|caller_matching|::DomainDeclRow],
+    caller_req_edges: @[u64],
+    caller_required_seeds: @[u64],
+    caller_delivered_seeds: @[u64],
+    caller_required_closure_scratch: @mutable [u64],
+    caller_delivered_closure_scratch: @mutable [u64]
+) -> |refusals|::AspectVerifyOutcome {
+    map_cpc_outcome(|callables_verifier|::verify_caller_and_layout(
+        config,
+        caller_static_args,
+        caller_telescope,
+        caller_domains,
+        caller_req_edges,
+        caller_required_seeds,
+        caller_delivered_seeds,
+        caller_required_closure_scratch,
+        caller_delivered_closure_scratch
+    ))
+}
+
+public machine verify_boundary_gates_aspect(
+    config: @|callables_verifier|::CallableBoundaryGatesScalarConfig,
+    boundary_inline_decls: @[|boundary_access|::InlineTypeDecl],
+    boundary_inline_scheduled_scratch: @mutable [u64],
+    boundary_witness_ops: @[|boundary_access|::WitnessOpRow],
+    invocation_completion_args: @[|boundary_invocations|::CompletionArgRow],
+    invocation_provider_choices: @[|boundary_invocations|::ProviderChoiceRow],
+    result_param_accesses: @[u64],
+    result_ref_outputs: @[|boundary_results|::BoundaryRefOutputRow],
+    result_deps: @[|boundary_results|::BoundaryDepRow],
+    result_provider_anchors: @[|boundary_results|::ProviderAnchorRow],
+    result_provider_origins: @[|boundary_results|::ProviderOriginRow]
+) -> |refusals|::AspectVerifyOutcome {
+    map_cpc_outcome(|callables_verifier|::verify_boundary_gates(
+        config,
+        boundary_inline_decls,
+        boundary_inline_scheduled_scratch,
+        boundary_witness_ops,
+        invocation_completion_args,
+        invocation_provider_choices,
+        result_param_accesses,
+        result_ref_outputs,
+        result_deps,
+        result_provider_anchors,
+        result_provider_origins
+    ))
+}
+
+public machine verify_opening_restoration_and_owned_aspect(
+    config: @|packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig,
+    opening_between_ops: @[|package_versions|::BetweenOpRow],
+    restoration_storage_uses: @[|restoration_fields|::StorageUseRow],
+    restoration_establish_sites: @[|restoration_homes|::EstablishSiteRow],
+    restoration_call_write_args: @[|restoration_homes|::CallWriteArgRow],
+    owned_reach_links: @[|package_owned|::ReachLink],
+    owned_seen_scratch: @mutable [bool8]
+) -> |refusals|::AspectVerifyOutcome {
+    map_cpc_outcome(|packages_and_supply_verifier|::verify_opening_restoration_and_owned(
+        config,
+        opening_between_ops,
+        restoration_storage_uses,
+        restoration_establish_sites,
+        restoration_call_write_args,
+        owned_reach_links,
+        owned_seen_scratch
+    ))
+}
+
+public machine verify_content_quotients_and_forwarding_aspect(
+    config: @|membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig,
+    interval_inputs: @[|content_intervals|::HalfOpenInterval],
+    interval_outputs: @[|content_intervals|::HalfOpenInterval],
+    opacity_nodes: @[|quotient_opacity|::QuotientTypeNode],
+    opacity_edges: @[u64],
+    opacity_visited_scratch: @mutable [bool8],
+    opacity_stack_scratch: @mutable [u64],
+    forwarding_entry_claims: @[|content_forwarding|::EntryClaimRow],
+    forwarding_ops: @[|content_forwarding|::ForwardingOp],
+    forwarding_blocks: @[|content_forwarding|::ForwardingBlockTerm],
+    shape_parent_operands: @[|content_shape|::OperandArg],
+    shape_inherited_memberships: @[|content_shape|::PathMembership],
+    shape_derived_memberships: @[|content_shape|::PathMembership],
+    shape_declared_memberships: @[|content_shape|::PathMembership]
+) -> |refusals|::AspectVerifyOutcome {
+    map_cpc_outcome(|membership_and_content_verifier|::verify_content_quotients_and_forwarding(
+        config,
+        interval_inputs,
+        interval_outputs,
+        opacity_nodes,
+        opacity_edges,
+        opacity_visited_scratch,
+        opacity_stack_scratch,
+        forwarding_entry_claims,
+        forwarding_ops,
+        forwarding_blocks,
+        shape_parent_operands,
+        shape_inherited_memberships,
+        shape_derived_memberships,
+        shape_declared_memberships
+    ))
+}
+
+// --- CFG linear-token synchronization flow wrappers ---
+
+public machine verify_linear_flow_summary_aspect(
+    summary: |sync_flow_state|::FlowSummaryMeta,
+    sites: @[|sync_flow_state|::FlowSite],
+    live_pool: @[|sync_flow_state|::FlowLiveToken],
+    projections: @[|token_wait|::Projection],
+    scope: u8,
+    installed_handlers: @[|token_wait|::PlacePath],
+    tokens_scratch: @mutable [|token_wait|::LiveToken],
+    edges_scratch: @mutable [|token_wait|::WaitEdge]
+) -> |refusals|::AspectVerifyOutcome {
+    map_wait_failure(|sync_flow|::verify_flow_summary(summary, sites, live_pool, projections, scope, installed_handlers, tokens_scratch, edges_scratch))
+}
+
+public machine verify_machine_linear_flow_aspect(
+    machine_index: u64,
+    machines: @[|sync_flow_state|::FlowMachineRow],
+    places: @[|sync_flow_state|::FlowPlaceRow],
+    type_rows: @[|sync_flow_classification|::FlowTypeRow],
+    carries_table: @[bool8],
+    blocks: @[|sync_flow_state|::FlowBlockRow],
+    operations: @[|sync_flow_state|::FlowOpRow],
+    arguments: @[|sync_flow_state|::FlowStructuralArg],
+    edges: @[|sync_flow_state|::FlowEdgeRow],
+    cleanups: @[|sync_flow_state|::FlowCleanupRow],
+    callbacks: @[u64],
+    boundaries: @[|sync_flow_state|::FlowBoundaryRow],
+    boundary_params: @[u64],
+    pending_bodies: @[u64],
+    imported_summaries: @[|sync_flow_state|::FlowSummaryMeta],
+    summaries: @[|sync_flow_state|::FlowSummaryMeta],
+    has_summary: @[bool8],
+    machine_offsets: @[u64],
+    task_offset: u64,
+    proj_pool: @mutable [|token_wait|::Projection],
+    proj_used: @mutable u64,
+    entry_metas: @mutable [|sync_flow_state|::FlowBlockEntryMeta],
+    entry_live: @mutable [|sync_flow_state|::FlowLiveToken],
+    entry_origins: @mutable [|sync_flow_state|::FlowOriginEntry],
+    entry_occupancy: @mutable [|sync_flow_state|::FlowOccupancyEntry],
+    work_live: @mutable [|sync_flow_state|::FlowLiveToken],
+    work_origins: @mutable [|sync_flow_state|::FlowOriginEntry],
+    work_fields: @mutable [|sync_flow_state|::FlowFieldEntry],
+    work_pools: @mutable [|sync_flow_state|::FlowTaskPoolEntry],
+    work_occupancy: @mutable [|sync_flow_state|::FlowOccupancyEntry],
+    temp_live: @mutable [|sync_flow_state|::FlowLiveToken],
+    actuals_scratch: @mutable [|token_wait|::PlacePath],
+    pending_queue: @mutable [u64],
+    out_live: @mutable [|sync_flow_state|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    out_sites: @mutable [|sync_flow_state|::FlowSite],
+    out_site_used: @mutable u64,
+    installed_handlers: @[|token_wait|::PlacePath],
+    tokens_scratch: @mutable [|token_wait|::LiveToken],
+    edges_scratch: @mutable [|token_wait|::WaitEdge]
+) -> |refusals|::AspectVerifyOutcome
+    requires machine_index < machines.length && machine_index < machine_offsets.length {
+    let summary: |sync_flow_state|::FlowSummaryMeta = |sync_flow|::analyze_machine_flow(
+        machine_index,
+        machines,
+        places,
+        type_rows,
+        carries_table,
+        blocks,
+        operations,
+        arguments,
+        edges,
+        cleanups,
+        callbacks,
+        boundaries,
+        boundary_params,
+        pending_bodies,
+        imported_summaries,
+        summaries,
+        has_summary,
+        machine_offsets,
+        task_offset,
+        proj_pool,
+        proj_used,
+        entry_metas,
+        entry_live,
+        entry_origins,
+        entry_occupancy,
+        work_live,
+        work_origins,
+        work_fields,
+        work_pools,
+        work_occupancy,
+        temp_live,
+        actuals_scratch,
+        pending_queue,
+        out_live,
+        out_live_used,
+        out_sites,
+        out_site_used
+    );
+    let scope: u8 = |sync_flow|::flow_invocation_scope(@out_sites[..], summary.site_start, summary.site_len);
+    verify_linear_flow_summary_aspect(summary, @out_sites[..], @out_live[..], @proj_pool[..], scope, installed_handlers, tokens_scratch, edges_scratch)
+}
+
+// --- Bounded and mathematical proof kernel verifier wrappers ---
+
+public data BoundedRuleCheckInput [copy] {
+    magnitude_negative: bool8;
+    magnitude_bit_length: u64;
+    magnitude_word_count: u64;
+    magnitude_word0: u64;
+    magnitude_word1: u64;
+    first_is_value: bool8;
+    second_matches_op: bool8;
+    second_is_value: bool8;
+    first_matches_op: bool8;
+    witness_def_count: u64;
+    semantic_len: u64;
+    assumption_len: u64;
+    max_cited_semantic: u64;
+    has_semantic_citations: bool8;
+    lower_bound_ledger: u64;
+    upper_bound_ledger: u64;
+    cited_rule_kind: u64;
+    is_math_remainder_zero: bool8;
+    is_multiple_remainder: bool8;
+}
+
+public machine verify_bounded_integer_bound_rules_aspect(
+    input: @BoundedRuleCheckInput
+) -> |refusals|::AspectVerifyOutcome {
+    let magnitude: |bound_rules|::FixedMagnitudeResult = |bound_rules|::decode_fixed_magnitude_limbs(
+        input.magnitude_negative,
+        input.magnitude_bit_length,
+        input.magnitude_word_count,
+        input.magnitude_word0,
+        input.magnitude_word1
+    );
+    let orientation: u64 = |bound_rules|::check_exact_definition_orientation(
+        input.first_is_value,
+        input.second_matches_op,
+        input.second_is_value,
+        input.first_matches_op
+    );
+    let ledger_status: u64 = |bound_rules|::check_correlated_ledger_boundaries(
+        input.witness_def_count,
+        input.semantic_len,
+        input.assumption_len,
+        input.max_cited_semantic,
+        input.has_semantic_citations,
+        input.lower_bound_ledger,
+        input.upper_bound_ledger
+    );
+    let cited_allowed: bool8 = |bound_rules|::is_cited_integer_bound_rule(input.cited_rule_kind);
+    let rem_class: u64 = |bound_rules|::classify_remainder_zero_rule(input.is_math_remainder_zero, input.is_multiple_remainder);
+    let failure_code: u8 = first_failure_code(magnitude.fits, orientation, ledger_status, cited_allowed, rem_class);
+    match failure_code == 0u8 {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::BoundedProofRuleInvalid { code: failure_code }
+            }
+    }
+
+    machine first_failure_code(
+        magnitude_fits: bool8,
+        orientation: u64,
+        ledger_status: u64,
+        cited_allowed: bool8,
+        rem_class: u64
+    ) -> u8 {
+        let step1: u8 = match !magnitude_fits {
+            true -> BOUNDED_RULE_ERR_MAGNITUDE_OVERFLOW,
+            false -> 0u8
+        };
+        let step2: u8 = match step1 == 0u8 && orientation == |bound_rules|::DEF_ORIENT_MISMATCH {
+            true -> BOUNDED_RULE_ERR_ORIENTATION_MISMATCH,
+            false -> step1
+        };
+        let step3: u8 = match step2 == 0u8 && ledger_status != |bound_rules|::LEDGER_OK {
+            true -> BOUNDED_RULE_ERR_LEDGER_BOUNDARY,
+            false -> step2
+        };
+        let step4: u8 = match step3 == 0u8 && !cited_allowed {
+            true -> BOUNDED_RULE_ERR_CITED_RULE_REJECTED,
+            false -> step3
+        };
+        match step4 == 0u8 && rem_class == 0u64 {
+            true -> BOUNDED_RULE_ERR_REMAINDER_CLASS_INVALID,
+            false -> step4
+        }
+    }
+}
+
+public machine verify_mathematical_integer_prefix_aspect(
+    arena: @mutable |math_int|::IntegerProofState,
+    terms: @[|math_terms|::TermNode],
+    decls: @[|math_terms|::Declaration]
+) -> |refusals|::AspectVerifyOutcome {
+    match |math_int|::valid_prefix(arena, terms, decls) {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::MathematicalProofInvalid { code: arena.status }
+            }
+    }
+}
+
+public machine verify_mathematical_integer_core_aspect(
+    arena: @mutable |math_int|::IntegerProofState,
+    terms: @mutable [|math_terms|::TermNode],
+    memo: @mutable [|math_remap|::RemapSlot],
+    work: @mutable [|math_terms|::RemapFrame],
+    decls: @mutable [|math_terms|::Declaration],
+    theory: @mutable |math_int|::IntegerTheory
+) -> |refusals|::AspectVerifyOutcome {
+    match |math_int|::ensure_integer_core(arena, terms, memo, work, decls, theory) {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::MathematicalProofInvalid { code: arena.status }
+            }
+    }
+}

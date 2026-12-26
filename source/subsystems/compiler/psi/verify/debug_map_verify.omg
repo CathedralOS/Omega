@@ -1,0 +1,510 @@
+// Module-bound and structural `PSIDBG\0\0` debug-map verification for `psi_verify`.
+// Wraps `{psi_artifact_wire}/debug_map.omg::decode_debug_map`, verifies machine
+// debug subjects against module machine IDs, and provides an allocation-free
+// streaming structural validator for `verify.omg` envelope inspection.
+
+use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/debug_map.omg;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {psi_declaration_encoding}/error.omg as codec_err;
+use {psi_declaration_encoding}/wire.omg as records;
+use {wire}/codec_bytes.omg as cb;
+use refusals.omg;
+
+machine machine_id_present(
+    known_machines: @[u64],
+    target_machine_id: u64
+) -> bool8 {
+    scan(known_machines, target_machine_id, 0u64)
+
+    machine scan(
+        known_machines: @[u64],
+        target_machine_id: u64,
+        index: u64
+    ) -> bool8
+        requires index <= known_machines.length
+        terminates by known_machines.length - index {
+        transition index == known_machines.length {
+            true -> false,
+            false ->
+                match known_machines[index] == target_machine_id {
+                    true -> true,
+                    false -> scan(known_machines, target_machine_id, index + 1u64)
+                }
+        }
+    }
+}
+
+machine verify_decoded_machine_subjects(
+    sites: @[|debug_map|::DebugSiteRecord],
+    known_machines: @[u64],
+    site_index: u64
+) -> |refusals|::AspectVerifyOutcome
+    requires site_index <= sites.length
+    terminates by sites.length - site_index {
+    transition site_index == sites.length {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false -> {
+            let site: |debug_map|::DebugSiteRecord = sites[site_index];
+            match site.subject.tag == |wire_loading|::DEBUG_SUBJECT_MACHINE {
+                false -> verify_decoded_machine_subjects(sites, known_machines, site_index + 1u64),
+                true ->
+                    match machine_id_present(known_machines, site.subject.primary_id) {
+                        true -> verify_decoded_machine_subjects(sites, known_machines, site_index + 1u64),
+                        false ->
+                            |refusals|::AspectVerifyOutcome::Refused {
+                                reason: |refusals|::VerifyRefusal::DebugMapUnknownMachine { machine_id: site.subject.primary_id }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Decodes and validates a `PSIDBG\0\0` section against an expected semantic
+// identity (when `require_semantic_match` is true) and checks that every
+// `DEBUG_SUBJECT_MACHINE` site references a machine present in `known_machines`.
+public machine verify_psidbg_section(
+    expected_semantic: |wire_loading|::TerminalPsiIdentity,
+    require_semantic_match: bool8,
+    debug_bytes: @[u8],
+    known_machines: @[u64],
+    files_out: @mutable [|debug_map|::DebugSourceFileRecord],
+    path_pool_out: @mutable [u8],
+    sites_out: @mutable [|debug_map|::DebugSiteRecord]
+) -> |refusals|::AspectVerifyOutcome {
+    let decoded: |debug_map|::DebugMapDecodeResult = |debug_map|::decode_debug_map(
+        expected_semantic,
+        require_semantic_match,
+        debug_bytes,
+        files_out,
+        path_pool_out,
+        sites_out
+    );
+    transition decoded.status != |debug_map|::DEBUG_MAP_OK {
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::DebugMapInvalid { status: decoded.status }
+            },
+        false -> {
+            transition decoded.sites_written > sites_out.length {
+                true ->
+                    |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::DebugMapInvalid { status: |debug_map|::DEBUG_MAP_ERR_OUTPUT_TOO_SMALL }
+                    },
+                false -> verify_decoded_machine_subjects(@sites_out[0u64..decoded.sites_written], known_machines, 0u64)
+            }
+        }
+    }
+}
+
+// Decodes the enclosing `PSIART` envelope and validates its `PSIDBG\0\0`
+// section if present. Artifacts without a debug section are admitted.
+public machine verify_artifact_debug_section(
+    artifact_bytes: @[u8],
+    expected_semantic: |wire_loading|::TerminalPsiIdentity,
+    require_semantic_match: bool8,
+    limits: |closed_module|::PsiLoadLimits,
+    known_machines: @[u64],
+    files_out: @mutable [|debug_map|::DebugSourceFileRecord],
+    path_pool_out: @mutable [u8],
+    sites_out: @mutable [|debug_map|::DebugSiteRecord]
+) -> |refusals|::AspectVerifyOutcome {
+    let env: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(artifact_bytes, limits);
+    transition env.status != |artifact_envelope|::ENV_OK {
+        true ->
+            match |artifact_envelope|::envelope_is_resource_refusal(env.status) {
+                true -> |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: env.status }
+                    },
+                false -> |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::EnvelopeMalformed { status: env.status }
+                    }
+            },
+        false -> {
+            transition !env.slices.has_debug {
+                true -> |refusals|::AspectVerifyOutcome::Admitted,
+                false -> {
+                    let start: u64 = env.slices.debug_start;
+                    let length: u64 = env.slices.debug_len;
+                    transition start > artifact_bytes.length || length > artifact_bytes.length - start {
+                        true ->
+                            |refusals|::AspectVerifyOutcome::Refused {
+                                reason: |refusals|::VerifyRefusal::DebugMapInvalid { status: |debug_map|::DEBUG_MAP_ERR_TRUNCATED }
+                            },
+                        false ->
+                            verify_psidbg_section(
+                                expected_semantic,
+                                require_semantic_match,
+                                @artifact_bytes[start..start + length],
+                                known_machines,
+                                files_out,
+                                path_pool_out,
+                                sites_out
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Bounds-checks the envelope debug slice range and runs the zero-allocation
+// structural `PSIDBG\0\0` validator.
+public machine verify_artifact_debug_slice(
+    artifact_bytes: @[u8],
+    debug_start: u64,
+    debug_len: u64
+) -> |refusals|::AspectVerifyOutcome {
+    transition debug_start > artifact_bytes.length || debug_len > artifact_bytes.length - debug_start {
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::DebugMapInvalid { status: |debug_map|::DEBUG_MAP_ERR_TRUNCATED }
+            },
+        false -> verify_psidbg_structural_slice(@artifact_bytes[debug_start..debug_start + debug_len])
+    }
+}
+
+data FileScanResult [copy] {
+    status: u8;
+    end_offset: u64;
+}
+
+data FileLenLookup [copy] {
+    found: bool8;
+    byte_len: u64;
+}
+
+machine scan_debug_files(
+    encoded: @[u8],
+    files_start: u64,
+    file_count: u64
+) -> FileScanResult {
+    let reader_init: |records|::WireReader = |records|::WireReader { offset: files_start };
+    mutable reader: |records|::WireReader = reader_init;
+    scan_loop(@mutable reader, encoded, file_count, 0u64, 0u32)
+
+    machine scan_loop(
+        reader: @mutable |records|::WireReader,
+        encoded: @[u8],
+        file_count: u64,
+        file_index: u64,
+        prev_id: u32
+    ) -> FileScanResult
+        requires file_index <= file_count
+        terminates by file_count - file_index {
+        transition file_index == file_count {
+            true -> FileScanResult { status: |debug_map|::DEBUG_MAP_OK, end_offset: reader.offset },
+            false -> {
+                let id_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                let origin_res: |records|::ReadU8Result = |records|::read_u8(reader, encoded);
+                let len_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+                let digest_rem: u64 = |records|::reader_remaining(reader, encoded);
+                transition {
+                    id_res.status != |codec_err|::CODEC_OK || origin_res.status != |codec_err|::CODEC_OK || len_res.status != |codec_err|::CODEC_OK || digest_rem < 32u64 ->
+                        FileScanResult {
+                            status: |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                            end_offset: 0u64
+                        },
+                    id_res.value == 0u32 -> FileScanResult {
+                            status: |debug_map|::DEBUG_MAP_ERR_ZERO_FILE_ID,
+                            end_offset: 0u64
+                        },
+                    file_index > 0u64 && id_res.value <= prev_id -> FileScanResult {
+                            status: |debug_map|::DEBUG_MAP_ERR_NON_CANONICAL_FILES,
+                            end_offset: 0u64
+                        },
+                    !|wire_loading|::debug_origin_tag_valid(origin_res.value) ->
+                        FileScanResult {
+                            status: |debug_map|::DEBUG_MAP_ERR_INVALID_ORIGIN_TAG,
+                            end_offset: 0u64
+                        },
+                    _ -> skip_digest_and_path(reader, encoded, file_count, file_index, id_res.value)
+                }
+            }
+        }
+    }
+
+    machine skip_digest_and_path(
+        reader: @mutable |records|::WireReader,
+        encoded: @[u8],
+        file_count: u64,
+        file_index: u64,
+        file_id: u32
+    ) -> FileScanResult
+        requires file_index < file_count
+        terminates by file_count - file_index {
+        let digest_off: u64 = reader.offset;
+        transition digest_off > encoded.length || encoded.length - digest_off < 32u64 || digest_off > 18446744073709551615u64 - 32u64 {
+            true -> FileScanResult {
+                    status: |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                    end_offset: 0u64
+                },
+            false -> {
+                reader.offset = digest_off + 32u64;
+                let path_len_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                transition path_len_res.status != |codec_err|::CODEC_OK {
+                    true -> FileScanResult {
+                            status: |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                            end_offset: 0u64
+                        },
+                    false -> {
+                        let path_len: u64 = path_len_res.value as u64;
+                        let path_start: u64 = reader.offset;
+                        transition path_start > encoded.length || path_len > encoded.length - path_start || path_start > 18446744073709551615u64 - path_len {
+                            true -> FileScanResult {
+                                    status: |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                                    end_offset: 0u64
+                                },
+                            false -> {
+                                let path_end: u64 = path_start + path_len;
+                                transition !|records|::is_valid_utf8_slice(@encoded[path_start..path_end]) {
+                                    true -> FileScanResult {
+                                            status: |debug_map|::DEBUG_MAP_ERR_INVALID_UTF8_PATH,
+                                            end_offset: 0u64
+                                        },
+                                    false -> {
+                                        reader.offset = path_end;
+                                        scan_loop(reader, encoded, file_count, file_index + 1u64, file_id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Re-scans the validated files region in O(1) extra memory to resolve a site's
+// `file_id` and its declared `byte_len`.
+machine lookup_validated_file_len(
+    encoded: @[u8],
+    files_start: u64,
+    file_count: u64,
+    target_file_id: u32
+) -> FileLenLookup {
+    mutable reader: |records|::WireReader = |records|::WireReader { offset: files_start };
+    find_loop(@mutable reader, encoded, file_count, 0u64, target_file_id)
+
+    machine find_loop(
+        reader: @mutable |records|::WireReader,
+        encoded: @[u8],
+        file_count: u64,
+        file_index: u64,
+        target_file_id: u32
+    ) -> FileLenLookup
+        requires file_index <= file_count
+        terminates by file_count - file_index {
+        transition file_index == file_count {
+            true -> FileLenLookup { found: false, byte_len: 0u64 },
+            false -> {
+                let id_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                let origin_res: |records|::ReadU8Result = |records|::read_u8(reader, encoded);
+                let len_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+                let digest_off: u64 = reader.offset;
+                transition id_res.status != |codec_err|::CODEC_OK || origin_res.status != |codec_err|::CODEC_OK || len_res.status != |codec_err|::CODEC_OK
+                        || digest_off > encoded.length || encoded.length - digest_off < 32u64 || digest_off > 18446744073709551615u64 - 32u64 {
+                    true -> FileLenLookup { found: false, byte_len: 0u64 },
+                    false -> {
+                        transition id_res.value == target_file_id {
+                            true -> FileLenLookup { found: true, byte_len: len_res.value },
+                            false -> {
+                                reader.offset = digest_off + 32u64;
+                                let path_len_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                                transition path_len_res.status != |codec_err|::CODEC_OK {
+                                    true -> FileLenLookup { found: false, byte_len: 0u64 },
+                                    false -> {
+                                        let path_len: u64 = path_len_res.value as u64;
+                                        let cur_off: u64 = reader.offset;
+                                        transition cur_off > encoded.length || path_len > encoded.length - cur_off || cur_off > 18446744073709551615u64 - path_len {
+                                            true -> FileLenLookup { found: false, byte_len: 0u64 },
+                                            false -> {
+                                                reader.offset = cur_off + path_len;
+                                                find_loop(reader, encoded, file_count, file_index + 1u64, target_file_id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_debug_sites(
+    encoded: @[u8],
+    files_start: u64,
+    file_count: u64,
+    sites_start: u64,
+    site_count: u64
+) -> u8 {
+    mutable reader: |records|::WireReader = |records|::WireReader { offset: sites_start };
+    let empty_subject: |debug_map|::DebugSubjectRecord = |debug_map|::DebugSubjectRecord { tag: 0u8, primary_id: 0u64, claim_id: 0u64 };
+    let status: u8 = scan_loop(@mutable reader, encoded, files_start, file_count, site_count, 0u64, empty_subject);
+    transition status != |debug_map|::DEBUG_MAP_OK {
+        true -> status,
+        false -> {
+            let trailing: u64 = |records|::reader_remaining(@reader, encoded);
+            match trailing == 0u64 {
+                true -> |debug_map|::DEBUG_MAP_OK,
+                false -> |debug_map|::DEBUG_MAP_ERR_TRAILING_BYTES
+            }
+        }
+    }
+
+    machine scan_loop(
+        reader: @mutable |records|::WireReader,
+        encoded: @[u8],
+        files_start: u64,
+        file_count: u64,
+        site_count: u64,
+        site_index: u64,
+        prev_subject: |debug_map|::DebugSubjectRecord
+    ) -> u8
+        requires site_index <= site_count
+        terminates by site_count - site_index {
+        transition site_index == site_count {
+            true -> |debug_map|::DEBUG_MAP_OK,
+            false -> {
+                let tag_res: |records|::ReadU8Result = |records|::read_u8(reader, encoded);
+                transition {
+                    tag_res.status != |codec_err|::CODEC_OK -> |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                    !|wire_loading|::debug_subject_tag_valid(tag_res.value) -> |debug_map|::DEBUG_MAP_ERR_INVALID_SUBJECT_TAG,
+                    _ -> read_site_tail(reader, encoded, files_start, file_count, site_count, site_index, prev_subject, tag_res.value)
+                }
+            }
+        }
+    }
+
+    machine read_site_tail(
+        reader: @mutable |records|::WireReader,
+        encoded: @[u8],
+        files_start: u64,
+        file_count: u64,
+        site_count: u64,
+        site_index: u64,
+        prev_subject: |debug_map|::DebugSubjectRecord,
+        subject_tag: u8
+    ) -> u8
+        requires site_index < site_count
+        terminates by site_count - site_index {
+        let primary_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+        transition {
+            primary_res.status != |codec_err|::CODEC_OK -> |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+            primary_res.value == 0u64 -> |debug_map|::DEBUG_MAP_ERR_ZERO_SUBJECT_ID,
+            _ -> {
+                let claim_res: |records|::ReadU64Result = match subject_tag == |wire_loading|::DEBUG_SUBJECT_CLAIM {
+                    true -> |records|::read_u64(reader, encoded),
+                    false -> |records|::ReadU64Result { status: |codec_err|::CODEC_OK, value: 0u64 }
+                };
+                transition {
+                    claim_res.status != |codec_err|::CODEC_OK -> |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                    subject_tag == |wire_loading|::DEBUG_SUBJECT_CLAIM && claim_res.value == 0u64 -> |debug_map|::DEBUG_MAP_ERR_ZERO_SUBJECT_ID,
+                    _ -> {
+                        let subject: |debug_map|::DebugSubjectRecord = |debug_map|::DebugSubjectRecord {
+                            tag: subject_tag,
+                            primary_id: primary_res.value,
+                            claim_id: claim_res.value
+                        };
+                        let file_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
+                        let start_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+                        let end_res: |records|::ReadU64Result = |records|::read_u64(reader, encoded);
+                        transition {
+                            file_res.status != |codec_err|::CODEC_OK || start_res.status != |codec_err|::CODEC_OK || end_res.status != |codec_err|::CODEC_OK ->
+                                |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                            site_index > 0u64 && !|debug_map|::debug_subject_less_than(prev_subject, subject) -> |debug_map|::DEBUG_MAP_ERR_NON_CANONICAL_SITES,
+                            file_res.value == 0u32 -> |debug_map|::DEBUG_MAP_ERR_ZERO_FILE_ID,
+                            _ -> {
+                                let lookup: FileLenLookup = lookup_validated_file_len(encoded, files_start, file_count, file_res.value);
+                                transition {
+                                    !lookup.found -> |debug_map|::DEBUG_MAP_ERR_UNKNOWN_FILE,
+                                    start_res.value > end_res.value || end_res.value > lookup.byte_len -> |debug_map|::DEBUG_MAP_ERR_INVALID_SPAN,
+                                    _ -> scan_loop(reader, encoded, files_start, file_count, site_count, site_index + 1u64, subject)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Allocation-free structural validator for `PSIDBG\0\0` bytes. Checks header,
+// file ordering, UTF-8 paths, site ordering, subject tags, file membership,
+// span bounds, and trailing bytes without any fixed-capacity scratch buffers.
+public machine verify_psidbg_structural_slice(
+    encoded: @[u8]
+) -> |refusals|::AspectVerifyOutcome {
+    let status: u8 = validate_structural(encoded);
+    match status == |debug_map|::DEBUG_MAP_OK {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::DebugMapInvalid { status: status }
+            }
+    }
+
+    machine validate_structural(
+        encoded: @[u8]
+    ) -> u8 {
+        transition encoded.length < |debug_map|::DEBUG_MAP_HEADER_BYTES {
+            true -> |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+            false -> {
+                let magic_ok: bool8 = encoded[0u64] == |debug_map|::DEBUG_MAP_MAGIC[0] && encoded[1u64] == |debug_map|::DEBUG_MAP_MAGIC[1] && encoded[2u64] == |debug_map|::DEBUG_MAP_MAGIC[2]
+                    && encoded[3u64] == |debug_map|::DEBUG_MAP_MAGIC[3] && encoded[4u64] == |debug_map|::DEBUG_MAP_MAGIC[4] && encoded[5u64] == |debug_map|::DEBUG_MAP_MAGIC[5]
+                    && encoded[6u64] == |debug_map|::DEBUG_MAP_MAGIC[6] && encoded[7u64] == |debug_map|::DEBUG_MAP_MAGIC[7];
+                let format_marker: u16 = |cb|::u16_from_le_bytes(encoded[8u64], encoded[9u64]);
+                let vocab_marker: u16 = |cb|::u16_from_le_bytes(encoded[10u64], encoded[11u64]);
+                transition {
+                    !magic_ok -> |debug_map|::DEBUG_MAP_ERR_INVALID_MAGIC,
+                    format_marker != |wire_loading|::DEBUG_MAP_FORMAT_MARKER -> |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_FORMAT,
+                    vocab_marker != |wire_loading|::CURRENT_VOCABULARY_MARKER -> |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_VOCABULARY,
+                    _ -> validate_tables(encoded)
+                }
+            }
+        }
+    }
+
+    machine validate_tables(
+        encoded: @[u8]
+    ) -> u8 {
+        mutable reader: |records|::WireReader = |records|::WireReader { offset: |debug_map|::DEBUG_MAP_HEADER_BYTES };
+        let file_count_res: |records|::ReadU32Result = |records|::read_u32(@mutable reader, encoded);
+        transition file_count_res.status != |codec_err|::CODEC_OK {
+            true -> |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+            false -> {
+                let file_count: u64 = file_count_res.value as u64;
+                let files_rem: u64 = |records|::reader_remaining(@reader, encoded);
+                transition file_count > files_rem / |debug_map|::DEBUG_FILE_MIN_WIRE_BYTES {
+                    true -> |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                    false -> {
+                        let files_start: u64 = reader.offset;
+                        let files_scan: FileScanResult = scan_debug_files(encoded, files_start, file_count);
+                        transition files_scan.status != |debug_map|::DEBUG_MAP_OK {
+                            true -> files_scan.status,
+                            false -> {
+                                reader.offset = files_scan.end_offset;
+                                let site_count_res: |records|::ReadU32Result = |records|::read_u32(@mutable reader, encoded);
+                                transition site_count_res.status != |codec_err|::CODEC_OK {
+                                    true -> |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                                    false -> {
+                                        let site_count: u64 = site_count_res.value as u64;
+                                        let sites_rem: u64 = |records|::reader_remaining(@reader, encoded);
+                                        transition site_count > sites_rem / |debug_map|::DEBUG_SITE_MIN_WIRE_BYTES {
+                                            true -> |debug_map|::DEBUG_MAP_ERR_TRUNCATED,
+                                            false -> scan_debug_sites(encoded, files_start, file_count, reader.offset, site_count)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

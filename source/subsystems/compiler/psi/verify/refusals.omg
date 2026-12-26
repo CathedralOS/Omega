@@ -45,6 +45,13 @@ public data VerifyRefusal [copy] {
     case PublicationReceiptInvalid;
     case PublicationMetadataInvalid;
     case MachineProvenanceInvalid;
+    case DebugMapInvalid(status: u8);
+    case DebugMapUnknownMachine(machine_id: u64);
+    case OwnershipAndSyncInvalid(code: u8);
+    case CallablePackageOrContentInvalid(code: u32, detail: u64);
+    case LinearSyncFlowInvalid(code: u8);
+    case BoundedProofRuleInvalid(code: u8);
+    case MathematicalProofInvalid(code: u8);
 }
 
 public data VerifiedArtifactSummary [copy] {
@@ -113,6 +120,13 @@ public const REFUSAL_PROOF_NODE: u8 = 35u8;
 public const REFUSAL_PUBLICATION_RECEIPT: u8 = 36u8;
 public const REFUSAL_PUBLICATION_METADATA: u8 = 37u8;
 public const REFUSAL_MACHINE_PROVENANCE: u8 = 38u8;
+public const REFUSAL_DEBUG_MAP_INVALID: u8 = 39u8;
+public const REFUSAL_DEBUG_MAP_UNKNOWN_MACHINE: u8 = 40u8;
+public const REFUSAL_OWNERSHIP_AND_SYNC: u8 = 41u8;
+public const REFUSAL_CALLABLE_PACKAGE_CONTENT: u8 = 42u8;
+public const REFUSAL_LINEAR_SYNC_FLOW: u8 = 43u8;
+public const REFUSAL_BOUNDED_PROOF_RULE: u8 = 44u8;
+public const REFUSAL_MATHEMATICAL_PROOF: u8 = 45u8;
 
 public machine refusal_code(
     reason: VerifyRefusal
@@ -155,6 +169,13 @@ public machine refusal_code(
         VerifyRefusal::ProofNodeVerificationFailed -> REFUSAL_PROOF_NODE,
         VerifyRefusal::PublicationReceiptInvalid -> REFUSAL_PUBLICATION_RECEIPT,
         VerifyRefusal::PublicationMetadataInvalid -> REFUSAL_PUBLICATION_METADATA,
-        VerifyRefusal::MachineProvenanceInvalid -> REFUSAL_MACHINE_PROVENANCE
+        VerifyRefusal::MachineProvenanceInvalid -> REFUSAL_MACHINE_PROVENANCE,
+        VerifyRefusal::DebugMapInvalid { .. } -> REFUSAL_DEBUG_MAP_INVALID,
+        VerifyRefusal::DebugMapUnknownMachine { .. } -> REFUSAL_DEBUG_MAP_UNKNOWN_MACHINE,
+        VerifyRefusal::OwnershipAndSyncInvalid { .. } -> REFUSAL_OWNERSHIP_AND_SYNC,
+        VerifyRefusal::CallablePackageOrContentInvalid { .. } -> REFUSAL_CALLABLE_PACKAGE_CONTENT,
+        VerifyRefusal::LinearSyncFlowInvalid { .. } -> REFUSAL_LINEAR_SYNC_FLOW,
+        VerifyRefusal::BoundedProofRuleInvalid { .. } -> REFUSAL_BOUNDED_PROOF_RULE,
+        VerifyRefusal::MathematicalProofInvalid { .. } -> REFUSAL_MATHEMATICAL_PROOF
     }
 }

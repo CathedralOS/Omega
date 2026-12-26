@@ -587,3 +587,27 @@ public machine test_unbounded_overlap_tracker_spans_past_4_segments()
         }
     }
 }
+
+public machine test_unresolved_indirect_write_untracked_family_and_fail_closed()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap {
+    // Resolved indirect storage stays Resolved regardless of slot kind or inventory.
+    assert_true(|ep|::classify_unresolved_indirect_write(true, false, false, 0u64) == |tp|::TRANSFER_DEST_RESOLVED);
+    assert_true(|ep|::classify_unresolved_indirect_write(true, true, true, 3u64) == |tp|::TRANSFER_DEST_RESOLVED);
+
+    // Positive (#28528): under non-view-tracking slot kind (`References`), an
+    // unresolved borrowed arrival writing a destination with zero tracked slots
+    // classifies as UntrackedFamily.
+    assert_true(|ep|::classify_unresolved_indirect_write(false, false, true, 0u64) == |tp|::TRANSFER_DEST_UNTRACKED_FAMILY);
+
+    // Negative twin A: destination carrying a tracked reference slot fails closed.
+    assert_true(|ep|::classify_unresolved_indirect_write(false, false, true, 1u64) == |tp|::TRANSFER_DEST_REFUSED);
+
+    // Negative twin B: view-tracking slot kind (`BorrowedStorage`) fails closed even
+    // when the destination carries zero tracked slots.
+    assert_true(|ep|::classify_unresolved_indirect_write(false, true, true, 0u64) == |tp|::TRANSFER_DEST_REFUSED);
+
+    // Negative twin C: unresolved tracked-slot inventory fails closed even under
+    // non-view-tracking slot kind and count zero.
+    assert_true(|ep|::classify_unresolved_indirect_write(false, false, false, 0u64) == |tp|::TRANSFER_DEST_REFUSED);
+}
