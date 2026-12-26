@@ -25,7 +25,7 @@ pub enum StructuralRecordStorage {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StructuralSumStorage {
     Target(LayoutApplicationId),
-    Resolved(Box<layout_plans::ConventionalSumGeometry>),
+    Resolved(std::sync::Arc<layout_plans::ConventionalSumGeometry>),
 }
 
 impl StructuralSumStorage {

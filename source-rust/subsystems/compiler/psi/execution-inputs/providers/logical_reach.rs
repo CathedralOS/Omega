@@ -1489,7 +1489,7 @@ pub fn admit_interpreted_providers(
 struct InvokedMachineSet {
     dense_bound: usize, // Exclusive upper bound for direct bitset indexing; capped at `4 * machines + 64`.
     dense_words: Vec<u64>, // Bitset for `MachineId::get() < dense_bound`.
-    overflow_slots: Option<Box<[u64]>>, // Open-addressed table for sparse IDs `>= dense_bound`; `0` is empty sentinel.
+    overflow_slots: Option<std::sync::Arc<[u64]>>, // Open-addressed table for sparse IDs `>= dense_bound`; `0` is empty sentinel.
     overflow_count: usize,
 }
 
@@ -1555,7 +1555,11 @@ impl InvokedMachineSet {
     fn clear(&mut self) {
         self.dense_words.fill(0);
         if self.overflow_count > 0 {
-            if let Some(slots) = &mut self.overflow_slots {
+            if let Some(slots) = self
+                .overflow_slots
+                .as_mut()
+                .and_then(std::sync::Arc::get_mut)
+            {
                 slots.fill(0);
             }
             self.overflow_count = 0;
@@ -1611,6 +1615,7 @@ impl InvokedMachineSet {
         let slots = self
             .overflow_slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("overflow invoked machine table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_machine_id_raw(raw) as usize) & slot_mask;
@@ -1629,7 +1634,7 @@ impl InvokedMachineSet {
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
             for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -1640,7 +1645,7 @@ impl InvokedMachineSet {
                 next_slots[slot_position] = existing;
             }
         }
-        self.overflow_slots = Some(next_slots);
+        self.overflow_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 

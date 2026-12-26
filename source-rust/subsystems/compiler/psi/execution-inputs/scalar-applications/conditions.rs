@@ -384,7 +384,7 @@ pub(crate) fn sorted_position_contains(positions: &[usize], position: usize) -> 
 #[derive(Default)]
 struct DenseOrOpenU64Set {
     dense_words: Vec<u64>, // Bitset for values `< DENSE_LIMIT` (65,536).
-    overflow_slots: Option<Box<[u64]>>, // Open-addressed table for values `>= DENSE_LIMIT`; `0` is empty sentinel (valid because overflow values are `>= 65,536`).
+    overflow_slots: Option<std::sync::Arc<[u64]>>, // Open-addressed table for values `>= DENSE_LIMIT`; `0` is empty sentinel (valid because overflow values are `>= 65,536`).
     overflow_count: usize,
 }
 
@@ -426,6 +426,7 @@ impl DenseOrOpenU64Set {
         let slots = self
             .overflow_slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("overflow u64 table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_u64_id(value) as usize) & slot_mask;
@@ -444,7 +445,7 @@ impl DenseOrOpenU64Set {
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
             for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
@@ -455,7 +456,7 @@ impl DenseOrOpenU64Set {
                 next_slots[slot_position] = existing;
             }
         }
-        self.overflow_slots = Some(next_slots);
+        self.overflow_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 

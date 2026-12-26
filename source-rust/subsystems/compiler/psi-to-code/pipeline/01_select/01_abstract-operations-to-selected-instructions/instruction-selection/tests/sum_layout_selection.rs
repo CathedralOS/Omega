@@ -123,7 +123,7 @@ fn authored_tag(
     sum.shape = StructuralTypeShape::TargetSum {
         fields: Vec::new(),
         cases,
-        storage: terminal_psi::StructuralSumStorage::Resolved(Box::new(
+        storage: terminal_psi::StructuralSumStorage::Resolved(std::sync::Arc::new(
             layout_plans::ConventionalSumGeometry {
                 storage: layout_plans::StorageGeometry {
                     byte_size: extent,
@@ -190,6 +190,7 @@ fn borrowed_storage_maps_each_case_to_its_own_payload_at_the_shared_offset() {
     else {
         unreachable!()
     };
+    let geometry = std::sync::Arc::make_mut(geometry);
     geometry.storage.byte_size = 2;
     geometry.payload_byte_offset = 1;
     for ((case, offsets), mut field) in cases
@@ -255,6 +256,7 @@ fn placing_an_entire_u32_payload_preserves_its_native_shape() {
     else {
         unreachable!()
     };
+    let geometry = std::sync::Arc::make_mut(geometry);
     geometry.storage = layout_plans::StorageGeometry {
         byte_size: 8,
         byte_alignment: 4,

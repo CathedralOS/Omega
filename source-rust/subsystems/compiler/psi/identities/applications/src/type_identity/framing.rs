@@ -8,7 +8,7 @@ pub(super) struct Reader<'a> {
     text: &'a str,                     // Full canonical identity slice being walked.
     position: usize,                   // Current byte offset in `text`; always on a UTF-8 boundary.
     pub(super) callable_regions: bool, // True inside `callable(...)` or callable-coordinate wrappers where region forms are permitted.
-    pub(super) erased_schema: Option<Box<super::ErasedSchema>>, // Populated when erasing schema regions to compare against a carrier.
+    pub(super) erased_schema: Option<super::ErasedSchema>, // Populated when erasing schema regions to compare against a carrier.
     projected_owners: Option<Vec<(usize, usize, Box<str>)>>, // Recorded `(start, end, replacement)` edits when stripping toolchain source digests.
 }
 

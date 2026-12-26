@@ -482,7 +482,7 @@ fn check_omitted_member_cleanup(authored_layout: bool) {
         StructuralTypeShape::TargetSum {
             fields,
             cases,
-            storage: terminal_psi::StructuralSumStorage::Resolved(Box::new(geometry)),
+            storage: terminal_psi::StructuralSumStorage::Resolved(std::sync::Arc::new(geometry)),
         }
     } else {
         StructuralTypeShape::Mixed { fields, cases }

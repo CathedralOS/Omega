@@ -1239,7 +1239,7 @@ fn two_case_sum() -> StructuralTypeDeclaration {
         shape: StructuralTypeShape::TargetSum {
             fields: vec![],
             cases,
-            storage: StructuralSumStorage::Resolved(Box::new(layout)),
+            storage: StructuralSumStorage::Resolved(std::sync::Arc::new(layout)),
         },
     }
 }
@@ -1272,7 +1272,7 @@ fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
         unreachable!()
     };
     cases[1].fields.clear();
-    layout.case_field_offsets[1].clear();
+    std::sync::Arc::make_mut(layout).case_field_offsets[1].clear();
     assert_eq!(sum_bytes_initialized(&types), Some(false));
 }
 
@@ -1287,6 +1287,7 @@ fn sum_bytes_interleave_shared_fields_with_variable_payloads() {
     else {
         unreachable!()
     };
+    let layout = std::sync::Arc::make_mut(layout);
     // Seven single bytes in the first case, then a shorter span list.
     // The shared byte and tag split both payloads into three runs.
     let integer = |id, bits| field(id, StructuralFieldType::Scalar(scalar(bits)), None);
@@ -1315,6 +1316,6 @@ fn sum_bytes_interleave_shared_fields_with_variable_payloads() {
         unreachable!()
     };
     // The last byte of the second case now aliases the tag.
-    layout.case_field_offsets[1][3] = 6;
+    std::sync::Arc::make_mut(layout).case_field_offsets[1][3] = 6;
     assert_eq!(sum_bytes_initialized(&types), Some(false));
 }

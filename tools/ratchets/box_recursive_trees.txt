@@ -23,16 +23,11 @@
 4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/layout.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/relaxation_record.rs
-1 source-rust/subsystems/compiler/psi/execution-inputs/providers/logical_reach.rs
-1 source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/conditions.rs
-1 source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/framing.rs
-1 source-rust/subsystems/compiler/psi/layouts/target_layouts.rs
 1 source-rust/subsystems/compiler/psi/machines/operations/operation_result.rs
 4 source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/term.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/unit_tests/level_worklists.rs
 3 source-rust/subsystems/compiler/psi/types/structural/fields.rs
-1 source-rust/subsystems/compiler/psi/types/structural/queries.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/postfix.rs
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection/product.rs
