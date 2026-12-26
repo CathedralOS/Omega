@@ -691,7 +691,7 @@ impl<'input> SideTableTyper<'input> {
 
         Some(CanonicalCallableBinder {
             binder_lifetime_count: binder_lifetimes.len(),
-            parameters,
+            parameters: parameters.into(),
             return_type,
         })
     }
@@ -886,7 +886,7 @@ impl<'input> SideTableTyper<'input> {
                     .collect();
                 CanonicalBinderType::Generic {
                     base,
-                    lifetimes: canonical_lifetimes,
+                    lifetimes: canonical_lifetimes.into(),
                     arguments: canonical_arguments,
                 }
             }

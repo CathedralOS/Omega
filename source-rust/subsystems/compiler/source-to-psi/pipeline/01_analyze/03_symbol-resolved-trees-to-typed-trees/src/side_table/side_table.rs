@@ -738,7 +738,7 @@ type DataVariantEntry<'input> = VariantDeclaration<&'input str>;
 struct VariantDeclaration<Name> {
     owner_symbol: u32,
     variant_name: Name,
-    fields: Vec<PayloadDeclaration<Name>>,
+    fields: std::sync::Arc<[PayloadDeclaration<Name>]>,
 }
 
 #[derive(Clone, Copy)]
@@ -755,7 +755,7 @@ struct OperatorMachine {
     symbol: Option<SymbolId>,
     machine_type: TypeId,
     private_declaration: Option<SourceSpan>,
-    domains: [Vec<SymbolId>; 2],
+    domains: [std::sync::Arc<[SymbolId]>; 2],
 }
 
 #[derive(Debug, Clone)]
@@ -829,7 +829,7 @@ struct TraitMethodEntry {
     signature_handle: syntax_trees::item::StateSignatureHandle,
     signature_type: TypeId,
     method_generic_owner: u32,
-    parameter_domains: Vec<Option<SymbolId>>,
+    parameter_domains: std::sync::Arc<[Option<SymbolId>]>,
     has_default: bool,
     effects: MethodEffects,
 }
@@ -898,10 +898,10 @@ struct TraitSchemaEntry {
     type_param_count: u32,
     lifetime_param_count: u32,
     declaration: ItemHandle,
-    parent_applications: Vec<TypeId>,
+    parent_applications: std::sync::Arc<[TypeId]>,
     refined_application: Option<TypeId>,
-    const_param_trait_requirements: Vec<(u32, SymbolId)>,
-    methods: Vec<TraitMethodEntry>,
+    const_param_trait_requirements: std::sync::Arc<[(u32, SymbolId)]>,
+    methods: std::sync::Arc<[TraitMethodEntry]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -915,7 +915,7 @@ enum LifetimeBinding {
 #[derive(Debug, Clone)]
 struct CallbackLifetimes {
     parameter_count: usize,
-    arguments: Vec<(usize, Vec<LifetimeBinding>)>,
+    arguments: std::sync::Arc<[(usize, std::sync::Arc<[LifetimeBinding]>)]>,
 }
 
 #[derive(Debug, Clone)]
@@ -923,7 +923,7 @@ struct ConformanceKeyEntry {
     lifetimes: CallbackLifetimes,
     trait_symbol: u32,
     alias_symbol: Option<SymbolId>,
-    argument_types: Vec<TypeId>,
+    argument_types: std::sync::Arc<[TypeId]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -939,9 +939,9 @@ enum ConformanceMemberIdentity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConformanceValueIdentity {
     trait_symbol: u32,
-    type_param_symbols: Vec<u32>,
-    argument_types: Vec<TypeId>,
-    members: Vec<(std::sync::Arc<str>, ConformanceMemberIdentity)>,
+    type_param_symbols: std::sync::Arc<[u32]>,
+    argument_types: std::sync::Arc<[TypeId]>,
+    members: std::sync::Arc<[(std::sync::Arc<str>, ConformanceMemberIdentity)]>,
 }
 
 #[derive(Debug, Clone)]
@@ -978,8 +978,8 @@ enum CanonicalBinderType {
     },
     Generic {
         base: std::sync::Arc<str>,
-        lifetimes: Vec<CanonicalLifetime>,
-        arguments: Vec<CanonicalBinderType>,
+        lifetimes: std::sync::Arc<[CanonicalLifetime]>,
+        arguments: std::sync::Arc<[CanonicalBinderType]>,
     },
     Other,
 }
@@ -987,7 +987,7 @@ enum CanonicalBinderType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CanonicalCallableBinder {
     binder_lifetime_count: usize,
-    parameters: Vec<CanonicalBinderType>,
+    parameters: std::sync::Arc<[CanonicalBinderType]>,
     return_type: CanonicalBinderType,
 }
 
@@ -1586,7 +1586,7 @@ impl<'input> SideTableTyper<'input> {
         }
         CallbackLifetimes {
             parameter_count,
-            arguments,
+            arguments: arguments.into(),
         }
     }
 

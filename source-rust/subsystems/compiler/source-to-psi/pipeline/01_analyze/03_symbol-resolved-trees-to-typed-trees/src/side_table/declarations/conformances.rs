@@ -60,7 +60,7 @@ impl<'input> SideTableTyper<'input> {
         if self.conformance_keys.iter().any(|existing| {
             existing.trait_symbol == trait_symbol
                 && existing.alias_symbol == alias_symbol
-                && existing.argument_types == lowered_trait_args
+                && existing.argument_types.as_ref() == lowered_trait_args.as_slice()
         }) {
             self.record_refusal(
                 TypeRefusalKind::ContractMismatch,
@@ -75,11 +75,13 @@ impl<'input> SideTableTyper<'input> {
                     .type_references
                     .type_reference_handles(conformance.trait_arguments),
             );
+            let shared_trait_args: std::sync::Arc<[TypeId]> =
+                std::sync::Arc::from(lowered_trait_args.as_slice());
             self.conformance_keys.push(ConformanceKeyEntry {
                 lifetimes,
                 trait_symbol,
                 alias_symbol,
-                argument_types: lowered_trait_args.clone(),
+                argument_types: std::sync::Arc::clone(&shared_trait_args),
             });
             if let Some(alias_sym) = alias_symbol {
                 let mut member_ids = Vec::new();
@@ -127,7 +129,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 member_ids.sort_by(|left, right| left.0.cmp(&right.0));
-                let type_param_symbols: Vec<u32> = self
+                let type_param_symbols: std::sync::Arc<[u32]> = self
                     .ast
                     .items
                     .type_parameters(conformance.type_parameters)
@@ -143,8 +145,8 @@ impl<'input> SideTableTyper<'input> {
                     ConformanceValueIdentity {
                         trait_symbol,
                         type_param_symbols,
-                        argument_types: lowered_trait_args.clone(),
-                        members: member_ids,
+                        argument_types: shared_trait_args,
+                        members: member_ids.into(),
                     },
                 );
             }
@@ -162,7 +164,7 @@ impl<'input> SideTableTyper<'input> {
                     None,
                 );
             }
-            for &(param_index, required) in &schema.const_param_trait_requirements {
+            for &(param_index, required) in schema.const_param_trait_requirements.iter() {
                 let Some(&reference) = trait_arg_handles.get(param_index as usize) else {
                     continue;
                 };
