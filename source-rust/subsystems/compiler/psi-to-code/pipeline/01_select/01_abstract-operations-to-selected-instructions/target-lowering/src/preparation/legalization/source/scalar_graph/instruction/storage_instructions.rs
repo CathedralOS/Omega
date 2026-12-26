@@ -417,8 +417,8 @@ pub(crate) fn project_subslice<'facts>(
                 *place,
                 source,
                 indices,
-                start.operand_value().ok_or(Error::custody())?,
-                end.operand_value().ok_or(Error::custody())?,
+                start.operand_value(),
+                end.operand_value(),
                 *length,
                 *obligation,
             ),
@@ -511,8 +511,8 @@ pub(crate) fn project_established_view<'facts>(
             end,
             obligation,
         } => terminal_psi::ElementViewRegion::RepresentationBytes {
-            start: start.operand_value().ok_or(Error::custody())?,
-            end: end.operand_value().ok_or(Error::custody())?,
+            start: start.operand_value(),
+            end: end.operand_value(),
             obligation: *obligation,
         },
     };
@@ -671,7 +671,7 @@ pub(crate) fn project_byte_access<'facts>(
             Ok(LegalizedScalarInstructionKind::ByteSequenceRead {
                 source: source.clone(),
                 indices: retained_indices(indices)?,
-                index: index.operand_value().ok_or(Error::custody())?,
+                index: index.operand_value(),
                 length: *length,
                 obligation: *obligation,
                 accepted_fact: accepted(*obligation)?,
@@ -786,7 +786,7 @@ pub(crate) fn project_element_view_read<'facts>(
     }
     Ok(Some(LegalizedScalarInstructionKind::ElementViewRead {
         source: source.clone(),
-        index: index.operand_value().ok_or(Error::custody())?,
+        index: index.operand_value(),
         length: *length,
         obligation: *obligation,
         accepted_fact: crate::preparation::legalization::obligations::retained_fact(

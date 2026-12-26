@@ -1,4 +1,4 @@
-// Target-lowered structural parameters and arguments, reference-custody roots and origins, byte/element view descriptors, and scalar/Boolean/integer expression trees.
+// Target-lowered structural parameters and arguments, reference-custody roots and origins, byte/element view descriptors, and flat scalar/Boolean/integer expressions.
 
 use crate::ScalarParameterLocation;
 use calling_conventions::{ValuePlacement, ValueShape};
@@ -10,8 +10,6 @@ use semantic_vocabulary::{
     StructuralFieldId, StructuralTypeId, ValueId,
 };
 use terminal_psi::StructuralPathSegment;
-
-mod expression_ops;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetStructuralParameter {
@@ -270,7 +268,7 @@ impl From<ValuePlacement> for TargetStructuralArgumentSource {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetByteView {
     Result {
         psi_operation: OperationId,
@@ -301,8 +299,8 @@ pub enum TargetByteView {
         place: PlaceId,
         source: terminal_psi::StructuralArgument,
         indices: Vec<crate::TargetStructuralRuntimeIndex>,
-        start: Box<TargetIntegerExpression>,
-        end: Box<TargetIntegerExpression>,
+        start: TargetIntegerOperand,
+        end: TargetIntegerOperand,
         length: ValueId,
         obligation: ObligationId,
     },
@@ -344,8 +342,8 @@ pub enum TargetElementView {
         place: PlaceId,
         source: terminal_psi::StructuralArgument,
         indices: Vec<crate::TargetStructuralRuntimeIndex>,
-        start: Box<TargetIntegerExpression>,
-        end: Box<TargetIntegerExpression>,
+        start: TargetIntegerOperand,
+        end: TargetIntegerOperand,
         length: ValueId,
         obligation: ObligationId,
     },
@@ -366,8 +364,8 @@ pub enum TargetElementViewRegion {
         obligation: ObligationId,
     },
     RepresentationBytes {
-        start: Box<TargetIntegerExpression>,
-        end: Box<TargetIntegerExpression>,
+        start: TargetIntegerOperand,
+        end: TargetIntegerOperand,
         obligation: ObligationId,
     },
 }
@@ -399,7 +397,7 @@ pub enum TargetScalarExpression {
         source_value: semantic_vocabulary::ValueId,
         source: terminal_psi::StructuralArgument,
         indices: Vec<crate::TargetStructuralRuntimeIndex>,
-        index: Box<TargetIntegerExpression>,
+        index: TargetIntegerOperand,
         length: semantic_vocabulary::ValueId,
         obligation: semantic_vocabulary::ObligationId,
         path: Vec<terminal_psi::StructuralPathSegment>,
@@ -423,7 +421,113 @@ impl TargetScalarExpression {
     }
 }
 
-#[derive(Debug)]
+/// Materialized boolean operand referencing an already-defined SSA value, not a nested recipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetBooleanOperand {
+    BlockParameter(TargetScalarBlockValue),
+    ScalarHome(crate::TargetUnitScalarHomeRequirement),
+    Immediate {
+        source_value: ValueId,
+        value: bool,
+    },
+    Parameter {
+        source_value: ValueId,
+        parameter_index: usize,
+        location: ScalarParameterLocation,
+    },
+}
+
+impl TargetBooleanOperand {
+    pub const fn operand_value(self) -> ValueId {
+        match self {
+            Self::BlockParameter(parameter) => parameter.value,
+            Self::ScalarHome(home) => home.source_value,
+            Self::Immediate { source_value, .. } | Self::Parameter { source_value, .. } => {
+                source_value
+            }
+        }
+    }
+}
+
+impl From<TargetBooleanOperand> for TargetBooleanExpression {
+    fn from(operand: TargetBooleanOperand) -> Self {
+        match operand {
+            TargetBooleanOperand::BlockParameter(parameter) => Self::BlockParameter(parameter),
+            TargetBooleanOperand::ScalarHome(home) => Self::ScalarHome(home),
+            TargetBooleanOperand::Immediate {
+                source_value,
+                value,
+            } => Self::Immediate {
+                source_value,
+                value,
+            },
+            TargetBooleanOperand::Parameter {
+                source_value,
+                parameter_index,
+                location,
+            } => Self::Parameter {
+                source_value,
+                parameter_index,
+                location,
+            },
+        }
+    }
+}
+
+/// Materialized integer operand referencing an already-defined SSA value, not a nested recipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetIntegerOperand {
+    BlockParameter(TargetScalarBlockValue),
+    ScalarHome(crate::TargetUnitScalarHomeRequirement),
+    Immediate {
+        source_value: ValueId,
+        value: IntegerValue,
+    },
+    Parameter {
+        source_value: ValueId,
+        parameter_index: usize,
+        location: ScalarParameterLocation,
+    },
+}
+
+impl TargetIntegerOperand {
+    pub const fn operand_value(self) -> ValueId {
+        match self {
+            Self::BlockParameter(parameter) => parameter.value,
+            Self::ScalarHome(home) => home.source_value,
+            Self::Immediate { source_value, .. } | Self::Parameter { source_value, .. } => {
+                source_value
+            }
+        }
+    }
+}
+
+impl From<TargetIntegerOperand> for TargetIntegerExpression {
+    fn from(operand: TargetIntegerOperand) -> Self {
+        match operand {
+            TargetIntegerOperand::BlockParameter(parameter) => Self::BlockParameter(parameter),
+            TargetIntegerOperand::ScalarHome(home) => Self::ScalarHome(home),
+            TargetIntegerOperand::Immediate {
+                source_value,
+                value,
+            } => Self::Immediate {
+                source_value,
+                value,
+            },
+            TargetIntegerOperand::Parameter {
+                source_value,
+                parameter_index,
+                location,
+            } => Self::Parameter {
+                source_value,
+                parameter_index,
+                location,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetBooleanExpression {
     BlockParameter(TargetScalarBlockValue),
     ScalarHome(crate::TargetUnitScalarHomeRequirement),
@@ -441,7 +545,7 @@ pub enum TargetBooleanExpression {
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
         indices: Vec<crate::TargetStructuralRuntimeIndex>,
-        index: Box<TargetIntegerExpression>,
+        index: TargetIntegerOperand,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
         path: Vec<terminal_psi::StructuralPathSegment>,
@@ -457,33 +561,33 @@ pub enum TargetBooleanExpression {
     },
     Not {
         psi_operation: OperationId,
-        operand: Box<TargetBooleanExpression>,
+        operand: TargetBooleanOperand,
     },
     Equal {
         psi_operation: OperationId,
-        left: Box<TargetBooleanExpression>,
-        right: Box<TargetBooleanExpression>,
+        left: TargetBooleanOperand,
+        right: TargetBooleanOperand,
     },
     IntegerEqual {
         psi_operation: OperationId,
         scalar_type: IntegerType,
         right_scalar_type: IntegerType,
-        left: Box<TargetIntegerExpression>,
-        right: Box<TargetIntegerExpression>,
+        left: TargetIntegerOperand,
+        right: TargetIntegerOperand,
     },
     IntegerLessThan {
         psi_operation: OperationId,
         scalar_type: IntegerType,
         right_scalar_type: IntegerType,
-        left: Box<TargetIntegerExpression>,
-        right: Box<TargetIntegerExpression>,
+        left: TargetIntegerOperand,
+        right: TargetIntegerOperand,
     },
     IntegerLessOrEqual {
         psi_operation: OperationId,
         scalar_type: IntegerType,
         right_scalar_type: IntegerType,
-        left: Box<TargetIntegerExpression>,
-        right: Box<TargetIntegerExpression>,
+        left: TargetIntegerOperand,
+        right: TargetIntegerOperand,
     },
     ByteSequencePredicate {
         psi_operation: OperationId,
@@ -499,7 +603,43 @@ pub enum TargetBooleanExpression {
     },
 }
 
-#[derive(Debug)]
+impl TargetBooleanExpression {
+    pub const fn as_operand(&self) -> Option<TargetBooleanOperand> {
+        match *self {
+            Self::BlockParameter(parameter) => {
+                Some(TargetBooleanOperand::BlockParameter(parameter))
+            }
+            Self::ScalarHome(home) => Some(TargetBooleanOperand::ScalarHome(home)),
+            Self::Immediate {
+                source_value,
+                value,
+            } => Some(TargetBooleanOperand::Immediate {
+                source_value,
+                value,
+            }),
+            Self::Parameter {
+                source_value,
+                parameter_index,
+                location,
+            } => Some(TargetBooleanOperand::Parameter {
+                source_value,
+                parameter_index,
+                location,
+            }),
+            Self::ElementViewRead { .. }
+            | Self::StructuralField { .. }
+            | Self::Not { .. }
+            | Self::Equal { .. }
+            | Self::IntegerEqual { .. }
+            | Self::IntegerLessThan { .. }
+            | Self::IntegerLessOrEqual { .. }
+            | Self::ByteSequencePredicate { .. }
+            | Self::ByteSequenceEqual { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetIntegerExpression {
     BlockParameter(TargetScalarBlockValue),
     ScalarHome(crate::TargetUnitScalarHomeRequirement),
@@ -508,7 +648,7 @@ pub enum TargetIntegerExpression {
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
         indices: Vec<crate::TargetStructuralRuntimeIndex>,
-        index: Box<TargetIntegerExpression>,
+        index: TargetIntegerOperand,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
     },
@@ -524,7 +664,7 @@ pub enum TargetIntegerExpression {
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
         indices: Vec<crate::TargetStructuralRuntimeIndex>,
-        index: Box<TargetIntegerExpression>,
+        index: TargetIntegerOperand,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
         path: Vec<terminal_psi::StructuralPathSegment>,
@@ -557,72 +697,85 @@ pub enum TargetIntegerExpression {
     },
     BitwiseNot {
         psi_operation: OperationId,
-        operand: Box<TargetIntegerExpression>,
+        operand: TargetIntegerOperand,
     },
     BitOp {
         psi_operation: OperationId,
         operation: semantic_vocabulary::ScalarBitOperation,
-        operand: Box<TargetIntegerExpression>,
+        operand: TargetIntegerOperand,
     },
     IntegerWiden {
         psi_operation: OperationId,
         source_type: IntegerType,
-        operand: Box<TargetIntegerExpression>,
+        operand: TargetIntegerOperand,
     },
     IntegerExactCast {
         psi_operation: OperationId,
         obligation: semantic_vocabulary::ObligationId,
         source_type: IntegerType,
-        operand: Box<TargetIntegerExpression>,
+        operand: TargetIntegerOperand,
     },
     BitwiseAnd {
         psi_operation: OperationId,
-        left: Box<TargetIntegerExpression>,
-        right: Box<TargetIntegerExpression>,
+        left: TargetIntegerOperand,
+        right: TargetIntegerOperand,
     },
     BitwiseOr {
         psi_operation: OperationId,
-        left: Box<TargetIntegerExpression>,
-        right: Box<TargetIntegerExpression>,
+        left: TargetIntegerOperand,
+        right: TargetIntegerOperand,
     },
     BitwiseXor {
         psi_operation: OperationId,
-        left: Box<TargetIntegerExpression>,
-        right: Box<TargetIntegerExpression>,
+        left: TargetIntegerOperand,
+        right: TargetIntegerOperand,
     },
     Shift {
         psi_operation: OperationId,
         policy: IntegerShiftPolicy,
         direction: IntegerShiftDirection,
         count_type: IntegerType,
-        value: Box<TargetIntegerExpression>,
-        count: Box<TargetIntegerExpression>,
+        value: TargetIntegerOperand,
+        count: TargetIntegerOperand,
     },
     Arithmetic {
         psi_operation: OperationId,
         arithmetic: IntegerArithmetic,
-        left: Box<TargetIntegerExpression>,
-        right: Box<TargetIntegerExpression>,
+        left: TargetIntegerOperand,
+        right: TargetIntegerOperand,
     },
     Trapping {
         psi_operation: OperationId,
         primitive: terminal_psi::TrappingIntegerPrimitive,
         operand_type: IntegerType,
-        left: Box<TargetIntegerExpression>,
-        right: Option<Box<TargetIntegerExpression>>,
+        left: TargetIntegerOperand,
+        right: Option<TargetIntegerOperand>,
     },
 }
 
 impl TargetIntegerExpression {
-    /// An operand consumes an already-defined value, not a new arithmetic
-    /// recipe. These carriers retain its identity without an old-body lookup.
-    pub const fn operand_value(&self) -> Option<ValueId> {
-        match self {
-            Self::Immediate { source_value, .. } | Self::Parameter { source_value, .. } => {
-                Some(*source_value)
+    pub const fn as_operand(&self) -> Option<TargetIntegerOperand> {
+        match *self {
+            Self::BlockParameter(parameter) => {
+                Some(TargetIntegerOperand::BlockParameter(parameter))
             }
-            Self::ScalarHome(home) => Some(home.source_value),
-            Self::BlockParameter(parameter) => Some(parameter.value),
+            Self::ScalarHome(home) => Some(TargetIntegerOperand::ScalarHome(home)),
+            Self::Immediate {
+                source_value,
+                value,
+            } => Some(TargetIntegerOperand::Immediate {
+                source_value,
+                value,
+            }),
+            Self::Parameter {
+                source_value,
+                parameter_index,
+                location,
+            } => Some(TargetIntegerOperand::Parameter {
+                source_value,
+                parameter_index,
+                location,
+            }),
             Self::ByteSequenceRead { .. }
             | Self::ByteSequenceLength { .. }
             | Self::ElementViewRead { .. }
@@ -638,6 +791,15 @@ impl TargetIntegerExpression {
             | Self::Shift { .. }
             | Self::Arithmetic { .. }
             | Self::Trapping { .. } => None,
+        }
+    }
+
+    /// An operand consumes an already-defined value, not a new arithmetic
+    /// recipe. These carriers retain its identity without an old-body lookup.
+    pub const fn operand_value(&self) -> Option<ValueId> {
+        match self.as_operand() {
+            Some(operand) => Some(operand.operand_value()),
+            None => None,
         }
     }
 }

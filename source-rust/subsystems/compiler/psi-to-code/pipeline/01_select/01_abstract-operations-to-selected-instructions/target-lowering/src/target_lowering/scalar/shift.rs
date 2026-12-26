@@ -47,8 +47,8 @@ pub(in crate::target_lowering::scalar) fn lower_shift(
             policy,
             direction,
             count_type,
-            value: Box::new(value.into_expression(value_id)),
-            count: Box::new(count.into_expression(count_id)),
+            value: value.into_operand(value_id)?,
+            count: count.into_operand(count_id)?,
         })),
     }
 }

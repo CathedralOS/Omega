@@ -10,8 +10,8 @@ use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, OperationId, ScalarType, ValueId,
 };
 use target_operations::{
-    ScalarParameterLocation, TargetBooleanExpression, TargetIntegerExpression,
-    TargetScalarExpression,
+    ScalarParameterLocation, TargetBooleanExpression, TargetBooleanOperand,
+    TargetIntegerExpression, TargetIntegerOperand, TargetScalarExpression,
 };
 
 pub(crate) fn scalar_shape(
@@ -143,28 +143,25 @@ pub(crate) fn negate_boolean(
         KnownScalar::Boolean(value) => {
             Ok(KnownScalar::BooleanRuntime(TargetBooleanExpression::Not {
                 psi_operation,
-                operand: Box::new(TargetBooleanExpression::Immediate {
+                operand: TargetBooleanOperand::Immediate {
                     source_value: operand_id,
                     value,
-                }),
+                },
             }))
         }
-        KnownScalar::BooleanRuntime(mut expression) => {
-            if allow_scalar_cleanup
-                && let TargetBooleanExpression::Not { operand, .. } = &mut expression
+        KnownScalar::BooleanRuntime(expression) => {
+            if allow_scalar_cleanup && let TargetBooleanExpression::Not { operand, .. } = expression
             {
-                let inner = std::mem::replace(
-                    &mut **operand,
-                    TargetBooleanExpression::Immediate {
-                        source_value: result,
-                        value: false,
-                    },
-                );
-                return Ok(KnownScalar::BooleanRuntime(inner));
+                return Ok(KnownScalar::BooleanRuntime(TargetBooleanExpression::from(
+                    operand,
+                )));
             }
+            let operand = expression
+                .as_operand()
+                .ok_or(LoweringError::ValueTypeMismatch(result))?;
             Ok(KnownScalar::BooleanRuntime(TargetBooleanExpression::Not {
                 psi_operation,
-                operand: Box::new(expression),
+                operand,
             }))
         }
         KnownScalar::Integer { .. } => Err(LoweringError::ValueTypeMismatch(result)),
@@ -180,20 +177,22 @@ pub(crate) fn equal_boolean(
     result: ValueId,
     allow_scalar_cleanup: bool,
 ) -> Result<KnownScalar, LoweringError> {
+    let boolean_operand = |id: ValueId, scalar: KnownScalar| match scalar {
+        KnownScalar::Boolean(value) => Ok(TargetBooleanOperand::Immediate {
+            source_value: id,
+            value,
+        }),
+        KnownScalar::BooleanRuntime(expression) => expression
+            .as_operand()
+            .ok_or(LoweringError::ValueTypeMismatch(result)),
+        KnownScalar::Integer { .. } => Err(LoweringError::ValueTypeMismatch(result)),
+    };
     if !allow_scalar_cleanup {
-        let boolean_expr = |id: ValueId, scalar: KnownScalar| match scalar {
-            KnownScalar::Boolean(value) => Ok(TargetBooleanExpression::Immediate {
-                source_value: id,
-                value,
-            }),
-            KnownScalar::BooleanRuntime(expression) => Ok(expression),
-            KnownScalar::Integer { .. } => Err(LoweringError::ValueTypeMismatch(result)),
-        };
         return Ok(KnownScalar::BooleanRuntime(
             TargetBooleanExpression::Equal {
                 psi_operation,
-                left: Box::new(boolean_expr(left_id, left)?),
-                right: Box::new(boolean_expr(right_id, right)?),
+                left: boolean_operand(left_id, left)?,
+                right: boolean_operand(right_id, right)?,
             },
         ));
     }
@@ -214,8 +213,12 @@ pub(crate) fn equal_boolean(
         (KnownScalar::BooleanRuntime(left), KnownScalar::BooleanRuntime(right)) => Ok(
             KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal {
                 psi_operation,
-                left: Box::new(left),
-                right: Box::new(right),
+                left: left
+                    .as_operand()
+                    .ok_or(LoweringError::ValueTypeMismatch(result))?,
+                right: right
+                    .as_operand()
+                    .ok_or(LoweringError::ValueTypeMismatch(result))?,
             }),
         ),
         _ => Err(LoweringError::ValueTypeMismatch(result)),
@@ -270,8 +273,8 @@ pub(crate) fn equal_integer(
                 psi_operation,
                 scalar_type: left_type,
                 right_scalar_type: right_type,
-                left: Box::new(left.into_expression(left_id)),
-                right: Box::new(right.into_expression(right_id)),
+                left: left.into_operand(left_id)?,
+                right: right.into_operand(right_id)?,
             },
         )),
     }
@@ -300,8 +303,8 @@ pub(crate) fn order_integer(
             }))
         }
         (left, right) => {
-            let left = Box::new(left.into_expression(left_id));
-            let right = Box::new(right.into_expression(right_id));
+            let left = left.into_operand(left_id)?;
+            let right = right.into_operand(right_id)?;
             Ok(KnownScalar::BooleanRuntime(if inclusive {
                 TargetBooleanExpression::IntegerLessOrEqual {
                     psi_operation,
@@ -339,12 +342,27 @@ impl KnownInteger {
             Self::Runtime(expression) => expression,
         }
     }
+
+    pub(crate) fn into_operand(
+        self,
+        source_value: ValueId,
+    ) -> Result<TargetIntegerOperand, LoweringError> {
+        match self {
+            Self::Immediate(value) => Ok(TargetIntegerOperand::Immediate {
+                source_value,
+                value,
+            }),
+            Self::Runtime(expression) => expression
+                .as_operand()
+                .ok_or(LoweringError::ValueTypeMismatch(source_value)),
+        }
+    }
 }
 
 pub(crate) fn unsigned_u64_endpoint<'a, E>(
     values: &'a ScalarValues<'_>,
     invalid: impl Fn() -> E + 'a,
-) -> impl Fn(ValueId) -> Result<Box<TargetIntegerExpression>, E> + 'a {
+) -> impl Fn(ValueId) -> Result<TargetIntegerOperand, E> + 'a {
     move |value| {
         let Some(KnownScalar::Integer {
             scalar_type,
@@ -356,7 +374,7 @@ pub(crate) fn unsigned_u64_endpoint<'a, E>(
         if scalar_type.sign() != IntegerSign::Unsigned || scalar_type.bits() != Some(64) {
             return Err(invalid());
         }
-        Ok(Box::new(known.into_expression(value)))
+        known.into_operand(value).map_err(|_| invalid())
     }
 }
 
@@ -370,27 +388,27 @@ mod tests {
         let left_id = ValueId::new(1).unwrap();
         let right_id = ValueId::new(2).unwrap();
         let result_id = ValueId::new(3).unwrap();
-        let runtime_bool = TargetBooleanExpression::Immediate {
+        let runtime_operand = TargetBooleanOperand::Immediate {
             source_value: left_id,
             value: true,
         };
+        let runtime_bool = TargetBooleanExpression::from(runtime_operand);
         let negated_runtime = KnownScalar::BooleanRuntime(TargetBooleanExpression::Not {
             psi_operation: operation,
-            operand: Box::new(runtime_bool.clone()),
+            operand: runtime_operand,
         });
 
-        // Double negation: `!!x -> x` folds only when `TargetScalarCleanup` is enabled.
-        let unfolded_not = negate_boolean(
-            left_id,
-            negated_runtime.clone(),
-            operation,
-            result_id,
-            false,
-        )
-        .unwrap();
+        // Double negation folds `!!x -> x` when `TargetScalarCleanup` is enabled,
+        // and rejects non-materialized recipe nesting when disabled.
         assert!(matches!(
-            unfolded_not,
-            KnownScalar::BooleanRuntime(TargetBooleanExpression::Not { .. })
+            negate_boolean(
+                left_id,
+                negated_runtime.clone(),
+                operation,
+                result_id,
+                false,
+            ),
+            Err(LoweringError::ValueTypeMismatch(id)) if id == result_id
         ));
         let folded_not =
             negate_boolean(left_id, negated_runtime, operation, result_id, true).unwrap();

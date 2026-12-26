@@ -67,11 +67,11 @@ pub use storage::{
 };
 pub use values::{
     CoreResidentAddressSource, CoreResidentValueSource, ReferenceRoot, TargetBooleanExpression,
-    TargetByteView, TargetElementView, TargetElementViewRegion, TargetIntegerExpression,
-    TargetReferenceOrigin, TargetReferenceOriginBase, TargetReferenceResult,
-    TargetScalarBlockValue, TargetScalarExpression, TargetScalarImmediate,
-    TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralParameter,
-    TargetViewExtent,
+    TargetBooleanOperand, TargetByteView, TargetElementView, TargetElementViewRegion,
+    TargetIntegerExpression, TargetIntegerOperand, TargetReferenceOrigin,
+    TargetReferenceOriginBase, TargetReferenceResult, TargetScalarBlockValue,
+    TargetScalarExpression, TargetScalarImmediate, TargetStructuralArgument,
+    TargetStructuralArgumentSource, TargetStructuralParameter, TargetViewExtent,
 };
 
 pub use arithmetic::{SaturatingCarrier, SaturatingOperation, TrappingForm, TrappingOperation};

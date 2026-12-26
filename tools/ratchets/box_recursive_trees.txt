@@ -67,7 +67,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/partition.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/topology.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/foreign_calls.rs
-35 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/operations/values.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/publication.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/selected_form_encoding.rs
 2 source-rust/subsystems/compiler/psi-to-code/verification/component-description/verification.rs

@@ -347,7 +347,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
         source_value: result.value,
         source: source.clone(),
         indices,
-        index: Box::new(index_value.into_expression(*index)),
+        index: index_value.into_operand(*index)?,
         length: *length,
         obligation: *obligation,
     };

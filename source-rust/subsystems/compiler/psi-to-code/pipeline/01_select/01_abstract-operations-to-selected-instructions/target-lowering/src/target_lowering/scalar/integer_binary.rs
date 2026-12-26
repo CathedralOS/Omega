@@ -7,7 +7,7 @@ use crate::target_lowering::control_flow::observations::ScalarValues;
 use crate::target_lowering::{IntegerOperandMismatchKind, LoweringError};
 use abstract_operations::{IntegerArithmetic, IntegerArithmeticOperator, IntegerOverflowPolicy};
 use semantic_vocabulary::{IntegerType, IntegerValue, ValueId};
-use target_operations::TargetIntegerExpression;
+use target_operations::{TargetIntegerExpression, TargetIntegerOperand};
 
 #[derive(Clone, Copy)]
 pub(crate) enum IntegerBinaryKind {
@@ -51,8 +51,8 @@ pub(crate) fn lower_integer_binary(
         }
         (left, right) => Ok(KnownInteger::Runtime(kind.expression(
             psi_operation,
-            left.into_expression(left_id),
-            right.into_expression(right_id),
+            left.into_operand(left_id)?,
+            right.into_operand(right_id)?,
         ))),
     }
 }
@@ -105,11 +105,9 @@ impl IntegerBinaryKind {
     fn expression(
         self,
         psi_operation: semantic_vocabulary::OperationId,
-        left: TargetIntegerExpression,
-        right: TargetIntegerExpression,
+        left: TargetIntegerOperand,
+        right: TargetIntegerOperand,
     ) -> TargetIntegerExpression {
-        let left = Box::new(left);
-        let right = Box::new(right);
         match self {
             Self::BitwiseAnd => TargetIntegerExpression::BitwiseAnd {
                 psi_operation,
