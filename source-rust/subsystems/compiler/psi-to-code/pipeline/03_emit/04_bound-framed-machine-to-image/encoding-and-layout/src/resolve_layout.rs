@@ -467,6 +467,8 @@ fn compute_from_source(
     let policy = select_policy_from_selected(&source.functions)?;
     let mut remaining = pre_layout.rows();
     let mut order_scratch = ordinary::OrdinaryOrderScratch::default();
+    let mut branch_effects = Vec::new();
+    let mut branch_reads = Vec::new();
     let mut pre_rows_buf = Vec::new();
     let mut alt_rows_buf = Vec::new();
     let mut fn_blocks_buf = Vec::new();
@@ -530,6 +532,8 @@ fn compute_from_source(
             policy,
             pre_layout.encoded(),
             &mut order_scratch,
+            &mut branch_effects,
+            &mut branch_reads,
         )?;
         fn_blocks_buf = function.blocks;
         pre_rows_buf = function_pre_rows.into_inner();
@@ -570,6 +574,8 @@ fn compute(
     let policy = encoding_admission::layout::geometry::select(&input.functions)?;
     let mut remaining = pre_layout.rows();
     let mut order_scratch = ordinary::OrdinaryOrderScratch::default();
+    let mut branch_effects = Vec::new();
+    let mut branch_reads = Vec::new();
     let mut functions = Vec::with_capacity(input.functions.len());
     for (index, function) in input.functions.iter().enumerate() {
         let count: usize = function
@@ -596,6 +602,8 @@ fn compute(
             policy,
             pre_layout.encoded(),
             &mut order_scratch,
+            &mut branch_effects,
+            &mut branch_reads,
         )?);
     }
     if !remaining.is_empty() {
