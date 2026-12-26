@@ -24,6 +24,51 @@ impl<Rows: Clone> std::ops::DerefMut for DeclarationTable<'_, Rows> {
     }
 }
 
+/// Slice-backed counterpart to [`DeclarationTable`]. Ordinary typing builds
+/// its own `Vec<Row>`; appended Build bodies borrow a frozen slice without
+/// copying and clone on write only if a local backfill appends.
+pub(super) struct DeclarationSlice<'input, Row: Clone>(pub(super) std::borrow::Cow<'input, [Row]>);
+
+impl<Row: Clone> Default for DeclarationSlice<'_, Row> {
+    fn default() -> Self {
+        Self(std::borrow::Cow::Owned(Vec::new()))
+    }
+}
+
+impl<'input, Row: Clone> DeclarationSlice<'input, Row> {
+    pub(super) fn from_owned(rows: Vec<Row>) -> Self {
+        Self(std::borrow::Cow::Owned(rows))
+    }
+
+    pub(super) fn from_borrowed(rows: &'input [Row]) -> Self {
+        Self(std::borrow::Cow::Borrowed(rows))
+    }
+
+    pub(super) fn to_arc(&self) -> std::sync::Arc<[Row]> {
+        std::sync::Arc::from(self.0.as_ref())
+    }
+
+    pub(super) fn push(&mut self, row: Row) {
+        self.0.to_mut().push(row);
+    }
+
+    pub(super) fn resize(&mut self, new_len: usize, value: Row) {
+        self.0.to_mut().resize(new_len, value);
+    }
+
+    pub(super) fn set(&mut self, index: usize, value: Row) {
+        self.0.to_mut()[index] = value;
+    }
+}
+
+impl<Row: Clone> std::ops::Deref for DeclarationSlice<'_, Row> {
+    type Target = [Row];
+
+    fn deref(&self) -> &[Row] {
+        &self.0
+    }
+}
+
 /// Offset + length slice into `BuildTypeDeclarations::name_pool`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct NameSpan {
@@ -79,7 +124,7 @@ impl<'input, Value: Copy> DeclarationNames<'input, Value> {
         &self,
         bytes: &mut String,
         interned: &mut FlatStrFnvMap<'input, NameSpan>,
-    ) -> Vec<(u32, NameSpan, Value)> {
+    ) -> std::sync::Arc<[(u32, NameSpan, Value)]> {
         debug_assert!(self.installed.is_empty());
         let mut names = self
             .local
@@ -89,7 +134,7 @@ impl<'input, Value: Copy> DeclarationNames<'input, Value> {
         names.sort_unstable_by(|left, right| {
             (left.0, left.1.slice(bytes)).cmp(&(right.0, right.1.slice(bytes)))
         });
-        names
+        std::sync::Arc::from(names)
     }
 
     fn installed_entry(&self, scope: u32, name: &str) -> Option<&'input (u32, NameSpan, Value)> {
@@ -167,34 +212,38 @@ impl<Name> VariantDeclaration<Name> {
 /// scratch, diagnostics or user syntax can enter the installed index.
 pub struct BuildTypeDeclarations {
     name_pool: std::sync::Arc<str>,
-    names: Vec<(u32, NameSpan)>,
-    fields: Vec<FieldDeclaration<NameSpan>>,
-    variants: Vec<VariantDeclaration<NameSpan>>,
-    machines: Vec<(u32, Option<SymbolId>, TypeId)>,
-    data_symbols_by_name: Vec<(u32, NameSpan, Option<u32>)>,
-    data_symbols_by_source_name: Vec<(u32, NameSpan, Option<u32>)>,
-    data_field_by_name: Vec<(u32, NameSpan, NamedField)>,
-    data_variant_by_name: Vec<(u32, NameSpan, usize)>,
-    root_by_symbol: Vec<ItemHandle>,
-    domains_by_source: FlatFnvMap<usize, Vec<SymbolId>>,
-    all_domain_items: Vec<ItemHandle>,
-    type_alias_items: Vec<ItemHandle>,
-    empty_data: Vec<TypeId>,
+    names: std::sync::Arc<[(u32, NameSpan)]>,
+    fields: std::sync::Arc<[FieldDeclaration<NameSpan>]>,
+    variants: std::sync::Arc<[VariantDeclaration<NameSpan>]>,
+    machines: std::sync::Arc<[(u32, Option<SymbolId>, TypeId)]>,
+    data_symbols_by_name: std::sync::Arc<[(u32, NameSpan, Option<u32>)]>,
+    data_symbols_by_source_name: std::sync::Arc<[(u32, NameSpan, Option<u32>)]>,
+    data_field_by_name: std::sync::Arc<[(u32, NameSpan, NamedField)]>,
+    data_variant_by_name: std::sync::Arc<[(u32, NameSpan, usize)]>,
+    root_by_symbol: std::sync::Arc<[ItemHandle]>,
+    domains_by_source: FlatFnvMap<usize, std::sync::Arc<[SymbolId]>>,
+    all_domain_items: std::sync::Arc<[ItemHandle]>,
+    type_alias_items: std::sync::Arc<[ItemHandle]>,
+    empty_data: std::sync::Arc<[TypeId]>,
     data_sources: FlatFnvMap<u32, SourceId>,
-    machine_satisfies: Vec<(
-        SymbolId,
-        SymbolId,
-        std::sync::Arc<str>,
-        Vec<TypeId>,
-        CallbackLifetimes,
-    )>,
-    callback_applications: Vec<(TypeReferenceHandle, Vec<TypeId>)>,
-    const_param_callable_requirements: Vec<(
-        u32,
-        u32,
-        typed_trees::side_table::TraitMethodId,
-        Vec<TypeId>,
-    )>,
+    machine_satisfies: std::sync::Arc<
+        [(
+            SymbolId,
+            SymbolId,
+            std::sync::Arc<str>,
+            std::sync::Arc<[TypeId]>,
+            CallbackLifetimes,
+        )],
+    >,
+    callback_applications: std::sync::Arc<[(TypeReferenceHandle, std::sync::Arc<[TypeId]>)]>,
+    const_param_callable_requirements: std::sync::Arc<
+        [(
+            u32,
+            u32,
+            typed_trees::side_table::TraitMethodId,
+            std::sync::Arc<[TypeId]>,
+        )],
+    >,
     data_field_by_position: FlatFnvMap<(u32, u32), usize>,
     data_variant_by_ordinal: FlatFnvMap<(u32, u32), usize>,
     data_variant_counts: FlatFnvMap<u32, u32>,
@@ -202,20 +251,20 @@ pub struct BuildTypeDeclarations {
     type_aliases: FlatFnvMap<u32, TypeReferenceHandle>,
     boolean_family: Option<SymbolId>,
     positive_widths: FlatFnvMap<u32, u32>,
-    conformance_owners: Vec<u32>,
+    conformance_owners: std::sync::Arc<[u32]>,
     attached_methods: AttachedMethods,
-    trait_schemas: Vec<TraitSchemaEntry>,
+    trait_schemas: std::sync::Arc<[TraitSchemaEntry]>,
     trait_schema_by_symbol: FlatFnvMap<u32, usize>,
-    conformance_keys: Vec<ConformanceKeyEntry>,
-    conformance_member_types: Vec<ConformanceMethod>,
+    conformance_keys: std::sync::Arc<[ConformanceKeyEntry]>,
+    conformance_member_types: std::sync::Arc<[ConformanceMethod]>,
     conformance_identities: FlatFnvMap<u32, ConformanceValueIdentity>,
     domain_carrier_types: FlatFnvMap<u32, TypeId>,
-    domain_index_param_symbols: FlatFnvMap<u32, Vec<Option<u32>>>,
+    domain_index_param_symbols: FlatFnvMap<u32, std::sync::Arc<[Option<u32>]>>,
     owner_lifetime_counts: FlatFnvMap<u32, u32>,
-    const_values_by_symbol: Vec<Option<u64>>,
-    const_symbols: Vec<bool>,
+    const_values_by_symbol: std::sync::Arc<[Option<u64>]>,
+    const_symbols: std::sync::Arc<[bool]>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
-    operator_machines: Vec<OperatorMachine>,
+    operator_machines: std::sync::Arc<[OperatorMachine]>,
     callback_generic_owners: FlatFnvMap<(u32, u32), u32>,
 }
 
@@ -233,7 +282,7 @@ impl BuildTypeDeclarations {
             .top_level_machines
             .iter()
             .map(|entry| Some((entry.item_slot?, entry.symbol, entry.signature)))
-            .collect::<Option<Vec<_>>>()?;
+            .collect::<Option<std::sync::Arc<[_]>>>()?;
         let mut pool_bytes = String::new();
         let mut pool_interned = FlatStrFnvMap::new();
         let names = typer
@@ -282,15 +331,15 @@ impl BuildTypeDeclarations {
             data_symbols_by_source_name,
             data_field_by_name,
             data_variant_by_name,
-            root_by_symbol: typer.root_by_symbol.clone(),
+            root_by_symbol: std::sync::Arc::from(typer.root_by_symbol.as_slice()),
             domains_by_source: typer.domains_by_source.clone(),
-            all_domain_items: typer.all_domain_items.clone(),
-            type_alias_items: typer.type_alias_items.clone(),
-            empty_data: typer.empty_data.clone(),
+            all_domain_items: typer.all_domain_items.to_arc(),
+            type_alias_items: typer.type_alias_items.to_arc(),
+            empty_data: typer.empty_data.to_arc(),
             data_sources: typer.data_sources.clone(),
-            machine_satisfies: typer.machine_satisfies.clone(),
-            callback_applications: typer.callback_applications.clone(),
-            const_param_callable_requirements: typer.const_param_callable_requirements.clone(),
+            machine_satisfies: typer.machine_satisfies.to_arc(),
+            callback_applications: typer.callback_applications.to_arc(),
+            const_param_callable_requirements: typer.const_param_callable_requirements.to_arc(),
             data_field_by_position: typer.data_field_by_position.clone(),
             data_variant_by_ordinal: typer.data_variant_by_ordinal.clone(),
             data_variant_counts: typer.data_variant_counts.clone(),
@@ -298,20 +347,20 @@ impl BuildTypeDeclarations {
             type_aliases: typer.type_aliases.clone(),
             boolean_family: typer.boolean_family,
             positive_widths: typer.positive_widths.clone(),
-            conformance_owners: typer.conformance_owners.clone(),
+            conformance_owners: typer.conformance_owners.to_arc(),
             attached_methods: typer.attached_methods.clone(),
-            trait_schemas: typer.trait_schemas.clone(),
+            trait_schemas: typer.trait_schemas.to_arc(),
             trait_schema_by_symbol: typer.trait_schema_by_symbol.clone(),
-            conformance_keys: typer.conformance_keys.clone(),
-            conformance_member_types: typer.conformance_member_types.clone(),
+            conformance_keys: typer.conformance_keys.to_arc(),
+            conformance_member_types: typer.conformance_member_types.to_arc(),
             conformance_identities: typer.conformance_identities.clone(),
             domain_carrier_types: typer.domain_carrier_types.clone(),
             domain_index_param_symbols: typer.domain_index_param_symbols.clone(),
             owner_lifetime_counts: typer.owner_lifetime_counts.clone(),
-            const_values_by_symbol: typer.const_values_by_symbol.clone(),
-            const_symbols: typer.const_symbols.clone(),
+            const_values_by_symbol: typer.const_values_by_symbol.to_arc(),
+            const_symbols: std::sync::Arc::from(typer.const_symbols.as_slice()),
             top_level_machine_by_symbol: typer.top_level_machine_by_symbol.clone(),
-            operator_machines: typer.operator_machines.clone(),
+            operator_machines: std::sync::Arc::from(typer.operator_machines.as_slice()),
             callback_generic_owners: typer.callback_generic_owners.clone(),
         })
     }
@@ -319,7 +368,7 @@ impl BuildTypeDeclarations {
     fn install<'input>(&'input self, typer: &mut SideTableTyper<'input>) -> Option<()> {
         let pool: &'input str = &self.name_pool;
         typer.data_names = FlatFnvMap::with_capacity(self.names.len());
-        for &(symbol, name) in &self.names {
+        for &(symbol, name) in self.names.iter() {
             typer.data_names.insert(symbol, name.slice(pool));
         }
         typer.data_fields = self
@@ -333,7 +382,7 @@ impl BuildTypeDeclarations {
             .map(|variant| variant.map_names(|name| name.slice(pool)))
             .collect();
         typer.top_level_machines.reserve(self.machines.len());
-        for &(slot, symbol, signature) in &self.machines {
+        for &(slot, symbol, signature) in self.machines.iter() {
             let handle = typer.dense_index.items.handle_at(slot as usize)?;
             let Item::Machine(declaration) = typer.ast.root_item(handle) else {
                 return None;
@@ -353,22 +402,17 @@ impl BuildTypeDeclarations {
         typer.data_field_by_name.installed_pool = pool;
         typer.data_variant_by_name.installed = &self.data_variant_by_name;
         typer.data_variant_by_name.installed_pool = pool;
-        typer.root_by_symbol = self.root_by_symbol.clone();
+        typer.root_by_symbol = self.root_by_symbol.to_vec();
         typer.domains_by_source =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.domains_by_source));
-        typer.all_domain_items =
-            DeclarationTable(std::borrow::Cow::Borrowed(&self.all_domain_items));
-        typer.type_alias_items =
-            DeclarationTable(std::borrow::Cow::Borrowed(&self.type_alias_items));
-        typer.empty_data = DeclarationTable(std::borrow::Cow::Borrowed(&self.empty_data));
+        typer.all_domain_items = DeclarationSlice::from_borrowed(&self.all_domain_items);
+        typer.type_alias_items = DeclarationSlice::from_borrowed(&self.type_alias_items);
+        typer.empty_data = DeclarationSlice::from_borrowed(&self.empty_data);
         typer.data_sources = DeclarationTable(std::borrow::Cow::Borrowed(&self.data_sources));
-        typer.machine_satisfies =
-            DeclarationTable(std::borrow::Cow::Borrowed(&self.machine_satisfies));
-        typer.callback_applications =
-            DeclarationTable(std::borrow::Cow::Borrowed(&self.callback_applications));
-        typer.const_param_callable_requirements = DeclarationTable(std::borrow::Cow::Borrowed(
-            &self.const_param_callable_requirements,
-        ));
+        typer.machine_satisfies = DeclarationSlice::from_borrowed(&self.machine_satisfies);
+        typer.callback_applications = DeclarationSlice::from_borrowed(&self.callback_applications);
+        typer.const_param_callable_requirements =
+            DeclarationSlice::from_borrowed(&self.const_param_callable_requirements);
         typer.data_field_by_position =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.data_field_by_position));
         typer.data_variant_by_ordinal =
@@ -379,17 +423,15 @@ impl BuildTypeDeclarations {
         typer.type_aliases = DeclarationTable(std::borrow::Cow::Borrowed(&self.type_aliases));
         typer.boolean_family = self.boolean_family;
         typer.positive_widths = DeclarationTable(std::borrow::Cow::Borrowed(&self.positive_widths));
-        typer.conformance_owners =
-            DeclarationTable(std::borrow::Cow::Borrowed(&self.conformance_owners));
+        typer.conformance_owners = DeclarationSlice::from_borrowed(&self.conformance_owners);
         typer.attached_methods =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.attached_methods));
-        typer.trait_schemas = DeclarationTable(std::borrow::Cow::Borrowed(&self.trait_schemas));
+        typer.trait_schemas = DeclarationSlice::from_borrowed(&self.trait_schemas);
         typer.trait_schema_by_symbol =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.trait_schema_by_symbol));
-        typer.conformance_keys =
-            DeclarationTable(std::borrow::Cow::Borrowed(&self.conformance_keys));
+        typer.conformance_keys = DeclarationSlice::from_borrowed(&self.conformance_keys);
         typer.conformance_member_types =
-            DeclarationTable(std::borrow::Cow::Borrowed(&self.conformance_member_types));
+            DeclarationSlice::from_borrowed(&self.conformance_member_types);
         typer.conformance_identities =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.conformance_identities));
         typer.domain_carrier_types =
@@ -398,10 +440,10 @@ impl BuildTypeDeclarations {
             DeclarationTable(std::borrow::Cow::Borrowed(&self.domain_index_param_symbols));
         typer.owner_lifetime_counts = self.owner_lifetime_counts.clone();
         typer.const_values_by_symbol =
-            DeclarationTable(std::borrow::Cow::Borrowed(&self.const_values_by_symbol));
-        typer.const_symbols = self.const_symbols.clone();
+            DeclarationSlice::from_borrowed(&self.const_values_by_symbol);
+        typer.const_symbols = self.const_symbols.to_vec();
         typer.top_level_machine_by_symbol = self.top_level_machine_by_symbol.clone();
-        typer.operator_machines = self.operator_machines.clone();
+        typer.operator_machines = self.operator_machines.to_vec();
         typer.callback_generic_owners =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.callback_generic_owners));
         Some(())

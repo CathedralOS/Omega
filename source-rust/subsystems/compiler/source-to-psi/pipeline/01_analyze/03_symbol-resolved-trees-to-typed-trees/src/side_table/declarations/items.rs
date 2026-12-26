@@ -401,7 +401,7 @@ impl<'input> SideTableTyper<'input> {
         }
         if owner_sym != 0 && !index_param_syms.is_empty() {
             self.domain_index_param_symbols
-                .insert(owner_sym, index_param_syms);
+                .insert(owner_sym, std::sync::Arc::from(index_param_syms));
         }
         if let Some(domain_sym) = symbol {
             for fact in self.ast.items.proof_facts(domain.facts) {

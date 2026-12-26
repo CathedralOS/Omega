@@ -80,6 +80,7 @@ impl<'input> SideTableTyper<'input> {
         let mut candidates = self
             .domains_by_source
             .get(source.0)
+            .map(std::sync::Arc::as_ref)
             .into_iter()
             .flatten()
             .filter_map(|&symbol| {
