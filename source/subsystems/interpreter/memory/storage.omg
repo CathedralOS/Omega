@@ -6539,6 +6539,31 @@ machine parent_case_id(
     parent_case_id_ref(@parent)
 }
 
+// Primitive operands spell a payload as Case, Field. Only structural
+// payloads keep that extra path segment in storage. Scalar constructors,
+// field operations and case arms all use CaseField on the sum itself.
+public machine primitive_cell_path(
+    vm: @InterpreterState,
+    root: u64,
+    path: PathKey
+) -> PathKey {
+    let count: u64 = path.len as u64;
+    transition {
+        count > MAX_PATH_DEPTH -> invalid_path(),
+        count < 2 || path_tag(path.tags, count - 1) != SEG_KIND_FIELD || path_tag(path.tags, count - 2) != SEG_KIND_CASE -> path,
+        _ -> {
+            mutable parent: PathKey = path;
+            parent.len = parent.len - 2;
+            parent.tags = parent.tags & path_tag_mask(parent.len);
+            let active: CaseLookupResult = case_get_ref(vm, root, @parent);
+            match active.found && active.case_id == path_id_at(@path, count - 2) {
+                true -> path_append(parent, SEG_KIND_CASE_FIELD, path_id_at(@path, count - 1)),
+                false -> invalid_path()
+            }
+        }
+    }
+}
+
 public machine field_place_type(
     field: @FieldMeta
 ) -> u64 {
