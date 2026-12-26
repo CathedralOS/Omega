@@ -141,7 +141,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         activity,
     )?;
     let filter_changed_bodies = pass_one_reuse
-        .is_some_and(|reuse| reuse.changed_machines.len() == elaboration.module.machines.len());
+        .is_some_and(|reuse| reuse.machine_count() == elaboration.module.machines.len());
     let skip_unchanged_non_scalar = pass_one_reuse.is_some_and(|reuse| {
         reuse.changed_cfg_or_non_scalar.len() == elaboration.module.machines.len()
             && reuse
@@ -158,7 +158,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             .filter(|(slot, _)| {
                 !filter_changed_bodies
                     || pass_one_reuse
-                        .and_then(|reuse| reuse.changed_machines.get(*slot).copied())
+                        .and_then(|reuse| reuse.machine_changed(*slot))
                         .unwrap_or(true)
             })
             .map(|(_, machine)| machine.id)
@@ -177,7 +177,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 requirements.binary_search(&machine.id).is_err()
                     && (!filter_changed_bodies
                         || pass_one_reuse
-                            .and_then(|reuse| reuse.changed_machines.get(*slot).copied())
+                            .and_then(|reuse| reuse.machine_changed(*slot))
                             .unwrap_or(true))
             })
             .map(|(_, machine)| machine.id)
@@ -408,10 +408,9 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
         if let Some(reuse) = pass_one_reuse
             && let Ok(slot) = usize::try_from(id.get() - 1)
-            && reuse.changed_structure.get(slot).copied() == Some(false)
-            && (reuse.changed_machines.get(slot).copied() == Some(false)
-                || machine.ranked_scc.is_none())
-            && let Some(reused) = reuse.structures.get(slot).and_then(|entry| entry.as_ref())
+            && reuse.structure_changed(slot) == Some(false)
+            && (reuse.machine_changed(slot) == Some(false) || machine.ranked_scc.is_none())
+            && let Some(reused) = reuse.structure_for(slot)
             && reused.types.len() == tables.values.len()
         {
             reused.join_plan.release_caches();

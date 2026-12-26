@@ -63,10 +63,7 @@ pub(crate) enum SealHintMode {
 struct VerifiedGoalEntry {
     goal_hash: u64,
     goal: Proposition,
-    used_assumptions: Vec<Proposition>,
-    used_assumption_hashes: Vec<u64>,
-    used_axioms: Vec<Proposition>,
-    used_axiom_hashes: Vec<u64>,
+    premises: super::HashedPremises,
 }
 
 const VERIFIED_GOAL_SHARDS: usize = 16;
@@ -124,25 +121,27 @@ impl VerifiedGoalTable {
             }
             if resolve_hypothesis_rows_hashed(
                 knowledge,
-                &entry.used_assumptions,
-                &entry.used_assumption_hashes,
+                entry.premises.assumptions(),
+                entry.premises.assumption_hashes(),
                 &hypotheses.assumptions,
                 &hypotheses.assumption_rows,
             )
             .is_some()
                 && resolve_hypothesis_rows_hashed(
                     knowledge,
-                    &entry.used_axioms,
-                    &entry.used_axiom_hashes,
+                    entry.premises.axioms(),
+                    entry.premises.axiom_hashes(),
                     &hypotheses.axioms,
                     &hypotheses.axiom_rows,
                 )
                 .is_some()
             {
-                return Some(
-                    need_premises
-                        .then(|| (entry.used_assumptions.clone(), entry.used_axioms.clone())),
-                );
+                return Some(need_premises.then(|| {
+                    (
+                        entry.premises.assumptions().to_vec(),
+                        entry.premises.axioms().to_vec(),
+                    )
+                }));
             }
         }
         None
@@ -165,20 +164,15 @@ impl VerifiedGoalTable {
         if entries.iter().any(|existing| {
             existing.goal_hash == goal_hash
                 && existing.goal == goal
-                && existing.used_assumptions == used_assumptions
-                && existing.used_axioms == used_axioms
+                && existing.premises.assumptions() == used_assumptions.as_slice()
+                && existing.premises.axioms() == used_axioms.as_slice()
         }) {
             return;
         }
-        let used_assumption_hashes = used_assumptions.iter().map(Self::hash_prop).collect();
-        let used_axiom_hashes = used_axioms.iter().map(Self::hash_prop).collect();
         entries.push(VerifiedGoalEntry {
             goal_hash,
             goal,
-            used_assumptions,
-            used_assumption_hashes,
-            used_axioms,
-            used_axiom_hashes,
+            premises: super::HashedPremises::new(used_assumptions, used_axioms),
         });
     }
 }
@@ -650,10 +644,7 @@ pub(crate) fn split_mixed_identity_conjunction(
 }
 
 pub(crate) struct VerifiedArrivalEvidence {
-    used_assumptions: Vec<Proposition>, // Compacted assumption propositions required for cache hit.
-    used_assumption_hashes: Vec<u64>,
-    used_axioms: Vec<Proposition>, // Compacted axiom propositions required for cache hit.
-    used_axiom_hashes: Vec<u64>,
+    premises: super::HashedPremises,
     proof: ArrivalProof,
 }
 
@@ -663,21 +654,8 @@ impl VerifiedArrivalEvidence {
         used_axioms: Vec<Proposition>,
         proof: ArrivalProof,
     ) -> Self {
-        use std::hash::BuildHasher;
-        let hasher = arena::BuildIndexHasher;
-        let used_assumption_hashes = used_assumptions
-            .iter()
-            .map(|prop| hasher.hash_one(prop) | 1)
-            .collect();
-        let used_axiom_hashes = used_axioms
-            .iter()
-            .map(|prop| hasher.hash_one(prop) | 1)
-            .collect();
         Self {
-            used_assumptions,
-            used_assumption_hashes,
-            used_axioms,
-            used_axiom_hashes,
+            premises: super::HashedPremises::new(used_assumptions, used_axioms),
             proof,
         }
     }
@@ -1224,10 +1202,7 @@ impl VerifiedArrivalEvidence {
         match self.proof {
             ArrivalProof::Verified(goal) => PassOneProofHint {
                 goal,
-                used_assumptions: self.used_assumptions,
-                used_assumption_hashes: self.used_assumption_hashes,
-                used_axioms: self.used_axioms,
-                used_axiom_hashes: self.used_axiom_hashes,
+                premises: self.premises,
                 payload: PassOneProofPayload::VerifiedOnly,
             },
             ArrivalProof::Retained {
@@ -1235,10 +1210,7 @@ impl VerifiedArrivalEvidence {
                 fact,
             } => PassOneProofHint {
                 goal: fact.proposition,
-                used_assumptions: self.used_assumptions,
-                used_assumption_hashes: self.used_assumption_hashes,
-                used_axioms: self.used_axioms,
-                used_axiom_hashes: self.used_axiom_hashes,
+                premises: self.premises,
                 payload: PassOneProofPayload::WithProof(proof_evidence),
             },
         }
@@ -1262,15 +1234,15 @@ impl VerifiedArrivalEvidence {
         }
         let assumption_rows = resolve_hypothesis_rows_hashed(
             knowledge,
-            &self.used_assumptions,
-            &self.used_assumption_hashes,
+            self.premises.assumptions(),
+            self.premises.assumption_hashes(),
             &hypotheses.assumptions,
             &hypotheses.assumption_rows,
         )?;
         let axiom_rows = resolve_hypothesis_rows_hashed(
             knowledge,
-            &self.used_axioms,
-            &self.used_axiom_hashes,
+            self.premises.axioms(),
+            self.premises.axiom_hashes(),
             &hypotheses.axioms,
             &hypotheses.axiom_rows,
         )?;
@@ -1566,10 +1538,10 @@ pub(crate) fn decide_indexed_with_arrivals(
         {
             let (retained_assumptions, retained_axioms) = admit_hint_propositions_pair(
                 Some(knowledge),
-                &hint.used_assumptions,
-                &hint.used_assumption_hashes,
-                &hint.used_axioms,
-                &hint.used_axiom_hashes,
+                hint.used_assumptions(),
+                hint.used_assumption_hashes(),
+                hint.used_axioms(),
+                hint.used_axiom_hashes(),
                 hypotheses,
                 goal,
                 !retain_verified,
@@ -1587,16 +1559,16 @@ pub(crate) fn decide_indexed_with_arrivals(
         }
         let assumption_rows = resolve_hypothesis_rows_hashed(
             Some(knowledge),
-            &hint.used_assumptions,
-            &hint.used_assumption_hashes,
+            hint.used_assumptions(),
+            hint.used_assumption_hashes(),
             &hypotheses.assumptions,
             &hypotheses.assumption_rows,
         );
         let axiom_rows = assumption_rows.and_then(|assumption_rows| {
             let axiom_rows = resolve_hypothesis_rows_hashed(
                 Some(knowledge),
-                &hint.used_axioms,
-                &hint.used_axiom_hashes,
+                hint.used_axioms(),
+                hint.used_axiom_hashes(),
                 &hypotheses.axioms,
                 &hypotheses.axiom_rows,
             )?;
@@ -1607,8 +1579,8 @@ pub(crate) fn decide_indexed_with_arrivals(
             if cache && let Some(entry) = verified_arrivals.get(slot) {
                 let mut cell = entry.lock().expect("verified arrival");
                 *cell = Some(VerifiedArrivalEvidence::new(
-                    hint.used_assumptions.clone(),
-                    hint.used_axioms.clone(),
+                    hint.used_assumptions().to_vec(),
+                    hint.used_axioms().to_vec(),
                     ArrivalProof::Verified(goal.clone()),
                 ));
             }
@@ -1617,13 +1589,13 @@ pub(crate) fn decide_indexed_with_arrivals(
         let PassOneProofPayload::WithProof(proof_evidence) = &hint.payload else {
             return None;
         };
-        let axioms = formed_observation_axioms(goal, &hint.used_axioms);
+        let axioms = formed_observation_axioms(goal, hint.used_axioms());
         let fact = verify_proof_evidence(
             context,
             id,
             obligation,
             goal,
-            &hint.used_assumptions,
+            hint.used_assumptions(),
             &axioms,
             proof_evidence,
         );
@@ -1637,8 +1609,8 @@ pub(crate) fn decide_indexed_with_arrivals(
         };
         Some(finish(
             evidence,
-            hint.used_assumptions.clone(),
-            hint.used_axioms.clone(),
+            hint.used_assumptions().to_vec(),
+            hint.used_axioms().to_vec(),
         ))
     };
     let concerns = Construct::Obligation(obligation);
@@ -2001,10 +1973,10 @@ pub(crate) fn decide_indexed_discharged(
                 if let Some(maybe_seal) = reusable_verified_or_seal {
                     if admit_hint_propositions_pair(
                         Some(knowledge),
-                        &hint.used_assumptions,
-                        &hint.used_assumption_hashes,
-                        &hint.used_axioms,
-                        &hint.used_axiom_hashes,
+                        hint.used_assumptions(),
+                        hint.used_assumption_hashes(),
+                        hint.used_axioms(),
+                        hint.used_axiom_hashes(),
                         hypotheses,
                         &goal,
                         true,
@@ -2018,16 +1990,16 @@ pub(crate) fn decide_indexed_discharged(
                 }
                 let assumption_rows = resolve_hypothesis_rows_hashed(
                     Some(knowledge),
-                    &hint.used_assumptions,
-                    &hint.used_assumption_hashes,
+                    hint.used_assumptions(),
+                    hint.used_assumption_hashes(),
                     &hypotheses.assumptions,
                     &hypotheses.assumption_rows,
                 );
                 let axiom_rows = assumption_rows.as_ref().and_then(|_| {
                     resolve_hypothesis_rows_hashed(
                         Some(knowledge),
-                        &hint.used_axioms,
-                        &hint.used_axiom_hashes,
+                        hint.used_axioms(),
+                        hint.used_axiom_hashes(),
                         &hypotheses.axioms,
                         &hypotheses.axiom_rows,
                     )
@@ -2063,13 +2035,13 @@ pub(crate) fn decide_indexed_discharged(
                 let PassOneProofPayload::WithProof(proof_evidence) = &hint.payload else {
                     return None;
                 };
-                let axioms = formed_observation_axioms(&goal, &hint.used_axioms);
+                let axioms = formed_observation_axioms(&goal, hint.used_axioms());
                 let fact = verify_proof_evidence(
                     context,
                     id,
                     obligation,
                     &goal,
-                    &hint.used_assumptions,
+                    hint.used_assumptions(),
                     &axioms,
                     proof_evidence,
                 );
@@ -2977,8 +2949,8 @@ mod arrival_resolution_tests {
         let hint_two = hints
             .find(obligation, edge_two, &goal)
             .expect("edge two hint");
-        assert_eq!(hint_one.used_assumptions, vec![atom(10)]);
-        assert_eq!(hint_two.used_assumptions, vec![atom(20)]);
+        assert_eq!(hint_one.used_assumptions(), &[atom(10)]);
+        assert_eq!(hint_two.used_assumptions(), &[atom(20)]);
         assert!(hints.find(obligation, edge_one, &atom(99)).is_none());
 
         // Positive: shifted ObligationId/ProgramPoint still finds exact-goal hints via `for_each_by_goal`.

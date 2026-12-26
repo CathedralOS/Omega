@@ -65,41 +65,37 @@ pub(super) fn check_affine(
     // remove unreachable calls, so Pass 1's accepted affine plan stays sound
     // without transitive `affected_by_cfg_change` invalidation.
     let has_prelude_hits = prelude_plan.is_some_and(|plan| plan.has_any_hits());
-    let unverified_machines: Option<Vec<MachineId>> = if has_prelude_hits
-        || pass_one_reuse.is_some()
-    {
-        Some(
-            elaboration
-                .module
-                .machines
-                .iter()
-                .enumerate()
-                .filter(|(slot, _)| {
-                    if prelude_plan
-                        .and_then(|plan| plan.hit_for_slot(*slot))
-                        .is_some()
-                    {
-                        return false;
-                    }
-                    if let Some(reuse) = pass_one_reuse
-                        && (reuse.changed_machines.get(*slot).copied() == Some(false)
-                            || (reuse.changed_cfg_or_non_scalar.get(*slot).copied() == Some(false)
-                                && reuse.has_runtime_index.get(*slot).copied() == Some(false)))
-                        && reuse
-                            .affine_entries
-                            .get(*slot)
-                            .is_some_and(|cell| cell.lock().is_ok_and(|guard| guard.is_some()))
-                    {
-                        return false;
-                    }
-                    true
-                })
-                .map(|(_, machine)| machine.id)
-                .collect(),
-        )
-    } else {
-        None
-    };
+    let unverified_machines: Option<Vec<MachineId>> =
+        if has_prelude_hits || pass_one_reuse.is_some() {
+            Some(
+                elaboration
+                    .module
+                    .machines
+                    .iter()
+                    .enumerate()
+                    .filter(|(slot, _)| {
+                        if prelude_plan
+                            .and_then(|plan| plan.hit_for_slot(*slot))
+                            .is_some()
+                        {
+                            return false;
+                        }
+                        if let Some(reuse) = pass_one_reuse
+                            && (reuse.machine_changed(*slot) == Some(false)
+                                || (reuse.cfg_or_non_scalar_changed(*slot) == Some(false)
+                                    && reuse.has_runtime_index(*slot) == Some(false)))
+                            && reuse.has_affine_entry(*slot)
+                        {
+                            return false;
+                        }
+                        true
+                    })
+                    .map(|(_, machine)| machine.id)
+                    .collect(),
+            )
+        } else {
+            None
+        };
     let reference_ends = {
         let _sub = monitor.phase("check_affine/reference_ends");
         terminal_semantics::reference_ends::candidates_for_machines_in(
@@ -319,12 +315,10 @@ fn plan_affine_machines(
         if let (Some(reuse), Some(cands)) = (pass_one_reuse, candidates)
             && cands.is_empty()
             && let Ok(slot) = usize::try_from(machine.get() - 1)
-            && (reuse.changed_machines.get(slot).copied() == Some(false)
-                || (reuse.changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
-                    && reuse.has_runtime_index.get(slot).copied() == Some(false)))
-            && let Some(cell) = reuse.affine_entries.get(slot)
-            && let Ok(mut guard) = cell.lock()
-            && let Some(entry) = guard.take()
+            && (reuse.machine_changed(slot) == Some(false)
+                || (reuse.cfg_or_non_scalar_changed(slot) == Some(false)
+                    && reuse.has_runtime_index(slot) == Some(false)))
+            && let Some(entry) = reuse.take_affine_entry(slot)
         {
             return Ok(VerifiedMachineAffine {
                 unavailable: Vec::new(),

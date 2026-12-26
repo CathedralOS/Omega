@@ -143,17 +143,82 @@ pub(crate) enum PassOneProofPayload {
     WithProof(ProofEvidenceEnvelope),
 }
 
+/// Compacted assumption and axiom propositions paired with their non-zero
+/// lookup hashes (`assumption_count` splits assumptions from axioms).
+pub(super) struct HashedPremises {
+    propositions: Vec<Proposition>,
+    hashes: Vec<u64>,
+    assumption_count: u32,
+}
+
+impl HashedPremises {
+    pub(super) fn new(used_assumptions: Vec<Proposition>, used_axioms: Vec<Proposition>) -> Self {
+        use std::hash::BuildHasher;
+        let assumption_count =
+            u32::try_from(used_assumptions.len()).expect("premise assumption count fits in u32");
+        let mut propositions = used_assumptions;
+        propositions.extend(used_axioms);
+        let hasher = arena::BuildIndexHasher;
+        let hashes = propositions
+            .iter()
+            .map(|prop| hasher.hash_one(prop) | 1)
+            .collect();
+        Self {
+            propositions,
+            hashes,
+            assumption_count,
+        }
+    }
+
+    #[inline]
+    pub(super) fn assumptions(&self) -> &[Proposition] {
+        &self.propositions[..self.assumption_count as usize]
+    }
+
+    #[inline]
+    pub(super) fn axioms(&self) -> &[Proposition] {
+        &self.propositions[self.assumption_count as usize..]
+    }
+
+    #[inline]
+    pub(super) fn assumption_hashes(&self) -> &[u64] {
+        &self.hashes[..self.assumption_count as usize]
+    }
+
+    #[inline]
+    pub(super) fn axiom_hashes(&self) -> &[u64] {
+        &self.hashes[self.assumption_count as usize..]
+    }
+}
+
 /// Compacted Pass 1 proof certificate or proof-evidence hint for one obligation.
 pub(crate) struct PassOneProofHint {
     pub(crate) goal: Proposition,
-    pub(crate) used_assumptions: Vec<Proposition>,
-    pub(crate) used_assumption_hashes: Vec<u64>,
-    pub(crate) used_axioms: Vec<Proposition>,
-    pub(crate) used_axiom_hashes: Vec<u64>,
+    pub(super) premises: HashedPremises,
     pub(crate) payload: PassOneProofPayload,
 }
 
 impl PassOneProofHint {
+    #[inline]
+    pub(crate) fn used_assumptions(&self) -> &[Proposition] {
+        self.premises.assumptions()
+    }
+
+    #[inline]
+    pub(crate) fn used_axioms(&self) -> &[Proposition] {
+        self.premises.axioms()
+    }
+
+    #[inline]
+    pub(crate) fn used_assumption_hashes(&self) -> &[u64] {
+        self.premises.assumption_hashes()
+    }
+
+    #[inline]
+    pub(crate) fn used_axiom_hashes(&self) -> &[u64] {
+        self.premises.axiom_hashes()
+    }
+
     pub(crate) fn with_proof(
         goal: Proposition,
         used_assumptions: Vec<Proposition>,
@@ -200,22 +265,9 @@ impl PassOneProofHint {
         used_axioms: Vec<Proposition>,
         payload: PassOneProofPayload,
     ) -> Self {
-        use std::hash::BuildHasher;
-        let hasher = arena::BuildIndexHasher;
-        let used_assumption_hashes = used_assumptions
-            .iter()
-            .map(|prop| hasher.hash_one(prop) | 1)
-            .collect();
-        let used_axiom_hashes = used_axioms
-            .iter()
-            .map(|prop| hasher.hash_one(prop) | 1)
-            .collect();
         Self {
             goal,
-            used_assumptions,
-            used_assumption_hashes,
-            used_axioms,
-            used_axiom_hashes,
+            premises: HashedPremises::new(used_assumptions, used_axioms),
             payload,
         }
     }
@@ -385,8 +437,16 @@ pub(crate) struct PassOneAffineEntry {
     pub(crate) claims: minted::ReceivedClaims,
 }
 
-/// Pass 1 snapshots, hints, and affine entries captured for all root machines
-/// before optimization runs.
+/// Precomputed per-machine layout & content-return conditions shared between
+/// `finish_discharge` Pass 1/Pass 2 snapshot checks and `machine::check_prepared_machine`
+/// so each machine computes them at most once.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct PrecomputedMachineConditions {
+    pub(crate) layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
+    pub(crate) layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
+    pub(crate) content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
+}
+
 /// Pass 1 immutable `StoragePlan` and storage-only body knowledge captured for
 /// pure-scalar-only Pass 2 reuse when no overlay literal or runtime index exists.
 pub(crate) struct PassOneBodyStorage {
@@ -398,9 +458,7 @@ pub(crate) struct PassOneBodyStorage {
     pub(crate) edges_len: usize,
     pub(crate) invocations_len: usize,
     pub(crate) obligations_len: usize,
-    pub(crate) layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
-    pub(crate) layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
-    pub(crate) content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
+    pub(crate) conditions: PrecomputedMachineConditions,
 }
 
 pub(crate) enum PassOneBodyStorageFlow<'a> {
@@ -411,12 +469,21 @@ pub(crate) enum PassOneBodyStorageFlow<'a> {
     },
 }
 
+/// Per-machine Pass 1 snapshot, hints, affine summary, structure, and body
+/// storage captured before optimization runs.
+#[derive(Default)]
+pub(crate) struct PassOneSnapshotSlot {
+    pub(crate) machine: Option<PassOneMachineSnapshot>,
+    pub(crate) hints: Option<PassOneMachineHints>,
+    pub(crate) affine: Option<PassOneAffineEntry>,
+    pub(crate) structure: Option<std::sync::Arc<MachineStructure>>,
+    pub(crate) body_storage: Option<PassOneBodyStorage>,
+}
+
+/// Pass 1 snapshots, hints, and affine entries captured for all root machines
+/// before optimization runs.
 pub(crate) struct PassOneSnapshots {
-    pub(crate) machines: Vec<Option<PassOneMachineSnapshot>>,
-    pub(crate) hints: Vec<Option<PassOneMachineHints>>,
-    pub(crate) affine: Vec<Option<PassOneAffineEntry>>,
-    pub(crate) structures: Vec<Option<std::sync::Arc<MachineStructure>>>,
-    pub(crate) body_storage: Vec<Option<PassOneBodyStorage>>,
+    pub(crate) slots: Vec<PassOneSnapshotSlot>,
 }
 
 /// Per-machine Pass 1 accepted outputs held for fail-closed reuse in Pass 2.
@@ -427,65 +494,126 @@ pub(crate) struct PassOneMachineEntry {
     pub(crate) facts: Option<checked_program::CheckedSemanticFacts>,
 }
 
-/// Precomputed per-machine layout & content-return conditions shared between
-/// `finish_discharge` Pass 1/Pass 2 snapshot checks and `machine::check_prepared_machine`
-/// so each machine computes them at most once.
-pub(super) struct PrecomputedMachineConditions {
-    pub(super) layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
-    pub(super) layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
-    pub(super) content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
+const REUSE_FLAG_CHANGED_MACHINE: u8 = 1 << 0;
+const REUSE_FLAG_CHANGED_STRUCTURE: u8 = 1 << 1;
+const REUSE_FLAG_CHANGED_STORAGE_SCALAR_OPERAND: u8 = 1 << 2;
+const REUSE_FLAG_HAS_RUNTIME_INDEX: u8 = 1 << 3;
+/// True for scalar-only changed machines without runtime indices
+/// (`changed_structure == false && changed_cfg_or_non_scalar == false && !has_runtime_index`)
+/// whose Pass 1 loan check succeeded with zero conflicts, so Pass 2 can mark
+/// `ObligationKind::Loan` rows as `Discharged::Lent` without re-running `loans_with_index_proof`.
+const REUSE_FLAG_LOANS_REUSABLE: u8 = 1 << 4;
+
+#[derive(Default)]
+pub(crate) struct PassOneReusePending {
+    pub(crate) entry: Option<PassOneMachineEntry>,
+    pub(crate) affine: Option<PassOneAffineEntry>,
+}
+
+pub(crate) struct PassOneReuseSlot {
+    flags: u8,
+    seals_start: u32,
+    seals_end: u32,
+    pub(crate) pending: std::sync::Mutex<PassOneReusePending>,
+    pub(crate) hints: Option<PassOneMachineHints>,
+    pub(crate) structure: Option<std::sync::Arc<MachineStructure>>,
+    pub(crate) body_storage: Option<PassOneBodyStorage>,
 }
 
 /// Pass 1 reusable outputs + optimization change masks passed into Pass 2's
 /// `finish_discharge`. Any mismatch on a machine or its transitive callees
 /// fails closed to full Pass 2 proof checking.
 pub(crate) struct PassOneMachineReuse {
-    pub(crate) changed_machines: Vec<bool>,
+    /// Kept as `&[bool]` because `terminal_semantics` validation hooks take a slice.
     pub(crate) changed_cfg_or_non_scalar: Vec<bool>,
-    pub(crate) changed_structure: Vec<bool>,
-    pub(crate) changed_storage_scalar_operand: Vec<bool>,
-    pub(crate) has_runtime_index: Vec<bool>,
-    pub(crate) entries: Vec<std::sync::Mutex<Option<PassOneMachineEntry>>>,
-    pub(crate) machine_hints: Vec<Option<PassOneMachineHints>>,
-    pub(crate) machine_seals: Vec<Vec<ObligationEvidenceSeal>>,
-    pub(crate) affine_entries: Vec<std::sync::Mutex<Option<PassOneAffineEntry>>>,
-    pub(crate) structures: Vec<Option<std::sync::Arc<MachineStructure>>>,
-    pub(crate) body_storage: Vec<Option<PassOneBodyStorage>>,
-    /// True for scalar-only changed machines without runtime indices
-    /// (`changed_structure == false && changed_cfg_or_non_scalar == false && !has_runtime_index`)
-    /// whose Pass 1 loan check succeeded with zero conflicts, so Pass 2 can mark
-    /// `ObligationKind::Loan` rows as `Discharged::Lent` without re-running `loans_with_index_proof`.
-    pub(crate) loans_reusable: Vec<bool>,
+    pub(crate) slots: Vec<PassOneReuseSlot>,
+    /// Flat CSR pool of Pass 1 seals for changed machines, indexed by
+    /// `slots[slot].seals_start..slots[slot].seals_end`.
+    pub(crate) machine_seals: Vec<ObligationEvidenceSeal>,
 }
 
 impl PassOneMachineReuse {
+    #[inline]
+    pub(crate) fn machine_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    #[inline]
+    pub(crate) fn machine_changed(&self, slot: usize) -> Option<bool> {
+        self.slots
+            .get(slot)
+            .map(|row| (row.flags & REUSE_FLAG_CHANGED_MACHINE) != 0)
+    }
+
+    #[inline]
+    pub(crate) fn cfg_or_non_scalar_changed(&self, slot: usize) -> Option<bool> {
+        self.changed_cfg_or_non_scalar.get(slot).copied()
+    }
+
+    #[inline]
+    pub(crate) fn structure_changed(&self, slot: usize) -> Option<bool> {
+        self.slots
+            .get(slot)
+            .map(|row| (row.flags & REUSE_FLAG_CHANGED_STRUCTURE) != 0)
+    }
+
+    #[inline]
+    pub(crate) fn storage_scalar_operand_changed(&self, slot: usize) -> Option<bool> {
+        self.slots
+            .get(slot)
+            .map(|row| (row.flags & REUSE_FLAG_CHANGED_STORAGE_SCALAR_OPERAND) != 0)
+    }
+
+    #[inline]
+    pub(crate) fn has_runtime_index(&self, slot: usize) -> Option<bool> {
+        self.slots
+            .get(slot)
+            .map(|row| (row.flags & REUSE_FLAG_HAS_RUNTIME_INDEX) != 0)
+    }
+
+    #[inline]
+    pub(crate) fn loans_reusable(&self, slot: usize) -> bool {
+        self.slots
+            .get(slot)
+            .is_some_and(|row| (row.flags & REUSE_FLAG_LOANS_REUSABLE) != 0)
+    }
+
+    #[inline]
+    pub(crate) fn seals_for(&self, slot: usize) -> &[ObligationEvidenceSeal] {
+        let Some(row) = self.slots.get(slot) else {
+            return &[];
+        };
+        &self.machine_seals[row.seals_start as usize..row.seals_end as usize]
+    }
+
+    #[inline]
+    pub(crate) fn structure_for(&self, slot: usize) -> Option<&std::sync::Arc<MachineStructure>> {
+        self.slots.get(slot).and_then(|row| row.structure.as_ref())
+    }
+
+    #[inline]
+    pub(crate) fn has_affine_entry(&self, slot: usize) -> bool {
+        self.slots
+            .get(slot)
+            .is_some_and(|row| row.pending.lock().is_ok_and(|guard| guard.affine.is_some()))
+    }
+
+    #[inline]
+    pub(crate) fn take_affine_entry(&self, slot: usize) -> Option<PassOneAffineEntry> {
+        let row = self.slots.get(slot)?;
+        let mut guard = row.pending.lock().ok()?;
+        guard.affine.take()
+    }
+
     pub(crate) fn drop_parallel(self) {
         let Self {
-            changed_machines,
             changed_cfg_or_non_scalar,
-            changed_structure,
-            changed_storage_scalar_operand,
-            has_runtime_index,
-            entries,
-            machine_hints,
+            slots,
             machine_seals,
-            affine_entries,
-            structures,
-            body_storage,
-            loans_reusable,
         } = self;
-        drop(changed_machines);
         drop(changed_cfg_or_non_scalar);
-        drop(changed_structure);
-        drop(changed_storage_scalar_operand);
-        drop(has_runtime_index);
-        drop(entries);
-        drop(affine_entries);
-        drop(structures);
-        drop(machine_hints);
+        drop(slots);
         drop(machine_seals);
-        drop(body_storage);
-        drop(loans_reusable);
     }
 
     pub(crate) fn build(
@@ -499,52 +627,10 @@ impl PassOneMachineReuse {
         changed_storage_scalar_operand: Vec<bool>,
         has_runtime_index: Vec<bool>,
     ) -> Self {
-        let count = snapshots.machines.len();
-        let machine_hints = snapshots.hints;
-        let body_storage: Vec<Option<PassOneBodyStorage>> = snapshots
-            .body_storage
-            .into_iter()
-            .enumerate()
-            .map(|(slot, saved)| {
-                if changed_cfg_or_non_scalar.get(slot).copied() == Some(false) {
-                    saved
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let structures: Vec<Option<std::sync::Arc<MachineStructure>>> = snapshots
-            .structures
-            .into_iter()
-            .enumerate()
-            .map(|(slot, structure)| {
-                if changed_structure.get(slot).copied() == Some(false) {
-                    structure
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let affine_entries: Vec<std::sync::Mutex<Option<PassOneAffineEntry>>> = snapshots
-            .affine
-            .into_iter()
-            .enumerate()
-            .map(|(slot, entry)| {
-                let kept = if changed_machines.get(slot).copied() == Some(false)
-                    || (changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
-                        && has_runtime_index.get(slot).copied() == Some(false))
-                {
-                    entry
-                } else {
-                    None
-                };
-                std::sync::Mutex::new(kept)
-            })
-            .collect();
+        let count = snapshots.slots.len();
         let mut seals_by_slot: Vec<Vec<ObligationEvidenceSeal>> =
             (0..count).map(|_| Vec::new()).collect();
-        let mut machine_seals: Vec<Vec<ObligationEvidenceSeal>> =
-            (0..count).map(|_| Vec::new()).collect();
+        let mut changed_seals: Vec<(u32, ObligationEvidenceSeal)> = Vec::new();
         let mut dropped_seals: Vec<ObligationEvidenceSeal> = Vec::new();
         for seal in seals {
             let slot = usize::try_from(seal.machine.get() - 1).unwrap_or(usize::MAX);
@@ -552,11 +638,27 @@ impl PassOneMachineReuse {
                 if changed_machines.get(slot).copied() == Some(false) {
                     seals_by_slot[slot].push(seal);
                 } else {
-                    machine_seals[slot].push(seal);
+                    changed_seals
+                        .push((u32::try_from(slot).expect("machine slot fits in u32"), seal));
                 }
             } else {
                 dropped_seals.push(seal);
             }
+        }
+        drop(dropped_seals);
+        changed_seals.sort_by_key(|(slot, _)| *slot);
+        let mut seal_ranges: Vec<(u32, u32)> = vec![(0, 0); count];
+        let mut machine_seals: Vec<ObligationEvidenceSeal> =
+            Vec::with_capacity(changed_seals.len());
+        for (slot_u32, seal) in changed_seals {
+            let slot = slot_u32 as usize;
+            let pos = u32::try_from(machine_seals.len()).expect("seal index fits in u32");
+            let range = &mut seal_ranges[slot];
+            if range.0 == range.1 {
+                range.0 = pos;
+            }
+            machine_seals.push(seal);
+            range.1 = pos + 1;
         }
         let mut facts_by_slot: Option<Vec<checked_program::CheckedSemanticFacts>> =
             semantic_facts.as_ref().map(|_| {
@@ -592,84 +694,89 @@ impl PassOneMachineReuse {
                 *target = Some(machine_discharge);
             }
         }
-        let build_slot =
-            |(slot, (maybe_snapshot, (maybe_discharge, (slot_seals, slot_facts)))): (
-                usize,
-                (
-                    Option<PassOneMachineSnapshot>,
-                    (
-                        Option<MachineDischarge>,
-                        (
-                            Vec<ObligationEvidenceSeal>,
-                            Option<checked_program::CheckedSemanticFacts>,
-                        ),
-                    ),
-                ),
-            )| {
-                let reusable = changed_machines.get(slot).copied() == Some(false);
-                let entry = if reusable
-                    && let Some(snapshot) = maybe_snapshot
-                    && let Some(mut taken) = maybe_discharge
-                {
-                    // Pass 2 never materializes source warnings; release any deferred handle.
-                    taken.branch_warnings = branch_warnings::Deferred::default();
-                    let all_ok = taken.verdicts.values().all(Result::is_ok)
-                        && taken.uses.iter().all(|used| used.verdict.is_ok())
-                        && taken.windows.iter().all(|window| window.verdict.is_ok())
-                        && taken.conflicts.is_empty();
-                    all_ok.then_some(PassOneMachineEntry {
-                        snapshot,
-                        discharge: taken,
-                        seals: slot_seals,
-                        facts: slot_facts,
-                    })
-                } else {
-                    None
-                };
-                std::sync::Mutex::new(entry)
-            };
-        let facts_iter: Vec<Option<checked_program::CheckedSemanticFacts>> = match facts_by_slot {
-            Some(slots) => slots.into_iter().map(Some).collect(),
-            None => (0..count).map(|_| None).collect(),
-        };
-        drop(dropped_seals);
-        let mut loans_reusable: Vec<bool> = vec![false; count];
-        for (slot, maybe_discharge) in discharge_by_slot.iter().enumerate() {
-            if changed_machines.get(slot).copied() == Some(true)
-                && changed_structure.get(slot).copied() == Some(false)
-                && changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
-                && has_runtime_index.get(slot).copied() == Some(false)
-                && let Some(taken) = maybe_discharge
-                && taken.conflicts.is_empty()
-                && taken.verdicts.values().all(Result::is_ok)
-            {
-                loans_reusable[slot] = true;
-            }
-        }
-        let entries = snapshots
-            .machines
+        let mut facts_iter = facts_by_slot.map(Vec::into_iter);
+        let slots = snapshots
+            .slots
             .into_iter()
-            .zip(
-                discharge_by_slot
-                    .into_iter()
-                    .zip(seals_by_slot.into_iter().zip(facts_iter)),
-            )
+            .zip(discharge_by_slot)
+            .zip(seals_by_slot)
+            .zip(seal_ranges)
             .enumerate()
-            .map(build_slot)
+            .map(
+                |(slot, (((captured, maybe_discharge), slot_seals), (seals_start, seals_end)))| {
+                    let slot_facts = facts_iter.as_mut().and_then(Iterator::next);
+                    let machine_changed = changed_machines.get(slot).copied() == Some(true);
+                    let machine_unchanged = changed_machines.get(slot).copied() == Some(false);
+                    let cfg_unchanged = changed_cfg_or_non_scalar.get(slot).copied() == Some(false);
+                    let structure_changed = changed_structure.get(slot).copied() == Some(true);
+                    let structure_unchanged = changed_structure.get(slot).copied() == Some(false);
+                    let scalar_op_changed =
+                        changed_storage_scalar_operand.get(slot).copied() == Some(true);
+                    let runtime_index = has_runtime_index.get(slot).copied() == Some(true);
+                    let no_runtime_index = has_runtime_index.get(slot).copied() == Some(false);
+                    let mut flags = 0u8;
+                    if machine_changed {
+                        flags |= REUSE_FLAG_CHANGED_MACHINE;
+                    }
+                    if structure_changed {
+                        flags |= REUSE_FLAG_CHANGED_STRUCTURE;
+                    }
+                    if scalar_op_changed {
+                        flags |= REUSE_FLAG_CHANGED_STORAGE_SCALAR_OPERAND;
+                    }
+                    if runtime_index {
+                        flags |= REUSE_FLAG_HAS_RUNTIME_INDEX;
+                    }
+                    if machine_changed
+                        && structure_unchanged
+                        && cfg_unchanged
+                        && no_runtime_index
+                        && let Some(taken) = &maybe_discharge
+                        && taken.conflicts.is_empty()
+                        && taken.verdicts.values().all(Result::is_ok)
+                    {
+                        flags |= REUSE_FLAG_LOANS_REUSABLE;
+                    }
+                    let entry = if machine_unchanged
+                        && let Some(snapshot) = captured.machine
+                        && let Some(mut taken) = maybe_discharge
+                    {
+                        // Pass 2 never materializes source warnings; release any deferred handle.
+                        taken.branch_warnings = branch_warnings::Deferred::default();
+                        let all_ok = taken.verdicts.values().all(Result::is_ok)
+                            && taken.uses.iter().all(|used| used.verdict.is_ok())
+                            && taken.windows.iter().all(|window| window.verdict.is_ok())
+                            && taken.conflicts.is_empty();
+                        all_ok.then_some(PassOneMachineEntry {
+                            snapshot,
+                            discharge: taken,
+                            seals: slot_seals,
+                            facts: slot_facts,
+                        })
+                    } else {
+                        None
+                    };
+                    let affine = if machine_unchanged || (cfg_unchanged && no_runtime_index) {
+                        captured.affine
+                    } else {
+                        None
+                    };
+                    PassOneReuseSlot {
+                        flags,
+                        seals_start,
+                        seals_end,
+                        pending: std::sync::Mutex::new(PassOneReusePending { entry, affine }),
+                        hints: captured.hints,
+                        structure: structure_unchanged.then_some(captured.structure).flatten(),
+                        body_storage: cfg_unchanged.then_some(captured.body_storage).flatten(),
+                    }
+                },
+            )
             .collect();
         Self {
-            changed_machines,
             changed_cfg_or_non_scalar,
-            changed_structure,
-            changed_storage_scalar_operand,
-            has_runtime_index,
-            entries,
-            machine_hints,
+            slots,
             machine_seals,
-            affine_entries,
-            structures,
-            body_storage,
-            loans_reusable,
         }
     }
 }
@@ -2123,14 +2230,11 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
     let capture_snapshots = matches!(pass_one_reuse, PassOneDischargeReuse::Capture(_))
         && module.machines.len() <= MAX_BODY_STORAGE_CAPTURE_MACHINES;
     let capture_body_storage = capture_snapshots;
-    let mut captured_snapshots: Option<Vec<Option<PassOneMachineSnapshot>>> =
-        capture_snapshots.then(|| (0..module.machines.len()).map(|_| None).collect());
-    let mut captured_hints: Option<Vec<Option<PassOneMachineHints>>> =
-        capture_snapshots.then(|| (0..module.machines.len()).map(|_| None).collect());
-    let mut captured_body_storage: Option<Vec<Option<PassOneBodyStorage>>> =
-        capture_body_storage.then(|| (0..module.machines.len()).map(|_| None).collect());
-    let mut captured_structures: Option<Vec<Option<std::sync::Arc<MachineStructure>>>> =
-        capture_body_storage.then(|| (0..module.machines.len()).map(|_| None).collect());
+    let mut captured_slots: Option<Vec<PassOneSnapshotSlot>> = capture_snapshots.then(|| {
+        (0..module.machines.len())
+            .map(|_| PassOneSnapshotSlot::default())
+            .collect()
+    });
     let reuse_ref = match &pass_one_reuse {
         PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
@@ -2217,14 +2321,14 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 return Ok((reused_discharge, reused_seals, None, None));
             }
             if let Some(reuse) = reuse_ref
-                && reuse.changed_machines.get(machine_slot).copied() == Some(false)
+                && reuse.machine_changed(machine_slot) == Some(false)
                 && affected_by_cfg_change
                     .as_ref()
                     .and_then(|flags| flags.get(machine_slot).copied())
                     == Some(false)
-                && let Some(entry_lock) = reuse.entries.get(machine_slot)
-                && let Ok(mut entry_guard) = entry_lock.lock()
-                && let Some(entry) = entry_guard.as_ref()
+                && let Some(reuse_slot) = reuse.slots.get(machine_slot)
+                && let Ok(mut pending_guard) = reuse_slot.pending.lock()
+                && let Some(entry) = pending_guard.entry.as_ref()
             {
                 let pass2_borrow_ends = borrow_ends.unwrap_or(&[]);
                 let (claims_ok, entry_claims_len, block_entry_claims_len) =
@@ -2237,8 +2341,8 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     && entry_claims_len == entry.snapshot.entry_claims_len
                     && block_entry_claims_len == entry.snapshot.block_entry_claims_len;
                 let analyses_match = fast_match;
-                if analyses_match && let Some(reused) = entry_guard.take() {
-                    drop(entry_guard);
+                if analyses_match && let Some(reused) = pending_guard.entry.take() {
+                    drop(pending_guard);
                     drop(owned_formed);
                     release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
                     return Ok((reused.discharge, reused.seals, reused.facts, None));
@@ -2286,16 +2390,14 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             let local_hint_sink = capture_snapshots
                 .then(|| std::sync::Mutex::new(PassOneCapturedMachineHints::default()));
             let pass2_hints_ref = reuse_ref
-                .and_then(|reuse| reuse.machine_hints.get(machine_slot))
-                .and_then(Option::as_ref);
+                .and_then(|reuse| reuse.slots.get(machine_slot))
+                .and_then(|slot| slot.hints.as_ref());
             let machine_proof_hints = if let Some(sink) = local_hint_sink.as_ref() {
                 Some(MachineProofHints::Capture(sink))
             } else if let Some(hints) = pass2_hints_ref {
-                let pass1_seals = reuse_ref
-                    .and_then(|reuse| reuse.machine_seals.get(machine_slot))
-                    .map_or(&[][..], Vec::as_slice);
+                let pass1_seals = reuse_ref.map_or(&[][..], |reuse| reuse.seals_for(machine_slot));
                 let allow_collection_seal_reuse = reuse_ref.is_some_and(|reuse| {
-                    reuse.changed_cfg_or_non_scalar.get(machine_slot).copied() == Some(false)
+                    reuse.cfg_or_non_scalar_changed(machine_slot) == Some(false)
                 });
                 Some(MachineProofHints::Reuse {
                     hints,
@@ -2307,27 +2409,18 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 None
             };
             let mut local_body_storage_sink: Option<PassOneBodyStorage> = None;
-            let mut precomputed_conditions: Option<PrecomputedMachineConditions> = pass1_conditions
-                .as_ref()
-                .map(|cond| PrecomputedMachineConditions {
-                    layout_calls: cond.layout_calls.clone(),
-                    layout_returns: cond.layout_returns.clone(),
-                    content_returns: cond.content_returns.clone(),
-                });
+            let mut precomputed_conditions: Option<PrecomputedMachineConditions> =
+                pass1_conditions.clone();
             let unaffected_by_cfg = affected_by_cfg_change
                 .as_ref()
                 .and_then(|flags| flags.get(machine_slot).copied())
                 == Some(false);
             let reused_body_storage_ref = reuse_ref
-                .and_then(|reuse| reuse.body_storage.get(machine_slot))
-                .and_then(Option::as_ref)
+                .and_then(|reuse| reuse.slots.get(machine_slot))
+                .and_then(|slot| slot.body_storage.as_ref())
                 .filter(|saved| {
                     if unaffected_by_cfg {
-                        precomputed_conditions = Some(PrecomputedMachineConditions {
-                            layout_calls: saved.layout_calls.clone(),
-                            layout_returns: saved.layout_returns.clone(),
-                            content_returns: saved.content_returns.clone(),
-                        });
+                        precomputed_conditions = Some(saved.conditions.clone());
                         return true;
                     }
                     let Ok(layout_calls) =
@@ -2347,14 +2440,13 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     else {
                         return false;
                     };
-                    let matched = layout_calls == saved.layout_calls
-                        && layout_returns == saved.layout_returns
-                        && content_returns == saved.content_returns;
-                    precomputed_conditions = Some(PrecomputedMachineConditions {
+                    let cond = PrecomputedMachineConditions {
                         layout_calls,
                         layout_returns,
                         content_returns,
-                    });
+                    };
+                    let matched = cond == saved.conditions;
+                    precomputed_conditions = Some(cond);
                     matched
                 });
             let body_storage_flow = if capture_body_storage {
@@ -2365,18 +2457,12 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 reused_body_storage_ref.map(|saved| PassOneBodyStorageFlow::Reuse {
                     saved,
                     allow_body_facts: reuse_ref.is_some_and(|reuse| {
-                        reuse
-                            .changed_storage_scalar_operand
-                            .get(machine_slot)
-                            .copied()
-                            == Some(false)
+                        reuse.storage_scalar_operand_changed(machine_slot) == Some(false)
                     }),
                 })
             };
             let reuse_loans = reused_body_storage_ref.is_some()
-                && reuse_ref
-                    .and_then(|reuse| reuse.loans_reusable.get(machine_slot).copied())
-                    .unwrap_or(false);
+                && reuse_ref.is_some_and(|reuse| reuse.loans_reusable(machine_slot));
             let mut result = machine(
                 formed,
                 owned_formed,
@@ -2425,10 +2511,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                                 .ok()?,
                         })
                     });
-                    let cond = conditions?;
-                    saved.layout_calls = cond.layout_calls;
-                    saved.layout_returns = cond.layout_returns;
-                    saved.content_returns = cond.content_returns;
+                    saved.conditions = conditions?;
                     Some(saved)
                 })
             } else {
@@ -2581,29 +2664,21 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 collected.facts.append(&mut extracted.facts);
                 collected.unresolved.append(&mut extracted.unresolved);
             }
-            if let Some(capture) = machine_capture {
-                if let (Some(slots), Some(snapshot)) = (&mut captured_snapshots, capture.snapshot)
-                    && capture.slot < slots.len()
-                {
-                    slots[capture.slot] = Some(snapshot);
+            if let (Some(capture), Some(slots)) = (machine_capture, &mut captured_slots)
+                && let Some(target) = slots.get_mut(capture.slot)
+            {
+                if let Some(snapshot) = capture.snapshot {
+                    target.machine = Some(snapshot);
                 }
-                if let (Some(slots), Some(hints)) = (&mut captured_hints, capture.hints)
-                    && capture.slot < slots.len()
-                {
-                    slots[capture.slot] = Some(hints);
+                if let Some(hints) = capture.hints {
+                    target.hints = Some(hints);
                 }
-                if let (Some(slots), Some(structure)) =
-                    (&mut captured_structures, capture.structure)
-                    && capture.slot < slots.len()
-                {
+                if let Some(structure) = capture.structure {
                     structure.join_plan.release_caches();
-                    slots[capture.slot] = Some(structure);
+                    target.structure = Some(structure);
                 }
-                if let (Some(slots), Some(body_storage)) =
-                    (&mut captured_body_storage, capture.body_storage)
-                    && capture.slot < slots.len()
-                {
-                    slots[capture.slot] = Some(body_storage);
+                if let Some(body_storage) = capture.body_storage {
+                    target.body_storage = Some(body_storage);
                 }
             }
             machine
@@ -2612,26 +2687,10 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
     if let Some(collected) = &mut collected_facts {
         collected.sort_by_machine();
     }
-    if let (
-        PassOneDischargeReuse::Capture(out),
-        Some(machines),
-        Some(hints),
-        Some(structures),
-        Some(body_storage),
-    ) = (
-        &mut pass_one_reuse,
-        captured_snapshots,
-        captured_hints,
-        captured_structures,
-        captured_body_storage,
-    ) {
-        **out = Some(PassOneSnapshots {
-            machines,
-            hints,
-            affine: Vec::new(),
-            structures,
-            body_storage,
-        });
+    if let (PassOneDischargeReuse::Capture(out), Some(slots)) =
+        (&mut pass_one_reuse, captured_slots)
+    {
+        **out = Some(PassOneSnapshots { slots });
     }
     Ok(Discharge {
         machines,

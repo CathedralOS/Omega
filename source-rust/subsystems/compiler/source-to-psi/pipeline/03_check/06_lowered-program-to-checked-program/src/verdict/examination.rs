@@ -396,20 +396,25 @@ pub(super) fn examine_with_retention_and_reuse(
                         borrow_by_slot[machine_slot] = ends;
                     }
                 }
-                let mut affine_entries: Vec<Option<crate::discharge::PassOneAffineEntry>> =
-                    (0..count).map(|_| None).collect();
+                if snapshots.slots.len() < count {
+                    snapshots
+                        .slots
+                        .resize_with(count, crate::discharge::PassOneSnapshotSlot::default);
+                }
                 for (machine_id, claims) in verified.claims {
                     if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
                         && machine_slot < count
                         && empty_candidates.get(machine_slot).copied() == Some(true)
                     {
-                        affine_entries[machine_slot] = Some(crate::discharge::PassOneAffineEntry {
-                            borrowed_header_ends: std::mem::take(&mut borrow_by_slot[machine_slot]),
-                            claims,
-                        });
+                        snapshots.slots[machine_slot].affine =
+                            Some(crate::discharge::PassOneAffineEntry {
+                                borrowed_header_ends: std::mem::take(
+                                    &mut borrow_by_slot[machine_slot],
+                                ),
+                                claims,
+                            });
                     }
                 }
-                snapshots.affine = affine_entries;
             }
             #[cfg(feature = "publication-profile")]
             crate::reports::profile::boundary("discharged");
