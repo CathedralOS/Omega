@@ -64,11 +64,12 @@ fn long_payload_paths_resolve_entry_and_every_feasible_predecessor() {
     let last = 65_538u64;
     let positions: Vec<_> = (1..=last).map(position).collect();
     let incoming = IncomingFlow {
-        offsets: std::iter::once(0).chain(0..positions.len()).collect(),
-        edges: (0..positions.len() - 1).map(|source| (source, 0)).collect(),
-        incoming_edge_ids: (0..positions.len() - 1).collect(),
-        forward_offsets: (0..positions.len())
-            .chain(std::iter::once(positions.len() - 1))
+        node_offsets: std::iter::once(0)
+            .chain(0..positions.len())
+            .zip((0..positions.len()).chain(std::iter::once(positions.len() - 1)))
+            .collect(),
+        edges: (0..positions.len() - 1)
+            .map(|source| (source, 0, source))
             .collect(),
         forward_targets: (1..positions.len()).collect(),
         def_roots: Vec::new(),

@@ -948,7 +948,7 @@
 6 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/loan_choices.rs
 9 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/locations.rs
 5 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/residences.rs
-14 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/transport.rs
+11 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/transport.rs
 5 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/contents.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/definitions.rs
 39 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/descriptor_results.rs
@@ -957,7 +957,7 @@
 5 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/history.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/premise_table.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/predicates.rs
-15 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/reachability.rs
+10 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/reachability.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/scalar_captures.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/scalar_contracts.rs
 7 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/versions.rs
@@ -974,7 +974,7 @@
 17 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/callable_values.rs
 6 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/packages.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/private_inputs.rs
-16 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/reachable.rs
+9 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/reachable.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/solver.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/terminal/terminal.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls.rs
