@@ -364,6 +364,7 @@ pub(crate) fn form(
         descriptors: &mut descriptors,
         pure_callees: &mut pure_callees,
         arguments: &arguments,
+        ranks: RankArena::default(),
     };
     for (cycle_index, (cycle, members)) in ranked.iter().zip(&actual).enumerate() {
         if cycle.ranks.len() != members.len()
@@ -1009,6 +1010,30 @@ enum RankBinaryOp {
     BitwiseXor,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct RankValueId(u32);
+
+#[derive(Default)]
+struct RankArena {
+    nodes: Vec<RankValue>,
+}
+
+impl RankArena {
+    fn clear(&mut self) {
+        self.nodes.clear();
+    }
+
+    fn push(&mut self, value: RankValue) -> RankValueId {
+        let index = u32::try_from(self.nodes.len()).expect("rank value arena overflow");
+        self.nodes.push(value);
+        RankValueId(index)
+    }
+
+    fn get(&self, id: RankValueId) -> &RankValue {
+        &self.nodes[id.0 as usize]
+    }
+}
+
 #[derive(Debug)]
 enum RankValue {
     Scalar(ValueId),
@@ -1016,21 +1041,21 @@ enum RankValue {
     Application(semantic_vocabulary::ScalarApplicationId),
     Cast {
         to: IntegerType,
-        operand: Box<RankValue>,
+        operand: RankValueId,
     },
     TrappingConvert {
         to: IntegerType,
-        operand: Box<RankValue>,
+        operand: RankValueId,
     },
     View {
         to: IntegerType,
-        operand: Box<RankValue>,
+        operand: RankValueId,
     },
-    BitwiseNot(Box<RankValue>),
+    BitwiseNot(RankValueId),
     Binary {
         op: RankBinaryOp,
-        left: Box<RankValue>,
-        right: Box<RankValue>,
+        left: RankValueId,
+        right: RankValueId,
     },
     Length {
         place: semantic_vocabulary::PlaceId,
@@ -1048,13 +1073,13 @@ enum RankValue {
     ScalarField {
         place: semantic_vocabulary::PlaceId,
         segments: Vec<terminal_psi::StructuralPathSegment>,
-        indices: Vec<RankValue>,
+        indices: Vec<RankValueId>,
         source_value: Option<ValueId>,
         interval: Option<DescriptorInterval>,
     },
     Call {
         callee: MachineId,
-        arguments: Vec<RankValue>,
+        arguments: Vec<RankValueId>,
     },
 }
 
@@ -1074,11 +1099,12 @@ fn push_matched_intervals(
 }
 
 fn match_rank_values(
-    expected: &RankValue,
-    actual: &RankValue,
+    ranks: &RankArena,
+    expected: RankValueId,
+    actual: RankValueId,
     required: &mut Vec<DescriptorInterval>,
 ) -> Result<bool, &'static str> {
-    let matched = match (expected, actual) {
+    let matched = match (ranks.get(expected), ranks.get(actual)) {
         (RankValue::Scalar(expected_value), RankValue::Scalar(actual_value)) => {
             expected_value == actual_value
         }
@@ -1117,9 +1143,9 @@ fn match_rank_values(
                 to: to_b,
                 operand: op_b,
             },
-        ) => to_a == to_b && match_rank_values(op_a, op_b, required)?,
+        ) => to_a == to_b && match_rank_values(ranks, *op_a, *op_b, required)?,
         (RankValue::BitwiseNot(expected_value), RankValue::BitwiseNot(actual_value)) => {
-            match_rank_values(expected_value, actual_value, required)?
+            match_rank_values(ranks, *expected_value, *actual_value, required)?
         }
         (
             RankValue::Binary {
@@ -1134,8 +1160,8 @@ fn match_rank_values(
             },
         ) => {
             op_a == op_b
-                && match_rank_values(l_a, l_b, required)?
-                && match_rank_values(r_a, r_b, required)?
+                && match_rank_values(ranks, *l_a, *l_b, required)?
+                && match_rank_values(ranks, *r_a, *r_b, required)?
         }
         (
             RankValue::Length {
@@ -1207,8 +1233,8 @@ fn match_rank_values(
             if p_a != p_b || seg_a != seg_b || idx_a.len() != idx_b.len() {
                 return Ok(false);
             }
-            for (expected_index, actual_index) in idx_a.iter().zip(idx_b) {
-                if !match_rank_values(expected_index, actual_index, required)? {
+            for (&expected_index, &actual_index) in idx_a.iter().zip(idx_b) {
+                if !match_rank_values(ranks, expected_index, actual_index, required)? {
                     return Ok(false);
                 }
             }
@@ -1228,8 +1254,8 @@ fn match_rank_values(
             if c_a != c_b || args_a.len() != args_b.len() {
                 return Ok(false);
             }
-            for (expected_argument, actual_argument) in args_a.iter().zip(args_b) {
-                if !match_rank_values(expected_argument, actual_argument, required)? {
+            for (&expected_argument, &actual_argument) in args_a.iter().zip(args_b) {
+                if !match_rank_values(ranks, expected_argument, actual_argument, required)? {
                     return Ok(false);
                 }
             }
@@ -1248,6 +1274,7 @@ struct Normalize<'a> {
     descriptors: &'a mut Vec<DescriptorInterval>,
     pure_callees: &'a mut Vec<MachineId>,
     arguments: &'a [EdgeArguments<'a>],
+    ranks: RankArena,
 }
 
 impl Normalize<'_> {
@@ -1323,6 +1350,7 @@ impl Normalize<'_> {
                         return Ok(());
                     }
                 } else {
+                    self.ranks.clear();
                     let expected = self.value(
                         rank,
                         Some((target, edge, actuals)),
@@ -1336,7 +1364,7 @@ impl Normalize<'_> {
                         &mut (self.tables.values.len() + 1),
                     )?;
                     let mut matched_intervals = Vec::new();
-                    if match_rank_values(&expected, &actual, &mut matched_intervals)
+                    if match_rank_values(&self.ranks, expected, actual, &mut matched_intervals)
                         .map_err(|detail| foreign(self.machine.id, detail))?
                     {
                         self.descriptors.extend(matched_intervals);
@@ -1360,7 +1388,7 @@ impl Normalize<'_> {
         substitution: Option<(BlockId, EdgeId, &[ValueId])>,
         used: ProgramPoint,
         budget: &mut usize,
-    ) -> Checked<RankValue> {
+    ) -> Checked<RankValueId> {
         *budget = budget
             .checked_sub(1)
             .ok_or_else(|| foreign(self.machine.id, "rank normalization does not end"))?;
@@ -1372,7 +1400,7 @@ impl Normalize<'_> {
             .map(|row| row.origin)
             .ok_or_else(|| foreign(self.machine.id, "rank value is undefined"))?;
         match origin {
-            ValueOrigin::MachineParameter { .. } => Ok(RankValue::Scalar(value)),
+            ValueOrigin::MachineParameter { .. } => Ok(self.ranks.push(RankValue::Scalar(value))),
             ValueOrigin::BlockParameter { block, position } => {
                 if let Some((target, edge, actuals)) = substitution
                     && target == block
@@ -1382,7 +1410,7 @@ impl Normalize<'_> {
                     })?;
                     self.value(actual, None, ProgramPoint::Edge(edge), budget)
                 } else {
-                    Ok(RankValue::Scalar(value))
+                    Ok(self.ranks.push(RankValue::Scalar(value)))
                 }
             }
             ValueOrigin::Operation(producer) => {
@@ -1395,9 +1423,11 @@ impl Normalize<'_> {
                     .filter(|operation| operation.id == producer)
                     .ok_or_else(|| foreign(self.machine.id, "rank producer is absent"))?;
                 match &operation.kind {
-                    OperationKind::IntegerConstant { value } => Ok(RankValue::Integer(*value)),
+                    OperationKind::IntegerConstant { value } => {
+                        Ok(self.ranks.push(RankValue::Integer(*value)))
+                    }
                     OperationKind::ReadScalarApplication { application } => {
-                        Ok(RankValue::Application(*application))
+                        Ok(self.ranks.push(RankValue::Application(*application)))
                     }
                     OperationKind::FixedArrayLength { .. } => {
                         let extent = terminal_semantics::fixed_array_length(
@@ -1414,11 +1444,11 @@ impl Normalize<'_> {
                             )
                         })?;
                         match extent {
-                            terminal_psi::ArrayExtent::Literal(length) => {
-                                Ok(RankValue::Integer(IntegerValue::Unsigned(length.into())))
-                            }
+                            terminal_psi::ArrayExtent::Literal(length) => Ok(self
+                                .ranks
+                                .push(RankValue::Integer(IntegerValue::Unsigned(length.into())))),
                             terminal_psi::ArrayExtent::Application(application) => {
-                                Ok(RankValue::Application(application))
+                                Ok(self.ranks.push(RankValue::Application(application)))
                             }
                             terminal_psi::ArrayExtent::Parameter { owner, value }
                                 if owner == machine.id =>
@@ -1597,21 +1627,23 @@ impl Normalize<'_> {
                             | OperationKind::AtomicAccess { .. }
                             | OperationKind::AtomicFence { .. } => unreachable!(),
                         };
-                        Ok(RankValue::Binary {
+                        let left = self.value(
+                            *left,
+                            substitution,
+                            ProgramPoint::AfterOperation(producer),
+                            budget,
+                        )?;
+                        let right = self.value(
+                            *right,
+                            substitution,
+                            ProgramPoint::AfterOperation(producer),
+                            budget,
+                        )?;
+                        Ok(self.ranks.push(RankValue::Binary {
                             op: binary_operator,
-                            left: Box::new(self.value(
-                                *left,
-                                substitution,
-                                ProgramPoint::AfterOperation(producer),
-                                budget,
-                            )?),
-                            right: Box::new(self.value(
-                                *right,
-                                substitution,
-                                ProgramPoint::AfterOperation(producer),
-                                budget,
-                            )?),
-                        })
+                            left,
+                            right,
+                        }))
                     }
                     OperationKind::ExactIntegerShiftLeft {
                         value: left,
@@ -1763,21 +1795,23 @@ impl Normalize<'_> {
                             | OperationKind::AtomicAccess { .. }
                             | OperationKind::AtomicFence { .. } => unreachable!(),
                         };
-                        Ok(RankValue::Binary {
+                        let left = self.value(
+                            *left,
+                            substitution,
+                            ProgramPoint::AfterOperation(producer),
+                            budget,
+                        )?;
+                        let right = self.value(
+                            *right,
+                            substitution,
+                            ProgramPoint::AfterOperation(producer),
+                            budget,
+                        )?;
+                        Ok(self.ranks.push(RankValue::Binary {
                             op: binary_operator,
-                            left: Box::new(self.value(
-                                *left,
-                                substitution,
-                                ProgramPoint::AfterOperation(producer),
-                                budget,
-                            )?),
-                            right: Box::new(self.value(
-                                *right,
-                                substitution,
-                                ProgramPoint::AfterOperation(producer),
-                                budget,
-                            )?),
-                        })
+                            left,
+                            right,
+                        }))
                     }
                     OperationKind::TrappingInteger {
                         operation: trapping,
@@ -1793,15 +1827,13 @@ impl Normalize<'_> {
                                         "rank trapping cast result has no integer carrier",
                                     ));
                                 };
-                                Ok(RankValue::TrappingConvert {
-                                    to,
-                                    operand: Box::new(self.value(
-                                        operand,
-                                        substitution,
-                                        ProgramPoint::AfterOperation(producer),
-                                        budget,
-                                    )?),
-                                })
+                                let operand = self.value(
+                                    operand,
+                                    substitution,
+                                    ProgramPoint::AfterOperation(producer),
+                                    budget,
+                                )?;
+                                Ok(self.ranks.push(RankValue::TrappingConvert { to, operand }))
                             }
                             Trapping::Add { left, right }
                             | Trapping::Subtract { left, right }
@@ -1818,21 +1850,23 @@ impl Normalize<'_> {
                                     | Trapping::ShiftRight { .. }
                                     | Trapping::Convert { .. } => unreachable!(),
                                 };
-                                Ok(RankValue::Binary {
+                                let left = self.value(
+                                    left,
+                                    substitution,
+                                    ProgramPoint::AfterOperation(producer),
+                                    budget,
+                                )?;
+                                let right = self.value(
+                                    right,
+                                    substitution,
+                                    ProgramPoint::AfterOperation(producer),
+                                    budget,
+                                )?;
+                                Ok(self.ranks.push(RankValue::Binary {
                                     op: binary_operator,
-                                    left: Box::new(self.value(
-                                        left,
-                                        substitution,
-                                        ProgramPoint::AfterOperation(producer),
-                                        budget,
-                                    )?),
-                                    right: Box::new(self.value(
-                                        right,
-                                        substitution,
-                                        ProgramPoint::AfterOperation(producer),
-                                        budget,
-                                    )?),
-                                })
+                                    left,
+                                    right,
+                                }))
                             }
                             Trapping::ShiftLeft {
                                 value: left,
@@ -1852,31 +1886,34 @@ impl Normalize<'_> {
                                     | Trapping::Remainder { .. }
                                     | Trapping::Convert { .. } => unreachable!(),
                                 };
-                                Ok(RankValue::Binary {
+                                let left = self.value(
+                                    left,
+                                    substitution,
+                                    ProgramPoint::AfterOperation(producer),
+                                    budget,
+                                )?;
+                                let right = self.value(
+                                    right,
+                                    substitution,
+                                    ProgramPoint::AfterOperation(producer),
+                                    budget,
+                                )?;
+                                Ok(self.ranks.push(RankValue::Binary {
                                     op: binary_operator,
-                                    left: Box::new(self.value(
-                                        left,
-                                        substitution,
-                                        ProgramPoint::AfterOperation(producer),
-                                        budget,
-                                    )?),
-                                    right: Box::new(self.value(
-                                        right,
-                                        substitution,
-                                        ProgramPoint::AfterOperation(producer),
-                                        budget,
-                                    )?),
-                                })
+                                    left,
+                                    right,
+                                }))
                             }
                         }
                     }
                     OperationKind::IntegerBitwiseNot { operand } => {
-                        Ok(RankValue::BitwiseNot(Box::new(self.value(
+                        let operand = self.value(
                             *operand,
                             substitution,
                             ProgramPoint::AfterOperation(producer),
                             budget,
-                        )?)))
+                        )?;
+                        Ok(self.ranks.push(RankValue::BitwiseNot(operand)))
                     }
                     OperationKind::ScalarRepresentationView { operand, .. } => {
                         let Some(ScalarType::Integer(to)) =
@@ -1887,15 +1924,13 @@ impl Normalize<'_> {
                                 "rank scalar view result has no integer carrier",
                             ));
                         };
-                        Ok(RankValue::View {
-                            to,
-                            operand: Box::new(self.value(
-                                *operand,
-                                substitution,
-                                ProgramPoint::AfterOperation(producer),
-                                budget,
-                            )?),
-                        })
+                        let operand = self.value(
+                            *operand,
+                            substitution,
+                            ProgramPoint::AfterOperation(producer),
+                            budget,
+                        )?;
+                        Ok(self.ranks.push(RankValue::View { to, operand }))
                     }
                     OperationKind::ByteSequenceLength { source }
                     | OperationKind::ElementViewLength { source } => {
@@ -1906,12 +1941,12 @@ impl Normalize<'_> {
                             used,
                             ObservedStorageKind::Extent,
                         )?;
-                        Ok(RankValue::Length {
+                        Ok(self.ranks.push(RankValue::Length {
                             place: source.place,
                             path: source.path,
                             source_value: substitution.is_none().then_some(value),
                             interval,
-                        })
+                        }))
                     }
                     OperationKind::StructuralByteSequenceFieldLength {
                         source,
@@ -1950,13 +1985,13 @@ impl Normalize<'_> {
                                 "field length rank lost its final field segment",
                             ));
                         }
-                        Ok(RankValue::FieldLength {
+                        Ok(self.ranks.push(RankValue::FieldLength {
                             place: resolved.place,
                             path: resolved.path,
                             field: *field,
                             source_value: substitution.is_none().then_some(value),
                             interval,
-                        })
+                        }))
                     }
                     OperationKind::PrimitiveScalarRead { source, path } => {
                         let observed = StructuralArgument {
@@ -1989,13 +2024,13 @@ impl Normalize<'_> {
                                 other @ terminal_psi::StructuralPathSegment::AllElements | other @ terminal_psi::StructuralPathSegment::Case(_) | other @ terminal_psi::StructuralPathSegment::Field(_) | other @ terminal_psi::StructuralPathSegment::FixedIndex(_) | other @ terminal_psi::StructuralPathSegment::FixedRange { .. } | other @ terminal_psi::StructuralPathSegment::RepresentationView { .. } | other @ terminal_psi::StructuralPathSegment::Referent => segments.push(other),
                             }
                         }
-                        Ok(RankValue::ScalarField {
+                        Ok(self.ranks.push(RankValue::ScalarField {
                             place: resolved.place,
                             segments,
                             indices,
                             source_value: substitution.is_none().then_some(value),
                             interval,
-                        })
+                        }))
                     }
                     OperationKind::IntegerWiden { operand }
                     | OperationKind::IntegerExactCast { operand, .. } => {
@@ -2007,15 +2042,13 @@ impl Normalize<'_> {
                                 "rank cast result has no integer carrier",
                             ));
                         };
-                        Ok(RankValue::Cast {
-                            to,
-                            operand: Box::new(self.value(
-                                *operand,
-                                substitution,
-                                ProgramPoint::AfterOperation(producer),
-                                budget,
-                            )?),
-                        })
+                        let operand = self.value(
+                            *operand,
+                            substitution,
+                            ProgramPoint::AfterOperation(producer),
+                            budget,
+                        )?;
+                        Ok(self.ranks.push(RankValue::Cast { to, operand }))
                     }
                     OperationKind::Call {
                         callee,
@@ -2040,12 +2073,12 @@ impl Normalize<'_> {
                                 )
                             })
                             .collect::<Checked<Vec<_>>>()?;
-                        Ok(RankValue::Call {
+                        Ok(self.ranks.push(RankValue::Call {
                             callee: *callee,
                             arguments: normalized,
-                        })
+                        }))
                     }
-                    _ if substitution.is_none() => Ok(RankValue::Scalar(value)),
+                    _ if substitution.is_none() => Ok(self.ranks.push(RankValue::Scalar(value))),
                     OperationKind::CpuSupports { .. }
                     | OperationKind::ActivateTaskRegister { .. }
                     | OperationKind::PackedIntegerUnary { .. }
