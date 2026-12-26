@@ -76,15 +76,18 @@ machine bind(
                     false,
                 member == 0 || slot >= counts.machine_count || slot >= machine_rows.length -> false,
                 _ -> {
-                    // An exit's Never result is structural on the wire, but there
-                    // is no value to return or transfer to the caller.
+                    // Receipt checked the signature. Join its scalar and structural
+                    // lanes to the same call frame used for a direct machine call.
                     let body: |contracts|::MachineContractSummary = machine_rows[slot].contract;
                     let exits: bool8 = boundary.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
                     transition {
-                        boundary.structural_parameter_count != 0 || body.structural_parameter_count != 0 -> false,
-                        exits && (!boundary.unconditional_termination || boundary.scalar_parameter_count != 1 || body.scalar_parameter_count != 1 || boundary.result_tag != |contracts|::MACHINE_RESULT_STRUCTURAL || body.result_tag != |contracts|::MACHINE_RESULT_STRUCTURAL || boundary.result_structural_type == 0 || body.result_structural_type_id != boundary.result_structural_type) ->
+                        boundary.scalar_parameter_count != body.scalar_parameter_count || boundary.structural_parameter_count != body.structural_parameter_count ->
                             false,
-                        !exits && body.result_tag == |contracts|::MACHINE_RESULT_STRUCTURAL -> false,
+                        boundary.result_tag != body.result_tag -> false,
+                        boundary.result_tag == |contracts|::MACHINE_RESULT_STRUCTURAL && (boundary.result_structural_type == 0 || boundary.result_structural_type != body.result_structural_type_id) ->
+                            false,
+                        exits && (!boundary.unconditional_termination || boundary.scalar_parameter_count != 1 || boundary.structural_parameter_count != 0 || boundary.result_tag != |contracts|::MACHINE_RESULT_STRUCTURAL) ->
+                            false,
                         boundary.unconditional_termination && body.termination != |contracts|::TERMINATION_TERMINATES -> false,
                         _ -> {
                             bodies[index] = member;

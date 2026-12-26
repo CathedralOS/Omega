@@ -1500,7 +1500,7 @@ machine exec_with_requests_mode(
                         calls,
                         pending
                     ),
-                site.tag == 35u8 && ((vm.provider_count == 0u64 && vm.host_adapter_count == 0u64) || site.crossing || (vm.host_adapter_count == 0u64 && site.place != 0u64)) ->
+                site.tag == 35u8 && ((vm.provider_count == 0u64 && vm.host_adapter_count == 0u64) || site.crossing) ->
                     yield_op(RunEvent::SynchronizationRefused),
                 site.tag != 35u8 && !use_indexed && !|idx|::admitted_operation(site, semantic, machines) -> yield_op(RunEvent::SynchronizationRefused),
                 _ -> {
@@ -1876,26 +1876,20 @@ machine exec_boundary_call_op(
                     let providers_ro: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
                     let has_installed_provider: bool8 = vm.provider_count == bcount && bl.index < providers_ro.length && providers_ro[bl.index] != 0u64;
                     transition has_installed_provider {
-                        true -> {
-                            let body: u64 = providers_ro[bl.index];
-                            transition counts.structural != 0u64 {
-                                true -> yield_op(RunEvent::Malformed { code: 95u8 }),
-                                false ->
-                                    |ctl|::call_provider(
-                                        semantic,
-                                        |st|::catalog_machines_prefix(catalog_bufs, mcount),
-                                        stypes,
-                                        vm,
-                                        fidx,
-                                        body,
-                                        counts,
-                                        has_sres,
-                                        sres_id,
-                                        has_pres,
-                                        pres_id
-                                    )
-                            }
-                        },
+                        true ->
+                            |ctl|::call_provider(
+                                semantic,
+                                |st|::catalog_machines_prefix(catalog_bufs, mcount),
+                                stypes,
+                                vm,
+                                fidx,
+                                providers_ro[bl.index],
+                                counts,
+                                has_sres,
+                                sres_id,
+                                has_pres,
+                                pres_id
+                            ),
                         false -> {
                             let slot: |st|::IndexLookupResult = |st|::find_host_boundary_slot(vm, bid.value);
                             let adapters_ro: @[|st|::HostAdapterSlot] = |st|::opt_as_slice::<|st|::HostAdapterSlot>(@vm.host_adapters);

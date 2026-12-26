@@ -5438,6 +5438,10 @@ public machine test_standalone_exit_grant_expires_on_rejected_launch(
     require_ok(!|providers|::install_process_exits(@summary, @boundaries[..], @mutable bufs.vm));
     require_ok(!bufs.vm.has_process_domain && bufs.vm.external_grant_count == 0u64);
     require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 0u64, 9u64));
+    boundaries[0].completion = |access_calling|::BOUNDARY_COMPLETION_NORMAL_RETURN;
+    require_ok(!|providers|::install_process_exits(@summary, @boundaries[..], @mutable bufs.vm));
+    require_ok(!bufs.vm.has_process_domain && bufs.vm.external_grant_count == 0u64);
+    boundaries[0].completion = |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
     require_ok(|providers|::install_process_exits(@summary, @boundaries[..], @mutable bufs.vm));
     require_ok(|st|::admits_external_completion_vm(@bufs.vm, 800u64, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT));
     require_ok(!|st|::admits_external_completion_vm(@bufs.vm, 801u64, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT));
