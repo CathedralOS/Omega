@@ -1348,25 +1348,17 @@ public machine test_provider_admission_dependencies()
 public machine test_native_borrowed_view_dependencies()
     satisfies GraphSuite::run
     crashes? Trap {
-    let admission: @[u8] = "source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles";
     let queries: @[u8] = "source/subsystems/compiler/psi-to-code/representations/structural-storage/queries";
-    let binding: @[u8] = "source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg";
     let validation: @[u8] = "source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/access_reference_validation.omg";
     let sibling: @[u8] = "source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/owner_loans.omg";
     let lifecycle: @[u8] = "source/subsystems/compiler/psi/semantics/access/lifecycles";
     let plans: @[u8] = "source/subsystems/compiler/psi/semantics/access/view-plans";
     let results: @[u8] = "source/subsystems/compiler/psi/semantics/descriptors/results-core";
-    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(admission, results, binding, false, ""));
-    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(admission, results, binding, true, "payload/versions.omg"));
-    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(admission, results, binding, true, "descriptor_results_core.omg"));
     |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(queries, results, validation, true, "payload/versions.omg"));
-    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(admission, lifecycle, binding, true, "access_lifecycles.omg"));
     |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(queries, lifecycle, validation, true, "result_contract.omg"));
     |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(queries, plans, validation, true, "access_view_plans.omg"));
-    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(admission, lifecycle, binding, true, "result_contract.omg"));
     |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(queries, lifecycle, sibling, true, "result_contract.omg"));
     |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(queries, lifecycle, validation, true, "access_lifecycles.omg"));
-    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(admission, plans, binding, false, ""));
 }
 
 public machine test_canonical_facades_and_verifiers()

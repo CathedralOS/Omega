@@ -621,12 +621,6 @@ machine reads_view_contract(
     reaches none {
     let lifecycles: bool8 = |byte_buffers|::slice_equal(input, "psi/semantics/access/lifecycles");
     transition {
-        |byte_buffers|::slice_equal(consumer, "psi-to-code/verification/provider-admission/installation/access_lifecycles") ->
-            (!has_imported || |byte_buffers|::slice_equal(tail, "/access_lifecycles.omg") || |byte_buffers|::slice_equal(tail, "/access_lifecycles_test.omg"))
-                && ((lifecycles && reads_one(has_imported, imported, "access_lifecycles.omg")) || (|byte_buffers|::slice_equal(
-                input,
-                "psi/semantics/descriptors/results-core"
-            ) && reads_one(has_imported, imported, "payload/versions.omg"))),
         |byte_buffers|::slice_equal(consumer, "psi-to-code/representations/structural-storage/queries") ->
             (!has_imported || |byte_buffers|::slice_equal(tail, "/access_reference_validation.omg") || |byte_buffers|::slice_equal(tail, "/queries_test.omg"))
                 && ((lifecycles && reads_one(has_imported, imported, "result_contract.omg")) || (|byte_buffers|::slice_equal(
