@@ -56,3 +56,33 @@ public machine test_usage_and_rewrite_exits()
     assert_true(|ccp|::rewrite_outcome_exit(true, 1u64) == 1i32);
     assert_true(|ccp|::inspection_artifact_error_exit(true, 2i32) == 2i32);
 }
+
+public machine test_refusal_precedence_and_source_audit_policies()
+    satisfies CliCommandPoliciesTests::run
+    crashes? Trap {
+    // Defect error wins over incomplete and ordinary errors.
+    assert_true(|ccp|::compiler_refusal_halt_code(true, true, true) == |ccp|::COMPILER_HALT_INTERNAL_FAILURE);
+    assert_true(|ccp|::compiler_refusal_halt_code(true, true, false) == |ccp|::COMPILER_HALT_INTERNAL_FAILURE);
+    // All-incomplete errors yield halt code 2; mixed or absent errors yield reject (1).
+    assert_true(|ccp|::compiler_refusal_halt_code(true, false, true) == |ccp|::COMPILER_HALT_INCOMPLETE);
+    assert_true(|ccp|::compiler_refusal_halt_code(true, false, false) == |ccp|::COMPILER_HALT_REJECT);
+    assert_true(|ccp|::compiler_refusal_halt_code(false, true, true) == |ccp|::COMPILER_HALT_REJECT);
+
+    // Unused declarations are reported only on complete compilation (0).
+    assert_true(|ccp|::should_report_unused_declarations(|ccp|::COMPILER_HALT_COMPLETE));
+    assert_true(!|ccp|::should_report_unused_declarations(|ccp|::COMPILER_HALT_REJECT));
+    assert_true(!|ccp|::should_report_unused_declarations(|ccp|::COMPILER_HALT_INCOMPLETE));
+    assert_true(!|ccp|::should_report_unused_declarations(|ccp|::COMPILER_HALT_INTERNAL_FAILURE));
+
+    // `packages audit --kind ...` exit codes match packages.rs:131-170.
+    assert_true(|ccp|::package_source_audit_exit_status(true, true, true, true) == 0i32);
+    assert_true(|ccp|::package_source_audit_exit_status(false, true, true, true) == |ccp|::USAGE_ERROR_EXIT);
+    assert_true(|ccp|::package_source_audit_exit_status(true, false, true, true) == |ccp|::USAGE_ERROR_EXIT);
+    assert_true(|ccp|::package_source_audit_exit_status(true, true, false, true) == 1i32);
+    assert_true(|ccp|::package_source_audit_exit_status(true, true, true, false) == 1i32);
+
+    // Report newline rule matches packages.rs:173-177.
+    assert_true(!|ccp|::package_command_report_needs_newline(""));
+    assert_true(!|ccp|::package_command_report_needs_newline("ok\n"));
+    assert_true(|ccp|::package_command_report_needs_newline("ok"));
+}

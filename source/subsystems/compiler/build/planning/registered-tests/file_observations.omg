@@ -483,3 +483,334 @@ public machine compare_observed_files(
         false -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, 0u64)
     }
 }
+
+public const OBS_FMT_OK: u8 = 0u8;
+public const OBS_FMT_ERR_BUFFER_SMALL: u8 = 1u8;
+public const OBS_FMT_ERR_INVALID_KIND: u8 = 2u8;
+
+public data ObsFormatResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+machine obs_fmt_fail(
+    status: u8
+) -> ObsFormatResult
+    ensures result.len == 0u64 {
+    ObsFormatResult { status: status, len: 0u64 }
+}
+
+machine obs_lower_hex_digit(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8 {
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false -> 87u8 + nibble
+    }
+}
+
+machine obs_copy_bytes(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    source_index: u64
+)
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
+    requires source_index <= source.length
+    terminates by source.length - source_index {
+    transition source_index < source.length {
+        false -> {},
+        true -> {
+            destination[destination_offset + source_index] = source[source_index];
+            obs_copy_bytes(destination, destination_offset, source, source_index + 1u64)
+        }
+    }
+}
+
+machine obs_append_slice(
+    output: @mutable [u8],
+    position: u64,
+    source: @[u8]
+) -> ObsFormatResult
+    requires position <= output.length
+    ensures result.len <= output.length {
+    match source.length <= output.length - position {
+        false -> obs_fmt_fail(OBS_FMT_ERR_BUFFER_SMALL),
+        true -> {
+            obs_copy_bytes(output, position, source, 0u64);
+            ObsFormatResult { status: OBS_FMT_OK, len: position + source.length }
+        }
+    }
+}
+
+machine obs_count_decimal_digits(
+    value: u64,
+    digits: u64
+) -> u64
+    requires digits >= 1u64 && digits <= 20u64
+    ensures result >= 1u64 && result <= 20u64
+    terminates by value {
+    match value >= 10u64 && digits < 20u64 {
+        true -> obs_count_decimal_digits(value / 10u64, digits + 1u64),
+        false -> digits
+    }
+}
+
+machine obs_write_decimal_rev(
+    output: @mutable [u8],
+    write_index: u64,
+    value: u64
+)
+    requires write_index < output.length
+    terminates by value {
+    output[write_index] = 48u8 + ((value % 10u64) as u8);
+    match value >= 10u64 && write_index > 0u64 {
+        true -> obs_write_decimal_rev(output, write_index - 1u64, value / 10u64),
+        false -> {}
+    }
+}
+
+machine obs_append_u64_decimal(
+    output: @mutable [u8],
+    position: u64,
+    value: u64
+) -> ObsFormatResult
+    requires position <= output.length
+    ensures result.len <= output.length {
+    let digit_count: u64 = obs_count_decimal_digits(value, 1u64);
+    match digit_count <= output.length - position {
+        false -> obs_fmt_fail(OBS_FMT_ERR_BUFFER_SMALL),
+        true -> {
+            let end_pos: u64 = position + digit_count;
+            match position <= end_pos && end_pos <= output.length {
+                false -> obs_fmt_fail(OBS_FMT_ERR_BUFFER_SMALL),
+                true -> {
+                    obs_write_decimal_rev(@mutable output[position..end_pos], digit_count - 1u64, value);
+                    ObsFormatResult { status: OBS_FMT_OK, len: end_pos }
+                }
+            }
+        }
+    }
+}
+
+machine obs_append_byte_or_eof(
+    output: @mutable [u8],
+    position: u64,
+    bytes: @[u8],
+    offset: u64
+) -> ObsFormatResult
+    requires position <= output.length
+    ensures result.len <= output.length {
+    match offset < bytes.length {
+        false -> obs_append_slice(output, position, "end of file"),
+        true -> {
+            let byte_value: u8 = bytes[offset];
+            mutable formatted: [u8; 4] = "0x00";
+            formatted[2u64] = obs_lower_hex_digit((byte_value >> 4u8) & 15u8);
+            formatted[3u64] = obs_lower_hex_digit(byte_value & 15u8);
+            obs_append_slice(output, position, @formatted[..])
+        }
+    }
+}
+
+machine obs_append_then(
+    output: @mutable [u8],
+    prev: ObsFormatResult,
+    source: @[u8]
+) -> ObsFormatResult
+    requires prev.len <= output.length
+    ensures result.len <= output.length {
+    match prev.status == OBS_FMT_OK {
+        false -> prev,
+        true -> obs_append_slice(output, prev.len, source)
+    }
+}
+
+machine obs_append_u64_then(
+    output: @mutable [u8],
+    prev: ObsFormatResult,
+    value: u64
+) -> ObsFormatResult
+    requires prev.len <= output.length
+    ensures result.len <= output.length {
+    match prev.status == OBS_FMT_OK {
+        false -> prev,
+        true -> obs_append_u64_decimal(output, prev.len, value)
+    }
+}
+
+machine obs_append_byte_or_eof_then(
+    output: @mutable [u8],
+    prev: ObsFormatResult,
+    bytes: @[u8],
+    offset: u64
+) -> ObsFormatResult
+    requires prev.len <= output.length
+    ensures result.len <= output.length {
+    match prev.status == OBS_FMT_OK {
+        false -> prev,
+        true -> obs_append_byte_or_eof(output, prev.len, bytes, offset)
+    }
+}
+
+// Mirrors `FileObservation::describe` (`observation.rs:35-41`).
+public machine format_file_observation_description(
+    output: @mutable [u8],
+    start: u64,
+    kind: u8,
+    byte_length: u64
+) -> ObsFormatResult
+    requires start <= output.length
+    ensures result.len <= output.length {
+    match {
+        kind == FILE_OBS_ABSENT -> obs_append_slice(output, start, "missing"),
+        kind == FILE_OBS_PRESENT && byte_length == 0u64 -> obs_append_slice(output, start, "empty file (0 bytes)"),
+        kind == FILE_OBS_PRESENT -> {
+            let after_len: ObsFormatResult = obs_append_u64_decimal(output, start, byte_length);
+            obs_append_then(output, after_len, " bytes")
+        },
+        _ -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND)
+    }
+}
+
+// Mirrors `result.rs:54-69, 112-131` for one registered-test file expectation.
+public machine format_file_expectation_message(
+    output: @mutable [u8],
+    start: u64,
+    file_name: @[u8],
+    expected_bytes: @[u8],
+    has_observed: bool8,
+    observed_bytes: @[u8],
+    outcome: ExpectCheckResult
+) -> ObsFormatResult
+    requires start <= output.length
+    ensures result.len <= output.length {
+    match {
+        outcome.verdict == CHECK_OK -> ObsFormatResult { status: OBS_FMT_OK, len: start },
+        outcome.verdict == CHECK_NO_OBSERVATION -> {
+            let s1: ObsFormatResult = obs_append_slice(output, start, "file `");
+            let s2: ObsFormatResult = obs_append_then(output, s1, file_name);
+            obs_append_then(output, s2, "` has no observation")
+        },
+        outcome.verdict == CHECK_EXPECTED_MISSING_GOT_PRESENT -> {
+            match has_observed {
+                false -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND),
+                true -> {
+                    let s1: ObsFormatResult = obs_append_slice(output, start, "file `");
+                    let s2: ObsFormatResult = obs_append_then(output, s1, file_name);
+                    let s3: ObsFormatResult = obs_append_then(output, s2, "` expected missing, observed ");
+                    let s4: ObsFormatResult = obs_append_u64_then(output, s3, observed_bytes.length);
+                    obs_append_then(output, s4, " bytes")
+                }
+            }
+        },
+        outcome.verdict == CHECK_EXPECTED_PRESENT_GOT_MISSING -> {
+            let s1: ObsFormatResult = obs_append_slice(output, start, "file `");
+            let s2: ObsFormatResult = obs_append_then(output, s1, file_name);
+            let s3: ObsFormatResult = obs_append_then(output, s2, "` expected ");
+            let s4: ObsFormatResult = obs_append_u64_then(output, s3, expected_bytes.length);
+            obs_append_then(output, s4, " bytes, observed missing")
+        },
+        outcome.verdict == CHECK_BYTE_DIFF -> {
+            match has_observed {
+                false -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND),
+                true -> {
+                    let s1: ObsFormatResult = obs_append_slice(output, start, "file `");
+                    let s2: ObsFormatResult = obs_append_then(output, s1, file_name);
+                    let s3: ObsFormatResult = obs_append_then(output, s2, "` differs at byte ");
+                    let s4: ObsFormatResult = obs_append_u64_then(output, s3, outcome.diff_offset);
+                    let s5: ObsFormatResult = obs_append_then(output, s4, ": expected ");
+                    let s6: ObsFormatResult = obs_append_byte_or_eof_then(output, s5, expected_bytes, outcome.diff_offset);
+                    let s7: ObsFormatResult = obs_append_then(output, s6, ", observed ");
+                    obs_append_byte_or_eof_then(output, s7, observed_bytes, outcome.diff_offset)
+                }
+            }
+        },
+        _ -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND)
+    }
+}
+
+// Mirrors `result.rs:133-152, 184-202` for one Psi vs. native file comparison.
+public machine format_file_comparison_message(
+    output: @mutable [u8],
+    start: u64,
+    file_name: @[u8],
+    psi_kind: u8,
+    psi_bytes: @[u8],
+    native_kind: u8,
+    native_bytes: @[u8],
+    comparison: CompareFilesResult
+) -> ObsFormatResult
+    requires start <= output.length
+    ensures result.len <= output.length {
+    match {
+        comparison.verdict == CMP_AGREES -> ObsFormatResult { status: OBS_FMT_OK, len: start },
+        comparison.verdict == CMP_NAMES_DIFFER -> obs_append_slice(output, start, "native/Psi comparison unavailable because the observed file names differ"),
+        comparison.verdict == CMP_PRESENCE_DIFF -> {
+            let psi_valid: bool8 = psi_kind == FILE_OBS_ABSENT || psi_kind == FILE_OBS_PRESENT;
+            let native_valid: bool8 = native_kind == FILE_OBS_ABSENT || native_kind == FILE_OBS_PRESENT;
+            match psi_valid && native_valid {
+                false -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND),
+                true -> {
+                    let s1: ObsFormatResult = obs_append_slice(output, start, "native/Psi comparison for file `");
+                    let s2: ObsFormatResult = obs_append_then(output, s1, file_name);
+                    let s3: ObsFormatResult = obs_append_then(output, s2, "`: Psi observed ");
+                    let s4: ObsFormatResult = match s3.status == OBS_FMT_OK {
+                        false -> s3,
+                        true -> format_file_observation_description(output, s3.len, psi_kind, psi_bytes.length)
+                    };
+                    let s5: ObsFormatResult = obs_append_then(output, s4, ", native observed ");
+                    match s5.status == OBS_FMT_OK {
+                        false -> s5,
+                        true -> format_file_observation_description(output, s5.len, native_kind, native_bytes.length)
+                    }
+                }
+            }
+        },
+        comparison.verdict == CMP_BYTE_DIFF -> {
+            match psi_kind == FILE_OBS_PRESENT && native_kind == FILE_OBS_PRESENT {
+                false -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND),
+                true -> {
+                    let s1: ObsFormatResult = obs_append_slice(output, start, "native/Psi comparison for file `");
+                    let s2: ObsFormatResult = obs_append_then(output, s1, file_name);
+                    let s3: ObsFormatResult = obs_append_then(output, s2, "`: differs at byte ");
+                    let s4: ObsFormatResult = obs_append_u64_then(output, s3, comparison.diff_offset);
+                    let s5: ObsFormatResult = obs_append_then(output, s4, ": Psi ");
+                    let s6: ObsFormatResult = obs_append_byte_or_eof_then(output, s5, psi_bytes, comparison.diff_offset);
+                    let s7: ObsFormatResult = obs_append_then(output, s6, ", native ");
+                    obs_append_byte_or_eof_then(output, s7, native_bytes, comparison.diff_offset)
+                }
+            }
+        },
+        _ -> obs_fmt_fail(OBS_FMT_ERR_INVALID_KIND)
+    }
+}
+
+machine obs_text_equals_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    match index == left.length {
+        true -> true,
+        false ->
+            match left[index] == right[index] {
+                false -> false,
+                true -> obs_text_equals_loop(left, right, index + 1u64)
+            }
+    }
+}
+
+public machine obs_text_equals(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    match left.length == right.length {
+        false -> false,
+        true -> obs_text_equals_loop(left, right, 0u64)
+    }
+}
