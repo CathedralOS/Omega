@@ -61,7 +61,7 @@ machine select(
     transition {
         owner >= roots.count || owner >= roots.items.length || member >= roots.conformances.used as u64 || member >= roots.conformances.items.length -> missing,
         _ -> {
-            let root: |parser|::Root = roots.items[owner];
+            let root: |parser|::Root = |parser|::root_items_get(@(roots), owner);
             let conform: |machines|::ConformanceItem = match root {
                 |parser|::Root::Conformance { declaration } -> declaration,
                 _ -> |machines|::ConformanceItem { .. }
@@ -116,13 +116,13 @@ machine materialize(
                         start: |rel|::PageHandle { generation: generation, arena_index: (slot + 1) as u32 },
                         count: 1
                     };
-                    roots.members[slot] = name;
+                    |parser|::root_members_set(roots, slot, name);
                     let provider: u32 = |resolve|::index_conformance(source, @roots.tables, conform, owner_index, symbols);
                     let module: u32 = symbols.active_module;
                     let symbol: u32 = |resolve|::index_machine_declaration(
                         source,
                         @roots.tables,
-                        @roots.members[..],
+                        @|parser|::root_members_slice(@($roots))[..],
                         module,
                         machine_row,
                         root as u32,
@@ -132,7 +132,7 @@ machine materialize(
                     transition provider != 0 && symbol != 0 && |resolve|::is_ok(symbols) {
                         false -> missing,
                         true -> {
-                            roots.items[root] = |parser|::Root::Machine { declaration: machine_row };
+                            |parser|::root_items_set(roots, root, |parser|::Root::Machine { declaration: machine_row });
                             roots.used = (slot + 1) as u32;
                             roots.count = root + 1;
                             Realization {

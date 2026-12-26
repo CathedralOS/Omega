@@ -120,7 +120,7 @@ machine collect(
         index == limit -> state.found_entry,
         index >= rows.length || index >= checked.parsed.roots.items.length -> false,
         _ -> {
-            let item: |parser|::Root = checked.parsed.roots.items[index];
+            let item: |parser|::Root = |parser|::root_items_get(@checked.parsed.roots, index);
             match item {
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = |symbols|::find_child_by_decl_and_kind(@checked.resolved, |symbols|::ROOT_SYMBOL, index as u32, |symbols|::KIND_MACHINE);

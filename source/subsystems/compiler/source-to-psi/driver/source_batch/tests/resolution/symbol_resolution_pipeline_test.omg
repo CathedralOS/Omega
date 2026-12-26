@@ -3,6 +3,7 @@ use driver/source_batch/support/packed_syntax.omg as packed;
 // Check bindings on the actual pages consumed by typing and lowering.
 use source_to_psi_envelope.omg as envelope;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {stage01_data_and_domain_declarations}/imports.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -93,61 +94,68 @@ public machine test_end_to_end_multi_declaration_positive_resolution()
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-    require_ok(2 <= pages.packed_count);
-            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    require_ok(pages_entry.roots.items[0] in |parser|::Root::Package);
-    require_ok(|resolve_batch|::resolve_imported_with_entry(
-        @bytes[..split],
-        files[0],
-        @pages_entry.roots,
-        bytes,
-        |packed|::tail(|packed|::view(@pages)),
-        |sources|::SourceRoots { shared_count: 0, .. },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..],
-        @mutable symbols
-    ) in |resolve_batch|::ModuleResult::Complete);
-    let root: u32 = first.module_scope;
-    require_ok(symbols.file_alias_count == 1);
-    require_ok(|side|::file_aliases_get(@symbols, 0).name == |side|::lookup_name_id(@symbols.names, "util"));
-    require_ok(|side|::file_aliases_get(@symbols, 0).scope == bindings[0].module_scope);
-    require_ok(bindings[0].module_scope != root);
-    require_ok(first.root_syms[2] == child(@symbols, root, "LIMIT", |side|::KIND_CONSTANT));
-    require_ok(first.root_syms[3] == child(@symbols, root, "Mode", |side|::KIND_DATA));
-    require_ok(first.root_syms[4] == child(@symbols, root, "Counter", |side|::KIND_DATA));
-    require_ok(first.root_syms[5] == child(@symbols, root, "Counter::ZERO", |side|::KIND_CONSTANT));
-    require_ok(first.root_syms[6] == child(@symbols, root, "CounterAlias", |side|::KIND_TYPE_ALIAS));
-    require_ok(first.root_syms[7] == child(@symbols, root, "Runner", |side|::KIND_TRAIT));
-    require_ok(first.root_syms[8] == child(@symbols, root, "reset", |side|::KIND_MACHINE));
-    require_ok(first.root_syms[9] == child(@symbols, root, "run_step", |side|::KIND_MACHINE));
-    let helper: u32 = child(@symbols, first.root_syms[9], "local_helper", |side|::KIND_STATE);
-    let custom: u32 = child(@symbols, |side|::ROOT_SYMBOL, "u13", |side|::KIND_BUILTIN_TYPE);
-    let types_used: u64 = pages_entry.roots.tables.type_references.count;
-    let expressions: u64 = pages_entry.roots.tables.expressions.count;
-    require_ok(contains (@first.type_syms[..], custom, types_used));
-    require_ok(contains (@first.type_syms[..], bindings[0].root_syms[0], types_used));
-    |resolve_batch|::load_binding(@first, @mutable symbols);
-    require_ok(contains (|side|::expr_syms_slice(@symbols), first.root_syms[5], expressions));
-    require_ok(contains (|side|::expr_syms_slice(@symbols), helper, expressions));
-    require_ok(contains (|side|::expr_syms_slice(@symbols), bindings[0].root_syms[1], expressions));
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                    mutable first: |resolve_batch|::ResolvedPage;
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                            require_ok(2 <= pages.packed_count);
+                            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                            require_ok(|parser|::root_items_get(@pages_entry.roots, 0) in |parser|::Root::Package);
+                            require_ok(|resolve_batch|::resolve_imported_with_entry(
+                                @bytes[..split],
+                                files[0],
+                                @pages_entry.roots,
+                                bytes,
+                                |packed|::tail(|packed|::view(@pages)),
+                                |sources|::SourceRoots { shared_count: 0, .. },
+                                @imports[..],
+                                @mutable first,
+                                @mutable bindings[..],
+                                @mutable symbols
+                            ) in |resolve_batch|::ModuleResult::Complete);
+                            let root: u32 = first.module_scope;
+                            require_ok(symbols.file_alias_count == 1);
+                            require_ok(|side|::file_aliases_get(@symbols, 0).name == |side|::lookup_name_id(@symbols.names, "util"));
+                            require_ok(|side|::file_aliases_get(@symbols, 0).scope == bindings[0].module_scope);
+                            require_ok(bindings[0].module_scope != root);
+                            require_ok(first.root_syms[2] == child(@symbols, root, "LIMIT", |side|::KIND_CONSTANT));
+                            require_ok(first.root_syms[3] == child(@symbols, root, "Mode", |side|::KIND_DATA));
+                            require_ok(first.root_syms[4] == child(@symbols, root, "Counter", |side|::KIND_DATA));
+                            require_ok(first.root_syms[5] == child(@symbols, root, "Counter::ZERO", |side|::KIND_CONSTANT));
+                            require_ok(first.root_syms[6] == child(@symbols, root, "CounterAlias", |side|::KIND_TYPE_ALIAS));
+                            require_ok(first.root_syms[7] == child(@symbols, root, "Runner", |side|::KIND_TRAIT));
+                            require_ok(first.root_syms[8] == child(@symbols, root, "reset", |side|::KIND_MACHINE));
+                            require_ok(first.root_syms[9] == child(@symbols, root, "run_step", |side|::KIND_MACHINE));
+                            let helper: u32 = child(@symbols, first.root_syms[9], "local_helper", |side|::KIND_STATE);
+                            let custom: u32 = child(@symbols, |side|::ROOT_SYMBOL, "u13", |side|::KIND_BUILTIN_TYPE);
+                            let types_used: u64 = pages_entry.roots.tables.type_references.count;
+                            let expressions: u64 = pages_entry.roots.tables.expressions.count;
+                            require_ok(contains (@first.type_syms[..], custom, types_used));
+                            require_ok(contains (@first.type_syms[..], bindings[0].root_syms[0], types_used));
+                            |resolve_batch|::load_binding(@first, @mutable symbols);
+                            require_ok(contains (|side|::expr_syms_slice(@symbols), first.root_syms[5], expressions));
+                            require_ok(contains (|side|::expr_syms_slice(@symbols), helper, expressions));
+                            require_ok(contains (|side|::expr_syms_slice(@symbols), bindings[0].root_syms[1], expressions));
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
@@ -166,43 +174,50 @@ public machine test_scoped_field_uses_the_imported_record()
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-    require_ok(2 <= pages.packed_count);
-            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    require_ok(|resolve_batch|::resolve_imported_with_entry(
-        @bytes[..split],
-        files[0],
-        @pages_entry.roots,
-        bytes,
-        |packed|::tail(|packed|::view(@pages)),
-        |sources|::SourceRoots { .. },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..],
-        @mutable symbols
-    ) in |resolve_batch|::ModuleResult::Complete);
-    let imported: u32 = child(@symbols, bindings[0].module_scope, "Header", |side|::KIND_DATA);
-    let local: u32 = child(@symbols, first.module_scope, "Header", |side|::KIND_DATA);
-    let count: u64 = pages_entry.roots.tables.expressions.count;
-    |resolve_batch|::load_binding(@first, @mutable symbols);
-    require_ok(contains (|side|::expr_syms_slice(@symbols), child(@symbols, imported, "stamp", |side|::KIND_FIELD), count));
-    require_ok(!contains (|side|::expr_syms_slice(@symbols), child(@symbols, local, "stamp", |side|::KIND_FIELD), count));
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                    mutable first: |resolve_batch|::ResolvedPage;
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                            require_ok(2 <= pages.packed_count);
+                            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                            require_ok(|resolve_batch|::resolve_imported_with_entry(
+                                @bytes[..split],
+                                files[0],
+                                @pages_entry.roots,
+                                bytes,
+                                |packed|::tail(|packed|::view(@pages)),
+                                |sources|::SourceRoots { .. },
+                                @imports[..],
+                                @mutable first,
+                                @mutable bindings[..],
+                                @mutable symbols
+                            ) in |resolve_batch|::ModuleResult::Complete);
+                            let imported: u32 = child(@symbols, bindings[0].module_scope, "Header", |side|::KIND_DATA);
+                            let local: u32 = child(@symbols, first.module_scope, "Header", |side|::KIND_DATA);
+                            let count: u64 = pages_entry.roots.tables.expressions.count;
+                            |resolve_batch|::load_binding(@first, @mutable symbols);
+                            require_ok(contains (|side|::expr_syms_slice(@symbols), child(@symbols, imported, "stamp", |side|::KIND_FIELD), count));
+                            require_ok(!contains (|side|::expr_syms_slice(@symbols), child(@symbols, local, "stamp", |side|::KIND_FIELD), count));
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
@@ -215,33 +230,36 @@ public machine test_callback_relation_resolves_borrowed_subject_and_result()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "data Reader = machine(input: @u64) -> u64; machine forward<const Read: Reader>(words: @[u64; 2]) -> u64 ensures Read::ensures(@words[0], result) { 0 }";
-    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "forward", |side|::KIND_MACHINE);
-    let binder: u32 = child(@workspace.resolved, owner, "Read", |side|::KIND_GENERIC_PARAM);
-    let words: u32 = child(@workspace.resolved, owner, "words", |side|::KIND_PARAMETER);
-    let count: u64 = workspace.parsed.roots.tables.expressions.count;
-    require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), words, count));
-    require_ok(contains (|side|::result_owner_slice(@workspace.resolved), owner, count));
-    require_ok(has_relation(@workspace.resolved, binder, count));
-    require_ok(|side|::scalar_guarantee_owner_get(@workspace.resolved, 0) == 0);
-    expect_refused(
-        "data Reader = machine(input: @u64) -> u64; machine forward<const Read: Reader>(words: @[u64; 2]) -> u64 ensures Read::ensures(@missing[0], result) { 0 }",
-        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
-        @mutable workspace
-    );
-    expect_refused(
-        "machine forward<const Read: u64>(word: u64) -> u64 ensures Read::ensures(word, result) { 0 }",
-        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
-        @mutable workspace
-    );
+            let source: @[u8] = "data Reader = machine(input: @u64) -> u64; machine forward<const Read: Reader>(words: @[u64; 2]) -> u64 ensures Read::ensures(@words[0], result) { 0 }";
+            require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+            let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "forward", |side|::KIND_MACHINE);
+            let binder: u32 = child(@workspace.resolved, owner, "Read", |side|::KIND_GENERIC_PARAM);
+            let words: u32 = child(@workspace.resolved, owner, "words", |side|::KIND_PARAMETER);
+            let count: u64 = workspace.parsed.roots.tables.expressions.count;
+            require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), words, count));
+            require_ok(contains (|side|::result_owner_slice(@workspace.resolved), owner, count));
+            require_ok(has_relation(@workspace.resolved, binder, count));
+            require_ok(|side|::scalar_guarantee_owner_get(@workspace.resolved, 0) == 0);
+            expect_refused(
+                "data Reader = machine(input: @u64) -> u64; machine forward<const Read: Reader>(words: @[u64; 2]) -> u64 ensures Read::ensures(@missing[0], result) { 0 }",
+                |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+                @mutable workspace
+            );
+            expect_refused(
+                "machine forward<const Read: u64>(word: u64) -> u64 ensures Read::ensures(word, result) { 0 }",
+                |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+                @mutable workspace
+            );
 
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
+
     machine has_relation(
         resolved: @|side|::ResolvedSyntaxSideTable,
         binder: u32,
@@ -260,24 +278,26 @@ public machine test_signature_predicate_uses_its_parameter_scope()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "machine premise(input: bool8) -> bool8 { true } data Observe = machine(kept: bool8) -> bool8 requires premise(kept);";
-    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let premise: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "premise", |side|::KIND_MACHINE);
-    let alias: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Observe", |side|::KIND_TYPE_ALIAS);
-    let scope: u32 = |side|::find_child_by_decl_and_kind(@workspace.resolved, alias, 0, |side|::KIND_SIGNATURE_SCOPE);
-    require_ok(scope != 0);
-    let kept: u32 = child(@workspace.resolved, scope, "kept", |side|::KIND_PARAMETER);
-    let count: u64 = workspace.parsed.roots.tables.expressions.count;
-    require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), premise, count));
-    require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), kept, count));
-    expect_refused(
-        "machine premise(input: bool8) -> bool8 { true } data Observe = machine(kept: bool8) -> bool8 requires premise(input);",
-        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
-        @mutable workspace
-    );
+            let source: @[u8] = "machine premise(input: bool8) -> bool8 { true } data Observe = machine(kept: bool8) -> bool8 requires premise(kept);";
+            require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+            let premise: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "premise", |side|::KIND_MACHINE);
+            let alias: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Observe", |side|::KIND_TYPE_ALIAS);
+            let scope: u32 = |side|::find_child_by_decl_and_kind(@workspace.resolved, alias, 0, |side|::KIND_SIGNATURE_SCOPE);
+            require_ok(scope != 0);
+            let kept: u32 = child(@workspace.resolved, scope, "kept", |side|::KIND_PARAMETER);
+            let count: u64 = workspace.parsed.roots.tables.expressions.count;
+            require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), premise, count));
+            require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), kept, count));
+            expect_refused(
+                "machine premise(input: bool8) -> bool8 { true } data Observe = machine(kept: bool8) -> bool8 requires premise(input);",
+                |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+                @mutable workspace
+            );
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -287,29 +307,31 @@ public machine test_applied_requirement_keeps_both_argument_lists()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Inner>(value) }";
-    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "forward", |side|::KIND_MACHINE);
-    let inner: u32 = child(@workspace.resolved, owner, "Inner", |side|::KIND_GENERIC_PARAM);
-    let outer: u32 = child(@workspace.resolved, owner, "Outer", |side|::KIND_GENERIC_PARAM);
-    let identity: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Identity", |side|::KIND_TRAIT);
-    let paired: u32 = child(@workspace.resolved, identity, "paired", |side|::KIND_STATE);
-    require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), paired, workspace.parsed.roots.tables.expressions.count));
-    require_ok(contains (|side|::type_syms_slice(@workspace.resolved), outer, workspace.parsed.roots.tables.type_references.count));
-    require_ok(contains (|side|::static_syms_slice(@workspace.resolved), inner, workspace.parsed.roots.tables.expressions.static_count as u64));
-    expect_refused(
-        "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Missing>(value) }",
-        |side|::REFUSAL_UNDECLARED_TYPE,
-        @mutable workspace
-    );
-    expect_refused(
-        "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Inner, Outer>(value) }",
-        |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
-        @mutable workspace
-    );
+            let source: @[u8] = "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Inner>(value) }";
+            require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+            let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "forward", |side|::KIND_MACHINE);
+            let inner: u32 = child(@workspace.resolved, owner, "Inner", |side|::KIND_GENERIC_PARAM);
+            let outer: u32 = child(@workspace.resolved, owner, "Outer", |side|::KIND_GENERIC_PARAM);
+            let identity: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Identity", |side|::KIND_TRAIT);
+            let paired: u32 = child(@workspace.resolved, identity, "paired", |side|::KIND_STATE);
+            require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), paired, workspace.parsed.roots.tables.expressions.count));
+            require_ok(contains (|side|::type_syms_slice(@workspace.resolved), outer, workspace.parsed.roots.tables.type_references.count));
+            require_ok(contains (|side|::static_syms_slice(@workspace.resolved), inner, workspace.parsed.roots.tables.expressions.static_count as u64));
+            expect_refused(
+                "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Missing>(value) }",
+                |side|::REFUSAL_UNDECLARED_TYPE,
+                @mutable workspace
+            );
+            expect_refused(
+                "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Inner, Outer>(value) }",
+                |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
+                @mutable workspace
+            );
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -319,20 +341,22 @@ public machine test_numbered_inline_case_stays_under_its_record()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "data Reading [copy] { #1 common: u64; #2 kind: data Kind [copy] { #90 case Sample(#1 value: u64, retired #2); #7 case Empty; }; } machine build_reading() -> Reading { Reading { common: 7, kind: Reading::Kind::Sample { value: 4 } } }";
-    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let reading: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Reading", |side|::KIND_DATA);
-    let kind: u32 = child(@workspace.resolved, reading, "Kind", |side|::KIND_DATA);
-    let sample: u32 = child(@workspace.resolved, kind, "Sample", |side|::KIND_VARIANT);
-    require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), sample, workspace.parsed.roots.tables.expressions.count));
-    expect_refused(
-        "data Reading [copy] { #1 common: u64; #2 kind: data Kind [copy] { #90 case Sample(#1 value: u64, retired #2); #7 case Empty; }; } machine build_reading() -> Reading { Reading { common: 7, kind: Reading::Other::Sample { value: 4 } } }",
-        |side|::REFUSAL_UNDECLARED_TYPE,
-        @mutable workspace
-    );
+            let source: @[u8] = "data Reading [copy] { #1 common: u64; #2 kind: data Kind [copy] { #90 case Sample(#1 value: u64, retired #2); #7 case Empty; }; } machine build_reading() -> Reading { Reading { common: 7, kind: Reading::Kind::Sample { value: 4 } } }";
+            require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+            let reading: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Reading", |side|::KIND_DATA);
+            let kind: u32 = child(@workspace.resolved, reading, "Kind", |side|::KIND_DATA);
+            let sample: u32 = child(@workspace.resolved, kind, "Sample", |side|::KIND_VARIANT);
+            require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), sample, workspace.parsed.roots.tables.expressions.count));
+            expect_refused(
+                "data Reading [copy] { #1 common: u64; #2 kind: data Kind [copy] { #90 case Sample(#1 value: u64, retired #2); #7 case Empty; }; } machine build_reading() -> Reading { Reading { common: 7, kind: Reading::Other::Sample { value: 4 } } }",
+                |side|::REFUSAL_UNDECLARED_TYPE,
+                @mutable workspace
+            );
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -342,15 +366,17 @@ public machine test_integer_width_requires_a_value_binder()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "machine keep<const Width: u64>(input: u<Width>) -> u<Width> requires Width > 0 { input }";
-    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "keep", |side|::KIND_MACHINE);
-    let width: u32 = child(@workspace.resolved, owner, "Width", |side|::KIND_GENERIC_PARAM);
-    require_ok(contains (|side|::type_syms_slice(@workspace.resolved), width, workspace.parsed.roots.tables.type_references.count));
-    expect_refused("machine keep<Width>(input: u<Width>) -> u<Width> { input }", |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, @mutable workspace);
+            let source: @[u8] = "machine keep<const Width: u64>(input: u<Width>) -> u<Width> requires Width > 0 { input }";
+            require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+            let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "keep", |side|::KIND_MACHINE);
+            let width: u32 = child(@workspace.resolved, owner, "Width", |side|::KIND_GENERIC_PARAM);
+            require_ok(contains (|side|::type_syms_slice(@workspace.resolved), width, workspace.parsed.roots.tables.type_references.count));
+            expect_refused("machine keep<Width>(input: u<Width>) -> u<Width> { input }", |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, @mutable workspace);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -360,22 +386,28 @@ public machine test_scoped_fields_stay_with_the_selected_owner()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "data Reply { case Ok(value: u64); case Empty; } machine inspect() { Reply::Ok::value }";
-    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let reply: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Reply", |side|::KIND_DATA);
-    let owner: u32 = child(@workspace.resolved, reply, "Ok", |side|::KIND_VARIANT);
-    let payload: u32 = child(@workspace.resolved, owner, "value", |side|::KIND_FIELD);
-    require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), payload, workspace.parsed.roots.tables.expressions.count));
-    expect_refused(
-        "data Reply { case Ok(value: u64); case Empty; } machine inspect() { Reply::Empty::value }",
-        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
-        @mutable workspace
-    );
-    expect_refused("data Header { stamp: u64; } data Other {} machine inspect() { Other::stamp }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
-    expect_refused("data Header { stamp: u64; } machine inspect() { stamp }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
+            let source: @[u8] = "data Reply { case Ok(value: u64); case Empty; } machine inspect() { Reply::Ok::value }";
+            require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+            let reply: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Reply", |side|::KIND_DATA);
+            let owner: u32 = child(@workspace.resolved, reply, "Ok", |side|::KIND_VARIANT);
+            let payload: u32 = child(@workspace.resolved, owner, "value", |side|::KIND_FIELD);
+            require_ok(contains (|side|::expr_syms_slice(@workspace.resolved), payload, workspace.parsed.roots.tables.expressions.count));
+            expect_refused(
+                "data Reply { case Ok(value: u64); case Empty; } machine inspect() { Reply::Empty::value }",
+                |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+                @mutable workspace
+            );
+            expect_refused(
+                "data Header { stamp: u64; } data Other {} machine inspect() { Other::stamp }",
+                |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+                @mutable workspace
+            );
+            expect_refused("data Header { stamp: u64; } machine inspect() { stamp }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -390,113 +422,127 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-    require_ok(2 <= pages.packed_count);
-            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    let imports: [|sources|::SourceImportBinding; 3] = [
-        |sources|::SourceImportBinding {
-            importer_source_id: 0,
-            import_ordinal: 0,
-            declaration_source_id: 1
-        },
-        |sources|::SourceImportBinding {
-            importer_source_id: 0,
-            import_ordinal: 1,
-            declaration_source_id: 0
-        },
-        |sources|::SourceImportBinding {
-            importer_source_id: 1,
-            import_ordinal: 0,
-            declaration_source_id: 0
-        }
-    ];
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    mutable first: |resolve_batch|::ResolvedPage;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    let entry: @[u8] = @bytes[..split];
-    require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
-    let cell: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
-    require_ok(symbols.file_alias_count == 3);
-    require_ok(|side|::file_aliases_get(@symbols, 1).scope == first.module_scope);
-    require_ok(|side|::file_aliases_get(@symbols, 2).scope == first.module_scope);
-    require_ok(contains (@first.type_syms[..], cell, pages_entry.roots.tables.type_references.count));
-    mutable _p1_entry_tmp: |syntax|::ParsedText = move pages_entry;
-    require_ok(|packed|::read(|packed|::view(@pages), 1, @mutable _p1_entry_tmp));
-    let _p1_tref_cnt: u64 = _p1_entry_tmp.roots.tables.type_references.count;
-    require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable _p1_entry_tmp));
-    pages_entry = move _p1_entry_tmp;
-    require_ok(contains (@bindings[0].type_syms[..], cell, _p1_tref_cnt));
-    require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[1..], 1, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-    mutable sf1_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
-    sf1_a.has_package_identity = true;
-    |packed|::set_source_file(@mutable pages, 1, sf1_a);
-    require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-    // A packaged Product can have the same local cycle. Both aliases
-    // must still refer to the original declaration on the entry page.
-    mutable sf0_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 0);
-    sf0_a.has_package_identity = true;
-    |packed|::set_source_file(@mutable pages, 0, sf0_a);
-    require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-    sf0_a.package_identity.digest[0] = 17;
-    |packed|::set_source_file(@mutable pages, 0, sf0_a);
-    sf1_a.package_identity = sf0_a.package_identity;
-    |packed|::set_source_file(@mutable pages, 1, sf1_a);
-    require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
-    require_ok(symbols.file_alias_count == 3);
-    require_ok(|side|::file_aliases_get(@symbols, 2).same_instance);
-    require_ok(|side|::file_aliases_get(@symbols, 2).scope == first.module_scope);
-    let packaged: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
-    require_ok(contains (@bindings[0].type_syms[..], packaged, _p1_tref_cnt));
-    sf1_a.package_identity.digest[0] = 18;
-    |packed|::set_source_file(@mutable pages, 1, sf1_a);
-    require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-    sf1_a.package_identity = sf0_a.package_identity;
-    sf1_a.resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
-    |packed|::set_source_file(@mutable pages, 1, sf1_a);
-    require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-    // Even with matching keys a dependency-rooted alias is not local.
-    sf1_a.resolution_stratum = |custody|::STRATUM_BASE;
-    |packed|::set_source_file(@mutable pages, 1, sf1_a);
-    mutable _p1_mod: |syntax|::ParsedText = move pages_entry;
-    require_ok(|packed|::read(|packed|::view(@pages), 1, @mutable _p1_mod));
-    _p1_mod.roots.imports[0].root = _p1_mod.roots.imports[0].alias;
-    |packed|::block_clear(@mutable pages);
-    require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable _p1_mod));
-    pages_entry = move _p1_mod;
-    require_ok(|packed|::append(@mutable pages, 0, sf0_a, @pages_entry));
-    // Re-parse page 1 is unnecessary if we restore into a second scratch, so check stratum refusal above and import root mutation below.
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as _p1_init } -> {
-            mutable _p1_rw: |syntax|::ParsedText = move _p1_init;
-            require_ok(|syntax|::parse_page(@bytes[split..], 1, 2, @mutable _p1_rw) in |syntax|::ParseResult::Complete);
-            _p1_rw.roots.imports[0].root = _p1_rw.roots.imports[0].alias;
-            require_ok(|packed|::append(@mutable pages, 1, sf1_a, @_p1_rw));
-            |syntax|::parsed_text_release(move _p1_rw);
-        }
-    };
-    require_ok(2 <= pages.packed_count);
-    require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                    require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                    require_ok(2 <= pages.packed_count);
+                    require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                    let imports: [|sources|::SourceImportBinding; 3] = [
+                        |sources|::SourceImportBinding {
+                            importer_source_id: 0,
+                            import_ordinal: 0,
+                            declaration_source_id: 1
+                        },
+                        |sources|::SourceImportBinding {
+                            importer_source_id: 0,
+                            import_ordinal: 1,
+                            declaration_source_id: 0
+                        },
+                        |sources|::SourceImportBinding {
+                            importer_source_id: 1,
+                            import_ordinal: 0,
+                            declaration_source_id: 0
+                        }
+                    ];
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            mutable first: |resolve_batch|::ResolvedPage;
+                            mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                            let entry: @[u8] = @bytes[..split];
+                            require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+                            let cell: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
+                            require_ok(symbols.file_alias_count == 3);
+                            require_ok(|side|::file_aliases_get(@symbols, 1).scope == first.module_scope);
+                            require_ok(|side|::file_aliases_get(@symbols, 2).scope == first.module_scope);
+                            require_ok(contains (@first.type_syms[..], cell, pages_entry.roots.tables.type_references.count));
+                            mutable _p1_entry_tmp: |syntax|::ParsedText = move pages_entry;
+                            require_ok(|packed|::read(|packed|::view(@pages), 1, @mutable _p1_entry_tmp));
+                            let _p1_tref_cnt: u64 = _p1_entry_tmp.roots.tables.type_references.count;
+                            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable _p1_entry_tmp));
+                            pages_entry = move _p1_entry_tmp;
+                            require_ok(contains (@bindings[0].type_syms[..], cell, _p1_tref_cnt));
+                            require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[1..], 1, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                            mutable sf1_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 1);
+                            sf1_a.has_package_identity = true;
+                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                            // A packaged Product can have the same local cycle. Both aliases
+                            // must still refer to the original declaration on the entry page.
+                            mutable sf0_a: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 0);
+                            sf0_a.has_package_identity = true;
+                            |packed|::set_source_file(@mutable pages, 0, sf0_a);
+                            require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                            sf0_a.package_identity.digest[0] = 17;
+                            |packed|::set_source_file(@mutable pages, 0, sf0_a);
+                            sf1_a.package_identity = sf0_a.package_identity;
+                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+                            require_ok(symbols.file_alias_count == 3);
+                            require_ok(|side|::file_aliases_get(@symbols, 2).same_instance);
+                            require_ok(|side|::file_aliases_get(@symbols, 2).scope == first.module_scope);
+                            let packaged: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
+                            require_ok(contains (@bindings[0].type_syms[..], packaged, _p1_tref_cnt));
+                            sf1_a.package_identity.digest[0] = 18;
+                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                            sf1_a.package_identity = sf0_a.package_identity;
+                            sf1_a.resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
+                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                            // Even with matching keys a dependency-rooted alias is not local.
+                            sf1_a.resolution_stratum = |custody|::STRATUM_BASE;
+                            |packed|::set_source_file(@mutable pages, 1, sf1_a);
+                            mutable _p1_mod: |syntax|::ParsedText = move pages_entry;
+                            require_ok(|packed|::read(|packed|::view(@pages), 1, @mutable _p1_mod));
+                            mutable _p1_imp0: |imports|::UseItem = |parser|::root_imports_get(@_p1_mod.roots, 0);
+                            _p1_imp0.root = _p1_imp0.alias;
+                            |parser|::root_imports_set(@mutable _p1_mod.roots, 0, _p1_imp0);
+                            |packed|::block_clear(@mutable pages);
+                            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable _p1_mod));
+                            pages_entry = move _p1_mod;
+                            require_ok(|packed|::append(@mutable pages, 0, sf0_a, @pages_entry));
+                            // Re-parse page 1 is unnecessary if we restore into a second scratch, so check stratum refusal above and import root mutation below.
+                            match |syntax|::parsed_text_create() {
+                                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |syntax|::ParsedTextCreateOutcome::Ok { parsed as _p1_init } -> {
+                                    mutable _p1_rw: |syntax|::ParsedText = move _p1_init;
+                                    require_ok(|syntax|::parse_page(@bytes[split..], 1, 2, @mutable _p1_rw) in |syntax|::ParseResult::Complete);
+                                    mutable _p1_rw_imp0: |imports|::UseItem = |parser|::root_imports_get(@_p1_rw.roots, 0);
+                                    _p1_rw_imp0.root = _p1_rw_imp0.alias;
+                                    |parser|::root_imports_set(@mutable _p1_rw.roots, 0, _p1_rw_imp0);
+                                    require_ok(|packed|::append(@mutable pages, 1, sf1_a, @_p1_rw));
+                                    |syntax|::parsed_text_release(move _p1_rw);
+                                }
+                            };
+                            require_ok(2 <= pages.packed_count);
+                            require_ok(resolve(entry, bytes, |packed|::view(@pages), @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
 
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
             |packed|::block_release(move pages);
         }
     };
+
     machine resolve(
         entry: @[u8],
         bytes: @[u8],
@@ -510,7 +556,9 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
         requires 2 <= pages.len
         crashes? Trap {
         match |syntax|::parsed_text_create() {
-            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Failed -> {
+                crash Trap;
+            },
             |syntax|::ParsedTextCreateOutcome::Ok { parsed as _ep_init } -> {
                 mutable _ep: |syntax|::ParsedText = move _ep_init;
                 require_ok(|packed|::read(pages, 0, @mutable _ep));
@@ -540,37 +588,44 @@ public machine test_an_entry_alias_does_not_export_builtin_types()
     let files: [|custody|::SourceFile; 1] = [file(0, 0, entry.length)];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 0 }];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    require_ok(|batch|::parse_selected(@files[..], entry, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    mutable first: |resolve_batch|::ResolvedPage;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    require_ok(|resolve_batch|::resolve_imported_with_entry(
-        entry,
-        files[0],
-        @pages_entry.roots,
-        entry,
-        |packed|::slice(@pages, 0, 0),
-        |sources|::SourceRoots { .. },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..0],
-        @mutable symbols
-    ) in |resolve_batch|::ModuleResult::Refused);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+                    require_ok(|batch|::parse_selected(@files[..], entry, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                    require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            mutable first: |resolve_batch|::ResolvedPage;
+                            mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                            require_ok(|resolve_batch|::resolve_imported_with_entry(
+                                entry,
+                                files[0],
+                                @pages_entry.roots,
+                                entry,
+                                |packed|::slice(@pages, 0, 0),
+                                |sources|::SourceRoots { .. },
+                                @imports[..],
+                                @mutable first,
+                                @mutable bindings[..0],
+                                @mutable symbols
+                            ) in |resolve_batch|::ModuleResult::Refused);
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
@@ -588,49 +643,57 @@ public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-    require_ok(2 <= pages.packed_count);
-            require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    let row: |sources|::SourceImportBinding = |sources|::SourceImportBinding {
-        importer_source_id: 0,
-        import_ordinal: 0,
-        declaration_source_id: 1
-    };
-    mutable imports: [|sources|::SourceImportBinding; 2] = [row, row];
-    let entry: @[u8] = @bytes[..split];
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    mutable first: |resolve_batch|::ResolvedPage;
-    require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
-    require_ok(first.root_syms[1] == child(@symbols, first.module_scope, "Counter", |side|::KIND_DATA));
-    require_ok(first.type_syms[0] == child(@symbols, |side|::ROOT_SYMBOL, "u64", |side|::KIND_BUILTIN_TYPE));
-    require_ok(symbols.file_alias_count == 1);
-    require_ok(|side|::file_aliases_get(@symbols, 0).name == |side|::lookup_name_id(@symbols.names, "dep"));
-    require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-    imports[0].import_ordinal = 9;
-    require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
-    imports[0] = row;
-    pages_entry.roots.tables.text.sources[0].generation = 0;
-    require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                    require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                    require_ok(2 <= pages.packed_count);
+                    require_ok(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                    let row: |sources|::SourceImportBinding = |sources|::SourceImportBinding {
+                        importer_source_id: 0,
+                        import_ordinal: 0,
+                        declaration_source_id: 1
+                    };
+                    mutable imports: [|sources|::SourceImportBinding; 2] = [row, row];
+                    let entry: @[u8] = @bytes[..split];
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            mutable first: |resolve_batch|::ResolvedPage;
+                            require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+                            require_ok(first.root_syms[1] == child(@symbols, first.module_scope, "Counter", |side|::KIND_DATA));
+                            require_ok(first.type_syms[0] == child(@symbols, |side|::ROOT_SYMBOL, "u64", |side|::KIND_BUILTIN_TYPE));
+                            require_ok(symbols.file_alias_count == 1);
+                            require_ok(|side|::file_aliases_get(@symbols, 0).name == |side|::lookup_name_id(@symbols.names, "dep"));
+                            require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                            imports[0].import_ordinal = 9;
+                            require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+                            imports[0] = row;
+                            pages_entry.roots.tables.text.sources[0].generation = 0;
+                            require_ok(resolve(bytes, entry, |packed|::view(@pages), @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
 
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
             |packed|::block_release(move pages);
         }
     };
+
     machine resolve(
         bytes: @[u8],
         entry: @[u8],
@@ -643,7 +706,9 @@ public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
         crashes? Trap {
         mutable bindings: [|resolve_batch|::ResolvedPage; 1];
         match |syntax|::parsed_text_create() {
-            |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+            |syntax|::ParsedTextCreateOutcome::Failed -> {
+                crash Trap;
+            },
             |syntax|::ParsedTextCreateOutcome::Ok { parsed as _ep_init } -> {
                 mutable _ep: |syntax|::ParsedText = move _ep_init;
                 require_ok(|packed|::read(pages, 0, @mutable _ep));
@@ -671,11 +736,13 @@ public machine test_end_to_end_generics_and_match_scoping_positive()
     crashes? Trap {
     let source: @[u8] = "data Box<T, const N: u64> { items: [T; N]; } data Option<T> { case Some(value: T); case None; } machine sum_box<T>(seed: u64, item: T, opt: Option<u64>) -> u64 { let total: u64 = match opt { Option::Some { value } -> seed + value, Option::None -> seed }; total }";
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let outcome: |envelope|::ParseAndResolveResult = |envelope|::parse_and_resolve_text(source, @mutable workspace);
-    require_ok(outcome in |envelope|::ParseAndResolveResult::Complete);
+            let outcome: |envelope|::ParseAndResolveResult = |envelope|::parse_and_resolve_text(source, @mutable workspace);
+            require_ok(outcome in |envelope|::ParseAndResolveResult::Complete);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -685,19 +752,21 @@ public machine test_callable_alias_signature_scope()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "trait Task { machine run(); } data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> K; data Next = Visit<u64>;";
-    let outcome: |envelope|::ParseAndResolveResult = |envelope|::parse_and_resolve_text(source, @mutable workspace);
-    require_ok(outcome in |envelope|::ParseAndResolveResult::Complete);
-    let visit: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Visit", |side|::KIND_TYPE_ALIAS);
-    let parameter: u32 = child(@workspace.resolved, visit, "T", |side|::KIND_GENERIC_PARAM);
-    let count: u64 = workspace.parsed.roots.tables.type_references.count;
-    require_ok(contains (|side|::type_syms_slice(@workspace.resolved), parameter, count));
-    require_ok(contains (|side|::type_syms_slice(@workspace.resolved), visit, count));
-    expect_refused("data F = machine(arg: Missing) -> u64;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
-    expect_refused("data F = machine<T>() -> T; data G = machine() -> T;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            let source: @[u8] = "trait Task { machine run(); } data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> K; data Next = Visit<u64>;";
+            let outcome: |envelope|::ParseAndResolveResult = |envelope|::parse_and_resolve_text(source, @mutable workspace);
+            require_ok(outcome in |envelope|::ParseAndResolveResult::Complete);
+            let visit: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Visit", |side|::KIND_TYPE_ALIAS);
+            let parameter: u32 = child(@workspace.resolved, visit, "T", |side|::KIND_GENERIC_PARAM);
+            let count: u64 = workspace.parsed.roots.tables.type_references.count;
+            require_ok(contains (|side|::type_syms_slice(@workspace.resolved), parameter, count));
+            require_ok(contains (|side|::type_syms_slice(@workspace.resolved), visit, count));
+            expect_refused("data F = machine(arg: Missing) -> u64;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            expect_refused("data F = machine<T>() -> T; data G = machine() -> T;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -707,23 +776,25 @@ public machine test_end_to_end_duplicate_declaration_and_member_refusals()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    // Duplicate top-level data declaration.
-    expect_refused("data Pair { first: u64; } data Pair { second: u64; }", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
-    expect_refused("data Counter {} machine Counter::reset() {}", |side|::REFUSAL_DATA_OWNED_MACHINE, @mutable workspace);
-    // Unscoped const colliding with data declaration name.
-    expect_refused("data Flag { bit: bool8; } const Flag: u64 = 1u64;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
-    // Duplicate data fields inside the same record.
-    expect_refused("data Point { coord: u64; coord: u64; }", |side|::REFUSAL_DUPLICATE_MEMBER, @mutable workspace);
-    // Duplicate variant cases inside the same tagged union.
-    expect_refused("data Status { case Ready; case Ready; }", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
-    // As in lowering/declarations/item.rs, package roots have no
-    // binding authority. They cannot split a file into separate scopes.
-    expect_refused("package alpha; data X {} package beta; data X {}", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
-    // Duplicate machine value parameter names.
-    expect_refused("machine add(value: u64, value: u64) -> u64 { value }", |side|::REFUSAL_DUPLICATE_PARAMETER, @mutable workspace);
+            // Duplicate top-level data declaration.
+            expect_refused("data Pair { first: u64; } data Pair { second: u64; }", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
+            expect_refused("data Counter {} machine Counter::reset() {}", |side|::REFUSAL_DATA_OWNED_MACHINE, @mutable workspace);
+            // Unscoped const colliding with data declaration name.
+            expect_refused("data Flag { bit: bool8; } const Flag: u64 = 1u64;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
+            // Duplicate data fields inside the same record.
+            expect_refused("data Point { coord: u64; coord: u64; }", |side|::REFUSAL_DUPLICATE_MEMBER, @mutable workspace);
+            // Duplicate variant cases inside the same tagged union.
+            expect_refused("data Status { case Ready; case Ready; }", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
+            // As in lowering/declarations/item.rs, package roots have no
+            // binding authority. They cannot split a file into separate scopes.
+            expect_refused("package alpha; data X {} package beta; data X {}", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
+            // Duplicate machine value parameter names.
+            expect_refused("machine add(value: u64, value: u64) -> u64 { value }", |side|::REFUSAL_DUPLICATE_PARAMETER, @mutable workspace);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -733,41 +804,43 @@ public machine test_end_to_end_unresolved_types_symbols_imports_and_domains()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    // Unresolved type reference in data field.
-    expect_refused("data Holder { item: MissingType; }", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
-    // Unresolved type reference in machine parameter.
-    expect_refused("machine take(item: UnknownParam) {}", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
-    // Unresolved symbol in machine body expression.
-    expect_refused("machine read_missing(seed: u64) -> u64 { seed + ghost_value }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
-    // Self-referential local without outer binding must fail closed.
-    expect_refused("machine bad_local() -> u64 { let count: u64 = count; count }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
-    // Match arm binding escaping its match arm scope must fail closed.
-    expect_refused(
-        "data Option<T> { case Some(value: T); case None; } machine arm_escape(opt: Option<u64>) -> u64 { let outer: u64 = match opt { Option::Some { value } -> value, Option::None -> 0u64 }; value }",
-        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
-        @mutable workspace
-    );
-    // Duplicate `use` import alias is refused fail-closed during Stage 01/02 ingest.
-    let dup_use_outcome: |envelope|::ParseAndResolveResult = |envelope|::parse_and_resolve_text(
-        "use a/one.omg as dep; use b/two.omg as dep; machine noop() {}",
-        @mutable workspace
-    );
-    require_ok(dup_use_outcome in |envelope|::ParseAndResolveResult::ParseFailed);
-    // Unresolved file-qualified import alias in call expression position.
-    expect_refused("machine call_missing() { |absent|::run(); }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
-    // Unresolved satisfies trait requirement on local trait.
-    expect_refused(
-        "trait Runner { machine step(); } machine impl_step() satisfies Runner::missing {}",
-        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
-        @mutable workspace
-    );
-    // Unresolved domain constraint on constrained type.
-    expect_refused("machine check_domain(value: u64 in UnknownDomain) -> u64 { value }", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
-    // Unresolved constructor type in struct literal.
-    expect_refused("machine make_missing() { MissingRecord { count: 1u64 } }", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            // Unresolved type reference in data field.
+            expect_refused("data Holder { item: MissingType; }", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            // Unresolved type reference in machine parameter.
+            expect_refused("machine take(item: UnknownParam) {}", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            // Unresolved symbol in machine body expression.
+            expect_refused("machine read_missing(seed: u64) -> u64 { seed + ghost_value }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
+            // Self-referential local without outer binding must fail closed.
+            expect_refused("machine bad_local() -> u64 { let count: u64 = count; count }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
+            // Match arm binding escaping its match arm scope must fail closed.
+            expect_refused(
+                "data Option<T> { case Some(value: T); case None; } machine arm_escape(opt: Option<u64>) -> u64 { let outer: u64 = match opt { Option::Some { value } -> value, Option::None -> 0u64 }; value }",
+                |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+                @mutable workspace
+            );
+            // Duplicate `use` import alias is refused fail-closed during Stage 01/02 ingest.
+            let dup_use_outcome: |envelope|::ParseAndResolveResult = |envelope|::parse_and_resolve_text(
+                "use a/one.omg as dep; use b/two.omg as dep; machine noop() {}",
+                @mutable workspace
+            );
+            require_ok(dup_use_outcome in |envelope|::ParseAndResolveResult::ParseFailed);
+            // Unresolved file-qualified import alias in call expression position.
+            expect_refused("machine call_missing() { |absent|::run(); }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
+            // Unresolved satisfies trait requirement on local trait.
+            expect_refused(
+                "trait Runner { machine step(); } machine impl_step() satisfies Runner::missing {}",
+                |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+                @mutable workspace
+            );
+            // Unresolved domain constraint on constrained type.
+            expect_refused("machine check_domain(value: u64 in UnknownDomain) -> u64 { value }", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            // Unresolved constructor type in struct literal.
+            expect_refused("machine make_missing() { MissingRecord { count: 1u64 } }", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -777,25 +850,27 @@ public machine test_domain_declarations_keep_carriers_and_generic_scope()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "data A { x: u8; } data B { x: u8; } public domain A::Point; domain B::Point; domain<T> T::Selected; domain<P> u64::Indexed<P>; machine use_point(x: A in A::Point, y: B in Selected) -> bool8 { x in A::Point }";
-    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let left: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "A::Point", |side|::KIND_DOMAIN) as u64;
-    let right: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "B::Point", |side|::KIND_DOMAIN) as u64;
-    require_ok(left != right);
-    require_ok(left > 0);
-    require_ok(left <= |side|::MAX_SYMBOLS);
-    require_ok(|side|::symbol_is_public_get(@workspace.resolved, left - 1));
-    require_ok(right > 0);
-    require_ok(right <= |side|::MAX_SYMBOLS);
-    require_ok(!|side|::symbol_is_public_get(@workspace.resolved, right - 1));
-    expect_refused("domain u64::Point; domain u64 :: Point;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
-    expect_refused("domain<T> T::Selected; domain<U> U::Selected;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
-    expect_refused("domain<P> u64::Indexed<Missing>;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
-    expect_refused("domain Missing::Point;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
-    expect_refused("data A { x: u8; } domain A::Point; machine bad(x: A in A::Other) {}", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            let source: @[u8] = "data A { x: u8; } data B { x: u8; } public domain A::Point; domain B::Point; domain<T> T::Selected; domain<P> u64::Indexed<P>; machine use_point(x: A in A::Point, y: B in Selected) -> bool8 { x in A::Point }";
+            require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+            let left: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "A::Point", |side|::KIND_DOMAIN) as u64;
+            let right: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "B::Point", |side|::KIND_DOMAIN) as u64;
+            require_ok(left != right);
+            require_ok(left > 0);
+            require_ok(left <= |side|::MAX_SYMBOLS);
+            require_ok(|side|::symbol_is_public_get(@workspace.resolved, left - 1));
+            require_ok(right > 0);
+            require_ok(right <= |side|::MAX_SYMBOLS);
+            require_ok(!|side|::symbol_is_public_get(@workspace.resolved, right - 1));
+            expect_refused("domain u64::Point; domain u64 :: Point;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
+            expect_refused("domain<T> T::Selected; domain<U> U::Selected;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
+            expect_refused("domain<P> u64::Indexed<Missing>;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            expect_refused("domain Missing::Point;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            expect_refused("data A { x: u8; } domain A::Point; machine bad(x: A in A::Other) {}", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -805,12 +880,14 @@ public machine test_case_and_domain_membership_share_the_exact_carrier()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage02_workspace_create() {
-        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage02Workspace = move workspace_init;
-    let source: @[u8] = "data A { case One; case Two; } domain A::Point; machine first(x: A) -> bool8 { x in A::One }";
-    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    expect_refused("data A { case One; } domain A::One; machine f(x: A) -> bool8 { x in A::One }", |side|::REFUSAL_DUPLICATE_MEMBER, @mutable workspace);
+            let source: @[u8] = "data A { case One; case Two; } domain A::Point; machine first(x: A) -> bool8 { x in A::One }";
+            require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+            expect_refused("data A { case One; } domain A::One; machine f(x: A) -> bool8 { x in A::One }", |side|::REFUSAL_DUPLICATE_MEMBER, @mutable workspace);
             |envelope|::stage02_workspace_release(move workspace);
         }
     };
@@ -820,17 +897,20 @@ public machine test_deferred_resolution_refusals_reach_typing()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     match |envelope|::stage03_workspace_create() {
-        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage03Workspace = move workspace_init;
-    // Only typing has the signatures needed to distinguish overloads.
-    refuses("machine run() {} machine run() {}", |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, @mutable workspace);
-    refuses("data UsesMissing { value: |absent|::Thing; }", |types|::TYPE_REFUSAL_UNDECLARED_TYPE, @mutable workspace);
-    refuses("data A { value: u8 } machine f(x: A) -> bool8 { x in A::value }", |types|::TYPE_REFUSAL_DOMAIN_CARRIER, @mutable workspace);
+            // Only typing has the signatures needed to distinguish overloads.
+            refuses("machine run() {} machine run() {}", |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, @mutable workspace);
+            refuses("data UsesMissing { value: |absent|::Thing; }", |types|::TYPE_REFUSAL_UNDECLARED_TYPE, @mutable workspace);
+            refuses("data A { value: u8 } machine f(x: A) -> bool8 { x in A::value }", |types|::TYPE_REFUSAL_DOMAIN_CARRIER, @mutable workspace);
 
             |envelope|::stage03_workspace_release(move workspace);
         }
     };
+
     machine refuses(
         source: @[u8],
         expected: u8,

@@ -1,5 +1,6 @@
 use {omega_source_text}/source_text.omg as src;
 use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/expressions/values/display.omg;
@@ -29,26 +30,28 @@ public machine test_static_names_commit_the_qualifier_with_the_complete_path()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("data Envelope = | wire | :: Packet /* gap */ ::; use wire.omg;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.type_references.used == 0 && file.roots.qualifiers.used == 0);
-    let source: @[u8] = "data Envelope = | wire | :: Packet /* gap */ :: Header :: Tag; use wire.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.imports[0].qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 16);
-    check(file.roots.tables.type_references.used == 3);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
-        |types|::TypeReferenceNode::Named { name } -> {
-            check(name.qualifier_offset == 16 && name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
-            check(name.qualifier.source_span.span.start == 18 && name.qualifier.source_span.span.end == 22);
-            check(name.path.start.arena_index == 1 && name.path.count == 3);
-            check(|types|::tref_names_get(@file.roots.tables.type_references, 0).source_span.span.start == 28);
-            check(|types|::tref_names_get(@file.roots.tables.type_references, 1).source_span.span.start == 48);
-            check(|types|::tref_names_get(@file.roots.tables.type_references, 2).source_span.span.end == 61);
-        },
-        _ -> check(false)
-    };
+            check(|syntax|::parse_text("data Envelope = | wire | :: Packet /* gap */ ::; use wire.omg;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.type_references.used == 0 && file.roots.qualifiers.used == 0);
+            let source: @[u8] = "data Envelope = | wire | :: Packet /* gap */ :: Header :: Tag; use wire.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 16);
+            check(file.roots.tables.type_references.used == 3);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    check(name.qualifier_offset == 16 && name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+                    check(name.qualifier.source_span.span.start == 18 && name.qualifier.source_span.span.end == 22);
+                    check(name.path.start.arena_index == 1 && name.path.count == 3);
+                    check(|types|::tref_names_get(@file.roots.tables.type_references, 0).source_span.span.start == 28);
+                    check(|types|::tref_names_get(@file.roots.tables.type_references, 1).source_span.span.start == 48);
+                    check(|types|::tref_names_get(@file.roots.tables.type_references, 2).source_span.span.end == 61);
+                },
+                _ -> check(false)
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -58,36 +61,39 @@ public machine test_static_name_capacity_and_reuse()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("data Envelope = Packet::;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.type_references.used == 0);
+            check(|syntax|::parse_text("data Envelope = Packet::;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.type_references.used == 0);
 
-    // Removing the last ::Key must fill the name page exactly on retry.
-    mutable source: [u8; |types|::TYPE_PATH_MEMBER_CAPACITY * 5 + 15];
-    let last: u64 = source.length - 1;
-    write_path(@mutable source[..last], 0);
-    source[last] = 59u8;
-    check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(file.roots.tables.type_references.used == 0);
-    source[last - 5] = 59u8;
-    check(|syntax|::parse_text(@source[..last - 4], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.used == file.roots.tables.type_references.names.length);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
-        |types|::TypeReferenceNode::Named { name } -> {
-            check(name.path.start.arena_index == 1 && name.path.start.generation == 1 && (name.path.count as u64) == |types|::TYPE_PATH_MEMBER_CAPACITY);
-            check(|types|::tref_names_get(@file.roots.tables.type_references, 0).source_span.span.start == 11);
-            check(|types|::tref_names_get(@file.roots.tables.type_references, |types|::TYPE_PATH_MEMBER_CAPACITY - 1).source_span.span.end == last - 5);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+            // Removing the last ::Key must fill the name page exactly on retry.
+            mutable source: [u8; |types|::TYPE_PATH_MEMBER_CAPACITY * 5 + 15];
+            let last: u64 = source.length - 1;
+            write_path(@mutable source[..last], 0);
+            source[last] = 59u8;
+            check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Incomplete);
+            check(file.roots.tables.type_references.used == 0);
+            source[last - 5] = 59u8;
+            check(|syntax|::parse_text(@source[..last - 4], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.used == file.roots.tables.type_references.names.length);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    check(name.path.start.arena_index == 1 && name.path.start.generation == 1 && (name.path.count as u64) == |types|::TYPE_PATH_MEMBER_CAPACITY);
+                    check(|types|::tref_names_get(@file.roots.tables.type_references, 0).source_span.span.start == 11);
+                    check(|types|::tref_names_get(@file.roots.tables.type_references, |types|::TYPE_PATH_MEMBER_CAPACITY - 1).source_span.span.end == last - 5);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine write_path(
         source: @mutable [u8],
         index: u64
@@ -113,30 +119,33 @@ public machine test_type_nodes_fill_across_declarations()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|types|::TYPE_NODE_CAPACITY >= 768);
-    // Each alias adds seven slices and one name. The last unit type
-    // needs another node but no additional path storage.
-    mutable source: [u8; |types|::TYPE_NODE_CAPACITY * 4];
-    let full: u64 = aliases(@mutable source[..], 0, |types|::TYPE_NODE_CAPACITY / 8);
-    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "data B = ();");
-    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.used == 0);
-    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == file.roots.tables.type_references.nodes.length);
-    check(file.roots.tables.type_references.used == |types|::TYPE_NODE_CAPACITY / 8);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, |types|::TYPE_NODE_CAPACITY - 1) {
-        |types|::TypeReferenceNode::Slice { element_type } -> {
-            check((element_type.arena_index as u64) == |types|::TYPE_NODE_CAPACITY - 1);
-        },
-        _ -> check(false)
-    };
+            check(|types|::TYPE_NODE_CAPACITY >= 768);
+            // Each alias adds seven slices and one name. The last unit type
+            // needs another node but no additional path storage.
+            mutable source: [u8; |types|::TYPE_NODE_CAPACITY * 4];
+            let full: u64 = aliases(@mutable source[..], 0, |types|::TYPE_NODE_CAPACITY / 8);
+            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "data B = ();");
+            check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+            check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.used == 0);
+            check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == file.roots.tables.type_references.nodes.length);
+            check(file.roots.tables.type_references.used == |types|::TYPE_NODE_CAPACITY / 8);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, |types|::TYPE_NODE_CAPACITY - 1) {
+                |types|::TypeReferenceNode::Slice { element_type } -> {
+                    check((element_type.arena_index as u64) == |types|::TYPE_NODE_CAPACITY - 1);
+                },
+                _ -> check(false)
+            };
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine aliases(
         output: @mutable [u8],
         start: u64,
@@ -159,32 +168,34 @@ public machine test_nested_applications_keep_order_and_qualifiers()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data Row = |p|::Map<'a, A, |p|::Vec<B>, Slice<C>, 42, true>; use p.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 8 && file.roots.tables.type_references.argument_count == 6);
-    check(file.roots.tables.type_references.lifetime_count == 1 && file.roots.tables.expressions.count == 2);
-    check(file.roots.imports[0].qualifiers.count == 2 && file.roots.qualifiers.rows[0].offset == 11);
-    check(file.roots.qualifiers.rows[1].offset == 27);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 7) {
-        |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
-            check(lifetime_arguments.start.arena_index == 1 && lifetime_arguments.count == 1);
-            check(arguments.start.arena_index == 2 && arguments.count == 5 && arguments.start.generation == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 2);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 1).arena_index == 1);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 2).arena_index == 3);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 3).arena_index == 5);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 4).arena_index == 6);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 5).arena_index == 7);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 4) in |types|::TypeReferenceNode::Slice);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 5) in |types|::TypeReferenceNode::ConstExpression);
+            let source: @[u8] = "data Row = |p|::Map<'a, A, |p|::Vec<B>, Slice<C>, 42, true>; use p.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == 8 && file.roots.tables.type_references.argument_count == 6);
+            check(file.roots.tables.type_references.lifetime_count == 1 && file.roots.tables.expressions.count == 2);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && file.roots.qualifiers.rows[0].offset == 11);
+            check(file.roots.qualifiers.rows[1].offset == 27);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 7) {
+                |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
+                    check(lifetime_arguments.start.arena_index == 1 && lifetime_arguments.count == 1);
+                    check(arguments.start.arena_index == 2 && arguments.count == 5 && arguments.start.generation == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 2);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 1).arena_index == 1);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 2).arena_index == 3);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 3).arena_index == 5);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 4).arena_index == 6);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 5).arena_index == 7);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 4) in |types|::TypeReferenceNode::Slice);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 5) in |types|::TypeReferenceNode::ConstExpression);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -194,32 +205,35 @@ public machine test_parenthesized_static_applications_keep_their_display_spellin
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    applied(@mutable file, "data Packet = Layout<(Selector::<Width>)>; use wire.omg;", 39, "Selector::<Width>", true);
-    applied(@mutable file, "data Packet = Layout<(|wire|::Selector::<Width>::Value)>; use wire.omg;", 54, "|wire|::Selector::<Width>::Value", true);
-    check(file.roots.imports[0].qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 22);
-    applied(
-        @mutable file,
-        "data Packet = Layout<(Selector /* gap */ ::<Pair<Width,Height>,0x0A_u8>::Value)>; use wire.omg;",
-        78,
-        "Selector::<Pair<Width, Height>, 0xa>::Value",
-        false
-    );
-    applied(
-        @mutable file,
-        "data Packet = Layout<(Selector::<'scope,Width>::Field::<Height>)>; use wire.omg;",
-        63,
-        "Selector::<'scope, Width>::Field::<Height>",
-        false
-    );
-    applied(@mutable file, "data Packet = Layout<(Selector::<@u8>)>; use wire.omg;", 37, "Selector::<<structural type>>", false);
-    applied(@mutable file, "data Packet = Layout<(Selector::<0x1_0000_0000_0000_00AA>)>; use wire.omg;", 57, "Selector::<0x100000000000000aa>", false);
+            applied(@mutable file, "data Packet = Layout<(Selector::<Width>)>; use wire.omg;", 39, "Selector::<Width>", true);
+            applied(@mutable file, "data Packet = Layout<(|wire|::Selector::<Width>::Value)>; use wire.omg;", 54, "|wire|::Selector::<Width>::Value", true);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 22);
+            applied(
+                @mutable file,
+                "data Packet = Layout<(Selector /* gap */ ::<Pair<Width,Height>,0x0A_u8>::Value)>; use wire.omg;",
+                78,
+                "Selector::<Pair<Width, Height>, 0xa>::Value",
+                false
+            );
+            applied(
+                @mutable file,
+                "data Packet = Layout<(Selector::<'scope,Width>::Field::<Height>)>; use wire.omg;",
+                63,
+                "Selector::<'scope, Width>::Field::<Height>",
+                false
+            );
+            applied(@mutable file, "data Packet = Layout<(Selector::<@u8>)>; use wire.omg;", 37, "Selector::<<structural type>>", false);
+            applied(@mutable file, "data Packet = Layout<(Selector::<0x1_0000_0000_0000_00AA>)>; use wire.omg;", 57, "Selector::<0x100000000000000aa>", false);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine applied(
         file: @mutable |syntax|::ParsedText,
         source: @[u8],
@@ -259,28 +273,30 @@ public machine test_parenthesized_static_applications_restore_short_name_storage
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data Packet = Layout<(Selector::<Width,Height>)>;";
-    let expected: @[u8] = "Selector::<Width, Height>";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1, generation: 1 };
-    mutable arena: |ids|::IdentifierTextArena;
-    arena.owned_bytes[0] = 7u8;
-    check(expected.length < arena.owned_bytes.length && expected.length > 1);
-    let base: u64 = arena.owned_bytes.length - expected.length;
-    arena.owned_len = base + 1;
-    check(|display|::display_identifier(source, @file.roots.tables.expressions, handle, @mutable arena).kind == |ids|::IDENT_KIND_MISSING);
-    check(arena.owned_len == base + 1 && arena.owned_bytes[0] == 7);
-    arena.owned_len = base;
-    let name: |ids|::Identifier = |display|::display_identifier(source, @file.roots.tables.expressions, handle, @mutable arena);
-    check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == base && arena.owned_len == arena.owned_bytes.length);
-    check(|keywords|::lexeme_equals(@arena.owned_bytes[base..], expected));
-    let exact: @[u8] = "data Packet = Layout<(Selector::<Width, Height>)>;";
-    check(|syntax|::parse_text(exact, @mutable file) in |syntax|::ParseResult::Complete);
-    check(|display|::display_identifier(exact, @file.roots.tables.expressions, handle, @mutable arena).kind == |ids|::IDENT_KIND_SOURCE_BACKED);
-    check(arena.owned_len == arena.owned_bytes.length && arena.owned_bytes[0] == 7);
+            let source: @[u8] = "data Packet = Layout<(Selector::<Width,Height>)>;";
+            let expected: @[u8] = "Selector::<Width, Height>";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1, generation: 1 };
+            mutable arena: |ids|::IdentifierTextArena;
+            arena.owned_bytes[0] = 7u8;
+            check(expected.length < arena.owned_bytes.length && expected.length > 1);
+            let base: u64 = arena.owned_bytes.length - expected.length;
+            arena.owned_len = base + 1;
+            check(|display|::display_identifier(source, @file.roots.tables.expressions, handle, @mutable arena).kind == |ids|::IDENT_KIND_MISSING);
+            check(arena.owned_len == base + 1 && arena.owned_bytes[0] == 7);
+            arena.owned_len = base;
+            let name: |ids|::Identifier = |display|::display_identifier(source, @file.roots.tables.expressions, handle, @mutable arena);
+            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == base && arena.owned_len == arena.owned_bytes.length);
+            check(|keywords|::lexeme_equals(@arena.owned_bytes[base..], expected));
+            let exact: @[u8] = "data Packet = Layout<(Selector::<Width, Height>)>;";
+            check(|syntax|::parse_text(exact, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|display|::display_identifier(exact, @file.roots.tables.expressions, handle, @mutable arena).kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+            check(arena.owned_len == arena.owned_bytes.length && arena.owned_bytes[0] == 7);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -290,33 +306,41 @@ public machine test_parenthesized_static_names_keep_paths_and_inner_spans()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data Packet = Layout<(Limit), ((Limits /* gap */ ::Size)), (|wire|::Width), (Limits.maximum)>; use wire.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 5 && file.roots.tables.type_references.used == 5);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::Named);
-    check(|types|::tref_names_get(@file.roots.tables.type_references, 1).source_span.span.start == 22 && |types|::tref_names_get(@file.roots.tables.type_references, 1).source_span.span.end == 27);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
-        |types|::TypeReferenceNode::Named { name } -> {
-            check(name.path.count == 2 && name.path.start.arena_index == 3);
-            check(|types|::tref_names_get(@file.roots.tables.type_references, 2).source_span.span.start == 32 && |types|::tref_names_get(@file.roots.tables.type_references, 3).source_span.span.start == 51);
-        },
-        _ -> check(false)
-    };
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
-        |types|::TypeReferenceNode::Named { name } -> {
-            check(name.path.count == 1 && name.qualifier_offset == 60);
-            check(|types|::tref_names_get(@file.roots.tables.type_references, 4).source_span.span.start == 68);
-        },
-        _ -> check(false)
-    };
-    check(file.roots.imports[0].qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 60);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::ConstExpression);
-    check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.qualifier_count == 0);
-    check(|syntax|::parse_text("data Packet = Layout<(Limit) Extra>;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.type_references.used == 0 && file.roots.tables.expressions.count == 0);
+            let source: @[u8] = "data Packet = Layout<(Limit), ((Limits /* gap */ ::Size)), (|wire|::Width), (Limits.maximum)>; use wire.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == 5 && file.roots.tables.type_references.used == 5);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::Named);
+            check(|types|::tref_names_get(@file.roots.tables.type_references, 1).source_span.span.start == 22 && |types|::tref_names_get(
+                @file.roots.tables.type_references,
+                1
+            ).source_span.span.end == 27);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    check(name.path.count == 2 && name.path.start.arena_index == 3);
+                    check(|types|::tref_names_get(@file.roots.tables.type_references, 2).source_span.span.start == 32 && |types|::tref_names_get(
+                        @file.roots.tables.type_references,
+                        3
+                    ).source_span.span.start == 51);
+                },
+                _ -> check(false)
+            };
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    check(name.path.count == 1 && name.qualifier_offset == 60);
+                    check(|types|::tref_names_get(@file.roots.tables.type_references, 4).source_span.span.start == 68);
+                },
+                _ -> check(false)
+            };
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 60);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::ConstExpression);
+            check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.qualifier_count == 0);
+            check(|syntax|::parse_text("data Packet = Layout<(Limit) Extra>;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.type_references.used == 0 && file.roots.tables.expressions.count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -326,22 +350,24 @@ public machine test_qualified_static_arguments_distinguish_members_from_types()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data Packet = Layout<|wire| /* gap */ ::Limits.maximum, |wire|::Byte, |wire|::Frame<u8>>; use wire.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 5);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
-        |types|::TypeReferenceNode::ConstExpression { expression } -> {
-            check(expression.arena_index == 2 && |values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Member);
-        },
-        _ -> check(false)
-    };
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::Named);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::Generic);
-    check(file.roots.imports[0].qualifiers.count == 3);
-    check(file.roots.qualifiers.rows[0].offset == 21 && file.roots.qualifiers.rows[1].offset == 56 && file.roots.qualifiers.rows[2].offset == 70);
+            let source: @[u8] = "data Packet = Layout<|wire| /* gap */ ::Limits.maximum, |wire|::Byte, |wire|::Frame<u8>>; use wire.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == 5);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
+                |types|::TypeReferenceNode::ConstExpression { expression } -> {
+                    check(expression.arena_index == 2 && |values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Member);
+                },
+                _ -> check(false)
+            };
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::Named);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::Generic);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 3);
+            check(file.roots.qualifiers.rows[0].offset == 21 && file.roots.qualifiers.rows[1].offset == 56 && file.roots.qualifiers.rows[2].offset == 70);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -351,67 +377,75 @@ public machine test_selected_types_keep_applications_on_their_own_names()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data Row = Pair<L, |p|::Visitor<'a, Context>::Group<U>::visit in D, R>; use p.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 5 && file.roots.tables.type_references.used == 4);
-    check(file.roots.tables.type_references.argument_count == 3 && file.roots.tables.type_references.lifetime_count == 0);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 1 && |types|::tref_arguments_get(@file.roots.tables.type_references, 1).arena_index == 3);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 2).arena_index == 4 && |types|::tref_nodes_get(@file.roots.tables.type_references, 4) in |types|::TypeReferenceNode::Generic);
-    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 19);
-    check(file.roots.tables.expressions.static_count == 5 && file.roots.tables.expressions.path_count == 5);
-    check(file.roots.tables.expressions.lifetime_count == 1);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
-        |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
-            check(base_type.arena_index == 2 && constraints.count == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
-        |types|::TypeReferenceNode::StaticSelection { selection } -> {
-            check(selection.arena_index == 5 && selection.generation == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 4) {
-        |values|::StaticMachineArgument::Name { path, application } -> {
-            check(path.start.arena_index == 1 && path.count == 1 && application.member.arena_index == 3);
-            check(application.arguments.start.arena_index == 1 && application.arguments.count == 1 && application.lifetime_arguments.count == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 2) {
-        |values|::StaticMachineArgument::Name { path, application } -> {
-            check(path.start.arena_index == 3 && path.count == 1 && application.member.arena_index == 4);
-            check(application.arguments.start.arena_index == 2 && application.arguments.count == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 3) {
-        |values|::StaticMachineArgument::Name { path, application } -> {
-            check(path.start.arena_index == 5 && path.count == 1 && !|values|::has_application(application));
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|syntax|::parse_text("data Step = Visitor<Context>::visit;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 1 && |types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::StaticSelection);
-    check(|syntax|::parse_text("data Step = Visitor::visit<Context>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::Generic && file.roots.tables.expressions.static_count == 0);
-    check(|syntax|::parse_text("data Step = Visitor<Context>::;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.used == 0);
-    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
+            let source: @[u8] = "data Row = Pair<L, |p|::Visitor<'a, Context>::Group<U>::visit in D, R>; use p.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == 5 && file.roots.tables.type_references.used == 4);
+            check(file.roots.tables.type_references.argument_count == 3 && file.roots.tables.type_references.lifetime_count == 0);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 1 && |types|::tref_arguments_get(
+                @file.roots.tables.type_references,
+                1
+            ).arena_index == 3);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 2).arena_index == 4 && |types|::tref_nodes_get(
+                @file.roots.tables.type_references,
+                4
+            ) in |types|::TypeReferenceNode::Generic);
+            check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].offset == 19);
+            check(file.roots.tables.expressions.static_count == 5 && file.roots.tables.expressions.path_count == 5);
+            check(file.roots.tables.expressions.lifetime_count == 1);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
+                |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                    check(base_type.arena_index == 2 && constraints.count == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
+                |types|::TypeReferenceNode::StaticSelection { selection } -> {
+                    check(selection.arena_index == 5 && selection.generation == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 4) {
+                |values|::StaticMachineArgument::Name { path, application } -> {
+                    check(path.start.arena_index == 1 && path.count == 1 && application.member.arena_index == 3);
+                    check(application.arguments.start.arena_index == 1 && application.arguments.count == 1 && application.lifetime_arguments.count == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 2) {
+                |values|::StaticMachineArgument::Name { path, application } -> {
+                    check(path.start.arena_index == 3 && path.count == 1 && application.member.arena_index == 4);
+                    check(application.arguments.start.arena_index == 2 && application.arguments.count == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 3) {
+                |values|::StaticMachineArgument::Name { path, application } -> {
+                    check(path.start.arena_index == 5 && path.count == 1 && !|values|::has_application(application));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|syntax|::parse_text("data Step = Visitor<Context>::visit;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == 1 && |types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::StaticSelection);
+            check(|syntax|::parse_text("data Step = Visitor::visit<Context>;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::Generic && file.roots.tables.expressions.static_count == 0);
+            check(|syntax|::parse_text("data Step = Visitor<Context>::;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.used == 0);
+            check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -421,29 +455,31 @@ public machine test_selected_types_use_type_argument_delimiters()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("data Step = Visitor<'a>::visit<Context>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 1 && file.roots.tables.type_references.lifetime_count == 0);
-    check(file.roots.tables.expressions.lifetime_count == 1 && file.roots.tables.expressions.static_count == 3);
-    match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 2) {
-        |values|::StaticMachineArgument::Name { application,.. } -> {
-            check(application.member.arena_index == 2 && application.arguments.count == 0 && application.lifetime_arguments.count == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 1) {
-        |values|::StaticMachineArgument::Name { application,.. } -> {
-            check(application.member.arena_index == 0 && application.arguments.start.arena_index == 1 && application.arguments.count == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|syntax|::parse_text("data Step = Visitor<Context>::visit::<U>;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("data Step = Visitor<'a>::visit<Context>;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == 1 && file.roots.tables.type_references.lifetime_count == 0);
+            check(file.roots.tables.expressions.lifetime_count == 1 && file.roots.tables.expressions.static_count == 3);
+            match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 2) {
+                |values|::StaticMachineArgument::Name { application,.. } -> {
+                    check(application.member.arena_index == 2 && application.arguments.count == 0 && application.lifetime_arguments.count == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 1) {
+                |values|::StaticMachineArgument::Name { application,.. } -> {
+                    check(application.member.arena_index == 0 && application.arguments.start.arena_index == 1 && application.arguments.count == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|syntax|::parse_text("data Step = Visitor<Context>::visit::<U>;", @mutable file) in |syntax|::ParseResult::Parse);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -453,37 +489,40 @@ public machine test_domain_chain_can_fill_the_constraint_page()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; 8192];
-    let prefix: u64 = |src|::append_bytes(@mutable source[..], 0, "data Packet { value: Payload in First");
-    let body: u64 = append_policies(@mutable source[..], prefix, 127);
-    let end: u64 = |src|::append_bytes(@mutable source[..], body, " & Last; }");
-    check(|syntax|::parse_text(@source[..end], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.constraint_count == 129);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
-        |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
-            check(constraints.start.arena_index == 1 && constraints.count == 129);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|types|::tref_constraints_get(@file.roots.tables.type_references, 0).name.path.start.arena_index == 2);
-    check(|types|::tref_constraints_get(@file.roots.tables.type_references, 127).name.path.start.arena_index == 129);
-    check(|types|::tref_constraints_get(@file.roots.tables.type_references, 128).name.path.start.arena_index == 130);
-    let target: u64 = 200u64;
-    let full: u64 = append_policies(@mutable source[..], body, target - 129u64);
-    let complete: u64 = |src|::append_bytes(@mutable source[..], full, " & Last; }");
-    check(|syntax|::parse_text(@source[..complete], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.constraint_count == target);
-    check(file.roots.tables.type_references.pending_constraint_count == 0);
-    check((|types|::tref_constraints_get(@file.roots.tables.type_references, target - 1u64).name.path.start.arena_index as u64) == target + 1u64);
+            mutable source: [u8; 8192];
+            let prefix: u64 = |src|::append_bytes(@mutable source[..], 0, "data Packet { value: Payload in First");
+            let body: u64 = append_policies(@mutable source[..], prefix, 127);
+            let end: u64 = |src|::append_bytes(@mutable source[..], body, " & Last; }");
+            check(|syntax|::parse_text(@source[..end], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.constraint_count == 129);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
+                |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
+                    check(constraints.start.arena_index == 1 && constraints.count == 129);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|types|::tref_constraints_get(@file.roots.tables.type_references, 0).name.path.start.arena_index == 2);
+            check(|types|::tref_constraints_get(@file.roots.tables.type_references, 127).name.path.start.arena_index == 129);
+            check(|types|::tref_constraints_get(@file.roots.tables.type_references, 128).name.path.start.arena_index == 130);
+            let target: u64 = 200u64;
+            let full: u64 = append_policies(@mutable source[..], body, target -129u64);
+            let complete: u64 = |src|::append_bytes(@mutable source[..], full, " & Last; }");
+            check(|syntax|::parse_text(@source[..complete], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.constraint_count == target);
+            check(file.roots.tables.type_references.pending_constraint_count == 0);
+            check((|types|::tref_constraints_get(@file.roots.tables.type_references, target -1u64).name.path.start.arena_index as u64) == target + 1u64);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine append_policies(
         output: @mutable [u8],
         start: u64,
@@ -506,24 +545,26 @@ public machine test_nested_domains_share_argument_storage()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data A = T in D & E<B in F<1>, C> & G;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.constraint_count == 4 && file.roots.tables.type_references.argument_count == 3);
-    let inner: |types|::DomainConstraint = |types|::tref_constraints_get(@file.roots.tables.type_references, 0);
-    let outer: |types|::DomainConstraint = |types|::tref_constraints_get(@file.roots.tables.type_references, 2);
-    check(inner.arguments.start.arena_index == 1 && inner.arguments.count == 1);
-    check(outer.arguments.start.arena_index == 2 && outer.arguments.count == 2);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 5) {
-        |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
-            check(base_type.arena_index == 1 && constraints.start.arena_index == 2 && constraints.count == 3);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "data A = T in D & E<B in F<1>, C> & G;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.constraint_count == 4 && file.roots.tables.type_references.argument_count == 3);
+            let inner: |types|::DomainConstraint = |types|::tref_constraints_get(@file.roots.tables.type_references, 0);
+            let outer: |types|::DomainConstraint = |types|::tref_constraints_get(@file.roots.tables.type_references, 2);
+            check(inner.arguments.start.arena_index == 1 && inner.arguments.count == 1);
+            check(outer.arguments.start.arena_index == 2 && outer.arguments.count == 2);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 5) {
+                |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                    check(base_type.arena_index == 1 && constraints.start.arena_index == 2 && constraints.count == 3);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -533,27 +574,43 @@ public machine test_nested_domains_and_generics_keep_their_own_arguments()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data A = Pair<L, T in D & E<B, U in F<Slice<C>>, V> & G, R>;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.argument_count == 7 && file.roots.tables.type_references.constraint_count == 4);
-    // F keeps just the slice. E keeps B, the inner constrained type and V.
-    check(|types|::tref_constraints_get(@file.roots.tables.type_references, 0).arguments.start.arena_index == 1 && |types|::tref_constraints_get(@file.roots.tables.type_references, 0).arguments.count == 1);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 6 && |types|::tref_nodes_get(@file.roots.tables.type_references, 5) in |types|::TypeReferenceNode::Slice);
-    check(|types|::tref_constraints_get(@file.roots.tables.type_references, 2).arguments.start.arena_index == 2 && |types|::tref_constraints_get(@file.roots.tables.type_references, 2).arguments.count == 3);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 1).arena_index == 3 && |types|::tref_arguments_get(@file.roots.tables.type_references, 2).arena_index == 7 && |types|::tref_arguments_get(@file.roots.tables.type_references, 3).arena_index == 8);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 10) {
-        |types|::TypeReferenceNode::Generic { arguments,.. } -> {
-            check(arguments.start.arena_index == 5 && arguments.count == 3);
-            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 4).arena_index == 1 && |types|::tref_arguments_get(@file.roots.tables.type_references, 5).arena_index == 9
-                && |types|::tref_arguments_get(@file.roots.tables.type_references, 6).arena_index == 10);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "data A = Pair<L, T in D & E<B, U in F<Slice<C>>, V> & G, R>;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.argument_count == 7 && file.roots.tables.type_references.constraint_count == 4);
+            // F keeps just the slice. E keeps B, the inner constrained type and V.
+            check(|types|::tref_constraints_get(@file.roots.tables.type_references, 0).arguments.start.arena_index == 1 && |types|::tref_constraints_get(
+                @file.roots.tables.type_references,
+                0
+            ).arguments.count == 1);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 6 && |types|::tref_nodes_get(
+                @file.roots.tables.type_references,
+                5
+            ) in |types|::TypeReferenceNode::Slice);
+            check(|types|::tref_constraints_get(@file.roots.tables.type_references, 2).arguments.start.arena_index == 2 && |types|::tref_constraints_get(
+                @file.roots.tables.type_references,
+                2
+            ).arguments.count == 3);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 1).arena_index == 3 && |types|::tref_arguments_get(
+                @file.roots.tables.type_references,
+                2
+            ).arena_index == 7 && |types|::tref_arguments_get(@file.roots.tables.type_references, 3).arena_index == 8);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 10) {
+                |types|::TypeReferenceNode::Generic { arguments,.. } -> {
+                    check(arguments.start.arena_index == 5 && arguments.count == 3);
+                    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 4).arena_index == 1 && |types|::tref_arguments_get(
+                        @file.roots.tables.type_references,
+                        5
+                    ).arena_index == 9 && |types|::tref_arguments_get(@file.roots.tables.type_references, 6).arena_index == 10);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -563,41 +620,43 @@ public machine test_nested_type_arguments_keep_their_own_closing_handles()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data Packet { value: Envelope<'request, Header, Slice<Buffer<'storage>>, Footer>; }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.lifetime_count == 2 && file.roots.tables.type_references.argument_count == 3);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
-        |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
-            check(lifetime_arguments.start.arena_index == 2 && lifetime_arguments.count == 1);
-            check(arguments.start.arena_index == 0 && arguments.count == 0);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
-        |types|::TypeReferenceNode::Slice { element_type } -> {
-            check(element_type.arena_index == 2);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 4) {
-        |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
-            check(lifetime_arguments.start.arena_index == 1 && lifetime_arguments.count == 1);
-            check(arguments.start.arena_index == 1 && arguments.count == 3);
-            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 1);
-            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 1).arena_index == 3);
-            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 2).arena_index == 4);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "data Packet { value: Envelope<'request, Header, Slice<Buffer<'storage>>, Footer>; }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.lifetime_count == 2 && file.roots.tables.type_references.argument_count == 3);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
+                |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+                    check(lifetime_arguments.start.arena_index == 2 && lifetime_arguments.count == 1);
+                    check(arguments.start.arena_index == 0 && arguments.count == 0);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
+                |types|::TypeReferenceNode::Slice { element_type } -> {
+                    check(element_type.arena_index == 2);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 4) {
+                |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+                    check(lifetime_arguments.start.arena_index == 1 && lifetime_arguments.count == 1);
+                    check(arguments.start.arena_index == 1 && arguments.count == 3);
+                    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 1);
+                    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 1).arena_index == 3);
+                    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 2).arena_index == 4);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -607,19 +666,21 @@ public machine test_argument_positions_and_failed_parse_reuse()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f(x: @Pair<some A, T>) {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::SomeOpening);
-    check(|syntax|::parse_text("data A = Pair<some A, T>;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("data A = Box<T,'a>;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("data A = G<'a, T in D<1>,>;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.type_references.lifetime_count == 0 && file.roots.tables.type_references.argument_count == 0);
-    check(file.roots.tables.type_references.constraint_count == 0 && file.roots.tables.expressions.count == 0);
-    check(|syntax|::parse_text("data A = Join<T>;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("data A = Box<'a>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.type_references.lifetime_count == 1);
+            check(|syntax|::parse_text("machine f(x: @Pair<some A, T>) {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::SomeOpening);
+            check(|syntax|::parse_text("data A = Pair<some A, T>;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("data A = Box<T,'a>;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("data A = G<'a, T in D<1>,>;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.type_references.lifetime_count == 0 && file.roots.tables.type_references.argument_count == 0);
+            check(file.roots.tables.type_references.constraint_count == 0 && file.roots.tables.expressions.count == 0);
+            check(|syntax|::parse_text("data A = Join<T>;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("data A = Box<'a>;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.argument_count == 0 && file.roots.tables.type_references.lifetime_count == 1);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -629,23 +690,25 @@ public machine test_static_argument_expression_probe()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("data A = W<N.x, Box<1>>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.count == 3 && file.roots.tables.type_references.argument_count == 3);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::ConstExpression);
-    check(|syntax|::parse_text("data A = W<N, A::B>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.count == 0);
-    match |syntax|::parse_text("data A = Box<1;", @mutable file) {
-        |syntax|::ParseResult::Parse { error } -> {
-            check(error.start == 13 && error.end == 14);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(file.roots.tables.expressions.count == 0);
+            check(|syntax|::parse_text("data A = W<N.x, Box<1>>;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.count == 3 && file.roots.tables.type_references.argument_count == 3);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::ConstExpression);
+            check(|syntax|::parse_text("data A = W<N, A::B>;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.count == 0);
+            match |syntax|::parse_text("data A = Box<1;", @mutable file) {
+                |syntax|::ParseResult::Parse { error } -> {
+                    check(error.start == 13 && error.end == 14);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(file.roots.tables.expressions.count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -655,22 +718,24 @@ public machine test_angles_close_lists_and_grouped_shifts_stay_operators()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("data A = Outer<Inner<N + 1>>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.argument_count == 2 && file.roots.tables.expressions.count == 3);
-    check(|syntax|::parse_text("data A = Box<(8 >> 1)>;", @mutable file) in |syntax|::ParseResult::Complete);
-    match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
-        |values|::ExpressionNode::Binary { expression } -> {
-            check(expression.operator in |values|::BinaryOperator::ShiftRight);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|syntax|::parse_text("data A = T in D<1 + 2> & E;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.constraint_count == 2 && file.roots.tables.type_references.argument_count == 1);
+            check(|syntax|::parse_text("data A = Outer<Inner<N + 1>>;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.argument_count == 2 && file.roots.tables.expressions.count == 3);
+            check(|syntax|::parse_text("data A = Box<(8 >> 1)>;", @mutable file) in |syntax|::ParseResult::Complete);
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
+                |values|::ExpressionNode::Binary { expression } -> {
+                    check(expression.operator in |values|::BinaryOperator::ShiftRight);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|syntax|::parse_text("data A = T in D<1 + 2> & E;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.constraint_count == 2 && file.roots.tables.type_references.argument_count == 1);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -680,20 +745,23 @@ public machine test_type_arguments_accumulate_across_declarations()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; 4096];
-    let used: u64 = write_aliases(@mutable source[..], 0, 65);
-    check(|syntax|::parse_text(@source[0..used], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.argument_count == 130);
-    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 129).arena_index == 194);
-    check(|syntax|::parse_text("data A = Pair<u8, u64>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.argument_count == 2);
+            mutable source: [u8; 4096];
+            let used: u64 = write_aliases(@mutable source[..], 0, 65);
+            check(|syntax|::parse_text(@source[0..used], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.argument_count == 130);
+            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 129).arena_index == 194);
+            check(|syntax|::parse_text("data A = Pair<u8, u64>;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.argument_count == 2);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine write_aliases(
         out: @mutable [u8],
         start: u64,
@@ -716,22 +784,27 @@ public machine test_equality_owns_type_operands()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f<T>() requires T == Box<u8> /* suffix */ {}", @mutable file) in |syntax|::ParseResult::Complete);
-    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
-        |values|::ExpressionNode::TypeExpression { type_reference } -> {
-            let index: u64 = type_reference.arena_index as u64;
-            check(index > 0 && index <= file.roots.tables.type_references.count);
-            check(|values|::expr_spans_get(@file.roots.tables.expressions, 1).span.start == 29 && |values|::expr_spans_get(@file.roots.tables.expressions, 1).span.end == 36);
-            match index > 0 && index <= file.roots.tables.type_references.nodes.length {
-                true -> check(|types|::tref_nodes_get(@file.roots.tables.type_references, index - 1) in |types|::TypeReferenceNode::Generic),
-                false -> check(false)
+            check(|syntax|::parse_text("machine f<T>() requires T == Box<u8> /* suffix */ {}", @mutable file) in |syntax|::ParseResult::Complete);
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
+                |values|::ExpressionNode::TypeExpression { type_reference } -> {
+                    let index: u64 = type_reference.arena_index as u64;
+                    check(index > 0 && index <= file.roots.tables.type_references.count);
+                    check(|values|::expr_spans_get(@file.roots.tables.expressions, 1).span.start == 29 && |values|::expr_spans_get(
+                        @file.roots.tables.expressions,
+                        1
+                    ).span.end == 36);
+                    match index > 0 && index <= file.roots.tables.type_references.nodes.length {
+                        true -> check(|types|::tref_nodes_get(@file.roots.tables.type_references, index - 1) in |types|::TypeReferenceNode::Generic),
+                        false -> check(false)
+                    };
+                },
+                _ -> check(false)
             };
-        },
-        _ -> check(false)
-    };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -741,13 +814,15 @@ public machine test_grouped_and_qualified_type_operands()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f<T>() requires (Box<u8>) != T {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 0) in |values|::ExpressionNode::TypeExpression);
-    check(|syntax|::parse_text("machine f<T>() requires T == |foo|::Box<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("machine f<T>() requires T == [u8; 4] {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine f<T>() requires (Box<u8>) != T {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|values|::expr_nodes_get(@file.roots.tables.expressions, 0) in |values|::ExpressionNode::TypeExpression);
+            check(|syntax|::parse_text("machine f<T>() requires T == |foo|::Box<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine f<T>() requires T == [u8; 4] {}", @mutable file) in |syntax|::ParseResult::Complete);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -757,14 +832,16 @@ public machine test_type_operands_do_not_consume_comparisons()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f<T>() requires T == call<u8>() {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f<T>() requires T == f(Box<u8>) {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f<T>() requires x < y > z {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
-    check(|syntax|::parse_text("machine f<T>() requires x < y {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine f<T>() requires T == call<u8>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine f<T>() requires T == f(Box<u8>) {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine f<T>() requires x < y > z {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
+            check(|syntax|::parse_text("machine f<T>() requires x < y {}", @mutable file) in |syntax|::ParseResult::Complete);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -774,12 +851,14 @@ public machine test_type_probe_leaves_range_and_case_facts()
     satisfies GenericTypeTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("data D requires (self in D::A) || (self in D::B) { case A; case B; }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("machine f(x: u64) terminates by x in 0..=10 {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("machine f<T>() requires T == A in Index<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("data D requires (self in D::A) || (self in D::B) { case A; case B; }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine f(x: u64) terminates by x in 0..=10 {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine f<T>() requires T == A in Index<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
             |syntax|::parsed_text_release(move file);
         }
     };

@@ -61,7 +61,7 @@ public machine scan_root_summary(
             false -> accumulator,
             true -> {
                 mutable next: RootSummary = accumulator;
-                match roots.items[index] {
+                match |parser|::root_items_get(roots, index) {
                     |parser|::Root::Constant { declaration } -> {
                         next.has_const = true;
                         next.has_signature = true;
@@ -380,7 +380,7 @@ public machine type_file_headers(
         terminates by limit - root_index {
         transition root_index < limit && |tside|::is_ok(typed) {
             true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
+                let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
                 match root_entry {
                     |parser|::Root::Constant { declaration } -> {
                         match declaration.type_reference.arena_index != 0 {
@@ -503,7 +503,7 @@ machine seed_alias_constants(
         false -> changed,
         true -> {
             let slot: u64 = remaining - 1;
-            let root_entry: |parser|::Root = roots.items[slot];
+            let root_entry: |parser|::Root = |parser|::root_items_get(roots, slot);
             let updated: bool8 = match root_entry {
                 |parser|::Root::Constant { declaration } -> {
                     let handle: |rel|::PageHandle = declaration.type_reference;
@@ -736,7 +736,7 @@ machine has_type_alias(
     transition index < limit {
         false -> false,
         true ->
-            match roots.items[index] {
+            match |parser|::root_items_get(roots, index) {
                 |parser|::Root::Data { item } if item in |records|::DataItem::Alias -> true,
                 _ -> has_type_alias(roots, index + 1u64, limit)
             }
@@ -802,7 +802,7 @@ machine type_aliases(
     terminates by limit - root_index {
     transition root_index < limit && |tside|::is_ok(typed) {
         true -> {
-            let root_entry: |parser|::Root = roots.items[root_index];
+            let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             match root_entry {
                 |parser|::Root::Data { item } ->
                     match item {
@@ -1069,7 +1069,7 @@ machine type_signatures(
     terminates by limit - root_index {
     transition root_index < limit && |tside|::is_ok(typed) {
         true -> {
-            let root_entry: |parser|::Root = roots.items[root_index];
+            let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             let member: bool8 = root_entry in |parser|::Root::Trait || root_entry in |parser|::Root::Conformance;
             // Identity operands can call a machine declared later, even on another page.
             let mathematical: bool8 = root_entry in |parser|::Root::Mathematical;
@@ -1473,7 +1473,7 @@ machine select_projection(
             match owner > 0 && owner <= resolved.symbol_name.length {
                 false -> {},
                 true -> {
-                    let span: |rel|::SyntaxSpan = roots.members[first - 1].source_span.span;
+                    let span: |rel|::SyntaxSpan = |parser|::root_members_get(roots, first - 1).source_span.span;
                     let name: u32 = match span.start < span.end && span.end <= source.length {
                         true -> |rside|::lookup_name_id(@resolved.names, @source[(span.start as u64)..(span.end as u64)]),
                         false -> 0
@@ -1522,7 +1522,7 @@ machine type_page_bodies(
         transition root < count {
             false -> false,
             true ->
-                match roots.items[root] {
+                match |parser|::root_items_get(roots, root) {
                     |parser|::Root::Constant { declaration } ->
                         match declaration.type_reference.arena_index == 0 {
                             true -> true,
@@ -1611,7 +1611,7 @@ machine type_page_bodies_with_summary(
         transition root < count && |tside|::is_ok(typed) {
             false -> found,
             true -> {
-                let root_entry: |parser|::Root = roots.items[root];
+                let root_entry: |parser|::Root = |parser|::root_items_get(roots, root);
                 let current: bool8 = match root_entry {
                     |parser|::Root::Constant { declaration } -> {
                         match declaration.type_reference.arena_index == 0 {
@@ -1651,7 +1651,7 @@ machine type_bodies(
     terminates by limit - root_index {
     transition root_index < limit && |tside|::is_ok(typed) {
         true -> {
-            let root_entry: |parser|::Root = roots.items[root_index];
+            let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             match root_entry {
                 |parser|::Root::Constant { declaration } -> {
                     match declaration.type_reference.arena_index != 0 {
@@ -3086,7 +3086,7 @@ machine retain_policy_operators(
     transition index < roots.count && index < roots.items.length && index < symbols.length {
         false -> {},
         true -> {
-            let item: |parser|::Root = roots.items[index];
+            let item: |parser|::Root = |parser|::root_items_get(roots, index);
             match item {
                 |parser|::Root::Machine { declaration } -> {
                     let first: u64 = declaration.path.start.arena_index as u64;
@@ -3095,7 +3095,7 @@ machine retain_policy_operators(
                             let name: u32 = |declarations|::identifier_name(
                                 source,
                                 @roots.tables.type_references.generated_names,
-                                roots.members[first - 1],
+                                |parser|::root_members_get(roots, first - 1),
                                 false,
                                 resolved
                             );
@@ -3139,7 +3139,7 @@ machine has_mathematical_definition(
     terminates by remaining {
     transition {
         remaining == 0 -> false,
-        roots.items[remaining - 1] in |parser|::Root::Mathematical -> true,
+        |parser|::root_items_get(roots, remaining - 1) in |parser|::Root::Mathematical -> true,
         _ -> has_mathematical_definition(roots, remaining - 1)
     }
 }

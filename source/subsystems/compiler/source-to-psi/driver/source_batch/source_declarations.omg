@@ -24,7 +24,7 @@ public machine declaration(
         index == page.roots.count -> Declaration::End,
         index > page.roots.count || index >= page.roots.items.length -> Declaration::Invalid,
         _ -> {
-            let item: |parser|::Root = page.roots.items[index];
+            let item: |parser|::Root = |parser|::root_items_get(@page.roots, index);
             match item {
                 |parser|::Root::Machine { declaration as machine_item } -> {
                     let slot: u64 = machine_item.path.start.arena_index as u64;
@@ -32,7 +32,7 @@ public machine declaration(
                         machine_item.path.count != 1 || machine_item.file_qualifier.kind != |ids|::IDENT_KIND_MISSING -> Declaration::Other,
                         slot == 0 || slot > page.roots.members.length || slot >(page.roots.used as u64) -> Declaration::Invalid,
                         _ -> {
-                            let name: |ids|::Identifier = page.roots.members[slot - 1];
+                            let name: |ids|::Identifier = |parser|::root_members_get(@page.roots, slot - 1);
                             match name.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
                                 false -> Declaration::Invalid,
                                 true ->
@@ -69,20 +69,21 @@ public machine page_import(
         index == page.roots.import_count -> Import::End,
         index > page.roots.import_count || index >= page.roots.imports.length -> Import::Invalid,
         _ -> {
-            let first: u64 = page.roots.imports[index].components.start.arena_index as u64;
-            let count: u64 = page.roots.imports[index].components.count as u64;
+            let first: u64 = |parser|::root_imports_get(@page.roots, index).components.start.arena_index as u64;
+            let count: u64 = |parser|::root_imports_get(@page.roots, index).components.count as u64;
             let begin: u64 = first -| 1;
             let end: u64 = begin +| count;
             transition {
-                page.roots.imports[index].span.source_id != source_id || page.roots.imports[index].components.start.generation != generation -> Import::Invalid,
+                |parser|::root_imports_get(@page.roots, index).span.source_id != source_id || |parser|::root_imports_get(@page.roots, index).components.start.generation != generation ->
+                    Import::Invalid,
                 first == 0 || count == 0 || begin >= end || end - begin != count -> Import::Invalid,
                 end >(page.roots.used as u64) || (page.roots.used as u64) > page.roots.members.length -> Import::Invalid,
                 _ ->
                     Import::Components {
                         begin: begin,
                         end: end,
-                        qualified: page.roots.imports[index].qualifiers.count != 0,
-                        product_only: |qualifiers|::product_only(@page.roots.qualifiers, page.roots.imports[index], generation)
+                        qualified: |parser|::root_imports_get(@page.roots, index).qualifiers.count != 0,
+                        product_only: |qualifiers|::product_only(@page.roots.qualifiers, |parser|::root_imports_get(@page.roots, index), generation)
                     }
             }
         }
@@ -97,8 +98,8 @@ public machine description_only(
 ) -> bool8 {
     transition {
         generation == 0 || index >= page.roots.import_count || index >= page.roots.imports.length -> false,
-        page.roots.imports[index].span.source_id != source_id -> false,
-        _ -> |qualifiers|::description_only(@page.roots.qualifiers, page.roots.imports[index], generation)
+        |parser|::root_imports_get(@page.roots, index).span.source_id != source_id -> false,
+        _ -> |qualifiers|::description_only(@page.roots.qualifiers, |parser|::root_imports_get(@page.roots, index), generation)
     }
 }
 
@@ -127,7 +128,7 @@ machine records_on_page(
     transition {
         index == count -> found,
         _ -> {
-            let row: |parser|::Root = roots.items[index];
+            let row: |parser|::Root = |parser|::root_items_get(roots, index);
             transition row {
                 |parser|::Root::Use { index as ordinal } -> {
                     transition ordinal < roots.import_count {
@@ -165,5 +166,5 @@ public machine single_machine(
     page: @Page
 ) -> bool8 {
     let roots: @|parser|::ParsedRootItems = @page.roots;
-    roots.count != 0 && roots.count <= roots.items.length && roots.import_count == roots.count - 1 && (roots.items[roots.count - 1] in |parser|::Root::Machine)
+    roots.count != 0 && roots.count <= roots.items.length && roots.import_count == roots.count - 1 && (|parser|::root_items_get(roots, roots.count - 1) in |parser|::Root::Machine)
 }

@@ -21,6 +21,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/types.omg as type_ir;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/callable_aliases.omg as aliases;
@@ -66,6 +67,7 @@ public machine parse_data_definition(
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> DataResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition parse_header(source, stream, cursor, generation, is_public, boundary, storage, stack) {
         Header::Incomplete -> DataResult::Incomplete,
@@ -345,6 +347,7 @@ machine finish_carrier(
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> DataResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition target {
         |aliases|::Result::Incomplete -> DataResult::Incomplete,

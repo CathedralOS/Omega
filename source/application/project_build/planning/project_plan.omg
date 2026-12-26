@@ -93,7 +93,7 @@ public machine read_entries(
         transition root_index < root_count {
             false -> {},
             true -> {
-                let root_item: |parser|::Root = parsed_file.roots.items[root_index];
+                let root_item: |parser|::Root = |parser|::root_items_get(@parsed_file.roots, root_index);
                 match root_item {
                     |parser|::Root::Data { item } -> {
                         match item {
@@ -104,7 +104,7 @@ public machine read_entries(
                         };
                     },
                     |parser|::Root::Machine { declaration } -> {
-                        |entry|::record_machine(bytes, @parsed_file.roots.tables, @parsed_file.roots.members[..], declaration, entries);
+                        |entry|::record_machine(bytes, @parsed_file.roots.tables, |parser|::root_members_slice(@parsed_file.roots), declaration, entries);
                     },
                     _ -> {}
                 };

@@ -43,40 +43,42 @@ public machine test_jump_targets_share_the_transition_page()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "asm machine first() { jmp done(count) } asm machine second() { b (done) } asm machine third() { jmp done } asm machine fourth() { b.eq done }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.target_count == 2 && file.roots.tables.statements.assembly.used.operands == 2);
-    match |ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 0).operands {
-        |ir|::AssemblyOperands::Transition { target } -> check(target.arena_index == 1 && target.generation == 1),
-        _ -> check(false)
-    };
-    match |flow|::stmt_targets_get(@file.roots.tables.statements, 0) {
-        |flow|::TransitionTargetNode::Named { expression } -> {
-            let index: u64 = expression.arena_index as u64;
-            match index > 0 && index <= file.roots.tables.expressions.nodes.length {
-                true ->
-                    match |values|::expr_nodes_get(@file.roots.tables.expressions, index - 1) {
-                        |values|::ExpressionNode::Call { slot as call_slot } -> {
-                            let value: |values|::TableCallExpression = |values|::call_at(@file.roots.tables.expressions, call_slot);
-                            check(value.arguments.count == 1)
-                        },
-                        _ -> check(false)
-                    },
-                false -> check(false)
+            let source: @[u8] = "asm machine first() { jmp done(count) } asm machine second() { b (done) } asm machine third() { jmp done } asm machine fourth() { b.eq done }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.target_count == 2 && file.roots.tables.statements.assembly.used.operands == 2);
+            match |ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 0).operands {
+                |ir|::AssemblyOperands::Transition { target } -> check(target.arena_index == 1 && target.generation == 1),
+                _ -> check(false)
             };
-        },
-        _ -> check(false)
-    };
-    match |ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 1).operands {
-        |ir|::AssemblyOperands::Transition { target } -> check(target.arena_index == 2 && target.generation == 1),
-        _ -> check(false)
-    };
-    check(|flow|::stmt_targets_get(@file.roots.tables.statements, 1) in |flow|::TransitionTargetNode::Value);
-    check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 2)).start.arena_index == 1);
-    check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 3)).start.arena_index == 2);
+            match |flow|::stmt_targets_get(@file.roots.tables.statements, 0) {
+                |flow|::TransitionTargetNode::Named { expression } -> {
+                    let index: u64 = expression.arena_index as u64;
+                    match index > 0 && index <= file.roots.tables.expressions.nodes.length {
+                        true ->
+                            match |values|::expr_nodes_get(@file.roots.tables.expressions, index - 1) {
+                                |values|::ExpressionNode::Call { slot as call_slot } -> {
+                                    let value: |values|::TableCallExpression = |values|::call_at(@file.roots.tables.expressions, call_slot);
+                                    check(value.arguments.count == 1)
+                                },
+                                _ -> check(false)
+                            },
+                        false -> check(false)
+                    };
+                },
+                _ -> check(false)
+            };
+            match |ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 1).operands {
+                |ir|::AssemblyOperands::Transition { target } -> check(target.arena_index == 2 && target.generation == 1),
+                _ -> check(false)
+            };
+            check(|flow|::stmt_targets_get(@file.roots.tables.statements, 1) in |flow|::TransitionTargetNode::Value);
+            check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 2)).start.arena_index == 1);
+            check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 3)).start.arena_index == 2);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -86,22 +88,24 @@ public machine test_assembly_ranges_and_shared_operands()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "asm machine f(x: u64) { mov rax, x; add rax, x + 1; } asm machine g() { ret }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 2u32 && file.roots.tables.statements.handle_count == 2u32);
-    check(|flow|::stmt_statements_get(@file.roots.tables.statements, 0) in |flow|::StatementNode::AuthoredAssembly);
-    check(file.roots.tables.statements.assembly.used.graphs == 2u32 && file.roots.tables.statements.assembly.used.blocks == 2u32);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count > 0u32);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).blocks.start.arena_index == 2u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 0).instructions.count == 2u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).instructions.start.arena_index == 3u32);
-    check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 1)).start.arena_index == 3u32);
-    check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 2)).count == 0u32);
-    check(file.roots.tables.statements.assembly.used.operands == 4u32);
-    check(|ir|::asm_operands_get(@file.roots.tables.statements.assembly, 3).arena_index > 0u32);
+            let source: @[u8] = "asm machine f(x: u64) { mov rax, x; add rax, x + 1; } asm machine g() { ret }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 2u32 && file.roots.tables.statements.handle_count == 2u32);
+            check(|flow|::stmt_statements_get(@file.roots.tables.statements, 0) in |flow|::StatementNode::AuthoredAssembly);
+            check(file.roots.tables.statements.assembly.used.graphs == 2u32 && file.roots.tables.statements.assembly.used.blocks == 2u32);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count > 0u32);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).blocks.start.arena_index == 2u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 0).instructions.count == 2u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).instructions.start.arena_index == 3u32);
+            check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 1)).start.arena_index == 3u32);
+            check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 2)).count == 0u32);
+            check(file.roots.tables.statements.assembly.used.operands == 4u32);
+            check(|ir|::asm_operands_get(@file.roots.tables.statements.assembly, 3).arena_index > 0u32);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -111,17 +115,19 @@ public machine test_labels_and_block_contracts()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "asm machine f(x: u64) registers eax = 1 requires x == 3 ensures x == 3 { b.eq done; asm machine done requires x == 3 ensures x == 3 { ret } }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).contract.facts.count == 2u32);
-    check(!|ir|::asm_facts_get(@file.roots.tables.statements.assembly, 0).is_ensures && |ir|::asm_facts_get(@file.roots.tables.statements.assembly, 1).is_ensures);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count == 2u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).contract.facts.start.arena_index == 3u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).contract.facts.count == 2u32);
-    check(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 0).condition.source_span.span.end > 0);
+            let source: @[u8] = "asm machine f(x: u64) registers eax = 1 requires x == 3 ensures x == 3 { b.eq done; asm machine done requires x == 3 ensures x == 3 { ret } }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).contract.facts.count == 2u32);
+            check(!|ir|::asm_facts_get(@file.roots.tables.statements.assembly, 0).is_ensures && |ir|::asm_facts_get(@file.roots.tables.statements.assembly, 1).is_ensures);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count == 2u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).contract.facts.start.arena_index == 3u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).contract.facts.count == 2u32);
+            check(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 0).condition.source_span.span.end > 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -131,33 +137,36 @@ public machine test_rejected_assembly_bodies_leave_previous_operands_intact()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let complete: @[u8] = "registers eax = count { mov eax, count; ret }";
-    check(parse_body(complete, @mutable file) in |sequence|::Result::Parsed);
-    let expressions: u64 = file.roots.tables.expressions.count;
-    let paths: u32 = file.roots.tables.expressions.path_count;
-    check(expressions > 0 && paths > 0);
-    check(parse_body("registers eax = count, { ret }", @mutable file) in |sequence|::Result::Refused);
-    check(file.roots.tables.expressions.count == expressions && file.roots.tables.expressions.path_count == paths);
-    check(parse_body("registers eax = count { mov eax, count ret }", @mutable file) in |sequence|::Result::Refused);
-    check(file.roots.tables.expressions.count == expressions && file.roots.tables.expressions.path_count == paths);
-    check(parse_body("{ jmp next(count) ret }", @mutable file) in |sequence|::Result::Refused);
-    check(file.roots.tables.statements.target_count == 0 && file.roots.tables.expressions.count == expressions);
-    check(file.roots.tables.statements.count == 1 && file.roots.tables.statements.handle_count == 1);
-    check(file.roots.tables.statements.assembly.used.graphs == 1 && file.roots.tables.statements.assembly.used.operands == 2);
-    check(file.roots.tables.statements.assembly.used.registers == 1);
-    match parse_body(complete, @mutable file) {
-        |sequence|::Result::Parsed { handles,.. } -> check(handles.start.arena_index == 2 && handles.count == 1),
-        _ -> check(false)
-    };
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).registers.start.arena_index == 2);
-    check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 2)).start.arena_index == 3);
+            let complete: @[u8] = "registers eax = count { mov eax, count; ret }";
+            check(parse_body(complete, @mutable file) in |sequence|::Result::Parsed);
+            let expressions: u64 = file.roots.tables.expressions.count;
+            let paths: u32 = file.roots.tables.expressions.path_count;
+            check(expressions > 0 && paths > 0);
+            check(parse_body("registers eax = count, { ret }", @mutable file) in |sequence|::Result::Refused);
+            check(file.roots.tables.expressions.count == expressions && file.roots.tables.expressions.path_count == paths);
+            check(parse_body("registers eax = count { mov eax, count ret }", @mutable file) in |sequence|::Result::Refused);
+            check(file.roots.tables.expressions.count == expressions && file.roots.tables.expressions.path_count == paths);
+            check(parse_body("{ jmp next(count) ret }", @mutable file) in |sequence|::Result::Refused);
+            check(file.roots.tables.statements.target_count == 0 && file.roots.tables.expressions.count == expressions);
+            check(file.roots.tables.statements.count == 1 && file.roots.tables.statements.handle_count == 1);
+            check(file.roots.tables.statements.assembly.used.graphs == 1 && file.roots.tables.statements.assembly.used.operands == 2);
+            check(file.roots.tables.statements.assembly.used.registers == 1);
+            match parse_body(complete, @mutable file) {
+                |sequence|::Result::Parsed { handles,.. } -> check(handles.start.arena_index == 2 && handles.count == 1),
+                _ -> check(false)
+            };
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).registers.start.arena_index == 2);
+            check(expressions_of(|ir|::asm_instructions_get(@file.roots.tables.statements.assembly, 2)).start.arena_index == 3);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine parse_body(
         source: @[u8],
         file: @mutable |syntax|::ParsedText
@@ -174,19 +183,21 @@ public machine test_invalid_assembly_rewinds_file_pages()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f() { asm {} }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { asm clobbers { nop } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() clobbers none { ret; }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() registers eax = 0 clobbers rax { ret; }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { transition -> end; asm machine end clobbers none { ret; } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { mov a, b } asm machine g() { mov c, d ret }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.statements.count == 0u32);
-    check(file.roots.tables.statements.assembly.used.graphs == 0u32 && file.roots.tables.statements.assembly.used.operands == 0u32);
-    check(|syntax|::parse_text("machine f() { asm { nop } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { nop; ret; }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine f() { asm {} }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine f() { asm clobbers { nop } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() clobbers none { ret; }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() registers eax = 0 clobbers rax { ret; }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { transition -> end; asm machine end clobbers none { ret; } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { mov a, b } asm machine g() { mov c, d ret }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.statements.count == 0u32);
+            check(file.roots.tables.statements.assembly.used.graphs == 0u32 && file.roots.tables.statements.assembly.used.operands == 0u32);
+            check(|syntax|::parse_text("machine f() { asm { nop } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { nop; ret; }", @mutable file) in |syntax|::ParseResult::Complete);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -196,21 +207,23 @@ public machine test_nested_assembly_blocks_keep_lexical_parents_and_edges()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "asm machine f() { transition -> outer; asm machine outer requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; transition -> inner; asm machine inner { nop } } asm machine sibling { ret } }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 1u32 && file.roots.tables.statements.assembly.used.graphs == 1u32);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count == 4u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 0).instructions.count == 0u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 0).adjacent.source_span.span.end > 0);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).parent.arena_index == 1u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).contract.ranking.arena_index > 0u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).contract.facts.count == 1u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 2).parent.arena_index == 2u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 3).parent.arena_index == 1u32);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 3).instructions.start.arena_index == 3u32);
+            let source: @[u8] = "asm machine f() { transition -> outer; asm machine outer requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; transition -> inner; asm machine inner { nop } } asm machine sibling { ret } }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 1u32 && file.roots.tables.statements.assembly.used.graphs == 1u32);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count == 4u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 0).instructions.count == 0u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 0).adjacent.source_span.span.end > 0);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).parent.arena_index == 1u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).contract.ranking.arena_index > 0u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).contract.facts.count == 1u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 2).parent.arena_index == 2u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 3).parent.arena_index == 1u32);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 3).instructions.start.arena_index == 3u32);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -220,15 +233,17 @@ public machine test_assembly_rank_and_nested_block_refusals()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("asm machine f() registers eax = 1 terminates by x -> Nat::Descending { nop }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { nop; asm machine a terminates by x -> Nat::Other {} }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { nop; asm machine a { machine b {} } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { nop; asm machine a { b: ret } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { nop; asm machine a { transition -> a } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.statements.assembly.used.blocks == 0u32 && file.roots.tables.statements.assembly.used.instructions == 0u32);
+            check(|syntax|::parse_text("asm machine f() registers eax = 1 terminates by x -> Nat::Descending { nop }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { nop; asm machine a terminates by x -> Nat::Other {} }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { nop; asm machine a { machine b {} } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { nop; asm machine a { b: ret } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { nop; asm machine a { transition -> a } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.statements.assembly.used.blocks == 0u32 && file.roots.tables.statements.assembly.used.instructions == 0u32);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -238,32 +253,34 @@ public machine test_assembly_machine_retains_its_header_and_body_span()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "public asm machine f(x: u64) -> u64 requires x > 0 { mov rax, x; ret }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 1);
-    match file.roots.items[0] {
-        |parser|::Root::Machine { declaration } -> {
-            check(declaration.is_public && !declaration.bodyless && !declaration.boundary);
-            check(declaration.parameters.count == 1 && declaration.return_type.arena_index > 0);
-            check(declaration.clauses.count == 1 && declaration.nested_machines.count == 0);
-            check(declaration.statements.count == 1 && declaration.statements.start.arena_index == 1);
-            check(declaration.span.span.start == 19 && declaration.span.span.end == source.length);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 1);
-    check(|flow|::stmt_statements_get(@file.roots.tables.statements, 0) in |flow|::StatementNode::AuthoredAssembly);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count > 0u32);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).source_span.span.start == 51);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).source_span.span.end == source.length);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).contract.facts.count == 0);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 0).instructions.count == 2);
-    check(file.roots.tables.statements.assembly.used.operands == 2);
+            let source: @[u8] = "public asm machine f(x: u64) -> u64 requires x > 0 { mov rax, x; ret }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 1);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Machine { declaration } -> {
+                    check(declaration.is_public && !declaration.bodyless && !declaration.boundary);
+                    check(declaration.parameters.count == 1 && declaration.return_type.arena_index > 0);
+                    check(declaration.clauses.count == 1 && declaration.nested_machines.count == 0);
+                    check(declaration.statements.count == 1 && declaration.statements.start.arena_index == 1);
+                    check(declaration.span.span.start == 19 && declaration.span.span.end == source.length);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 1);
+            check(|flow|::stmt_statements_get(@file.roots.tables.statements, 0) in |flow|::StatementNode::AuthoredAssembly);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count > 0u32);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).source_span.span.start == 51);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).source_span.span.end == source.length);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).contract.facts.count == 0);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 0).instructions.count == 2);
+            check(file.roots.tables.statements.assembly.used.operands == 2);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -273,21 +290,23 @@ public machine test_assembly_machines_share_the_statement_page()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "asm machine first() { nop } public asm machine f(x: u64) requires x != 0 { transition -> done; asm machine done { ret } } machine last() {}";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 3 && file.roots.tables.statements.handle_count == 2);
-    check(file.roots.tables.statements.assembly.used.graphs == 2u32);
-    check(|flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index == 2);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).blocks.start.arena_index == 2);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).blocks.count == 2);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).parent.arena_index == 0);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 2).parent.arena_index == 2);
-    check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 2).instructions.start.arena_index == 2);
-    check(|syntax|::parse_text("asm machine empty() {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.assembly.used.blocks == 1 && file.roots.tables.statements.assembly.used.instructions == 0);
+            let source: @[u8] = "asm machine first() { nop } public asm machine f(x: u64) requires x != 0 { transition -> done; asm machine done { ret } } machine last() {}";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 3 && file.roots.tables.statements.handle_count == 2);
+            check(file.roots.tables.statements.assembly.used.graphs == 2u32);
+            check(|flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index == 2);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).blocks.start.arena_index == 2);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).blocks.count == 2);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 1).parent.arena_index == 0);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 2).parent.arena_index == 2);
+            check(|ir|::asm_blocks_get(@file.roots.tables.statements.assembly, 2).instructions.start.arena_index == 2);
+            check(|syntax|::parse_text("asm machine empty() {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.assembly.used.blocks == 1 && file.roots.tables.statements.assembly.used.instructions == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -297,18 +316,20 @@ public machine test_assembly_machine_refuses_inline_labels_and_rewinds()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("asm machine f();", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f(native callback x from F) {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { machine bad() {} }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { entry: ret }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { asm machine next {} nop }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { transition -> done; nop }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { mov x, 1 ret }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.tables.statements.handle_count == 0);
-    check(file.roots.tables.statements.assembly.used.graphs == 0 && file.roots.tables.statements.assembly.used.operands == 0);
+            check(|syntax|::parse_text("asm machine f();", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f(native callback x from F) {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { machine bad() {} }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { entry: ret }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { asm machine next {} nop }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { transition -> done; nop }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { mov x, 1 ret }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.tables.statements.handle_count == 0);
+            check(file.roots.tables.statements.assembly.used.graphs == 0 && file.roots.tables.statements.assembly.used.operands == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -318,25 +339,27 @@ public machine test_assembly_entry_register_ranges_share_expressions()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "public asm machine f(x: u64) requires x > 0 registers eax = x, ecx = x + 1; requires x > 1 { ret } asm machine g() registers rax = 3 { nop } asm machine plain() { ret }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.assembly.used.graphs == 3 && file.roots.tables.statements.assembly.used.registers == 3);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).registers.start.arena_index == 1);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).registers.count == 2);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).contract.facts.count == 1);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).registers.start.arena_index == 3);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).registers.count == 1);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 2).registers.count == 0);
-    check(|ir|::asm_registers_get(@file.roots.tables.statements.assembly, 0).name.source_span.span.start == 54);
-    check(|ir|::asm_registers_get(@file.roots.tables.statements.assembly, 1).name.source_span.span.start == 63);
-    check(|ir|::asm_registers_get(@file.roots.tables.statements.assembly, 2).name.source_span.span.start == 125);
-    let first: u64 = |ir|::asm_registers_get(@file.roots.tables.statements.assembly, 0).expression.arena_index as u64;
-    let second: u64 = |ir|::asm_registers_get(@file.roots.tables.statements.assembly, 1).expression.arena_index as u64;
-    check(first > 0 && first <= file.roots.tables.expressions.nodes.length && (|values|::expr_nodes_get(@file.roots.tables.expressions, first - 1) in |values|::ExpressionNode::Name));
-    check(second > 0 && second <= file.roots.tables.expressions.nodes.length && (|values|::expr_nodes_get(@file.roots.tables.expressions, second - 1) in |values|::ExpressionNode::Binary));
+            let source: @[u8] = "public asm machine f(x: u64) requires x > 0 registers eax = x, ecx = x + 1; requires x > 1 { ret } asm machine g() registers rax = 3 { nop } asm machine plain() { ret }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.assembly.used.graphs == 3 && file.roots.tables.statements.assembly.used.registers == 3);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).registers.start.arena_index == 1);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).registers.count == 2);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).contract.facts.count == 1);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).registers.start.arena_index == 3);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 1).registers.count == 1);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 2).registers.count == 0);
+            check(|ir|::asm_registers_get(@file.roots.tables.statements.assembly, 0).name.source_span.span.start == 54);
+            check(|ir|::asm_registers_get(@file.roots.tables.statements.assembly, 1).name.source_span.span.start == 63);
+            check(|ir|::asm_registers_get(@file.roots.tables.statements.assembly, 2).name.source_span.span.start == 125);
+            let first: u64 = |ir|::asm_registers_get(@file.roots.tables.statements.assembly, 0).expression.arena_index as u64;
+            let second: u64 = |ir|::asm_registers_get(@file.roots.tables.statements.assembly, 1).expression.arena_index as u64;
+            check(first > 0 && first <= file.roots.tables.expressions.nodes.length && (|values|::expr_nodes_get(@file.roots.tables.expressions, first - 1) in |values|::ExpressionNode::Name));
+            check(second > 0 && second <= file.roots.tables.expressions.nodes.length && (|values|::expr_nodes_get(@file.roots.tables.expressions, second - 1) in |values|::ExpressionNode::Binary));
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -346,19 +369,21 @@ public machine test_assembly_register_refusals_rewind_the_file()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine f() { asm registers eax = 0 { ret } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() { asm machine next registers eax = 0 { ret } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() registers { ret }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() registers eax 0 { ret }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() registers eax = 0, { ret }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("asm machine f() registers eax = 0 registers ebx = 1 { ret }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.tables.expressions.count == 0);
-    check(file.roots.tables.statements.assembly.used.graphs == 0 && file.roots.tables.statements.assembly.used.registers == 0);
-    check(|syntax|::parse_text("asm machine f() registers eax = 0 {ret}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).registers.start.arena_index == 1);
+            check(|syntax|::parse_text("machine f() { asm registers eax = 0 { ret } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() { asm machine next registers eax = 0 { ret } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() registers { ret }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() registers eax 0 { ret }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() registers eax = 0, { ret }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("asm machine f() registers eax = 0 registers ebx = 1 { ret }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.tables.expressions.count == 0);
+            check(file.roots.tables.statements.assembly.used.graphs == 0 && file.roots.tables.statements.assembly.used.registers == 0);
+            check(|syntax|::parse_text("asm machine f() registers eax = 0 {ret}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).registers.start.arena_index == 1);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -368,18 +393,20 @@ public machine test_assembly_helpers_have_lexical_scope_and_private_blocks()
     satisfies AssemblyTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("Barrier satisfies Ordering { asm machine fence() { lfence; ret; } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count > 0u32);
-    let source: @[u8] = "machine outer() -> u32 { 42 asm /* gap */ machine fence() { transition -> end; asm machine end { ret; } } machine sibling() {} }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 1 && file.roots.tables.nested_machines.used == 2);
-    check(|machines|::mach_items_get(@file.roots.tables.nested_machines, 0).nested_machines.count == 0);
-    check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count == 2);
-    check(|syntax|::parse_text("machine outer() { fence(); asm machine fence() { lfence; ret; } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("machine outer() { public asm machine fence() { ret; } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("Barrier satisfies Ordering { asm machine fence() { lfence; ret; } }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count > 0u32);
+            let source: @[u8] = "machine outer() -> u32 { 42 asm /* gap */ machine fence() { transition -> end; asm machine end { ret; } } machine sibling() {} }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 1 && file.roots.tables.nested_machines.used == 2);
+            check(|machines|::mach_items_get(@file.roots.tables.nested_machines, 0).nested_machines.count == 0);
+            check(|ir|::asm_graphs_get(@file.roots.tables.statements.assembly, 0).blocks.count == 2);
+            check(|syntax|::parse_text("machine outer() { fence(); asm machine fence() { lfence; ret; } }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine outer() { public asm machine fence() { ret; } }", @mutable file) in |syntax|::ParseResult::Parse);
             |syntax|::parsed_text_release(move file);
         }
     };

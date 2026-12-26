@@ -51,8 +51,8 @@ public machine collect_missing_root_providers(
             collect_missing_rows(
                 @build_pool[..length],
                 build.files[0].source_id.index,
-                @roots.imports[..import_count],
-                @roots.members[..used],
+                @|parser|::root_imports_slice(roots)[..import_count],
+                @|parser|::root_members_slice(roots)[..used],
                 policy,
                 policy_names,
                 policy_rows,
@@ -301,8 +301,8 @@ public machine request_root_providers(
             request_rows(
                 @build_pool[..length],
                 build.files[0].source_id.index,
-                @roots.imports[..import_count],
-                @roots.members[..used],
+                @|parser|::root_imports_slice(roots)[..import_count],
+                @|parser|::root_members_slice(roots)[..used],
                 policy,
                 policy_names,
                 policy_rows,
@@ -597,8 +597,8 @@ machine lookup_in_bindings(
         request.subject.written.end >= request.provider.written.start -> |declarations|::Resolution::InvalidProvider,
         _ -> {
             let source: @[u8] = @build_pool[..length];
-            let items: @[|syntax|::Row] = @roots.imports[..count];
-            let members: @[|ids|::Identifier] = @roots.members[..used];
+            let items: @[|syntax|::Row] = @|parser|::root_imports_slice(roots)[..count];
+            let members: @[|ids|::Identifier] = @|parser|::root_members_slice(roots)[..used];
             let subject_hit: OperandSymbol = resolve_operand(
                 source,
                 id,

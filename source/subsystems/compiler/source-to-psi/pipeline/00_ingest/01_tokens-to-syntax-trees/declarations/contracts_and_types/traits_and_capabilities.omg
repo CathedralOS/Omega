@@ -13,6 +13,7 @@ use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/machine_items.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/trait_refinements.omg as refinements;
@@ -59,6 +60,7 @@ public machine parse_trait(
     pending: @mutable |qualifiers|::Pending,
     signatures: @mutable |declarations|::MachinePage
 ) -> TraitResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> TraitResult::Refused { error: |expected|::identifier(refusal) },
@@ -216,12 +218,7 @@ machine parse_trait_parents(
                     }
                 },
                 _ -> {
-                    let parents: |spans|::PageHandleSpan = |args|::publish_arguments(
-                        @args_view[..count],
-                        handle,
-                        @mutable tables.type_references,
-                        generation
-                    );
+                    let parents: |spans|::PageHandleSpan = |args|::publish_arguments(@args_view[..count], handle, @mutable tables.type_references, generation);
                     transition parents.count > 0 {
                         true -> TraitHeader::Parsed { binders: binders, parents: parents, after_header: rest, .. },
                         false -> TraitHeader::Incomplete
@@ -255,6 +252,7 @@ machine trait_body(
     index: u32
 ) -> TraitResult
     terminates by 4294967295u32 - index
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -305,7 +303,7 @@ machine trait_body(
                 _ -> reject(stream, cursor, |expected|::TraitError::ExpectedMember)
             }
         },
-        (index as u64) >= signatures.items.length || index == 4294967295u32 -> TraitResult::Incomplete,
+        index == 4294967295u32 || !|declarations|::machine_page_ensure_len(signatures, (index as u64) + 1u64) -> TraitResult::Incomplete,
         _ -> {
             let result: |machine_items|::Result = match initial.refines.arena_index != 0 {
                 true ->
@@ -635,15 +633,19 @@ machine state_contracts(
                         true -> |declarations|::ClauseKind::Requires,
                         false -> |declarations|::ClauseKind::Ensures
                     };
-                    |declarations|::clause_items_set(clauses, index as u64, |declarations|::OperationalClause {
-                        kind: kind,
-                        binding: |ids|::ident_missing(),
-                        facts: |facts|::row_span(base, clauses.fact_count, generation),
-                        keyword: |spans|::SyntaxSourceSpan {
-                            source_id: cursor.source_id as u32,
-                            span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                    |declarations|::clause_items_set(
+                        clauses,
+                        index as u64,
+                        |declarations|::OperationalClause {
+                            kind: kind,
+                            binding: |ids|::ident_missing(),
+                            facts: |facts|::row_span(base, clauses.fact_count, generation),
+                            keyword: |spans|::SyntaxSourceSpan {
+                                source_id: cursor.source_id as u32,
+                                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                            }
                         }
-                    });
+                    );
                     let next: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
                         true -> |input|::cursor_advance(stream, rest),
                         false -> rest

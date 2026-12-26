@@ -76,15 +76,16 @@ machine bundled_module(
     transition {
         remaining == 0 -> found,
         remaining > roots.imports.length -> false,
-        !matches(source, roots.imports[remaining - 1].alias, module_name) -> bundled_module(directory, module_name, source, roots, remaining - 1, found),
+        !matches(source, |parser|::root_imports_get(roots, remaining - 1).alias, module_name) ->
+            bundled_module(directory, module_name, source, roots, remaining - 1, found),
         _ -> {
-            let components: |rel|::PageHandleSpan = roots.imports[remaining - 1].components;
+            let components: |rel|::PageHandleSpan = |parser|::root_imports_get(roots, remaining - 1).components;
             let first: u64 = components.start.arena_index as u64;
             transition {
-                found || !matches(source, roots.imports[remaining - 1].root, "omega") -> false,
+                found || !matches(source, |parser|::root_imports_get(roots, remaining - 1).root, "omega") -> false,
                 first == 0 || components.count != 4 || first >= roots.members.length || first + 1 >= roots.members.length || first + 2 >= roots.members.length || first + 2 >= (roots.used as u64) ->
                     false,
-                !matches(source, roots.members[first - 1], "language") || !matches(source, roots.members[first], "core") || !matches(source, roots.members[first + 1], directory) || !matches(source, roots.members[first + 2], module_name) ->
+                !matches(source, |parser|::root_members_get(roots, first - 1), "language") || !matches(source, |parser|::root_members_get(roots, first), "core") || !matches(source, |parser|::root_members_get(roots, first + 1), directory) || !matches(source, |parser|::root_members_get(roots, first + 2), module_name) ->
                     false,
                 _ -> bundled_module(directory, module_name, source, roots, remaining - 1, true)
             }
@@ -125,7 +126,7 @@ machine collect_predicate_summaries(
     transition index < roots.count && |lpir|::is_ok(program) {
         false -> {},
         true -> {
-            match roots.items[index] {
+            match |parser|::root_items_get(roots, index) {
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
                     match symbol != |rside|::SYMBOL_NONE {
@@ -217,7 +218,7 @@ machine emit(
     transition index < roots.count && |lpir|::is_ok(program) {
         false -> {},
         true -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             match pass {
                 Pass::Records ->
                     match root {

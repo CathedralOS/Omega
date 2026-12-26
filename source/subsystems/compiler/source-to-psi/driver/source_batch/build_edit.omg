@@ -38,10 +38,14 @@ public machine literal(
     start: u64,
     end: u64
 ) -> @[u8] {
-    |tokens|::stream_decoded_range(@page.tokens, start, match end <= page.tokens.decoded_byte_len {
-        true -> end,
-        false -> 0u64
-    })
+    |tokens|::stream_decoded_range(
+        @page.tokens,
+        start,
+        match end <= page.tokens.decoded_byte_len {
+            true -> end,
+            false -> 0u64
+        }
+    )
 }
 
 public machine dependency_import(
@@ -52,17 +56,17 @@ public machine dependency_import(
     transition index < page.roots.import_count && index < page.roots.imports.length {
         false -> false,
         true -> {
-            let first: u64 = page.roots.imports[index].components.start.arena_index as u64;
+            let first: u64 = |parser|::root_imports_get(@page.roots, index).components.start.arena_index as u64;
             let arena: @|ids|::IdentifierTextArena = @page.roots.tables.expressions.path_text;
-            page.roots.imports[index].components.count == 2 && first > 0 && first < page.roots.members.length && identifier_equals(
+            |parser|::root_imports_get(@page.roots, index).components.count == 2 && first > 0 && first < page.roots.members.length && identifier_equals(
                 source,
                 arena,
-                page.roots.imports[index].root,
+                |parser|::root_imports_get(@page.roots, index).root,
                 "omega"
-            ) && identifier_equals(source, arena, page.roots.members[first - 1], "build") && identifier_equals(
+            ) && identifier_equals(source, arena, |parser|::root_members_get(@page.roots, first - 1), "build") && identifier_equals(
                 source,
                 arena,
-                page.roots.members[first],
+                |parser|::root_members_get(@page.roots, first),
                 "dependency"
             )
         }
@@ -122,14 +126,14 @@ machine find_build_machine_item_loop(
     transition root_index < parsed.roots.count {
         false -> TokenIndexLookup { found: false, index: 0u64 },
         true -> {
-            transition parsed.roots.items[root_index] {
+            transition |parser|::root_items_get(@parsed.roots, root_index) {
                 |parser|::Root::Machine { declaration } -> {
                     let first: u64 = declaration.path.start.arena_index as u64;
                     let count: u64 = declaration.path.count as u64;
                     let is_free_build: bool8 = count == 1u64 && first > 0u64 && first <= parsed.roots.members.length && identifier_equals(
                         source,
                         @parsed.roots.tables.expressions.path_text,
-                        parsed.roots.members[first - 1u64],
+                        |parser|::root_members_get(@parsed.roots, first - 1u64),
                         "build"
                     );
                     transition is_free_build {
@@ -398,14 +402,14 @@ public machine discover_build_layout(
             transition !found_root.found || found_root.index >= parsed.roots.items.length {
                 true -> LayoutDiscovery::NonCanonicalBodyLayout,
                 false -> {
-                    transition parsed.roots.items[found_root.index] {
+                    transition |parser|::root_items_get(@parsed.roots, found_root.index) {
                         |parser|::Root::Machine { declaration } -> {
                             let path_first: u64 = declaration.path.start.arena_index as u64;
                             transition path_first == 0u64 || path_first -| 1u64 >= parsed.roots.members.length {
                                 true -> LayoutDiscovery::NonCanonicalSignature,
                                 false -> {
                                     let path_slot: u64 = path_first -| 1u64;
-                                    let name_span: |rel|::SyntaxSpan = parsed.roots.members[path_slot].source_span.span;
+                                    let name_span: |rel|::SyntaxSpan = |parser|::root_members_get(@parsed.roots, path_slot).source_span.span;
                                     let token_len: u64 = parsed.tokens.token_len;
                                     let machine_tok: TokenIndexLookup = find_semantic_token_at_span_loop(
                                         source,
@@ -505,7 +509,10 @@ public machine discover_build_layout(
                                                                         true ->
                                                                             BoundaryLookup {
                                                                                 found: true,
-                                                                                offset: |machines|::mach_items_get(@parsed.roots.tables.nested_machines, nested_first - 1u64).span.span.start as u64
+                                                                                offset: |machines|::mach_items_get(
+                                                                                    @parsed.roots.tables.nested_machines,
+                                                                                    nested_first - 1u64
+                                                                                ).span.span.start as u64
                                                                             },
                                                                         false -> BoundaryLookup { found: false, offset: 0u64 }
                                                                     }

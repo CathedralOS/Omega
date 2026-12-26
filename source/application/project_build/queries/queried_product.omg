@@ -64,7 +64,7 @@ machine prepare_with_roots(
                 binding.member_owner != 0 && (!binding.headers_only || binding.member_owner != owner) -> Prepared { count: 0, detail: 8u8 },
                 owner <= |symbols|::ROOT_SYMBOL || binding.root_syms[root] != owner -> Prepared { count: 0, detail: 9u8 },
                 _ -> {
-                    let declaration: |parser|::Root = member_roots.items[root];
+                    let declaration: |parser|::Root = |parser|::root_items_get(member_roots, root);
                     match page_loaded {
                         true -> {},
                         false -> {
@@ -106,7 +106,7 @@ machine prepare_declaration(
                         definition,
                         @member_roots.signatures,
                         @member_roots.parameters,
-                        @member_roots.members[..total_count],
+                        @|parser|::root_members_slice(member_roots)[..total_count],
                         symbol,
                         rows,
                         encoded

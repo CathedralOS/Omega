@@ -80,8 +80,9 @@ machine calling_import(
         index >= roots.imports.length -> roots.import_count,
         // Resolve the qualifier here. The selected vocabulary supplies its
         // full package-relative path when the two syntax pages are joined.
-        !|keywords|::lexeme_equals(text(source, roots.imports[index].alias), qualifier) -> calling_import(source, roots, qualifier, index + 1, found),
-        found != roots.import_count || roots.imports[index].root.kind != |ids|::IDENT_KIND_MISSING -> roots.import_count,
+        !|keywords|::lexeme_equals(text(source, |parser|::root_imports_get(roots, index).alias), qualifier) ->
+            calling_import(source, roots, qualifier, index + 1, found),
+        found != roots.import_count || |parser|::root_imports_get(roots, index).root.kind != |ids|::IDENT_KIND_MISSING -> roots.import_count,
         _ -> calling_import(source, roots, qualifier, index + 1, index)
     }
 }
@@ -99,7 +100,7 @@ machine provider(
         index == roots.count -> found,
         index >= roots.items.length -> roots.count,
         _ -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let same: bool8 = match root {
                 |parser|::Root::Conformance { declaration } -> |keywords|::lexeme_equals(text(source, declaration.alias), alias),
                 _ -> false
@@ -185,7 +186,7 @@ machine select_applied(
                 parameter.qualifier.kind != |ids|::IDENT_KIND_MISSING || alias.length == 0 || file >= roots.import_count -> Policy::Invalid,
                 index >= roots.count || index >= roots.items.length -> Policy::Invalid,
                 _ ->
-                    match roots.items[index] {
+                    match |parser|::root_items_get(roots, index) {
                         |parser|::Root::Conformance { declaration } -> {
                             let id: u64 = declaration.members.start.arena_index as u64;
                             transition declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0

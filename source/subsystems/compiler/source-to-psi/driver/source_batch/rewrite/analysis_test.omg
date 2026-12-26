@@ -102,7 +102,7 @@ machine set_helper_declaration(
             ..
         }
     );
-    workspace.parsed.roots.items[0] = |parser|::Root::Machine { declaration: helper };
+    |parser|::root_items_set(@mutable workspace.parsed.roots, 0, |parser|::Root::Machine { declaration: helper });
 }
 
 machine prepare_helper(
@@ -227,7 +227,7 @@ public machine test_name_must_belong_to_the_writable_declaration(
     mutable other: |machines|::Machine;
     other.span.span.start = 16;
     other.span.span.end = 32;
-    workspace.parsed.roots.items[0] = |parser|::Root::Machine { declaration: other };
+    |parser|::root_items_set(@mutable workspace.parsed.roots, 0, |parser|::Root::Machine { declaration: other });
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 
@@ -767,7 +767,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     helper.clauses = |spans|::page_handle_span(first, workspace.parsed.roots.clauses.used, 1);
     require_true((helper.clauses.count as u64) == count);
     helper.block_modality = |semantics|::MODALITY_MAY;
-    workspace.parsed.roots.items[0] = |parser|::Root::Machine { declaration: helper };
+    |parser|::root_items_set(@mutable workspace.parsed.roots, 0, |parser|::Root::Machine { declaration: helper });
     let outcome: |analysis|::Outcome = |analysis|::plan(
         @header[..length],
         |source|::REWRITE_MASK_EFFECT_CLAUSES,

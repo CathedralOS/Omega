@@ -33,27 +33,29 @@ public machine test_constraint_order_and_qualified_names()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "data A = |p|::T in Wrapping & |p|::N::D; use p.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 2 && file.roots.tables.type_references.constraint_count == 2);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
-        |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
-            check(base_type.arena_index == 1 && base_type.generation == 1);
-            check(constraints.start.generation == 1 && constraints.start.arena_index == 1 && constraints.count == 2);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    let first: |types|::DomainConstraint = |types|::tref_constraints_get(@file.roots.tables.type_references, 0);
-    let second: |types|::DomainConstraint = |types|::tref_constraints_get(@file.roots.tables.type_references, 1);
-    check(first.name.path.start.arena_index == 2 && first.name.path.count == 1 && first.arguments.count == 0);
-    check(second.name.path.start.arena_index == 3 && second.name.path.count == 2 && second.arguments.count == 0);
-    check(file.roots.imports[0].qualifiers.count == 2 && file.roots.qualifiers.used == 2);
-    check(file.roots.qualifiers.rows[0].offset == 9 && file.roots.qualifiers.rows[1].offset == 30);
+            let source: @[u8] = "data A = |p|::T in Wrapping & |p|::N::D; use p.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == 2 && file.roots.tables.type_references.constraint_count == 2);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
+                |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                    check(base_type.arena_index == 1 && base_type.generation == 1);
+                    check(constraints.start.generation == 1 && constraints.start.arena_index == 1 && constraints.count == 2);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            let first: |types|::DomainConstraint = |types|::tref_constraints_get(@file.roots.tables.type_references, 0);
+            let second: |types|::DomainConstraint = |types|::tref_constraints_get(@file.roots.tables.type_references, 1);
+            check(first.name.path.start.arena_index == 2 && first.name.path.count == 1 && first.arguments.count == 0);
+            check(second.name.path.start.arena_index == 3 && second.name.path.count == 2 && second.arguments.count == 0);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 2 && file.roots.qualifiers.used == 2);
+            check(file.roots.qualifiers.rows[0].offset == 9 && file.roots.qualifiers.rows[1].offset == 30);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -63,30 +65,32 @@ public machine test_nested_type_suffixes_bind_before_borrows()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine f(x: @mutable [[T in D; 4] in E] in F) {}";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 7 && file.roots.tables.type_references.constraint_count == 3);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::Constrained);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::Constrained);
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 5) {
-        |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
-            check(base_type.arena_index == 5 && constraints.start.arena_index == 3 && constraints.count == 1);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 6) {
-        |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
-            check(referee.arena_index == 6);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "machine f(x: @mutable [[T in D; 4] in E] in F) {}";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.count == 7 && file.roots.tables.type_references.constraint_count == 3);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::Constrained);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::Constrained);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 5) {
+                |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                    check(base_type.arena_index == 5 && constraints.start.arena_index == 3 && constraints.count == 1);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 6) {
+                |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+                    check(referee.arena_index == 6);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -96,23 +100,25 @@ public machine test_failed_suffixes_leave_no_stale_constraints()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("data A = T in D;", @mutable file) in |syntax|::ParseResult::Complete);
-    match |syntax|::parse_text("data A = T in D & ;", @mutable file) {
-        |syntax|::ParseResult::Parse { error } -> {
-            check(error.start == 18 && error.end == 19);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(file.roots.tables.type_references.constraint_count == 0 && file.roots.tables.type_references.used == 0);
-    check(|syntax|::parse_text("data A = T in D in E;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("data A = () in D;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("data A = T;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.constraint_count == 0);
+            check(|syntax|::parse_text("data A = T in D;", @mutable file) in |syntax|::ParseResult::Complete);
+            match |syntax|::parse_text("data A = T in D & ;", @mutable file) {
+                |syntax|::ParseResult::Parse { error } -> {
+                    check(error.start == 18 && error.end == 19);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(file.roots.tables.type_references.constraint_count == 0 && file.roots.tables.type_references.used == 0);
+            check(|syntax|::parse_text("data A = T in D in E;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("data A = () in D;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("data A = T;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.type_references.constraint_count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -122,44 +128,46 @@ public machine test_domain_refinement_keeps_parent_before_written_facts()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "domain Packet::Open::Ready<Limit>::Verified<Key> requires self > 0;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    let expected: @[u8] = "Packet::Open::Ready::Verified";
-    match file.roots.items[0] {
-        |parser|::Root::Domain { declaration } -> {
-            check(declaration.name.source_span.span.start == 35 && declaration.name.source_span.span.end == 43);
-            check(declaration.name.owned_len == expected.length);
-            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..expected.length], expected));
-            check(declaration.index_arguments.start.arena_index == 2 && declaration.index_arguments.count == 1);
-            check(declaration.requires_facts.start.arena_index == 1 && declaration.requires_facts.count == 2);
-        },
-        _ -> check(false)
-    };
-    check(|clauses|::clause_fact_spans_get(@file.roots.clauses, 0).span.start == 21 && |clauses|::clause_fact_spans_get(@file.roots.clauses, 0).span.end == 26);
-    check(|clauses|::clause_facts_get(@file.roots.clauses, 1) in |clauses|::ProofFact::Expression);
-    match |clauses|::clause_facts_get(@file.roots.clauses, 0) {
-        |clauses|::ProofFact::Membership { test } -> {
-            check(test.domain_arguments.start.arena_index == 1 && test.domain_arguments.count == 1);
-            check(test.domain.start.arena_index == 1 && test.domain.count == 3);
-            check(|values|::expr_path_members_get(@file.roots.tables.expressions, 0).source_span.span.start == 7);
-            check(|values|::expr_path_members_get(@file.roots.tables.expressions, 1).source_span.span.start == 15);
-            check(|values|::expr_path_members_get(@file.roots.tables.expressions, 2).source_span.span.start == 21);
-            check(test.value.arena_index == 1 && test.value.generation == 1);
-        },
-        _ -> check(false)
-    };
-    match |values|::expr_nodes_get(@file.roots.tables.expressions, 0) {
-        |values|::ExpressionNode::Name { members, extra } -> {
-            let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
-            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len == 4);
-            check(members.start.arena_index == 4 && members.count == 1);
-            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[..4], "self"));
-        },
-        _ -> check(false)
-    };
+            let source: @[u8] = "domain Packet::Open::Ready<Limit>::Verified<Key> requires self > 0;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            let expected: @[u8] = "Packet::Open::Ready::Verified";
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Domain { declaration } -> {
+                    check(declaration.name.source_span.span.start == 35 && declaration.name.source_span.span.end == 43);
+                    check(declaration.name.owned_len == expected.length);
+                    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..expected.length], expected));
+                    check(declaration.index_arguments.start.arena_index == 2 && declaration.index_arguments.count == 1);
+                    check(declaration.requires_facts.start.arena_index == 1 && declaration.requires_facts.count == 2);
+                },
+                _ -> check(false)
+            };
+            check(|clauses|::clause_fact_spans_get(@file.roots.clauses, 0).span.start == 21 && |clauses|::clause_fact_spans_get(@file.roots.clauses, 0).span.end == 26);
+            check(|clauses|::clause_facts_get(@file.roots.clauses, 1) in |clauses|::ProofFact::Expression);
+            match |clauses|::clause_facts_get(@file.roots.clauses, 0) {
+                |clauses|::ProofFact::Membership { test } -> {
+                    check(test.domain_arguments.start.arena_index == 1 && test.domain_arguments.count == 1);
+                    check(test.domain.start.arena_index == 1 && test.domain.count == 3);
+                    check(|values|::expr_path_members_get(@file.roots.tables.expressions, 0).source_span.span.start == 7);
+                    check(|values|::expr_path_members_get(@file.roots.tables.expressions, 1).source_span.span.start == 15);
+                    check(|values|::expr_path_members_get(@file.roots.tables.expressions, 2).source_span.span.start == 21);
+                    check(test.value.arena_index == 1 && test.value.generation == 1);
+                },
+                _ -> check(false)
+            };
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, 0) {
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
+                    check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len == 4);
+                    check(members.start.arena_index == 4 && members.count == 1);
+                    check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[..4], "self"));
+                },
+                _ -> check(false)
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -169,26 +177,28 @@ public machine test_domain_refinement_paths_follow_nested_argument_paths()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "domain Packet::Open::Ready<Limits::Bytes.maximum>::Verified<Keys::Active.count>;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    match |clauses|::clause_facts_get(@file.roots.clauses, 0) {
-        |clauses|::ProofFact::Membership { test } -> {
-            let first: u64 = test.domain.start.arena_index as u64;
-            check(test.domain.count == 3);
-            match first > 1 && first + 1 < file.roots.tables.expressions.path_members.length {
-                true -> {
-                    check(|values|::expr_path_members_get(@file.roots.tables.expressions, first - 1).source_span.span.start == 7);
-                    check(|values|::expr_path_members_get(@file.roots.tables.expressions, first).source_span.span.start == 15);
-                    check(|values|::expr_path_members_get(@file.roots.tables.expressions, first + 1).source_span.span.start == 21);
+            let source: @[u8] = "domain Packet::Open::Ready<Limits::Bytes.maximum>::Verified<Keys::Active.count>;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            match |clauses|::clause_facts_get(@file.roots.clauses, 0) {
+                |clauses|::ProofFact::Membership { test } -> {
+                    let first: u64 = test.domain.start.arena_index as u64;
+                    check(test.domain.count == 3);
+                    match first > 1 && first + 1 < file.roots.tables.expressions.path_members.length {
+                        true -> {
+                            check(|values|::expr_path_members_get(@file.roots.tables.expressions, first - 1).source_span.span.start == 7);
+                            check(|values|::expr_path_members_get(@file.roots.tables.expressions, first).source_span.span.start == 15);
+                            check(|values|::expr_path_members_get(@file.roots.tables.expressions, first + 1).source_span.span.start == 21);
+                        },
+                        false -> check(false)
+                    };
                 },
-                false -> check(false)
+                _ -> check(false)
             };
-        },
-        _ -> check(false)
-    };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -198,26 +208,29 @@ public machine test_domain_refinement_keeps_carriers_in_the_parent_path()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("domain<Element> Element::Ready::Verified;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..15], "Ready::Verified"));
-    check(file.roots.clauses.fact_count == 1);
-    match |clauses|::clause_facts_get(@file.roots.clauses, 0) {
-        |clauses|::ProofFact::Membership { test } -> check(test.domain.count == 2 && |values|::expr_path_members_get(@file.roots.tables.expressions, 0).source_span.span.start == 16),
-        _ -> check(false)
-    };
-    check(|syntax|::parse_text("domain [u8; 4]::Ready::Verified;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..24], "[u8; N]::Ready::Verified"));
-    match |clauses|::clause_facts_get(@file.roots.clauses, 0) {
-        |clauses|::ProofFact::Membership { test } -> check(test.domain.count == 1),
-        _ -> check(false)
-    };
-    check(|syntax|::parse_text("domain |wire|::Packet::Ready::Verified; use wire.omg;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..23], "Packet::Ready::Verified"));
-    check(|syntax|::parse_text("domain Packet::Ready::Verified = Valid;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.clauses.fact_count == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
+            check(|syntax|::parse_text("domain<Element> Element::Ready::Verified;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..15], "Ready::Verified"));
+            check(file.roots.clauses.fact_count == 1);
+            match |clauses|::clause_facts_get(@file.roots.clauses, 0) {
+                |clauses|::ProofFact::Membership { test } ->
+                    check(test.domain.count == 2 && |values|::expr_path_members_get(@file.roots.tables.expressions, 0).source_span.span.start == 16),
+                _ -> check(false)
+            };
+            check(|syntax|::parse_text("domain [u8; 4]::Ready::Verified;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..24], "[u8; N]::Ready::Verified"));
+            match |clauses|::clause_facts_get(@file.roots.clauses, 0) {
+                |clauses|::ProofFact::Membership { test } -> check(test.domain.count == 1),
+                _ -> check(false)
+            };
+            check(|syntax|::parse_text("domain |wire|::Packet::Ready::Verified; use wire.omg;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..23], "Packet::Ready::Verified"));
+            check(|syntax|::parse_text("domain Packet::Ready::Verified = Valid;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.clauses.fact_count == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -227,31 +240,34 @@ public machine test_domain_predicates_share_the_file_fact_page()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "domain u8::Small requires self > 0, self < 9; domain u8::Other requires self in Small; machine main() {}";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 3 && file.roots.clauses.fact_count == 3u32);
-    match file.roots.items[0] {
-        |parser|::Root::Domain { declaration } -> {
-            check(declaration.requires_facts.start.arena_index == 1u32 && declaration.requires_facts.count == 2u32);
-            check(declaration.requires_facts.start.generation == declaration.target_type.generation);
-        },
-        _ -> check(false)
-    };
-    match file.roots.items[1] {
-        |parser|::Root::Domain { declaration } -> check(declaration.requires_facts.start.arena_index == 3u32 && declaration.requires_facts.count == 1u32),
-        _ -> check(false)
-    };
-    check(|clauses|::clause_facts_get(@file.roots.clauses, 0) in |clauses|::ProofFact::Expression);
-    check(|clauses|::clause_fact_spans_get(@file.roots.clauses, 0).span.start == 26 && |clauses|::clause_fact_spans_get(@file.roots.clauses, 0).span.end == 34);
-    check(|clauses|::clause_fact_spans_get(@file.roots.clauses, 2).span.start == 72 && |clauses|::clause_fact_spans_get(@file.roots.clauses, 2).span.end == 85);
-    check(file.roots.items[2] in |parser|::Root::Machine);
-    check(|syntax|::parse_text("domain u8::Bad requires self > 0, ;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.clauses.fact_count == 0u32 && file.roots.tables.expressions.count == 0);
-    check(|syntax|::parse_text("domain u8::A;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.clauses.fact_count == 0u32);
+            let source: @[u8] = "domain u8::Small requires self > 0, self < 9; domain u8::Other requires self in Small; machine main() {}";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 3 && file.roots.clauses.fact_count == 3u32);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Domain { declaration } -> {
+                    check(declaration.requires_facts.start.arena_index == 1u32 && declaration.requires_facts.count == 2u32);
+                    check(declaration.requires_facts.start.generation == declaration.target_type.generation);
+                },
+                _ -> check(false)
+            };
+            match |parser|::root_items_get(@file.roots, 1) {
+                |parser|::Root::Domain { declaration } ->
+                    check(declaration.requires_facts.start.arena_index == 3u32 && declaration.requires_facts.count == 1u32),
+                _ -> check(false)
+            };
+            check(|clauses|::clause_facts_get(@file.roots.clauses, 0) in |clauses|::ProofFact::Expression);
+            check(|clauses|::clause_fact_spans_get(@file.roots.clauses, 0).span.start == 26 && |clauses|::clause_fact_spans_get(@file.roots.clauses, 0).span.end == 34);
+            check(|clauses|::clause_fact_spans_get(@file.roots.clauses, 2).span.start == 72 && |clauses|::clause_fact_spans_get(@file.roots.clauses, 2).span.end == 85);
+            check(|parser|::root_items_get(@file.roots, 2) in |parser|::Root::Machine);
+            check(|syntax|::parse_text("domain u8::Bad requires self > 0, ;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.clauses.fact_count == 0u32 && file.roots.tables.expressions.count == 0);
+            check(|syntax|::parse_text("domain u8::A;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.clauses.fact_count == 0u32);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -261,18 +277,20 @@ public machine test_contextual_domain_after_a_fact_separator()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "domain u8::A requires self > 0; domain(self); domain == 1; domain u8::B requires self >= 1";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 2 && file.roots.clauses.fact_count == 4u32);
-    match file.roots.items[0] {
-        |parser|::Root::Domain { declaration } -> check(declaration.requires_facts.count == 3u32),
-        _ -> check(false)
-    };
-    check(|syntax|::parse_text("domain u8::D requires self > 0; capability A {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 2 && file.roots.clauses.fact_count == 1u32);
+            let source: @[u8] = "domain u8::A requires self > 0; domain(self); domain == 1; domain u8::B requires self >= 1";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 2 && file.roots.clauses.fact_count == 4u32);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Domain { declaration } -> check(declaration.requires_facts.count == 3u32),
+                _ -> check(false)
+            };
+            check(|syntax|::parse_text("domain u8::D requires self > 0; capability A {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 2 && file.roots.clauses.fact_count == 1u32);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -282,44 +300,46 @@ public machine test_bracketed_domain_labels_preserve_target_bounds()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "domain [[[[u8; 31]]; 3]]::Live requires self[0][0][0][0] > 0; domain<Element> [Element]::View;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 2);
-    match file.roots.items[0] {
-        |parser|::Root::Domain { declaration } -> {
-            check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.target_type.arena_index == 5u32);
-            check(declaration.requires_facts.count == 1u32 && declaration.name.owned_len == 22);
-            check(declaration.name.source_span.span.start == 26 && declaration.name.source_span.span.end == 30);
-            check(file.roots.tables.type_references.generated_names.owned_len == 22);
-            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..22], "[[[[u8; N]]; N]]::Live"));
-        },
-        _ -> check(false)
-    };
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 3) {
-        |types|::TypeReferenceNode::FixedArray { length,.. } -> {
-            match length {
-                |types|::FixedArrayLength::Literal { value } -> check(value == 3),
+            let source: @[u8] = "domain [[[[u8; 31]]; 3]]::Live requires self[0][0][0][0] > 0; domain<Element> [Element]::View;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 2);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Domain { declaration } -> {
+                    check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.target_type.arena_index == 5u32);
+                    check(declaration.requires_facts.count == 1u32 && declaration.name.owned_len == 22);
+                    check(declaration.name.source_span.span.start == 26 && declaration.name.source_span.span.end == 30);
+                    check(file.roots.tables.type_references.generated_names.owned_len == 22);
+                    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..22], "[[[[u8; N]]; N]]::Live"));
+                },
                 _ -> check(false)
             };
-        },
-        _ -> check(false)
-    };
-    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
-        |types|::TypeReferenceNode::FixedArray { length,.. } -> {
-            match length {
-                |types|::FixedArrayLength::Literal { value } -> check(value == 31),
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 3) {
+                |types|::TypeReferenceNode::FixedArray { length,.. } -> {
+                    match length {
+                        |types|::FixedArrayLength::Literal { value } -> check(value == 3),
+                        _ -> check(false)
+                    };
+                },
                 _ -> check(false)
             };
-        },
-        _ -> check(false)
-    };
-    match file.roots.items[1] {
-        |parser|::Root::Domain { declaration } -> check(declaration.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED),
-        _ -> check(false)
-    };
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
+                |types|::TypeReferenceNode::FixedArray { length,.. } -> {
+                    match length {
+                        |types|::FixedArrayLength::Literal { value } -> check(value == 31),
+                        _ -> check(false)
+                    };
+                },
+                _ -> check(false)
+            };
+            match |parser|::root_items_get(@file.roots, 1) {
+                |parser|::Root::Domain { declaration } -> check(declaration.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED),
+                _ -> check(false)
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -329,47 +349,51 @@ public machine test_domain_target_label_commits_only_when_the_member_fits()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "[[u8; 31]]::Live;";
-    let expected: @[u8] = "[[u8; N]]::Live";
-    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
-    check(scan.status == |lexer|::OK);
-    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    let base: u64 = |ids|::IDENT_TEXT_CAP - expected.length;
-    file.roots.tables.type_references.generated_names.owned_len = base + 1;
-    match |refs|::stack_create() {
-        |refs|::StackCreateOutcome::Failed -> { crash Trap; },
-        |refs|::StackCreateOutcome::Ok { stack as created } -> {
-            mutable reference_stack: |refs|::Stack = move created;
-            check(|domains|::parse_domain_definition(
-                source,
-                @file.tokens,
-                start,
-                1u32,
-                false,
-                @mutable file.roots.clauses,
-                @mutable file.roots.tables,
-                @mutable reference_stack
-            ) in |domains|::Result::Incomplete);
-            check(file.roots.tables.type_references.generated_names.owned_len == base + 1);
-            file.roots.tables.type_references.generated_names.owned_len = base;
-            check(|domains|::parse_domain_definition(
-                source,
-                @file.tokens,
-                start,
-                1u32,
-                false,
-                @mutable file.roots.clauses,
-                @mutable file.roots.tables,
-                @mutable reference_stack
-            ) in |domains|::Result::Parsed);
-            |refs|::stack_release(move reference_stack);
-        }
-    };
-    check(file.roots.tables.type_references.generated_names.owned_len == |ids|::IDENT_TEXT_CAP);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[base..], expected));
+            let source: @[u8] = "[[u8; 31]]::Live;";
+            let expected: @[u8] = "[[u8; N]]::Live";
+            let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+            check(scan.status == |lexer|::OK);
+            let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+            let base: u64 = |ids|::IDENT_TEXT_CAP - expected.length;
+            file.roots.tables.type_references.generated_names.owned_len = base + 1;
+            match |refs|::stack_create() {
+                |refs|::StackCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |refs|::StackCreateOutcome::Ok { stack as created } -> {
+                    mutable reference_stack: |refs|::Stack = move created;
+                    check(|domains|::parse_domain_definition(
+                        source,
+                        @file.tokens,
+                        start,
+                        1u32,
+                        false,
+                        @mutable file.roots.clauses,
+                        @mutable file.roots.tables,
+                        @mutable reference_stack
+                    ) in |domains|::Result::Incomplete);
+                    check(file.roots.tables.type_references.generated_names.owned_len == base + 1);
+                    file.roots.tables.type_references.generated_names.owned_len = base;
+                    check(|domains|::parse_domain_definition(
+                        source,
+                        @file.tokens,
+                        start,
+                        1u32,
+                        false,
+                        @mutable file.roots.clauses,
+                        @mutable file.roots.tables,
+                        @mutable reference_stack
+                    ) in |domains|::Result::Parsed);
+                    |refs|::stack_release(move reference_stack);
+                }
+            };
+            check(file.roots.tables.type_references.generated_names.owned_len == |ids|::IDENT_TEXT_CAP);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[base..], expected));
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -379,15 +403,17 @@ public machine test_array_domain_paths_and_failed_target_cleanup()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("domain [Packet /* gap */ :: Header]::Valid;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..23], "[Packet::Header]::Valid"));
-    check(|syntax|::parse_text("domain [|wire|::Byte]::Valid; use wire.omg;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..21], "[|wire|::Byte]::Valid"));
-    check(|syntax|::parse_text("domain [u8; 8];", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
+            check(|syntax|::parse_text("domain [Packet /* gap */ :: Header]::Valid;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..23], "[Packet::Header]::Valid"));
+            check(|syntax|::parse_text("domain [|wire|::Byte]::Valid; use wire.omg;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..21], "[|wire|::Byte]::Valid"));
+            check(|syntax|::parse_text("domain [u8; 8];", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -397,28 +423,30 @@ public machine test_domain_selections_retain_arguments_alongside_predicates()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "domain T::Owned satisfies ProgressProfile requires self > 0 access |layout|::IssuedByAny<2, [|reflect|::callable(A::f), |reflect|::callable(B::g)]>;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.static_count == 3 && file.roots.tables.type_references.count == 2);
-    match file.roots.items[0] {
-        |parser|::Root::Domain { declaration } -> {
-            check(declaration.requires_facts.count == 1u32);
-            check(declaration.classification in |decl|::DomainClassification::ProgressProfile);
-            check(declaration.access_policy.arena_index == 3);
-        },
-        _ -> check(false)
-    };
-    match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 2) {
-        |values|::StaticMachineArgument::Name { path, application } ->
-            check(path.count == 1 && application.arguments.start.arena_index == 1 && application.arguments.count == 2),
-        _ -> check(false)
-    };
-    check(|values|::expr_static_arguments_get(@file.roots.tables.expressions, 0) in |values|::StaticMachineArgument::ConstLiteral);
-    check(|values|::expr_static_arguments_get(@file.roots.tables.expressions, 1) in |values|::StaticMachineArgument::TypeReference);
-    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::ConstExpression);
+            let source: @[u8] = "domain T::Owned satisfies ProgressProfile requires self > 0 access |layout|::IssuedByAny<2, [|reflect|::callable(A::f), |reflect|::callable(B::g)]>;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.static_count == 3 && file.roots.tables.type_references.count == 2);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Domain { declaration } -> {
+                    check(declaration.requires_facts.count == 1u32);
+                    check(declaration.classification in |decl|::DomainClassification::ProgressProfile);
+                    check(declaration.access_policy.arena_index == 3);
+                },
+                _ -> check(false)
+            };
+            match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 2) {
+                |values|::StaticMachineArgument::Name { path, application } ->
+                    check(path.count == 1 && application.arguments.start.arena_index == 1 && application.arguments.count == 2),
+                _ -> check(false)
+            };
+            check(|values|::expr_static_arguments_get(@file.roots.tables.expressions, 0) in |values|::StaticMachineArgument::ConstLiteral);
+            check(|values|::expr_static_arguments_get(@file.roots.tables.expressions, 1) in |values|::StaticMachineArgument::TypeReference);
+            check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::ConstExpression);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -428,15 +456,17 @@ public machine test_invalid_policy_rewinds_facts()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("domain Buffer::Ready requires self > 0 access Policy<Key, acquire::<Buffer>(), 1 + >;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.clauses.fact_count == 0);
-    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
-    check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
-    check(|syntax|::parse_text("domain Buffer::Ready access Policy<Key, acquire::<Buffer>(), (42)>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.static_count == 5);
+            check(|syntax|::parse_text("domain Buffer::Ready requires self > 0 access Policy<Key, acquire::<Buffer>(), 1 + >;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.clauses.fact_count == 0);
+            check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
+            check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
+            check(|syntax|::parse_text("domain Buffer::Ready access Policy<Key, acquire::<Buffer>(), (42)>;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.static_count == 5);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -446,25 +476,27 @@ public machine test_domain_clauses_follow_the_declaration_head()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("domain T::D satisfies Unknown;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::D satisfies ProgressProfile satisfies ProgressProfile;", @mutable file) in |syntax|::ParseResult::Parse);
-    // Retired `dropped by` syntax is rejected on all domain positions.
-    check(|syntax|::parse_text("domain T::D dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::D requires self > 0 dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::D access Policy dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::D dropped by f satisfies ProgressProfile;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::D access P<1>", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::D;", @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.items[0] {
-        |parser|::Root::Domain { declaration } -> {
-            check(declaration.classification in |decl|::DomainClassification::Absent);
-            check(declaration.access_policy.arena_index == 0);
-        },
-        _ -> check(false)
-    };
+            check(|syntax|::parse_text("domain T::D satisfies Unknown;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::D satisfies ProgressProfile satisfies ProgressProfile;", @mutable file) in |syntax|::ParseResult::Parse);
+            // Retired `dropped by` syntax is rejected on all domain positions.
+            check(|syntax|::parse_text("domain T::D dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::D requires self > 0 dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::D access Policy dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::D dropped by f satisfies ProgressProfile;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::D access P<1>", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::D;", @mutable file) in |syntax|::ParseResult::Complete);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Domain { declaration } -> {
+                    check(declaration.classification in |decl|::DomainClassification::Absent);
+                    check(declaration.access_policy.arena_index == 0);
+                },
+                _ -> check(false)
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -474,21 +506,23 @@ public machine test_domain_tail_uses_the_real_item_boundary()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("domain T::Ready { Factory::issue; }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::Ready {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::Ready established by Factory::issue;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::Ready access Policy established by Factory::issue;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::Parent::Child unexpected;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.clauses.fact_count == 0);
-    check(|syntax|::parse_text("domain u8::Ready requires dropped;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 1 && file.roots.clauses.fact_count == 1);
-    check(|syntax|::parse_text("domain u8::Ready requires established;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 1 && file.roots.clauses.fact_count == 1);
-    check(|syntax|::parse_text("domain T::Parent::Child domain T::Other;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 2 && file.roots.clauses.fact_count == 1);
+            check(|syntax|::parse_text("domain T::Ready { Factory::issue; }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::Ready {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::Ready established by Factory::issue;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::Ready access Policy established by Factory::issue;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("domain T::Parent::Child unexpected;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.clauses.fact_count == 0);
+            check(|syntax|::parse_text("domain u8::Ready requires dropped;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 1 && file.roots.clauses.fact_count == 1);
+            check(|syntax|::parse_text("domain u8::Ready requires established;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 1 && file.roots.clauses.fact_count == 1);
+            check(|syntax|::parse_text("domain T::Parent::Child domain T::Other;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 2 && file.roots.clauses.fact_count == 1);
             |syntax|::parsed_text_release(move file);
         }
     };

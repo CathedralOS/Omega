@@ -395,10 +395,10 @@ public machine reflect_scalar_record(
         _ -> {
             let root: u64 = |rside|::symbol_decl_index_get(resolved, owner - 1) as u64;
             transition {
-                root >= roots.count || root >= roots.items.length || root >= |parser|::ROOT_ITEM_CAPACITY -> false,
+                root >= roots.count || root >= roots.items.length -> false,
                 |type_batch|::lookup_root(resolved, symbols, root, |rside|::KIND_DATA) != owner as u32 -> false,
                 _ ->
-                    match roots.items[root] {
+                    match |parser|::root_items_get(roots, root) {
                         |parser|::Root::Data { item } ->
                             match item {
                                 |records|::DataItem::Definition { definition } -> reflect_fields(roots, definition, resolved, typed, subject, target, output),
@@ -1531,18 +1531,13 @@ machine selected_import(
 ) -> bool8 {
     transition {
         ordinal >= roots.import_count || ordinal >= roots.imports.length -> false,
-        roots.imports[ordinal].qualifiers.count == 0 -> true,
+        |parser|::root_imports_get(roots, ordinal).qualifiers.count == 0 -> true,
         !resolved.has_file_selection || resolved.file_alias_count > resolved.file_aliases.length || roots.tables.text.count != 1 -> false,
         _ -> {
             let generation: u32 = roots.tables.text.sources[0].generation;
-            let name: |syntax_ids|::Identifier = roots.imports[ordinal].alias;
-            generation != 0 && name.source_gen == generation && roots.imports[ordinal].qualifiers.start.generation == generation && bound(
-                resolved,
-                name.source_span.source_id as u64,
-                ordinal,
-                generation,
-                0
-            )
+            let name: |syntax_ids|::Identifier = |parser|::root_imports_get(roots, ordinal).alias;
+            generation != 0 && name.source_gen == generation && |parser|::root_imports_get(roots, ordinal).qualifiers.start.generation == generation
+                && bound(resolved, name.source_span.source_id as u64, ordinal, generation, 0)
         }
     }
 
@@ -1587,7 +1582,7 @@ machine direct_application(
         index == roots.count -> supported_helpers(workspace, 0) && supported_statements(roots, workspace, 0),
         index >= roots.items.length -> false,
         _ -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let supported: bool8 = match root {
                 |parser|::Root::Data { item } ->
                     callable_alias(workspace, index as u32, item) || |lower_batch|::direct_storage(
@@ -2351,7 +2346,7 @@ machine dormant_local(
                 transition index < roots.count && index < roots.items.length {
                     false -> false,
                     true -> {
-                        let root: |parser|::Root = roots.items[index];
+                        let root: |parser|::Root = |parser|::root_items_get(roots, index);
                         match root {
                             |parser|::Root::Machine { declaration } -> declaration.generics.type_parameters.count != 0 && unused(@workspace.lowered, scope, 0),
                             _ -> false
@@ -2656,7 +2651,7 @@ machine callable_alias_clause_fact(
         transition {
             root_index == roots.count || root_index >= roots.items.length -> false,
             _ -> {
-                transition root_has_fact(roots, roots.items[root_index], target, allow_alias) {
+                transition root_has_fact(roots, |parser|::root_items_get(roots, root_index), target, allow_alias) {
                     true -> true,
                     false -> scan_roots(roots, target, allow_alias, root_index + 1)
                 }

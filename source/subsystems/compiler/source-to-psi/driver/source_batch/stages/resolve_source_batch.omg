@@ -79,7 +79,17 @@ public machine resolve_parsed_file(
         transition item_count <= root_syms.length {
             false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
             true -> {
-                index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, false, resolved);
+                index_roots(
+                    source,
+                    roots,
+                    @|parser|::root_members_slice(roots)[0..member_count],
+                    0u64,
+                    item_count,
+                    root_syms,
+                    PageOrigin::User,
+                    false,
+                    resolved
+                );
                 transition |stage02_resolve|::work_stack_create() {
                     |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                     |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
@@ -87,7 +97,7 @@ public machine resolve_parsed_file(
                         resolve_roots_with_stack(
                             source,
                             roots,
-                            @roots.members[0..member_count],
+                            @|parser|::root_members_slice(roots)[0..member_count],
                             root_syms,
                             0u64,
                             item_count,
@@ -122,7 +132,7 @@ public machine resolve_file_headers(
     transition item_count <= roots.items.length && item_count <= root_syms.length && member_count <= roots.members.length {
         false -> {},
         true -> {
-            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, false, resolved);
+            index_roots(source, roots, @|parser|::root_members_slice(roots)[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, false, resolved);
             transition |stage02_resolve|::work_stack_create() {
                 |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                 |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
@@ -130,7 +140,7 @@ public machine resolve_file_headers(
                     resolve_roots_with_stack(
                         source,
                         roots,
-                        @roots.members[0..member_count],
+                        @|parser|::root_members_slice(roots)[0..member_count],
                         root_syms,
                         0u64,
                         item_count,
@@ -316,7 +326,7 @@ machine index_roots(
     };
     transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
         true -> {
-            let root_entry: |parser|::Root = roots.items[root_index];
+            let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             let module_scope: u32 = resolved.active_module;
             let sym: u32 = match root_entry {
                 |parser|::Root::Data { item } ->
@@ -639,7 +649,7 @@ machine resolve_roots_with_stack(
     terminates by limit - root_index {
     transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
         true -> {
-            let root_entry: |parser|::Root = roots.items[root_index];
+            let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             let sym: u32 = root_syms[root_index];
             match root_entry {
                 |parser|::Root::Data { item } ->
@@ -1546,7 +1556,7 @@ machine visit_page(
                 |selected|::DeferredBodies::Imported -> binding.module_scope != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude
             };
             |rside|::cover_syntax(resolved, syntax_extent(roots));
-            index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms[..], origin, deferred, resolved);
+            index_roots(source, roots, @|parser|::root_members_slice(roots)[0..used], 0, count, @mutable binding.root_syms[..], origin, deferred, resolved);
             match binding.module_scope == |rside|::ROOT_SYMBOL && resolved.has_file_selection {
                 true -> {
                     resolved.shared_end = resolved.symbol_count;
@@ -1563,7 +1573,7 @@ machine visit_page(
             resolve_roots(
                 source,
                 roots,
-                @roots.members[0..used],
+                @|parser|::root_members_slice(roots)[0..used],
                 @binding.root_syms[..],
                 0,
                 count,
@@ -2472,7 +2482,7 @@ machine resolve_exact(
         roots: @|parser|::ParsedRootItems,
         ordinal: u64
     ) -> bool8 {
-        ordinal < roots.import_count && ordinal < roots.imports.length && roots.imports[ordinal].root.kind != |syntax_ids|::IDENT_KIND_MISSING
+        ordinal < roots.import_count && ordinal < roots.imports.length && |parser|::root_imports_get(roots, ordinal).root.kind != |syntax_ids|::IDENT_KIND_MISSING
     }
 
     machine alias_name(
@@ -2485,7 +2495,7 @@ machine resolve_exact(
         transition at < roots.import_count && at < roots.imports.length {
             false -> 0u32,
             true -> {
-                let alias: |syntax_ids|::Identifier = roots.imports[at].alias;
+                let alias: |syntax_ids|::Identifier = |parser|::root_imports_get(roots, at).alias;
                 let start: u64 = alias.source_span.span.start as u64;
                 let end: u64 = alias.source_span.span.end as u64;
                 transition alias.source_span.source_id == row.importer_source_id && start < end && end <= source.length {
@@ -3124,7 +3134,7 @@ public machine complete_deferred_bodies(
             true -> {
                 let raw_id: u32 = symbols[index];
                 let used: u64 = roots.used as u64;
-                let root_entry: |parser|::Root = roots.items[index];
+                let root_entry: |parser|::Root = |parser|::root_items_get(roots, index);
                 let slot: u64 = (raw_id as u64) -| 1;
                 let conformance: bool8 = match raw_id != 0 && slot < resolved.symbol_kind.length {
                     false -> false,
@@ -3137,7 +3147,7 @@ public machine complete_deferred_bodies(
                             true ->
                                 match root_entry {
                                     |parser|::Root::Machine { declaration } ->
-                                        resume_machine(source, roots, @roots.members[..used], resolved, raw_id, declaration),
+                                        resume_machine(source, roots, @|parser|::root_members_slice(roots)[..used], resolved, raw_id, declaration),
                                     _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
                                 },
                             false ->
@@ -3145,7 +3155,16 @@ public machine complete_deferred_bodies(
                                     true ->
                                         match root_entry {
                                             |parser|::Root::Conformance { declaration } ->
-                                                resolve_members(source, roots, @roots.members[..used], MemberPass::Resume, resolved, declaration, raw_id, 0),
+                                                resolve_members(
+                                                    source,
+                                                    roots,
+                                                    @|parser|::root_members_slice(roots)[..used],
+                                                    MemberPass::Resume,
+                                                    resolved,
+                                                    declaration,
+                                                    raw_id,
+                                                    0
+                                                ),
                                             _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
                                         },
                                     false -> {}
@@ -3312,8 +3331,8 @@ machine bind_page_imports(
         transition ordinal == roots.import_count {
             true -> ImportBindResult::Complete { count: written },
             false -> {
-                let first: u64 = roots.imports[ordinal].components.start.arena_index as u64;
-                let comp_count: u64 = roots.imports[ordinal].components.count as u64;
+                let first: u64 = |parser|::root_imports_get(roots, ordinal).components.start.arena_index as u64;
+                let comp_count: u64 = |parser|::root_imports_get(roots, ordinal).components.count as u64;
                 let used: u64 = roots.used as u64;
                 transition first > 0 && comp_count > 0 && used <= roots.members.length {
                     false -> ImportBindResult::Unmatched { import_ordinal: ordinal },
@@ -3323,8 +3342,8 @@ machine bind_page_imports(
                         transition start_idx < end_idx && end_idx <= used && end_idx <= roots.members.length && comp_count == end_idx - start_idx {
                             false -> ImportBindResult::Unmatched { import_ordinal: ordinal },
                             true -> {
-                                let comps: @[|syntax_ids|::Identifier] = @roots.members[start_idx..end_idx];
-                                let root_ident: |syntax_ids|::Identifier = roots.imports[ordinal].root;
+                                let comps: @[|syntax_ids|::Identifier] = @|parser|::root_members_slice(roots)[start_idx..end_idx];
+                                let root_ident: |syntax_ids|::Identifier = |parser|::root_imports_get(roots, ordinal).root;
                                 let scan: TargetScan = find_target(source, importer, root_ident, comps, bytes, additional, 0, TargetScan { .. });
                                 transition {
                                     scan.matches == 0 -> ImportBindResult::Unmatched { import_ordinal: ordinal },

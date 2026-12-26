@@ -711,8 +711,8 @@ public machine capture_services(
         _ ->
             |service_declarations|::capture(
                 @inputs_pool[..length],
-                @roots.imports[..count],
-                @roots.members[..used],
+                @|parser|::root_imports_slice(roots)[..count],
+                @|parser|::root_members_slice(roots)[..used],
                 @mutable graph.ceilings,
                 @mutable packages_bufs.ceilings,
                 first
@@ -1891,8 +1891,8 @@ public machine page_imports_unbound(
                                 source,
                                 source_id,
                                 generation,
-                                |import_paths|::root(roots.imports[index]),
-                                @roots.members[begin..end],
+                                |import_paths|::root(|parser|::root_imports_get(roots, index)),
+                                @|parser|::root_members_slice(roots)[begin..end],
                                 index,
                                 imports
                             ),
@@ -1902,8 +1902,8 @@ public machine page_imports_unbound(
                                 source,
                                 source_id,
                                 generation,
-                                |import_paths|::root(roots.imports[index]),
-                                @roots.members[begin..end],
+                                |import_paths|::root(|parser|::root_imports_get(roots, index)),
+                                @|parser|::root_members_slice(roots)[begin..end],
                                 index,
                                 imports
                             )
@@ -1955,8 +1955,8 @@ public machine page_imports(
                                 source,
                                 source_id,
                                 generation,
-                                |import_paths|::root(roots.imports[index]),
-                                @roots.members[begin..end],
+                                |import_paths|::root(|parser|::root_imports_get(roots, index)),
+                                @|parser|::root_members_slice(roots)[begin..end],
                                 index,
                                 imports
                             ),
@@ -1966,8 +1966,8 @@ public machine page_imports(
                                 source,
                                 source_id,
                                 generation,
-                                |import_paths|::root(roots.imports[index]),
-                                @roots.members[begin..end],
+                                |import_paths|::root(|parser|::root_imports_get(roots, index)),
+                                @|parser|::root_members_slice(roots)[begin..end],
                                 index,
                                 imports,
                                 |authored|::Scope::Product { root: graph.root },
@@ -1980,8 +1980,8 @@ public machine page_imports(
                                 source,
                                 source_id,
                                 generation,
-                                |import_paths|::root(roots.imports[index]),
-                                @roots.members[begin..end],
+                                |import_paths|::root(|parser|::root_imports_get(roots, index)),
+                                @|parser|::root_members_slice(roots)[begin..end],
                                 index,
                                 imports
                             )

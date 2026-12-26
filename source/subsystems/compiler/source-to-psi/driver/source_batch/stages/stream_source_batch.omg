@@ -272,7 +272,7 @@ machine build_manifest(
     transition index < limit {
         false -> true,
         true -> {
-            let root: |parser|::Root = roots.items[index];
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let pushed: bool8 = match root {
                 |parser|::Root::Machine { declaration } ->
                     match index < root_syms.length {
@@ -421,7 +421,7 @@ public machine stream_compile_file(
                     @parsed.roots.signatures,
                     @parsed.roots.parameters,
                     @parsed.roots.clauses,
-                    @parsed.roots.members[0..member_count],
+                    @|parser|::root_members_slice(@parsed.roots)[0..member_count],
                     declaration,
                     sym,
                     @mutable scratch.resolved
@@ -531,7 +531,7 @@ public machine stream_compile_file(
                         transition root_idx < parsed.roots.items.length {
                             false -> StreamResult::InvalidInput,
                             true -> {
-                                let step: StreamResult = match parsed.roots.items[root_idx] {
+                                let step: StreamResult = match |parser|::root_items_get(@parsed.roots, root_idx) {
                                     |parser|::Root::Machine { declaration } ->
                                         stream_one_machine(source, parsed, member_count, declaration, entry, scratch, program),
                                     _ -> StreamResult::Complete

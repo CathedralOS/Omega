@@ -26,37 +26,42 @@ public machine test_math_declarations_share_the_file_pages()
     satisfies MathematicalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "public boundary let project<Element>(seed [erased]: Element): (value: Element) -> Element -> Family(value)(seed); let same(value: u64): u64 = (value);";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 2 && file.roots.tables.mathematics.used.parameters == 2u32);
-    check(|math|::math_parameters_get(@file.roots.tables.mathematics, 0).erased && !|math|::math_parameters_get(@file.roots.tables.mathematics, 1).erased);
-    check(file.roots.tables.expressions.handle_count == 2u32);
-    check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 0).arena_index != |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 1).arena_index);
-    match file.roots.items[0] {
-        |parser|::Root::Mathematical { declaration } -> {
-            check(declaration.is_public && declaration.type_parameters.count == 1u32);
-            check(declaration.body in |math|::Body::Assumption);
-            check(declaration.result.arena_index == 8u32);
-            match |math|::math_types_get(@file.roots.tables.mathematics, 7) {
-                |math|::TypeNode::Arrow { binder, domain, codomain } -> {
-                    check(binder.kind != |ids|::IDENT_KIND_MISSING);
-                    check(domain.arena_index == 2u32 && codomain.arena_index == 7u32);
+            let source: @[u8] = "public boundary let project<Element>(seed [erased]: Element): (value: Element) -> Element -> Family(value)(seed); let same(value: u64): u64 = (value);";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 2 && file.roots.tables.mathematics.used.parameters == 2u32);
+            check(|math|::math_parameters_get(@file.roots.tables.mathematics, 0).erased && !|math|::math_parameters_get(@file.roots.tables.mathematics, 1).erased);
+            check(file.roots.tables.expressions.handle_count == 2u32);
+            check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 0).arena_index != |exprs|::expr_expression_handles_get(
+                @file.roots.tables.expressions,
+                1
+            ).arena_index);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Mathematical { declaration } -> {
+                    check(declaration.is_public && declaration.type_parameters.count == 1u32);
+                    check(declaration.body in |math|::Body::Assumption);
+                    check(declaration.result.arena_index == 8u32);
+                    match |math|::math_types_get(@file.roots.tables.mathematics, 7) {
+                        |math|::TypeNode::Arrow { binder, domain, codomain } -> {
+                            check(binder.kind != |ids|::IDENT_KIND_MISSING);
+                            check(domain.arena_index == 2u32 && codomain.arena_index == 7u32);
+                        },
+                        _ -> check(false)
+                    }
                 },
                 _ -> check(false)
-            }
-        },
-        _ -> check(false)
-    };
-    match file.roots.items[1] {
-        |parser|::Root::Mathematical { declaration } -> {
-            check(declaration.parameters.start.arena_index == 2u32);
-            check(declaration.body in |math|::Body::Definition);
-        },
-        _ -> check(false)
-    };
+            };
+            match |parser|::root_items_get(@file.roots, 1) {
+                |parser|::Root::Mathematical { declaration } -> {
+                    check(declaration.parameters.start.arena_index == 2u32);
+                    check(declaration.body in |math|::Body::Definition);
+                },
+                _ -> check(false)
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -66,25 +71,31 @@ public machine test_chained_type_applications_share_the_expression_page_with_nes
     satisfies MathematicalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("boundary let project(): Family(lower,);", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("boundary let project(): Family()(lower,,upper);", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.expressions.handle_count == 0 && file.roots.tables.mathematics.used.types == 0);
-    let source: @[u8] = "boundary let project(): Family(lower, distance(start, end))()(upper);";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.mathematics.used.types == 4 && file.roots.tables.expressions.handle_count == 5);
-    check_application(|math|::math_types_get(@file.roots.tables.mathematics, 1), 1, 3, 2);
-    check_application(|math|::math_types_get(@file.roots.tables.mathematics, 2), 2, 0, 0);
-    check_application(|math|::math_types_get(@file.roots.tables.mathematics, 3), 3, 5, 1);
-    check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index == 1);
-    check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 1).arena_index < |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 3).arena_index);
-    check((|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 4).arena_index as u64) == file.roots.tables.expressions.count);
+            check(|syntax|::parse_text("boundary let project(): Family(lower,);", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("boundary let project(): Family()(lower,,upper);", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.expressions.handle_count == 0 && file.roots.tables.mathematics.used.types == 0);
+            let source: @[u8] = "boundary let project(): Family(lower, distance(start, end))()(upper);";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.mathematics.used.types == 4 && file.roots.tables.expressions.handle_count == 5);
+            check_application(|math|::math_types_get(@file.roots.tables.mathematics, 1), 1, 3, 2);
+            check_application(|math|::math_types_get(@file.roots.tables.mathematics, 2), 2, 0, 0);
+            check_application(|math|::math_types_get(@file.roots.tables.mathematics, 3), 3, 5, 1);
+            check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index == 1);
+            check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 1).arena_index < |exprs|::expr_expression_handles_get(
+                @file.roots.tables.expressions,
+                3
+            ).arena_index);
+            check((|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 4).arena_index as u64) == file.roots.tables.expressions.count);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine check_application(
         node: |math|::TypeNode,
         target: u32,
@@ -110,27 +121,29 @@ public machine test_dependent_body_and_rewind()
     satisfies MathematicalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("let bad(): T;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("let bad(): (x: T) = x;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("let bad(): (x: T, U) -> V = x;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.tables.mathematics.used.types == 0u32 && file.roots.tables.mathematics.used.parameters == 0u32);
-    let source: @[u8] = "let choose<T>(v: T): T -> T -> T = (x: T) -> (y: T) -> (v);";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.mathematics.used.parameters == 3u32);
-    match file.roots.items[0] {
-        |parser|::Root::Mathematical { declaration } -> {
-            match declaration.body {
-                |math|::Body::DependentArrow { binders, term } -> {
-                    check(binders.start.arena_index == 2u32 && binders.count == 2u32 && term.arena_index > 0u32);
+            check(|syntax|::parse_text("let bad(): T;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("let bad(): (x: T) = x;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("let bad(): (x: T, U) -> V = x;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.tables.mathematics.used.types == 0u32 && file.roots.tables.mathematics.used.parameters == 0u32);
+            let source: @[u8] = "let choose<T>(v: T): T -> T -> T = (x: T) -> (y: T) -> (v);";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.mathematics.used.parameters == 3u32);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Mathematical { declaration } -> {
+                    match declaration.body {
+                        |math|::Body::DependentArrow { binders, term } -> {
+                            check(binders.start.arena_index == 2u32 && binders.count == 2u32 && term.arena_index > 0u32);
+                        },
+                        _ -> check(false)
+                    }
                 },
                 _ -> check(false)
-            }
-        },
-        _ -> check(false)
-    };
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -140,11 +153,13 @@ public machine test_proposition_is_an_identifier()
     satisfies MathematicalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine proposition<proposition>(value: proposition) {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value);", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine proposition<proposition>(value: proposition) {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value);", @mutable file) in |syntax|::ParseResult::Parse);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -154,16 +169,18 @@ public machine test_retired_propositions_and_machine_returns_are_refused()
     satisfies MathematicalTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("proposition P(x: u8);", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("proposition port_written<'a>(x: u8);", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("proposition port_written<machine F [copy]>;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("proposition port_written() evidence E;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("proposition port_written() {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("proposition port_written(x: u8) -> u8;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.parameters.used == 0 && file.roots.tables.type_references.count == 0);
+            check(|syntax|::parse_text("proposition P(x: u8);", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("proposition port_written<'a>(x: u8);", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("proposition port_written<machine F [copy]>;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("proposition port_written() evidence E;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("proposition port_written() {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("proposition port_written(x: u8) -> u8;", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.parameters.used == 0 && file.roots.tables.type_references.count == 0);
             |syntax|::parsed_text_release(move file);
         }
     };

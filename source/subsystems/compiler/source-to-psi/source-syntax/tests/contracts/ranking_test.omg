@@ -26,36 +26,38 @@ public machine test_subject_and_view_argument_order_survives_nested_calls()
     satisfies RankingTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine walk() terminates by (index, size(first, second)) -> |nat|::Nat :: IncreasingTo(limit) in 0..=limit {} use nat.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(|declarations|::clause_items_get(@file.roots.clauses, 0).kind in |declarations|::ClauseKind::TerminatesBy);
-    check(file.roots.imports[0].qualifiers.count == 1);
-    check(file.roots.tables.expressions.path_text.owned_len == 0);
-    match file.roots.items[0] {
-        |parser|::Root::Machine { declaration } -> {
-            check(declaration.terminates_guarantee);
-            check(declaration.ranking_subjects.count == 2 && declaration.ranking_subjects.start.arena_index == 3);
-            check(declaration.ranking_view.count == 2 && declaration.ranking_view.start.generation == 1);
-            check(declaration.ranking_view_arguments.count == 1 && declaration.ranking_view_arguments.start.arena_index == 5);
-            check(declaration.ranking_range.arena_index == 9);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index == 1);
-    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 3).arena_index == 5);
-    match |values|::expr_nodes_get(@file.roots.tables.expressions, 8) {
-        |values|::ExpressionNode::Range { expression } -> {
-            check(expression.start.arena_index == 7 && expression.end.arena_index == 8 && expression.end_inclusive);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "machine walk() terminates by (index, size(first, second)) -> |nat|::Nat :: IncreasingTo(limit) in 0..=limit {} use nat.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|declarations|::clause_items_get(@file.roots.clauses, 0).kind in |declarations|::ClauseKind::TerminatesBy);
+            check(|parser|::root_imports_get(@file.roots, 0).qualifiers.count == 1);
+            check(file.roots.tables.expressions.path_text.owned_len == 0);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Machine { declaration } -> {
+                    check(declaration.terminates_guarantee);
+                    check(declaration.ranking_subjects.count == 2 && declaration.ranking_subjects.start.arena_index == 3);
+                    check(declaration.ranking_view.count == 2 && declaration.ranking_view.start.generation == 1);
+                    check(declaration.ranking_view_arguments.count == 1 && declaration.ranking_view_arguments.start.arena_index == 5);
+                    check(declaration.ranking_range.arena_index == 9);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index == 1);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 3).arena_index == 5);
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, 8) {
+                |values|::ExpressionNode::Range { expression } -> {
+                    check(expression.start.arena_index == 7 && expression.end.arena_index == 8 && expression.end_inclusive);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -65,23 +67,31 @@ public machine test_ranking_lists_keep_nested_calls_in_source_order()
     satisfies RankingTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine walk() terminates by (index, size(first, second)) -> Order::IncreasingTo(limit, distance(lower, upper)) in 0..=limit {}";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.items[0] {
-        |parser|::Root::Machine { declaration } -> {
-            check(declaration.ranking_subjects.start.arena_index == 3 && declaration.ranking_subjects.count == 2);
-            check(declaration.ranking_view_arguments.start.arena_index == 7 && declaration.ranking_view_arguments.count == 2);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(file.roots.tables.expressions.handle_count == 8);
-    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index == 1 && |values|::expr_expression_handles_get(@file.roots.tables.expressions, 3).arena_index == 5);
-    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 6).arena_index == 6 && |values|::expr_expression_handles_get(@file.roots.tables.expressions, 7).arena_index == 10);
+            let source: @[u8] = "machine walk() terminates by (index, size(first, second)) -> Order::IncreasingTo(limit, distance(lower, upper)) in 0..=limit {}";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Machine { declaration } -> {
+                    check(declaration.ranking_subjects.start.arena_index == 3 && declaration.ranking_subjects.count == 2);
+                    check(declaration.ranking_view_arguments.start.arena_index == 7 && declaration.ranking_view_arguments.count == 2);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(file.roots.tables.expressions.handle_count == 8);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index == 1 && |values|::expr_expression_handles_get(
+                @file.roots.tables.expressions,
+                3
+            ).arena_index == 5);
+            check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 6).arena_index == 6 && |values|::expr_expression_handles_get(
+                @file.roots.tables.expressions,
+                7
+            ).arena_index == 10);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -91,25 +101,28 @@ public machine test_ranking_lists_accept_more_than_128_subjects()
     satisfies RankingTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; 1536];
-    let start: u64 = |source_text|::append_bytes(@mutable source[..], 0, "machine walk() terminates by (");
-    let last: u64 = append_subjects(@mutable source[..], start, 128);
-    let end: u64 = |source_text|::append_bytes(@mutable source[..], last, "remaining) {}");
-    check(|syntax|::parse_text(@source[..end], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.handle_count == 129 && |values|::expr_expression_handles_get(@file.roots.tables.expressions, 128).arena_index == 129);
-    match file.roots.items[0] {
-        |parser|::Root::Machine { declaration } -> check(declaration.ranking_subjects.count == 129),
-        _ -> {
-            crash Trap;
-        }
-    };
+            mutable source: [u8; 1536];
+            let start: u64 = |source_text|::append_bytes(@mutable source[..], 0, "machine walk() terminates by (");
+            let last: u64 = append_subjects(@mutable source[..], start, 128);
+            let end: u64 = |source_text|::append_bytes(@mutable source[..], last, "remaining) {}");
+            check(|syntax|::parse_text(@source[..end], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.handle_count == 129 && |values|::expr_expression_handles_get(@file.roots.tables.expressions, 128).arena_index == 129);
+            match |parser|::root_items_get(@file.roots, 0) {
+                |parser|::Root::Machine { declaration } -> check(declaration.ranking_subjects.count == 129),
+                _ -> {
+                    crash Trap;
+                }
+            };
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine append_subjects(
         output: @mutable [u8],
         start: u64,
@@ -129,22 +142,24 @@ public machine test_witness_stops_before_contracts_body_and_final_semicolon()
     satisfies RankingTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "machine walk() requires index < limit terminates by limit - index ensures ready {} machine finish() terminates by remaining;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 2 && file.roots.clauses.used == 4 && file.roots.clauses.fact_count == 2);
-    check(|declarations|::clause_items_get(@file.roots.clauses, 1).facts.count == 0);
-    match file.roots.items[1] {
-        |parser|::Root::Machine { declaration } -> {
-            check(declaration.bodyless && declaration.ranking_subjects.count == 1);
-            check(declaration.ranking_view.count == 0 && declaration.ranking_range.arena_index == 0);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "machine walk() requires index < limit terminates by limit - index ensures ready {} machine finish() terminates by remaining;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 2 && file.roots.clauses.used == 4 && file.roots.clauses.fact_count == 2);
+            check(|declarations|::clause_items_get(@file.roots.clauses, 1).facts.count == 0);
+            match |parser|::root_items_get(@file.roots, 1) {
+                |parser|::Root::Machine { declaration } -> {
+                    check(declaration.bodyless && declaration.ranking_subjects.count == 1);
+                    check(declaration.ranking_view.count == 0 && declaration.ranking_range.arena_index == 0);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -154,21 +169,23 @@ public machine test_failed_witness_does_not_publish_partial_lists()
     satisfies RankingTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    check(|syntax|::parse_text("machine walk() terminates by (limit, index,) {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
-    check(|syntax|::parse_text("machine walk() terminates by (limit, index) -> Order(bound,) {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
-    check(|syntax|::parse_text("machine walk() terminates? terminates by remaining {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine walk() terminates by remaining terminates? {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine walk() terminates by remaining in 0 {}", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine walk() terminates by remaining in 0..limit {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.handle_count == 1);
-    check(|syntax|::parse_text("machine walk() terminates by index -> View<5> {}", @mutable file) in |syntax|::ParseResult::Parse);
-    // Before any clause, the same sign can open generic parameters.
-    check(!(|syntax|::parse_text("machine walk<const Limit: u64>() terminates by Limit {}", @mutable file) in |syntax|::ParseResult::Parse));
+            check(|syntax|::parse_text("machine walk() terminates by (limit, index,) {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
+            check(|syntax|::parse_text("machine walk() terminates by (limit, index) -> Order(bound,) {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
+            check(|syntax|::parse_text("machine walk() terminates? terminates by remaining {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine walk() terminates by remaining terminates? {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine walk() terminates by remaining in 0 {}", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("machine walk() terminates by remaining in 0..limit {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.handle_count == 1);
+            check(|syntax|::parse_text("machine walk() terminates by index -> View<5> {}", @mutable file) in |syntax|::ParseResult::Parse);
+            // Before any clause, the same sign can open generic parameters.
+            check(!(|syntax|::parse_text("machine walk<const Limit: u64>() terminates by Limit {}", @mutable file) in |syntax|::ParseResult::Parse));
             |syntax|::parsed_text_release(move file);
         }
     };
