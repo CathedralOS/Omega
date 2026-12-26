@@ -1270,10 +1270,7 @@ machine fast_value(
                         },
                         first_code == |input|::PUNCT_RIGHT_PAREN && depth < |dyn|::len::<u32>(@stack.starts) && first_arg < limit -> {
                             let stack_starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
-                            let call_start: u32 = match depth < stack_starts.length {
-                                true -> stack_starts[depth],
-                                false -> 0u32
-                            };
+                            let call_start: u32 = stack_starts[depth];
                             let call_location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                 source_id: source_id as u32,
                                 span: |rel|::SyntaxSpan { start: call_start, end: starts[first_arg + 1u64] }

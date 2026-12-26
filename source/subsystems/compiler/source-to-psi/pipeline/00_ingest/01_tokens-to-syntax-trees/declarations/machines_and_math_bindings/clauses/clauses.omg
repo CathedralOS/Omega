@@ -317,7 +317,19 @@ machine continue_with_services_wide(
                                     Result::Incomplete
                                 },
                                 true -> {
-                                    let res: Result = scan(source, stream, cursor, declaration, page, table, stack, context, index, |args|::arguments_mut_slice(@mutable handles), @mutable state);
+                                    let res: Result = scan(
+                                        source,
+                                        stream,
+                                        cursor,
+                                        declaration,
+                                        page,
+                                        table,
+                                        stack,
+                                        context,
+                                        index,
+                                        |args|::arguments_mut_slice(@mutable handles),
+                                        @mutable state
+                                    );
                                     |args|::handle_list_release(move handles);
                                     res
                                 }
@@ -468,15 +480,19 @@ machine scan_without_services(
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
                                         _ -> {
-                                            |syntax|::clause_items_set(page, index as u64, |syntax|::OperationalClause {
-                                                kind: kind,
-                                                binding: label.binding,
-                                                facts: rows,
-                                                keyword: |spans|::SyntaxSourceSpan {
-                                                    source_id: cursor.source_id as u32,
-                                                    span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                                            |syntax|::clause_items_set(
+                                                page,
+                                                index as u64,
+                                                |syntax|::OperationalClause {
+                                                    kind: kind,
+                                                    binding: label.binding,
+                                                    facts: rows,
+                                                    keyword: |spans|::SyntaxSourceSpan {
+                                                        source_id: cursor.source_id as u32,
+                                                        span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                                                    }
                                                 }
-                                            });
+                                            );
                                             page.used = index + 1u32;
                                             let following: ClauseContext = after_clause(context, kind, cursor);
                                             scan_without_services(source, stream, next, item, page, table, stack, following, index + 1u32)
@@ -646,15 +662,19 @@ machine scan(
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
                                         _ -> {
-                                            |syntax|::clause_items_set(page, index as u64, |syntax|::OperationalClause {
-                                                kind: kind,
-                                                binding: label.binding,
-                                                facts: rows,
-                                                keyword: |spans|::SyntaxSourceSpan {
-                                                    source_id: cursor.source_id as u32,
-                                                    span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                                            |syntax|::clause_items_set(
+                                                page,
+                                                index as u64,
+                                                |syntax|::OperationalClause {
+                                                    kind: kind,
+                                                    binding: label.binding,
+                                                    facts: rows,
+                                                    keyword: |spans|::SyntaxSourceSpan {
+                                                        source_id: cursor.source_id as u32,
+                                                        span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                                                    }
                                                 }
-                                            });
+                                            );
                                             page.used = index + 1u32;
                                             let following: ClauseContext = after_clause(context, kind, cursor);
                                             scan(source, stream, next, item, page, table, stack, following, index + 1u32, handles, state)
@@ -1011,15 +1031,19 @@ machine parse_delegated_binders(
                 |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword_cursor.pos as u64));
-                    |syntax|::clause_items_set(page, index as u64, |syntax|::OperationalClause {
-                        kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: false },
-                        binding: member,
-                        facts: |spans|::PageHandleSpan { .. },
-                        keyword: |spans|::SyntaxSourceSpan {
-                            source_id: keyword_cursor.source_id as u32,
-                            span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                    |syntax|::clause_items_set(
+                        page,
+                        index as u64,
+                        |syntax|::OperationalClause {
+                            kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: false },
+                            binding: member,
+                            facts: |spans|::PageHandleSpan { .. },
+                            keyword: |spans|::SyntaxSourceSpan {
+                                source_id: keyword_cursor.source_id as u32,
+                                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
+                            }
                         }
-                    });
+                    );
                     let next_index: u32 = index + 1u32;
                     page.used = next_index;
                     transition |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS {
@@ -1064,14 +1088,15 @@ machine parse_delegation_args(
                     let current_fact_count: u32 = page.fact_count;
                     let slot: u64 = current_fact_count as u64;
                     let start_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
-                    transition current_fact_count < 4294967295u32 {
-                        false -> |facts|::Result::Incomplete,
-                        true -> {
                     |syntax|::clause_facts_set(page, slot, |syntax|::ProofFact::Expression { value: handle });
-                    |syntax|::clause_fact_spans_set(page, slot, |spans|::SyntaxSourceSpan {
-                        source_id: cursor.source_id as u32,
-                        span: |spans|::SyntaxSpan { start: start_tok.start as u32, end: start_tok.end as u32 }
-                    });
+                    |syntax|::clause_fact_spans_set(
+                        page,
+                        slot,
+                        |spans|::SyntaxSourceSpan {
+                            source_id: cursor.source_id as u32,
+                            span: |spans|::SyntaxSpan { start: start_tok.start as u32, end: start_tok.end as u32 }
+                        }
+                    );
                     page.fact_count = current_fact_count + 1u32;
                     let next_code: u8 = |input|::cursor_code(stream, rest);
                     transition {
@@ -1083,8 +1108,6 @@ machine parse_delegation_args(
                                 site: rest,
                                 code: |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN
                             }
-                    }
-                        }
                     }
                 }
             }
@@ -1168,15 +1191,19 @@ machine take_crash(
                                                 false -> |spans|::PageHandleSpan { .. }
                                             };
                                             let kw_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword_cursor.pos as u64));
-                                            |syntax|::clause_items_set(page, index as u64, |syntax|::OperationalClause {
-                                                kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: has_parens },
-                                                binding: member,
-                                                facts: rows,
-                                                keyword: |spans|::SyntaxSourceSpan {
-                                                    source_id: keyword_cursor.source_id as u32,
-                                                    span: |spans|::SyntaxSpan { start: kw_span.start as u32, end: kw_span.end as u32 }
+                                            |syntax|::clause_items_set(
+                                                page,
+                                                index as u64,
+                                                |syntax|::OperationalClause {
+                                                    kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: has_parens },
+                                                    binding: member,
+                                                    facts: rows,
+                                                    keyword: |spans|::SyntaxSourceSpan {
+                                                        source_id: keyword_cursor.source_id as u32,
+                                                        span: |spans|::SyntaxSpan { start: kw_span.start as u32, end: kw_span.end as u32 }
+                                                    }
                                                 }
-                                            });
+                                            );
                                             let next_index: u32 = index + 1u32;
                                             page.used = next_index;
                                             Step::Delegated {

@@ -679,8 +679,10 @@ machine ensure_pending_item_slot(
         true -> false,
         false -> {
             let needed: u64 = slot + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<|values|::StaticMachineArgument>(@mutable pending.items, needed)
-                && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pending.ends, needed)
+            |dyn|::ensure_len_zeroed_in_place::<|values|::StaticMachineArgument>(@mutable pending.items, needed) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+                @mutable pending.ends,
+                needed
+            )
         }
     }
 }
@@ -1017,23 +1019,18 @@ machine extend_argument(
                                 false -> |input|::cursor_advance(stream, after)
                             };
                             let parents: @mutable [ArgumentList] = |dyn|::as_mut_slice::<ArgumentList>(@mutable pending.parents);
-                            transition depth < parents.length {
-                                false -> ArgumentStep::Stop { result: Result::Incomplete },
-                                true -> {
-                                    parents[depth] = list;
-                                    pending.depth = depth + 1;
-                                    ArgumentStep::Read {
-                                        cursor: first,
-                                        list: ArgumentList {
-                                            site: list.site,
-                                            root_first: list.root_first,
-                                            root_depth: list.root_depth,
-                                            first: count,
-                                            lifetime_base: lifetime_base,
-                                            lifetime_end: lifetime_base,
-                                            ..
-                                        }
-                                    }
+                            parents[depth] = list;
+                            pending.depth = depth + 1;
+                            ArgumentStep::Read {
+                                cursor: first,
+                                list: ArgumentList {
+                                    site: list.site,
+                                    root_first: list.root_first,
+                                    root_depth: list.root_depth,
+                                    first: count,
+                                    lifetime_base: lifetime_base,
+                                    lifetime_end: lifetime_base,
+                                    ..
                                 }
                             }
                         }
@@ -1123,9 +1120,7 @@ machine close_arguments(
                         false -> ArgumentStep::Stop { result: Result::Incomplete },
                         true -> {
                             let last_slot: u64 = base + count;
-                            transition base <= last_slot
-                                    && last_slot < table.static_arguments.length
-                                    && last_slot < table.static_argument_ends.length
+                            transition base <= last_slot && last_slot < table.static_arguments.length && last_slot < table.static_argument_ends.length
                                     && last_slot < 4294967295u64 {
                                 false -> ArgumentStep::Stop { result: Result::Incomplete },
                                 true -> {

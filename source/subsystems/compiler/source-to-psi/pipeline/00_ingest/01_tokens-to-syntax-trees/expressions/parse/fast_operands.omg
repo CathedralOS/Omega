@@ -708,9 +708,7 @@ public machine fast_match_start_arm_leaf(
                                             }
                                         }
                                     },
-                                is_int_arm ->
-                                    fast_match_int_arm_pattern(source, source_id, generation, table, arm_code, starts[arm_pos], starts[arm_pos + 1u64]),
-                                _ -> |rel|::PageHandle { .. }
+                                _ -> fast_match_int_arm_pattern(source, source_id, generation, table, arm_code, starts[arm_pos], starts[arm_pos + 1u64])
                             };
                             transition !is_wildcard_arm && pat_handle.arena_index == 0u32 {
                                 true -> {
@@ -728,14 +726,11 @@ public machine fast_match_start_arm_leaf(
                                     m_frame.duplicate = |tokens|::TokenSpan { .. };
                                     m_frame.guard = |rel|::PageHandle { .. };
                                     let dec_view: @mutable [|values|::TableDestructurePattern] = |dyn|::as_mut_slice::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions);
-                                    transition parent_depth < dec_view.length && |st|::set_match_frame(@mutable stack.match_frames, parent_depth, m_frame) {
+                                    transition |st|::set_match_frame(@mutable stack.match_frames, parent_depth, m_frame) {
                                         false -> |st|::FAST_LEAF_INCOMPLETE,
                                         true -> {
                                             dec_view[parent_depth] = |values|::TableDestructurePattern { .. };
-                                            transition parent_depth < 18446744073709551615u64 {
-                                                true -> fast_finish_match_rhs(stack, rhs_code, rhs_pos, parent_depth + 1u64),
-                                                false -> |st|::FAST_LEAF_INCOMPLETE
-                                            }
+                                            fast_finish_match_rhs(stack, rhs_code, rhs_pos, parent_depth + 1u64)
                                         }
                                     }
                                 }
@@ -1182,36 +1177,30 @@ public machine fast_integer_operand_leaf(
                 },
                 !has_suffix && span_len == 2u64 && first_byte >= 48u8 && first_byte <= 57u8 -> {
                     let lexeme: @[u8] = @source[start_offset..end_offset];
-                    transition lexeme.length == 2u64 {
+                    let second_byte: u8 = lexeme[1u64];
+                    transition second_byte >= 48u8 && second_byte <= 57u8 {
                         false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32),
                         true -> {
-                            let second_byte: u8 = lexeme[1u64];
-                            transition second_byte >= 48u8 && second_byte <= 57u8 {
-                                false ->
-                                    fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32),
-                                true -> {
-                                    let item_value: u64 = ((first_byte - 48u8) as u64) * 10u64 + ((second_byte - 48u8) as u64);
-                                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                        source_id: source_id as u32,
-                                        span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
-                                    };
-                                    let int_slot: u32 = table.integer_count;
-                                    fast_commit_int_leaf(
-                                        table,
-                                        stack,
-                                        expr_slot,
-                                        int_slot,
-                                        generation,
-                                        next_pos,
-                                        location,
-                                        item_value,
-                                        false,
-                                        |numbers|::landed_none(),
-                                        |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 },
-                                        end_offset
-                                    )
-                                }
-                            }
+                            let item_value: u64 = ((first_byte - 48u8) as u64) * 10u64 + ((second_byte - 48u8) as u64);
+                            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                source_id: source_id as u32,
+                                span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
+                            };
+                            let int_slot: u32 = table.integer_count;
+                            fast_commit_int_leaf(
+                                table,
+                                stack,
+                                expr_slot,
+                                int_slot,
+                                generation,
+                                next_pos,
+                                location,
+                                item_value,
+                                false,
+                                |numbers|::landed_none(),
+                                |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 },
+                                end_offset
+                            )
                         }
                     }
                 },

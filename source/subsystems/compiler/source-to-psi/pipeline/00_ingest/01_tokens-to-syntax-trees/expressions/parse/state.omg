@@ -1283,13 +1283,8 @@ public machine descend(
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
             let frames: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable stack.frames);
-            transition depth < frames.length {
-                false -> Step::Stop { result: ExpressionResult::Incomplete },
-                true -> {
-                    frames[depth] = frame;
-                    Step::Operand { cursor: cursor, depth: depth + 1 }
-                }
-            }
+            frames[depth] = frame;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
         }
     }
 }

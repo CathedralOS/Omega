@@ -2122,41 +2122,36 @@ public machine try_parse_simple_type_compact(
                                     };
                                     let tn_view: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable table.names);
                                     let td_view: @mutable [|types|::TypeReferenceNode] = |dyn|::as_mut_slice::<|types|::TypeReferenceNode>(@mutable table.nodes);
-                                    transition name_slot < tn_view.length && node_slot < td_view.length {
-                                        false -> simple_type_miss(),
-                                        true -> {
-                                            tn_view[name_slot] = |ids|::ident_source_backed(generation, location);
-                                            table.used = name_slot + 1u64;
-                                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
-                                                start: |spans|::PageHandle {
-                                                    arena_index: (name_slot + 1u64) as u32,
-                                                    generation: generation
-                                                },
-                                                count: 1u32
-                                            };
-                                            td_view[node_slot] = |types|::TypeReferenceNode::Named {
-                                                name: |types|::StaticName {
-                                                    qualifier: |ids|::ident_missing(),
-                                                    qualifier_offset: 0u64,
-                                                    path: path
-                                                }
-                                            };
-                                            table.count = node_slot + 1u64;
-                                            simple_type_ok(
-                                                |spans|::PageHandle {
-                                                    arena_index: (node_slot + 1u64) as u32,
-                                                    generation: generation
-                                                },
-                                                |input|::ParserCursor {
-                                                    source_id: cursor.source_id,
-                                                    pos: next_pos as u32,
-                                                    end: limit as u32,
-                                                    depth: cursor.depth,
-                                                    constant_position: cursor.constant_position
-                                                }
-                                            )
+                                    tn_view[name_slot] = |ids|::ident_source_backed(generation, location);
+                                    table.used = name_slot + 1u64;
+                                    let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                                        start: |spans|::PageHandle {
+                                            arena_index: (name_slot + 1u64) as u32,
+                                            generation: generation
+                                        },
+                                        count: 1u32
+                                    };
+                                    td_view[node_slot] = |types|::TypeReferenceNode::Named {
+                                        name: |types|::StaticName {
+                                            qualifier: |ids|::ident_missing(),
+                                            qualifier_offset: 0u64,
+                                            path: path
                                         }
-                                    }
+                                    };
+                                    table.count = node_slot + 1u64;
+                                    simple_type_ok(
+                                        |spans|::PageHandle {
+                                            arena_index: (node_slot + 1u64) as u32,
+                                            generation: generation
+                                        },
+                                        |input|::ParserCursor {
+                                            source_id: cursor.source_id,
+                                            pos: next_pos as u32,
+                                            end: limit as u32,
+                                            depth: cursor.depth,
+                                            constant_position: cursor.constant_position
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -3417,13 +3412,8 @@ machine run(
                                             let start: |input|::ParserCursor = probe.cursor;
                                             rewind_probe(stack, tables, probe);
                                             let frames_mut: @mutable [TypeFrame] = |dyn|::as_mut_slice::<TypeFrame>(@mutable stack.frames);
-                                            match depth <= frames_mut.length {
-                                                false -> step,
-                                                true -> {
-                                                    frames_mut[depth - 1] = TypeFrame::StaticType { base: base, has_bracket_probe: false };
-                                                    Step::Evaluate { request: Embedded::CallValue, cursor: start }
-                                                }
-                                            }
+                                            frames_mut[depth - 1] = TypeFrame::StaticType { base: base, has_bracket_probe: false };
+                                            Step::Evaluate { request: Embedded::CallValue, cursor: start }
                                         }
                                     }
                                 },
