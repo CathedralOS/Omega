@@ -13,6 +13,7 @@ use project_build::build_execution::host::requests::{
     BuildDependencyPreparation, BuildValidationRequest, IssuedBuildRequest,
 };
 use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
+use std::sync::Arc;
 
 pub(super) struct SourceServices<'a, 's, 'p> {
     pub host: &'a mut SourceHost<'s, 'p>,
@@ -395,9 +396,9 @@ impl SourceHost<'_, '_> {
                 registrations,
                 build: settled,
                 graph: Some(resolved.sources),
-                stored_handoffs: Vec::new(),
+                stored_handoffs: Arc::from([]),
                 bundled_store_key: None,
-                transitive_bundled_children: Vec::new(),
+                transitive_bundled_children: Arc::from([]),
             })?)
         })();
         self.in_defer_scope = previous_defer;
@@ -603,9 +604,9 @@ impl SourceHost<'_, '_> {
                     }],
                     build: settled,
                     graph: Some(graph),
-                    stored_handoffs: Vec::new(),
+                    stored_handoffs: Arc::from([]),
                     bundled_store_key: None,
-                    transitive_bundled_children: Vec::new(),
+                    transitive_bundled_children: Arc::from([]),
                 })?,
             ));
         }
@@ -736,6 +737,8 @@ impl SourceHost<'_, '_> {
                 }
                 stored_handoffs.push(((handoff_purpose, handoff_target, digest), handoff));
             }
+            let stored_handoffs: Arc<[_]> = stored_handoffs.into();
+            let transitive_children: Arc<[_]> = transitive_children.into();
             if precompute_ok {
                 let record = std::sync::Arc::new(super::bundled_store::BundledStoreRecord {
                     declaration,
@@ -743,8 +746,8 @@ impl SourceHost<'_, '_> {
                     source_requests,
                     evaluated: settled.evaluated().clone(),
                     inputs: settled.inputs().clone(),
-                    stored_handoffs: stored_handoffs.clone(),
-                    transitive_children: transitive_children.clone(),
+                    stored_handoffs: Arc::clone(&stored_handoffs),
+                    transitive_children: Arc::clone(&transitive_children),
                 });
                 super::bundled_store::store_record(key, record);
                 if !self.keep_live_bundled_builds {
@@ -770,6 +773,24 @@ impl SourceHost<'_, '_> {
                     );
                 }
             }
+            return Ok(super::dependency_executions::SettledRef::Settled(
+                self.remember_settled(SettledSource {
+                    source: child,
+                    registrations: vec![SettledRegistration {
+                        network: backing.network.clone(),
+                        granted_programs: backing.programs.clone(),
+                        directories: backing.directories.clone(),
+                        delegated_filesystem: backing.delegated_filesystem.clone(),
+                        required_programs,
+                    }],
+                    declaration: declared,
+                    build: settled,
+                    graph: Some(graph),
+                    stored_handoffs,
+                    bundled_store_key: maybe_store_key,
+                    transitive_bundled_children: transitive_children,
+                })?,
+            ));
         }
 
         Ok(super::dependency_executions::SettledRef::Settled(
@@ -785,9 +806,9 @@ impl SourceHost<'_, '_> {
                 declaration: declared,
                 build: settled,
                 graph: Some(graph),
-                stored_handoffs,
+                stored_handoffs: stored_handoffs.into(),
                 bundled_store_key: maybe_store_key,
-                transitive_bundled_children: transitive_children,
+                transitive_bundled_children: transitive_children.into(),
             })?,
         ))
     }

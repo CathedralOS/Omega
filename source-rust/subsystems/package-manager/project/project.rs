@@ -643,9 +643,9 @@ impl SourceHost<'_, '_> {
                 registrations,
                 build: settled,
                 graph: None,
-                stored_handoffs: Vec::new(),
+                stored_handoffs: Arc::from([]),
                 bundled_store_key: None,
-                transitive_bundled_children: Vec::new(),
+                transitive_bundled_children: Arc::from([]),
             })?;
         }
         Ok(())
@@ -1607,58 +1607,66 @@ fn open_products_with_scoped(
             let graph_targets = decisions
                 .into_iter()
                 .map(|(target, decision)| {
-                    let result = decision.and_then(|accepted| {
-                        let inputs = loop {
-                            let sources = services::HandoffSources {
-                                profile,
-                                settled: &settled,
-                                settled_by_identity: &settled_by_identity,
-                                accepted,
-                                timings,
+                    let result = decision
+                        .and_then(|accepted| {
+                            let inputs = loop {
+                                let sources = services::HandoffSources {
+                                    profile,
+                                    settled: &settled,
+                                    settled_by_identity: &settled_by_identity,
+                                    accepted,
+                                    timings,
+                                };
+                                let mut dependencies = sources.deployment_products(&root, target);
+                                let resolved_inputs = sources
+                                    .validate_dependencies(&root, target, &mut dependencies)
+                                    .and_then(|()| {
+                                        sources.dependency_inputs(
+                                            &root,
+                                            DependencyPurpose::Product,
+                                            target,
+                                            &mut dependencies,
+                                        )
+                                    });
+                                match resolved_inputs {
+                                    Ok(inputs) => break inputs,
+                                    Err(services::HandoffFailure::Compile(failure)) => {
+                                        return Err(error(failure.into()));
+                                    }
+                                    Err(services::HandoffFailure::NeedsLiveBuild(index)) => {
+                                        let child = &mut settled[index];
+                                        let bundled_store_key =
+                                            child.bundled_store_key.ok_or_else(|| {
+                                                error(
+                                                    "missing bundled Build context"
+                                                        .to_owned()
+                                                        .into(),
+                                                )
+                                            })?;
+                                        let context = BundledBuildContext {
+                                            source: child.source.clone(),
+                                            bundled_store_key,
+                                            profile,
+                                            staged,
+                                            diagnostic_sink: root_inputs.diagnostic_sink,
+                                        };
+                                        child.build = materialize_bundled_live_build(
+                                            &context,
+                                            &child.build,
+                                            &mut session,
+                                        )
+                                        .map_err(|failure| error(failure.into()))?;
+                                    }
+                                }
                             };
-                            let mut dependencies = sources.deployment_products(&root, target);
-                            let resolved_inputs = sources
-                                .validate_dependencies(&root, target, &mut dependencies)
-                                .and_then(|()| {
-                                    sources.dependency_inputs(
-                                        &root,
-                                        DependencyPurpose::Product,
-                                        target,
-                                        &mut dependencies,
-                                    )
-                                });
-                            match resolved_inputs {
-                                Ok(inputs) => break inputs,
-                                Err(services::HandoffFailure::Compile(failure)) => {
-                                    return Err(error(failure.into()));
-                                }
-                                Err(services::HandoffFailure::NeedsLiveBuild(index)) => {
-                                    let child = &mut settled[index];
-                                    let bundled_store_key =
-                                        child.bundled_store_key.ok_or_else(|| {
-                                            error("missing bundled Build context".to_owned().into())
-                                        })?;
-                                    let context = BundledBuildContext {
-                                        source: child.source.clone(),
-                                        bundled_store_key,
-                                        profile,
-                                        staged,
-                                        diagnostic_sink: root_inputs.diagnostic_sink,
-                                    };
-                                    child.build = materialize_bundled_live_build(
-                                        &context,
-                                        &child.build,
-                                        &mut session,
-                                    )
-                                    .map_err(|failure| error(failure.into()))?;
-                                }
-                            }
-                        };
-                        Ok(GraphProduct {
-                            inputs,
-                            dependency_validation: root.evaluated().dependency_validation.clone(),
+                            Ok(GraphProduct {
+                                inputs,
+                                dependency_validation: Arc::from(
+                                    root.evaluated().dependency_validation.as_slice(),
+                                ),
+                            })
                         })
-                    });
+                        .map_err(Arc::from);
                     (target, result)
                 })
                 .collect();

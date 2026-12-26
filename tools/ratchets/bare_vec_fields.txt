@@ -1453,7 +1453,6 @@
 1 source-rust/subsystems/interpreter/memory/references/aggregate_views.rs
 1 source-rust/subsystems/interpreter/memory/references/entry_returns.rs
 1 source-rust/subsystems/interpreter/memory/references/placed/placed.rs
-1 source-rust/subsystems/package-manager/dependencies/compiler_input.rs
 2 source-rust/subsystems/package-manager/dependencies/declarations/dependencies/read/projection/calls.rs
 1 source-rust/subsystems/package-manager/dependencies/declarations/dependencies/read/projection/projection.rs
 1 source-rust/subsystems/package-manager/dependencies/declarations/dependencies/read/read.rs
@@ -1475,7 +1474,7 @@
 2 source-rust/subsystems/package-manager/lockfile/lockfile.rs
 1 source-rust/subsystems/package-manager/lockfile/occurrences.rs
 2 source-rust/subsystems/package-manager/lockfile/publication/transaction.rs
-6 source-rust/subsystems/package-manager/project/bundled_store.rs
+4 source-rust/subsystems/package-manager/project/bundled_store.rs
 3 source-rust/subsystems/package-manager/project/dependency_executions.rs
 12 source-rust/subsystems/package-manager/project/project.rs
 6 source-rust/subsystems/package-manager/project/services.rs

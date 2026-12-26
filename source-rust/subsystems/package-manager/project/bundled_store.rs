@@ -141,11 +141,13 @@ pub(super) struct BundledStoreRecord {
     pub(super) source_requests: Vec<BuildRequest>,
     pub(super) evaluated: EvaluatedBuild,
     pub(super) inputs: PackageCompilationInputs,
-    pub(super) stored_handoffs: Vec<(
-        (DependencyPurpose, TargetProfile, [u8; 32]),
-        PackageBuildHandoff,
-    )>,
-    pub(super) transitive_children: Vec<StoredBundledChild>,
+    pub(super) stored_handoffs: Arc<
+        [(
+            (DependencyPurpose, TargetProfile, [u8; 32]),
+            PackageBuildHandoff,
+        )],
+    >,
+    pub(super) transitive_children: Arc<[StoredBundledChild]>,
 }
 
 /// Flat sorted table of in-process retained bundled records keyed by store digest.
@@ -273,7 +275,7 @@ pub(super) fn restore_bundled_into_host(
     // Stage every transitive grandchild before mutating `host.settled` so any
     // validation mismatch falls back cleanly without leaving partial state.
     let mut pending_grandchildren: Vec<SettledSource> = Vec::new();
-    for grandchild in &record.transitive_children {
+    for grandchild in record.transitive_children.iter() {
         if grandchild.store_key == key {
             return Ok(None);
         }
@@ -663,9 +665,12 @@ mod product_tests {
         let mut records = retained_records().lock().unwrap();
         assert!(!records.entries.is_empty());
         for (_, record) in &mut records.entries {
-            for ((_, _, digest), _) in &mut Arc::make_mut(record).stored_handoffs {
+            let record_mut = Arc::make_mut(record);
+            let mut handoffs = record_mut.stored_handoffs.to_vec();
+            for ((_, _, digest), _) in &mut handoffs {
                 digest[0] ^= 1;
             }
+            record_mut.stored_handoffs = handoffs.into();
         }
         drop(records);
         open("portable");

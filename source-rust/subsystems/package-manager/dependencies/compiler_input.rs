@@ -9,8 +9,8 @@ use package_compilation::{
 pub(crate) struct PackageCompilationScope<'closure> {
     closure: &'closure ResolvedPackageSourceClosure,
     root: &'closure crate::declarations::PackageKey,
-    reachable_mask: Vec<bool>, // Indexed by `closure.graph().packages()` slot.
-    reachable: Vec<crate::declarations::PackageKey>, // Sorted; includes Product edges from all nodes and Build edges from `root` only.
+    reachable_mask: std::sync::Arc<[bool]>, // Indexed by `closure.graph().packages()` slot.
+    reachable: std::sync::Arc<[crate::declarations::PackageKey]>, // Sorted; includes Product edges from all nodes and Build edges from `root` only.
 }
 
 impl<'closure> PackageCompilationScope<'closure> {
@@ -29,8 +29,8 @@ impl<'closure> PackageCompilationScope<'closure> {
         Self {
             closure,
             root,
-            reachable_mask,
-            reachable,
+            reachable_mask: reachable_mask.into(),
+            reachable: reachable.into(),
         }
     }
 

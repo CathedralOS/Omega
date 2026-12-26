@@ -40,16 +40,16 @@ pub fn discover_check_root(directory: &Path) -> Result<PathBuf, String> {
 /// Package dependency closure for one target without parsing Product `.omg` files.
 pub struct GraphProduct {
     pub inputs: package_compilation::PackageCompilationInputs,
-    pub dependency_validation: Vec<project_build::build_execution::DependencyValidationSubject>,
+    pub dependency_validation: Arc<[project_build::build_execution::DependencyValidationSubject]>,
 }
 
 /// Per-target dependency graph results for one Build root.
-pub struct ProjectGraph(pub Vec<(TargetProfile, Result<GraphProduct, Vec<Diagnostic>>)>);
+pub struct ProjectGraph(pub Arc<[(TargetProfile, Result<GraphProduct, Arc<[Diagnostic]>>)]>);
 
 /// One Build root and its resolved package dependency graph across the requested targets.
 pub struct GraphSubject {
     pub entry: PathBuf,
-    pub targets: Result<ProjectGraph, Vec<Diagnostic>>,
+    pub targets: Result<ProjectGraph, Arc<[Diagnostic]>>,
 }
 
 /// Evaluate a Build root and resolve its package dependency closures without parsing
@@ -80,23 +80,28 @@ pub fn open_graph_subjects<'a>(
         OpenedRoot::Product(products, _) => {
             let mut entries = Vec::with_capacity(profiles.len());
             for &target in profiles {
-                let result = products.settle_rechecks(target).and_then(|_| {
-                    let product = products.select(target)?;
-                    let inputs = product.package_inputs().cloned().ok_or_else(|| {
-                        vec![Diagnostic::error("no package inputs").with_refusal_kind(
-                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
-                        )]
-                    })?;
-                    Ok(GraphProduct {
-                        inputs,
-                        dependency_validation: product.evaluated().dependency_validation.clone(),
+                let result = products
+                    .settle_rechecks(target)
+                    .and_then(|_| {
+                        let product = products.select(target)?;
+                        let inputs = product.package_inputs().cloned().ok_or_else(|| {
+                            vec![Diagnostic::error("no package inputs").with_refusal_kind(
+                                diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                            )]
+                        })?;
+                        Ok(GraphProduct {
+                            inputs,
+                            dependency_validation: Arc::from(
+                                product.evaluated().dependency_validation.as_slice(),
+                            ),
+                        })
                     })
-                });
+                    .map_err(Arc::from);
                 entries.push((target, result));
             }
             Ok(vec![GraphSubject {
                 entry: root.to_path_buf(),
-                targets: Ok(ProjectGraph(entries)),
+                targets: Ok(ProjectGraph(entries.into())),
             }])
         }
         OpenedRoot::Catalog(_) => Err(vec![
@@ -210,7 +215,7 @@ pub fn open_check_subjects<'a>(
             }
             let captured = Arc::new(LocalWorkspaceMembers {
                 catalog: catalog.source_capture().clone(),
-                members,
+                members: members.into(),
             });
             (None, Some((roster.members.clone(), captured)))
         }

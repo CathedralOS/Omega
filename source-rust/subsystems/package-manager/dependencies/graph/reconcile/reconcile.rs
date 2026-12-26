@@ -62,7 +62,7 @@ struct AcceptedPackage {
     custody: PackageSourceCustody,
     depth: usize,
     dependencies: Vec<ResolvedDependency>,
-    dependency_target_indices: Vec<u32>,
+    dependency_target_indices: std::sync::Arc<[u32]>,
     primary_origins: Vec<CustodyOrigin>,
     conflicting_custodies: Vec<ObservedCustody>,
 }
@@ -141,7 +141,7 @@ pub(crate) fn begin_source_closure<E>(
         custody: root,
         depth: 0,
         dependencies: Vec::new(),
-        dependency_target_indices: Vec::new(),
+        dependency_target_indices: std::sync::Arc::from([]),
         primary_origins: vec![CustodyOrigin::Root],
         conflicting_custodies: Vec::new(),
     }];
@@ -551,7 +551,7 @@ impl RequesterResolution {
                         custody: selected.custody,
                         depth: selected.depth,
                         dependencies: Vec::new(),
-                        dependency_target_indices: Vec::new(),
+                        dependency_target_indices: std::sync::Arc::from([]),
                         primary_origins: vec![origin],
                         conflicting_custodies: Vec::new(),
                     });
@@ -563,7 +563,7 @@ impl RequesterResolution {
         }
         let requester_package = &mut self.traversal.packages[self.requester_index];
         requester_package.dependencies = resolved;
-        requester_package.dependency_target_indices = dependency_target_indices;
+        requester_package.dependency_target_indices = dependency_target_indices.into();
         Ok(self.traversal)
     }
 }
@@ -634,7 +634,7 @@ fn build_reverse_adjacency(packages: &[AcceptedPackage]) -> Vec<Vec<u32>> {
     let mut reverse = vec![Vec::new(); packages.len()];
     for (requester_index, package) in packages.iter().enumerate() {
         let requester_u32 = requester_index as u32;
-        for &target_u32 in &package.dependency_target_indices {
+        for &target_u32 in package.dependency_target_indices.iter() {
             reverse[target_u32 as usize].push(requester_u32);
         }
     }
