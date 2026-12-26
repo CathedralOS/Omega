@@ -433,9 +433,10 @@ machine exec_op_payload(
         62u8 -> {
             let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-            transition pid.status == |codec|::CODEC_OK && pl.found && has_sres && pl.binding.kind != |st|::PLACE_SCALAR_REFERENCE {
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 50u8 }),
-                true -> {
+            transition {
+                pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 50u8 }),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, false, sres_id, sres_ty),
+                _ -> {
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, pl.binding.path);
                     let item_value: |vals|::ScalarVal = match cell.found {
                         true -> cell.val,
@@ -450,12 +451,12 @@ machine exec_op_payload(
         },
         89u8 -> {
             let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+            mutable pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
-                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, sres_id, sres_ty),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, sres_id, sres_ty),
                 _ -> {
-                    let pr: |paths|::PathRead = |paths|::eval_structural_path(reader, semantic, stypes, vm, pl.binding.type_id);
+                    let pr: |paths|::PathRead = |paths|::eval_place_path(reader, semantic, stypes, vm, @mutable pl.binding);
                     transition pr.status == |codec|::CODEC_OK {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
                         true -> {

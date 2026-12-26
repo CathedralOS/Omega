@@ -89,10 +89,11 @@ machine eval_path_segments_loop(
     vm: @|st|::InterpreterState,
     accumulator: |st|::PathKey,
     cur_type: u64,
-    element_view: bool8,
+    origin: @mutable |st|::PlaceBinding,
     remaining: u64
 ) -> PathRead
     terminates by remaining {
+    let element_view: bool8 = origin.kind == |st|::PLACE_ELEM_VIEW && accumulator.len == 0;
     transition {
         !|st|::path_is_valid(@accumulator) -> PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -128,7 +129,7 @@ machine eval_path_segments_loop(
                                         false -> |idx|::lookup_elem_target_type(stypes, cur_type)
                                     };
                                     let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, index.val.lo);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, false, remaining - 1u64)
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, origin, remaining - 1u64)
                                 }
                             }
                         },
@@ -139,11 +140,18 @@ machine eval_path_segments_loop(
                                     let base_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 8u64);
                                     let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, accumulator, dec.value.field_index);
                                     let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, false, remaining - 1u64)
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, origin, remaining - 1u64)
                                 },
-                                3u8 -> {
+                                |places|::SEG_REFERENT -> {
                                     let next_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 1u64);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, next_ty, false, remaining - 1u64)
+                                    // A top-level reference already names its home. A
+                                    // stored reference redirects the rest of the path
+                                    // to the loan captured by the constructor.
+                                    transition {
+                                        accumulator.len == 0 -> eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, next_ty, origin, remaining - 1u64),
+                                        !follow_shared_loan(vm, stypes, origin, accumulator, cur_type) -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                        _ -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), next_ty, origin, remaining - 1u64)
+                                    }
                                 },
                                 // Concrete storage path evaluation cannot ignore FixedByteRange (4),
                                 // RepresentationView (8), or AllElements (10) without aliasing an ancestor.
@@ -154,7 +162,7 @@ machine eval_path_segments_loop(
                                     },
                                 7u8 -> {
                                     let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_CASE, dec.value.u64_a);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, false, remaining - 1u64)
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, origin, remaining - 1u64)
                                 },
                                 8u8 -> PathRead {
                                         status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -186,6 +194,44 @@ machine eval_structural_path(
     vm: @|st|::InterpreterState,
     start_type: u64
 ) -> PathRead {
+    mutable origin: |st|::PlaceBinding = |st|::empty_place();
+    origin.type_id = start_type;
+    eval_place_path(reader, semantic, stypes, vm, @mutable origin)
+}
+
+machine follow_shared_loan(
+    vm: @|st|::InterpreterState,
+    stypes: @[|structural|::StructuralRow],
+    origin: @mutable |st|::PlaceBinding,
+    relative: |st|::PathKey,
+    reference: u64
+) -> bool8 {
+    let target: u64 = shared_referent(stypes, reference);
+    let path: |st|::PathKey = |st|::path_concat_loop(origin.path, relative, 0);
+    transition {
+        origin.kind != |st|::PLACE_HOME || target == 0 || !|st|::path_is_valid(@path) -> false,
+        _ -> {
+            let loan: |st|::PlaceLookupResult = |st|::byte_field_get(vm, origin.root_id, path);
+            transition {
+                !loan.found || loan.binding.kind != |st|::PLACE_HOME || loan.binding.type_id != target -> false,
+                loan.binding.access != |tags|::ACCESS_SHARED_BORROW || loan.binding.layout.writable || loan.binding.root_id == 0 -> false,
+                _ -> {
+                    $origin = loan.binding;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine eval_place_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    origin: @mutable |st|::PlaceBinding
+) -> PathRead {
+    let start_type: u64 = origin.type_id;
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     transition {
         count.status != |codec|::CODEC_OK || count.value as u64 > |st|::MAX_PATH_DEPTH ->
@@ -202,7 +248,7 @@ machine eval_structural_path(
                 path: |st|::empty_path(),
                 type_id: start_type
             },
-        _ -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, false, count.value as u64)
+        _ -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, origin, count.value as u64)
     }
 }
 
@@ -357,10 +403,7 @@ machine eval_canonical_path_general(
                         transition field < vm.field_map_count && field < meta_ro.length {
                             false -> invalid,
                             true -> {
-                                let child: u64 = match meta_ro[field].target_type != 0 {
-                                    true -> meta_ro[field].target_type,
-                                    false -> meta_ro[field].shared_byte_type
-                                };
+                                let child: u64 = |st|::field_place_type(@meta_ro[field]);
                                 let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_FIELD, meta_ro[field].identity as u64);
                                 match child != 0 {
                                     true -> project(stypes, vm, meta_ro, place, segments, index + 1, next, child, 0, saw_case, leaf, expected),
@@ -581,10 +624,13 @@ machine read_argument_into(
                 source.path_length > |st|::MAX_PATH_DEPTH || (policy.whole && count.value != 0) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 direct && count.value == 0 && (result.kind != |st|::PLACE_HOME || result.path.len == 0) -> bind_argument(result, request.value),
                 _ -> {
-                    let pr: PathRead = eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), result.type_id, result.kind == |st|::PLACE_ELEM_VIEW, source.path_length);
-                    match pr.status == |codec|::CODEC_OK {
-                        false -> pr.status,
-                        true -> project_argument(stypes, vm, result, pr, source.path_length, request.value, direct, copy_descriptor)
+                    let start_type: u64 = result.type_id;
+                    let pr: PathRead = eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, result, source.path_length);
+                    let permitted: bool8 = direct && permits_argument(result.access, request.value);
+                    transition {
+                        pr.status != |codec|::CODEC_OK -> pr.status,
+                        !permitted && !copy_descriptor -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        _ -> project_argument(stypes, vm, result, pr, source.path_length, request.value, permitted, copy_descriptor)
                     }
                 }
             }
@@ -608,7 +654,7 @@ machine project_argument(
     match |eng|::project_view(vm, stypes, $result, selected.path) {
         |eng|::ViewProjection::Invalid -> invalid,
         |eng|::ViewProjection::Inline { path } ->
-            transition {
+            match {
                 !direct && segments == 0 && result.kind == |st|::PLACE_HOME && shared_referent(stypes, result.type_id) != 0 ->
                     bind_argument(result, |tags|::ACCESS_SHARED_BORROW),
                 !direct -> invalid,
