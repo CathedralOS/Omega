@@ -192,6 +192,12 @@ fn sweep_visits_each_present_identity_once_across_gaps_and_extremes() {
         };
         assert_eq!(identity_cells(&rows, identity).count(), expected);
     }
+    let live = [0, 1, 2, 799, 801, u64::MAX].into_iter().collect();
+    retain_rooted(&mut rows, &live);
+    assert_eq!(rows.len(), 512);
+    assert_eq!(identity_cells(&rows, 1).count(), 256);
+    assert_eq!(identity_cells(&rows, 800).count(), 0);
+    assert_eq!(identity_cells(&rows, u64::MAX).count(), 256);
     retain_rooted(&mut rows, &crate::SortedIdSet::new());
     assert!(rows.is_empty());
 }

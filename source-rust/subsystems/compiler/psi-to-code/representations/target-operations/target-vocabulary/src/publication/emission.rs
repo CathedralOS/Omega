@@ -29,8 +29,11 @@ pub struct EmissionFunctionFacts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmissionOperationProvenance {
     pub operation: Option<OperationId>,
-    pub boundary: Option<(
+    // The admitted invocation can belong to an inlined callee. The
+    // operation above always identifies its occurrence in the final body.
+    pub admitted_boundary: Option<(
         semantic_vocabulary::BoundaryMachineId,
+        MachineId,
         semantic_vocabulary::InvocationSite,
     )>,
 }

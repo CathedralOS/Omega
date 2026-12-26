@@ -11,7 +11,7 @@ use crate::engine::execution::TerminalExecution;
 
 impl TerminalExecution<'_> {
     pub(crate) fn select_operation_projections<'op>(
-        &self,
+        &mut self,
         operation: &'op Operation,
     ) -> Result<std::borrow::Cow<'op, Operation>, TerminalInterpretError> {
         use std::borrow::Cow;
@@ -162,6 +162,12 @@ impl TerminalExecution<'_> {
                 };
                 for segment in path {
                     match segment {
+                        StructuralPathSegment::FixedIndex(_)
+                            if self.core_residents.has_elements() =>
+                        {
+                            needs_projection = true;
+                            return;
+                        }
                         StructuralPathSegment::RuntimeIndex { .. }
                         | StructuralPathSegment::Case(_) => {
                             needs_projection = true;
@@ -216,6 +222,14 @@ impl TerminalExecution<'_> {
                         )?;
                         path[position] = StructuralPathSegment::FixedIndex(element);
                     }
+                    StructuralPathSegment::FixedIndex(element) => {
+                        let prefix = if indexed_root.is_some() {
+                            &paths.as_ref().ok_or_else(malformed)?[operand][..position]
+                        } else {
+                            &projection.path[..position]
+                        };
+                        self.prepare_fixed_view_index(projection.root, prefix, *element)?;
+                    }
                     StructuralPathSegment::Case(case) => {
                         // Preserve index-error precedence across all operands.
                         cases = cases.and_then(|()| {
@@ -229,7 +243,6 @@ impl TerminalExecution<'_> {
                     }
                     StructuralPathSegment::AllElements
                     | StructuralPathSegment::Field(_)
-                    | StructuralPathSegment::FixedIndex(_)
                     | StructuralPathSegment::FixedRange { .. }
                     | StructuralPathSegment::RepresentationView { .. }
                     | StructuralPathSegment::Referent => {}
@@ -244,8 +257,57 @@ impl TerminalExecution<'_> {
         })
     }
 
+    // Prepare the borrowed row before an operation can resolve a field,
+    // nested index, case guard or reference through it. Plain arrays and
+    // byte-backed views keep their usual projection paths.
+    fn prepare_fixed_view_index(
+        &mut self,
+        root: semantic_vocabulary::PlaceId,
+        prefix: &[StructuralPathSegment],
+        index: u64,
+    ) -> Result<(), TerminalInterpretError> {
+        if !self.core_residents.has_elements() {
+            return Ok(());
+        }
+        let view = if prefix.is_empty() {
+            let Some(view) = self.element_view_values.get(&root) else {
+                return Ok(());
+            };
+            view
+        } else {
+            let ty = resolve_structural_path_type(
+                &self.structural_types(),
+                self.live_structural_type(root)?,
+                prefix,
+            )?;
+            if !matches!(
+                self.structural_declaration(ty)?.shape,
+                StructuralTypeShape::ElementView { .. }
+            ) {
+                return Ok(());
+            }
+            let resolved =
+                self.resolve_live_projection(root, prefix, StructuralAccess::SharedBorrow)?;
+            self.element_view_at_resolved_home(&resolved)?
+        };
+        if let Some((sequence, position)) =
+            view.pending_resident(usize::try_from(index).map_err(|_| malformed())?)
+        {
+            self.materialize_resident_element(sequence, position)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn needs_index_selection(&self, path: &[StructuralPathSegment]) -> bool {
+        path.iter().any(|segment| {
+            segment.runtime_index().is_some()
+                || (self.core_residents.has_elements()
+                    && matches!(segment, StructuralPathSegment::FixedIndex(_)))
+        })
+    }
+
     pub(crate) fn select_runtime_projection(
-        &self,
+        &mut self,
         root: semantic_vocabulary::PlaceId,
         root_type: semantic_vocabulary::StructuralTypeId,
         declared_path: &[StructuralPathSegment],
@@ -253,6 +315,9 @@ impl TerminalExecution<'_> {
     ) -> Result<(), TerminalInterpretError> {
         for position in 0..path.len() {
             let Some((index, _)) = path[position].runtime_index() else {
+                if let StructuralPathSegment::FixedIndex(element) = path[position] {
+                    self.prepare_fixed_view_index(root, &path[..position], element)?;
+                }
                 continue;
             };
             let element = self.select_runtime_index(
@@ -268,7 +333,7 @@ impl TerminalExecution<'_> {
     }
 
     fn select_runtime_index(
-        &self,
+        &mut self,
         root: semantic_vocabulary::PlaceId,
         root_type: semantic_vocabulary::StructuralTypeId,
         index: semantic_vocabulary::ValueId,
@@ -280,6 +345,7 @@ impl TerminalExecution<'_> {
         };
         let array =
             resolve_structural_path_type(&self.structural_types(), root_type, declared_prefix)?;
+        let mut element_view = None;
         let length = match self.structural_declaration(array)?.shape {
             StructuralTypeShape::FixedArray {
                 length: terminal_psi::ArrayExtent::Literal(length),
@@ -296,8 +362,9 @@ impl TerminalExecution<'_> {
                     access: StructuralAccess::SharedBorrow,
                 };
                 let selected = self.resolve_live_projection(root, &source.path, source.access)?;
-                u64::try_from(self.element_view_argument(&source, &selected)?.len())
-                    .map_err(|_| malformed())?
+                let view = self.element_view_argument(&source, &selected)?;
+                element_view = Some(view);
+                u64::try_from(view.len()).map_err(|_| malformed())?
             }
             StructuralTypeShape::ByteSequence(
                 terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
@@ -324,7 +391,14 @@ impl TerminalExecution<'_> {
             | StructuralTypeShape::AtomicCell(_)
             | StructuralTypeShape::TypeParameter => return Err(malformed()),
         };
-        terminal_semantics::runtime_index_selects(value, length).ok_or(malformed())
+        let selected =
+            terminal_semantics::runtime_index_selects(value, length).ok_or(malformed())?;
+        if let Some(view) = element_view
+            && let Some((sequence, position)) = view.pending_resident(selected as usize)
+        {
+            self.materialize_resident_element(sequence, position)?;
+        }
+        Ok(selected)
     }
 }
 #[cfg(test)]

@@ -105,19 +105,11 @@ impl BoundaryStorageInputs {
                 let end = usize::try_from(offset.checked_add(*length).ok_or(malformed())?)
                     .map_err(|_| malformed())?;
                 let view = execution.stored_byte_array_read_view(array, start, end)?;
-                ByteSequenceStorage::from_values(
-                    view.len(),
-                    (0..view.len()).map(|index| view.read(index)),
-                    execution.account.as_ref(),
-                )?
+                view.snapshot(execution.account.as_ref())?
             }
             ByteSequenceBinding::Representation(_) => {
                 let read = source.read_view(execution)?;
-                ByteSequenceStorage::from_values(
-                    read.len(),
-                    (0..read.len()).map(|index| read.read(index)),
-                    execution.account.as_ref(),
-                )?
+                read.snapshot(execution.account.as_ref())?
             }
             ByteSequenceBinding::MutableField { .. } | ByteSequenceBinding::MutableOwner { .. } => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(

@@ -338,7 +338,7 @@ impl BlockBindings {
 
     pub(in crate::instructions::terminators) fn prepare_cleanup_actions(
         &self,
-        execution: &TerminalExecution,
+        execution: &mut TerminalExecution,
         structural_arguments: &[StructuralArgument],
         actions: &[terminal_psi::TerminalAffineCleanupAction],
         exit: CleanupExit<'_>,

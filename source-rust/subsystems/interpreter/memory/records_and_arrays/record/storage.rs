@@ -887,6 +887,17 @@ impl ConstructorStorage {
         }
     }
 
+    pub(crate) fn stage_zeroed_elements(
+        &mut self,
+        home: StructuralRuntimePlace,
+        array_type: StructuralTypeId,
+    ) -> Result<(), TerminalInterpretError> {
+        self.array_initialization
+            .attach_account(self.account.as_ref());
+        self.array_initialization
+            .establish_zeroed_elements(home, array_type)
+    }
+
     pub(crate) fn stage_array(
         &mut self,
         execution: &TerminalExecution,

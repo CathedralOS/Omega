@@ -63,6 +63,63 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())
     }
 
+    pub(crate) fn prepare_resident_window(
+        &mut self,
+        view: &ElementView,
+    ) -> Result<(), TerminalInterpretError> {
+        if let ElementViewBacking::ProviderElements(elements) = &view.backing {
+            for position in view.window.clone() {
+                self.materialize_resident_element(elements.clone(), position)?;
+            }
+        }
+        Ok(())
+    }
+
+    // Host cursors observe completed results and borrowed entry storage with
+    // shared access. Only windows exposed to them need fully addressable rows.
+    pub(crate) fn prepare_observable_views(
+        &mut self,
+        result: Option<&crate::TerminalExecutionResult>,
+        returned: Option<&ElementView>,
+    ) -> Result<(), TerminalInterpretError> {
+        if let Some(view) = returned {
+            self.prepare_resident_window(view)?;
+        }
+        if !self.core_residents.has_elements() {
+            return Ok(());
+        }
+        let root = match result {
+            Some(crate::TerminalExecutionResult::Structural(returned)) => Some(&returned.value),
+            _ => None,
+        };
+        if root.is_none() && self.borrowed_entry_storage.is_empty() {
+            return Ok(());
+        }
+        let views = self
+            .structural_element_view_fields
+            .iter()
+            .filter_map(|(home, view)| {
+                if !matches!(view.backing, ElementViewBacking::ProviderElements(_)) {
+                    return None;
+                }
+                let contains = |value: &TerminalStructuralValue| {
+                    home.opaque_identity == value.opaque_identity
+                        && home.path.starts_with(&value.path)
+                };
+                (root.is_some_and(contains)
+                    || self
+                        .borrowed_entry_storage
+                        .iter()
+                        .any(|(_, _, value)| contains(value)))
+                .then(|| view.clone())
+            })
+            .collect::<Vec<_>>();
+        for view in views {
+            self.prepare_resident_window(&view)?;
+        }
+        Ok(())
+    }
+
     // Drop unrestricted byte/element views while keeping affine or claimed places live,
     // recording retired structural homes so dangling-reference checks can still identify them.
     pub(crate) fn retire_unrestricted_views(&mut self) {
@@ -1296,6 +1353,9 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
+        if let Some((sequence, position)) = view.pending_resident(index) {
+            self.materialize_resident_element(sequence, position)?;
+        }
         match &view.backing {
             ElementViewBacking::SharedAggregate(_) => return Err(malformed()),
             ElementViewBacking::ImmutableSequence(_) => return Err(malformed()),
@@ -1429,6 +1489,12 @@ impl TerminalExecution<'_> {
         if view.len() != length || index >= length {
             return Err(malformed());
         }
+        let view = if let Some((sequence, position)) = view.pending_resident(index) {
+            self.materialize_resident_element(sequence, position)?;
+            self.element_view_argument(source, &value)?
+        } else {
+            view
+        };
         let element = self.read_element_view_scalar(view, index, path, result.scalar_type)?;
         self.values.insert(result.id, element)?;
         Ok(OperationFlow::Advance)
@@ -1527,6 +1593,9 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
+        // A fixed-array loan exposes the entire window without the view
+        // descriptor. Make all of its elements addressable before binding it.
+        self.prepare_resident_window(&view)?;
         let mut identity_cursor = self.local_structural_identities.cursor();
         let referent = self.mint_staged(&mut identity_cursor, referent_type)?;
         let loan = view

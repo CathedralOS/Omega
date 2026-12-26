@@ -801,6 +801,9 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.local_structural_identities.exposure_namespace,
             &mut self.last_park,
         )? {
+            if pending.park.is_none() {
+                self.prepare_observable_views(None, None)?;
+            }
             self.awaiting_effect = Some(Box::new(pending));
             Ok(OperationFlow::Yield(status))
         } else {

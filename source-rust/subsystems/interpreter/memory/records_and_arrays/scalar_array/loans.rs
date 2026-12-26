@@ -178,7 +178,11 @@ impl TerminalExecution<'_> {
                 &argument.path,
                 argument.access,
             )?;
-            if projected.view_tip.is_some() {
+            // Byte-backed arrays must keep their checked region through
+            // argument presentation. A structural array loan would discard
+            // its byte offset and look for nonexistent local scalar cells.
+            if projected.view_tip.is_some() || fixed_array_formal && projected.byte_region.is_some()
+            {
                 return Ok(None);
             }
             // Keep the established loan's backing and coordinates when
