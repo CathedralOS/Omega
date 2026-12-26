@@ -205,10 +205,10 @@
 3 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/legalization/source/invariant_block_parameters.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/legalization/source/source.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/publication.rs
-5 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/blocks/dominance/dominance.rs
+3 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/blocks/dominance/dominance.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/blocks/structural_case.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/calls/call_signature.rs
-19 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/control_flow.rs
+7 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/control_flow.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/references/projection.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/references/references.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/references/stored_calls.rs

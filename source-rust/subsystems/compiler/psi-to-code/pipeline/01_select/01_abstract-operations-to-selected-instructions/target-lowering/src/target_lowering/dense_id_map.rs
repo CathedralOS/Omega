@@ -877,27 +877,34 @@ impl<Id: NumericId, T: Clone> ScopedDenseIdMap<Id, T> {
         }
     }
 
-    pub(crate) fn capture_delta(&self, mark: usize) -> Vec<(Id, Option<T>)> {
-        if self.undo.len() == mark {
-            return Vec::new();
-        }
-        let mut delta = Vec::with_capacity(self.undo.len() - mark);
+    pub(crate) fn for_each_delta(&self, mark: usize, mut visit: impl FnMut(Id, Option<&T>)) {
         for &(id, _) in &self.undo[mark..] {
-            delta.push((id, self.inner.get(&id).cloned()));
+            visit(id, self.inner.get(&id));
         }
+    }
+
+    pub(crate) fn apply_entry(&mut self, id: Id, value: Option<&T>) {
+        match value {
+            Some(value) => {
+                self.insert(id, value.clone());
+            }
+            None => {
+                self.remove(&id);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_delta(&self, mark: usize) -> Vec<(Id, Option<T>)> {
+        let mut delta = Vec::with_capacity(self.undo.len() - mark);
+        self.for_each_delta(mark, |id, value| delta.push((id, value.cloned())));
         delta
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_delta(&mut self, delta: &[(Id, Option<T>)]) {
         for (id, value) in delta {
-            match value {
-                Some(value) => {
-                    self.insert(*id, value.clone());
-                }
-                None => {
-                    self.remove(id);
-                }
-            }
+            self.apply_entry(*id, value.as_ref());
         }
     }
 }
@@ -966,24 +973,31 @@ impl<Id: NumericId> ScopedIdSet<Id> {
         }
     }
 
-    pub(crate) fn capture_delta(&self, mark: usize) -> Vec<(Id, bool)> {
-        if self.undo.len() == mark {
-            return Vec::new();
-        }
-        let mut delta = Vec::with_capacity(self.undo.len() - mark);
+    pub(crate) fn for_each_delta(&self, mark: usize, mut visit: impl FnMut(Id, bool)) {
         for &(id, _) in &self.undo[mark..] {
-            delta.push((id, self.inner.contains(id)));
+            visit(id, self.inner.contains(id));
         }
+    }
+
+    pub(crate) fn apply_entry(&mut self, id: Id, present: bool) {
+        if present {
+            self.insert(id);
+        } else {
+            self.remove(id);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_delta(&self, mark: usize) -> Vec<(Id, bool)> {
+        let mut delta = Vec::with_capacity(self.undo.len() - mark);
+        self.for_each_delta(mark, |id, present| delta.push((id, present)));
         delta
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_delta(&mut self, delta: &[(Id, bool)]) {
         for &(id, present) in delta {
-            if present {
-                self.insert(id);
-            } else {
-                self.remove(id);
-            }
+            self.apply_entry(id, present);
         }
     }
 }

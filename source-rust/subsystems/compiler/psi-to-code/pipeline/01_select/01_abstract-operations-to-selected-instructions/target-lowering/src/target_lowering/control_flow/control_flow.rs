@@ -454,25 +454,31 @@ struct LiveCheckpoint {
     trivial_affine_locals: usize,
 }
 
-struct LiveBlockDelta<'a> {
-    structural_homes: Vec<(PlaceId, Option<LiveStructuralHome<'a>>)>,
-    integers: Vec<(ValueId, Option<KnownUnitInteger>)>,
-    booleans: Vec<(
+enum LiveDeltaEntry<'a> {
+    StructuralHome(PlaceId, Option<LiveStructuralHome<'a>>),
+    Integer(ValueId, Option<KnownUnitInteger>),
+    Boolean(
         ValueId,
         Option<(OperationId, bool, semantic_vocabulary::ScalarType)>,
-    )>,
-    scalar_homes: Vec<(ValueId, Option<TargetUnitScalarHomeRequirement>)>,
-    ieee_float_constants: Vec<(
+    ),
+    ScalarHome(ValueId, Option<TargetUnitScalarHomeRequirement>),
+    IeeeFloatConstant(
         ValueId,
         Option<(OperationId, semantic_vocabulary::IeeeFloatValue)>,
-    )>,
-    scalar_block_parameters: Vec<(ValueId, Option<target_operations::TargetScalarBlockValue>)>,
-    views: Vec<(PlaceId, Option<(OperationId, StructuralTypeId)>)>,
-    block_views: Vec<(PlaceId, bool)>,
-    address_joins: Vec<(PlaceId, bool)>,
-    owned_arrivals: Vec<(PlaceId, bool)>,
-    lengths: Vec<(ValueId, Option<terminal_psi::StructuralArgument>)>,
-    trivial_affine_locals: Vec<(PlaceId, Option<(OperationId, StructuralTypeId)>)>,
+    ),
+    ScalarBlockParameter(ValueId, Option<target_operations::TargetScalarBlockValue>),
+    View(PlaceId, Option<(OperationId, StructuralTypeId)>),
+    BlockView(PlaceId, bool),
+    AddressJoin(PlaceId, bool),
+    OwnedArrival(PlaceId, bool),
+    Length(ValueId, Option<terminal_psi::StructuralArgument>),
+    TrivialAffineLocal(PlaceId, Option<(OperationId, StructuralTypeId)>),
+}
+
+struct TrackedBlockEntry {
+    references: references::ReferenceStorageMap,
+    borrowed_sources: references::BorrowedSources,
+    retired_reference_roots: DenseIdSet<PlaceId>,
 }
 
 struct ReferenceBlockExit {
@@ -668,45 +674,102 @@ impl<'a> LiveDefinitions<'a> {
             .rollback(mark.trivial_affine_locals);
     }
 
-    fn capture_delta(&self, mark: LiveCheckpoint) -> LiveBlockDelta<'a> {
-        LiveBlockDelta {
-            structural_homes: self.structural_homes.capture_delta(mark.structural_homes),
-            integers: self.integers.capture_delta(mark.integers),
-            booleans: self.booleans.capture_delta(mark.booleans),
-            scalar_homes: self.scalar_homes.capture_delta(mark.scalar_homes),
-            ieee_float_constants: self
-                .ieee_float_constants
-                .capture_delta(mark.ieee_float_constants),
-            scalar_block_parameters: self
-                .scalar_block_parameters
-                .capture_delta(mark.scalar_block_parameters),
-            views: self.views.capture_delta(mark.views),
-            block_views: self.block_views.capture_delta(mark.block_views),
-            address_joins: self.address_joins.capture_delta(mark.address_joins),
-            owned_arrivals: self.owned_arrivals.capture_delta(mark.owned_arrivals),
-            lengths: self.lengths.capture_delta(mark.lengths),
-            trivial_affine_locals: self
-                .trivial_affine_locals
-                .capture_delta(mark.trivial_affine_locals),
-        }
+    fn capture_delta_into(
+        &self,
+        mark: LiveCheckpoint,
+        out: &mut Vec<LiveDeltaEntry<'a>>,
+    ) -> (u32, u32) {
+        let start = u32::try_from(out.len()).expect("live block delta arena fits in u32");
+        self.structural_homes
+            .for_each_delta(mark.structural_homes, |id, value| {
+                out.push(LiveDeltaEntry::StructuralHome(id, value.cloned()));
+            });
+        self.integers.for_each_delta(mark.integers, |id, value| {
+            out.push(LiveDeltaEntry::Integer(id, value.cloned()));
+        });
+        self.booleans.for_each_delta(mark.booleans, |id, value| {
+            out.push(LiveDeltaEntry::Boolean(id, value.copied()));
+        });
+        self.scalar_homes
+            .for_each_delta(mark.scalar_homes, |id, value| {
+                out.push(LiveDeltaEntry::ScalarHome(id, value.cloned()));
+            });
+        self.ieee_float_constants
+            .for_each_delta(mark.ieee_float_constants, |id, value| {
+                out.push(LiveDeltaEntry::IeeeFloatConstant(id, value.copied()));
+            });
+        self.scalar_block_parameters
+            .for_each_delta(mark.scalar_block_parameters, |id, value| {
+                out.push(LiveDeltaEntry::ScalarBlockParameter(id, value.cloned()));
+            });
+        self.views.for_each_delta(mark.views, |id, value| {
+            out.push(LiveDeltaEntry::View(id, value.copied()));
+        });
+        self.block_views
+            .for_each_delta(mark.block_views, |id, present| {
+                out.push(LiveDeltaEntry::BlockView(id, present));
+            });
+        self.address_joins
+            .for_each_delta(mark.address_joins, |id, present| {
+                out.push(LiveDeltaEntry::AddressJoin(id, present));
+            });
+        self.owned_arrivals
+            .for_each_delta(mark.owned_arrivals, |id, present| {
+                out.push(LiveDeltaEntry::OwnedArrival(id, present));
+            });
+        self.lengths.for_each_delta(mark.lengths, |id, value| {
+            out.push(LiveDeltaEntry::Length(id, value.cloned()));
+        });
+        self.trivial_affine_locals
+            .for_each_delta(mark.trivial_affine_locals, |id, value| {
+                out.push(LiveDeltaEntry::TrivialAffineLocal(id, value.copied()));
+            });
+        let end = u32::try_from(out.len()).expect("live block delta arena fits in u32");
+        (start, end)
     }
 
-    fn apply_delta(&mut self, delta: &LiveBlockDelta<'a>) {
-        self.structural_homes.apply_delta(&delta.structural_homes);
-        self.integers.apply_delta(&delta.integers);
-        self.booleans.apply_delta(&delta.booleans);
-        self.scalar_homes.apply_delta(&delta.scalar_homes);
-        self.ieee_float_constants
-            .apply_delta(&delta.ieee_float_constants);
-        self.scalar_block_parameters
-            .apply_delta(&delta.scalar_block_parameters);
-        self.views.apply_delta(&delta.views);
-        self.block_views.apply_delta(&delta.block_views);
-        self.address_joins.apply_delta(&delta.address_joins);
-        self.owned_arrivals.apply_delta(&delta.owned_arrivals);
-        self.lengths.apply_delta(&delta.lengths);
-        self.trivial_affine_locals
-            .apply_delta(&delta.trivial_affine_locals);
+    fn apply_delta_slice(&mut self, entries: &[LiveDeltaEntry<'a>]) {
+        for entry in entries {
+            match entry {
+                LiveDeltaEntry::StructuralHome(id, value) => {
+                    self.structural_homes.apply_entry(*id, value.as_ref());
+                }
+                LiveDeltaEntry::Integer(id, value) => {
+                    self.integers.apply_entry(*id, value.as_ref());
+                }
+                LiveDeltaEntry::Boolean(id, value) => {
+                    self.booleans.apply_entry(*id, value.as_ref());
+                }
+                LiveDeltaEntry::ScalarHome(id, value) => {
+                    self.scalar_homes.apply_entry(*id, value.as_ref());
+                }
+                LiveDeltaEntry::IeeeFloatConstant(id, value) => {
+                    self.ieee_float_constants.apply_entry(*id, value.as_ref());
+                }
+                LiveDeltaEntry::ScalarBlockParameter(id, value) => {
+                    self.scalar_block_parameters
+                        .apply_entry(*id, value.as_ref());
+                }
+                LiveDeltaEntry::View(id, value) => {
+                    self.views.apply_entry(*id, value.as_ref());
+                }
+                LiveDeltaEntry::BlockView(id, present) => {
+                    self.block_views.apply_entry(*id, *present);
+                }
+                LiveDeltaEntry::AddressJoin(id, present) => {
+                    self.address_joins.apply_entry(*id, *present);
+                }
+                LiveDeltaEntry::OwnedArrival(id, present) => {
+                    self.owned_arrivals.apply_entry(*id, *present);
+                }
+                LiveDeltaEntry::Length(id, value) => {
+                    self.lengths.apply_entry(*id, value.as_ref());
+                }
+                LiveDeltaEntry::TrivialAffineLocal(id, value) => {
+                    self.trivial_affine_locals.apply_entry(*id, value.as_ref());
+                }
+            }
+        }
     }
 
     fn capture_reference_exit(&mut self) -> ReferenceBlockExit {
@@ -1169,11 +1232,12 @@ pub(crate) fn lower(
     }
     let mut reference_exits: Vec<Option<ReferenceBlockExit>> =
         (0..entries.len()).map(|_| None).collect();
-    let mut block_deltas: Vec<Option<LiveBlockDelta<'_>>> = if dom_tree.has_backedge {
-        (0..entries.len()).map(|_| None).collect()
+    let mut block_delta_ranges: Vec<(u32, u32)> = if dom_tree.has_backedge {
+        vec![(0, 0); entries.len()]
     } else {
         Vec::new()
     };
+    let mut block_delta_entries: Vec<LiveDeltaEntry<'_>> = Vec::new();
     let mut track_entries = dom_tree.has_backedge;
     let saved_entry_state = if !track_entries {
         Some((
@@ -1183,18 +1247,8 @@ pub(crate) fn lower(
     } else {
         None
     };
-    let mut reference_entries = if track_entries {
-        vec![None; entries.len()]
-    } else {
-        Vec::new()
-    };
-    let mut borrowed_entries = if track_entries {
-        vec![None; entries.len()]
-    } else {
-        Vec::new()
-    };
-    let mut drained_entries = if track_entries {
-        vec![None; entries.len()]
+    let mut tracked_entries: Vec<Option<TrackedBlockEntry>> = if track_entries {
+        (0..entries.len()).map(|_| None).collect()
     } else {
         Vec::new()
     };
@@ -1261,7 +1315,7 @@ pub(crate) fn lower(
             let children = dom_tree.children(position);
             let mut unchanged = false;
             let arrival = if position == entry_position {
-                if track_entries && reference_entries[position].is_some() {
+                if track_entries && tracked_entries[position].is_some() {
                     unchanged = true;
                 }
                 None
@@ -1326,9 +1380,11 @@ pub(crate) fn lower(
                         .intersect_with(&other.retired_reference_roots);
                 }
                 if track_entries
-                    && reference_entries[position].as_ref() == Some(&arrival.references)
-                    && borrowed_entries[position].as_ref() == Some(&arrival.borrowed_sources)
-                    && drained_entries[position].as_ref() == Some(&arrival.retired_reference_roots)
+                    && tracked_entries[position].as_ref().is_some_and(|saved| {
+                        saved.references == arrival.references
+                            && saved.borrowed_sources == arrival.borrowed_sources
+                            && saved.retired_reference_roots == arrival.retired_reference_roots
+                    })
                 {
                     unchanged = true;
                     None
@@ -1339,8 +1395,10 @@ pub(crate) fn lower(
             if unchanged {
                 if !children.is_empty() {
                     let mark = live.checkpoint();
-                    if let Some(delta) = block_deltas.get(position).and_then(Option::as_ref) {
-                        live.apply_delta(delta);
+                    if let Some(&(start, end)) = block_delta_ranges.get(position)
+                        && start < end
+                    {
+                        live.apply_delta_slice(&block_delta_entries[start as usize..end as usize]);
                     }
                     dfs_stack.push(DomWalkStep::Exit(mark));
                     for &child in children.iter().rev() {
@@ -1358,9 +1416,11 @@ pub(crate) fn lower(
             live.reference_edge_exits.clear();
             changed = true;
             if track_entries {
-                reference_entries[position] = Some(live.references.clone());
-                borrowed_entries[position] = Some(live.borrowed_reference_sources.clone());
-                drained_entries[position] = Some(live.retired_reference_roots.clone());
+                tracked_entries[position] = Some(TrackedBlockEntry {
+                    references: live.references.clone(),
+                    borrowed_sources: live.borrowed_reference_sources.clone(),
+                    retired_reference_roots: live.retired_reference_roots.clone(),
+                });
             }
             if position != entry_position {
                 transfers::enter(&entries[position], &mut live);
@@ -1500,7 +1560,8 @@ pub(crate) fn lower(
                 reference_exits[position] = Some(live.capture_reference_exit());
             }
             if dom_tree.has_backedge && !children.is_empty() {
-                block_deltas[position] = Some(live.capture_delta(mark));
+                block_delta_ranges[position] =
+                    live.capture_delta_into(mark, &mut block_delta_entries);
             }
             if children.is_empty() {
                 live.rollback(mark);
@@ -1528,9 +1589,7 @@ pub(crate) fn lower(
             }
             live.retired_reference_roots = DenseIdSet::new();
             live.reference_edge_exits.clear();
-            reference_entries = vec![None; entries.len()];
-            borrowed_entries = vec![None; entries.len()];
-            drained_entries = vec![None; entries.len()];
+            tracked_entries = (0..entries.len()).map(|_| None).collect();
             for exit in &mut reference_exits {
                 *exit = None;
             }
@@ -1574,9 +1633,10 @@ pub(crate) fn lower(
                 references::merge_arrivals(function, &mut arrival.references, &other.references)?;
                 merge_borrowed_arrivals(&mut arrival.borrowed_sources, &other.borrowed_sources);
             }
-            if reference_entries[position].as_ref() != Some(&arrival.references)
-                || borrowed_entries[position].as_ref() != Some(&arrival.borrowed_sources)
-            {
+            if !tracked_entries[position].as_ref().is_some_and(|saved| {
+                saved.references == arrival.references
+                    && saved.borrowed_sources == arrival.borrowed_sources
+            }) {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
         }
