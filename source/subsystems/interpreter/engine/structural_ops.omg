@@ -817,12 +817,34 @@ machine exec_store_struct_field(
         true -> |wire|::read_u64(reader, semantic),
         false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
     };
-    let sa: |paths|::StructArgRead = match !has_result && fid.status == |codec|::CODEC_OK {
-        true -> |paths|::eval_structural_argument_with_access(reader, semantic, stypes, vm, |tags|::ACCESS_OWNED, true),
-        false -> |paths|::StructArgRead {
+    let whole: bool8 = fid.value == 0 && pr.path.len == 0 && pl.binding.path.len == 0;
+    let destination: |st|::IndexLookupResult = match whole && pl.found && pl.binding.access == |tags|::ACCESS_OWNED {
+        true -> |idx|::find_structural_row_loop(stypes, pl.binding.type_id, 0),
+        false -> |st|::IndexLookupResult { .. }
+    };
+    let write_only: bool8 = destination.found && destination.index < stypes.length && stypes[destination.index].header.shape.shape_tag == |stype|::TAG_REFERENCE
+        && stypes[destination.index].target_access == |tags|::ACCESS_WRITE_ONLY_BORROW;
+    let sa: |paths|::StructArgRead = match {
+        has_result || fid.status != |codec|::CODEC_OK ->
+            |paths|::StructArgRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 binding: |st|::empty_place()
-            }
+            },
+        write_only && destination.index < stypes.length -> move_write_only_descriptor(reader, semantic, vm, pid.value, stypes[destination.index].target_type),
+        // The store owns a whole value. A reference field can own a copy
+        // of a shared descriptor without owning the referenced storage.
+        _ ->
+            |paths|::read_argument(
+                reader,
+                semantic,
+                stypes,
+                vm,
+                |paths|::ArgumentPolicy {
+                    required_access: |tags|::ACCESS_OWNED,
+                    whole: true,
+                    constructor: !whole
+                }
+            )
     };
     transition sa.status == |codec|::CODEC_OK && pl.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 88u8 }),
@@ -845,12 +867,82 @@ machine exec_store_struct_field(
                     };
                     let depth: u64 = (pl.binding.path.len as u64) + (pr.path.len as u64);
                     let complete: bool8 = (parent.len as u64) == depth && (fid.value == 0 || target.len > parent.len);
-                    match complete && |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace) {
+                    let stored: bool8 = match {
+                        !complete -> false,
+                        sa.binding.access == |tags|::ACCESS_OWNED ->
+                            |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace),
+                        _ -> store_shared_field(vm, stypes, pl.binding.root_id, parent, pr.type_id, fid.value, sa.binding, replace)
+                    };
+                    match stored {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 89u8 })
                     }
                 }
             }
+        }
+    }
+}
+
+// The local receives the write-only reference itself. Move the descriptor
+// and keep the same access on its backing storage.
+machine move_write_only_descriptor(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    destination: u64,
+    target: u64
+) -> |paths|::StructArgRead {
+    let source: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let access: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    let value: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source.value);
+    let invalid: |paths|::StructArgRead = |paths|::StructArgRead {
+        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        binding: |st|::empty_place()
+    };
+    transition {
+        source.status != |codec|::CODEC_OK || access.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK -> invalid,
+        source.value == destination || count.value != 0 || access.value != |tags|::ACCESS_OWNED -> invalid,
+        !value.found || value.binding.kind != |st|::PLACE_HOME || value.binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW -> invalid,
+        target == 0 || target != value.binding.type_id || !|st|::frame_release_place(vm, source.value) -> invalid,
+        _ -> |paths|::StructArgRead { status: |codec|::CODEC_OK, binding: value.binding }
+    }
+}
+
+machine store_shared_field(
+    vm: @mutable |st|::InterpreterState,
+    stypes: @[|structural|::StructuralRow],
+    root: u64,
+    parent: |st|::PathKey,
+    owner: u64,
+    field: u64,
+    value: |st|::PlaceBinding,
+    replace: bool8
+) -> bool8 {
+    let record: u64 = |idx|::unwrap_ref_type_loop(stypes, owner, 8);
+    let selected: u64 = |st|::parent_case_id_ref(@parent);
+    let slot: u64 = match field != 0 {
+        true -> |paths|::declared_field_slot(vm, record, selected, field),
+        false -> |st|::MAX_U64
+    };
+    let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+    transition {
+        root == 0 || value.root_id == 0 || value.kind != |st|::PLACE_HOME || value.access != |tags|::ACCESS_SHARED_BORROW || value.layout.writable -> false,
+        field != 0 && (slot >= meta.length || meta[slot].target_type != value.type_id) -> false,
+        field == 0 && (parent.len == 0 || owner != value.type_id) -> false,
+        _ -> {
+            let path: |st|::PathKey = match slot < meta.length {
+                true -> |st|::path_append(parent, |st|::SEG_KIND_FIELD, meta[slot].identity as u64),
+                false -> parent
+            };
+            mutable loan: |st|::PlaceBinding = value;
+            loan.type_id = |paths|::shared_referent(stypes, value.type_id);
+            loan.type_id != 0 && (field == 0 || path.len > parent.len) && |st|::retire_payload(
+                vm,
+                |st|::Retirement::Subtree { root: root, prefix: path },
+                false,
+                replace
+            ) && |st|::byte_field_set_ref(vm, root, @path, @loan)
         }
     }
 }
