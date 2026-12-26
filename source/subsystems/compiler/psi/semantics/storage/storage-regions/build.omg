@@ -1,8 +1,0 @@
-use storage_regions_test.omg as test;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "storage_regions" };
-    _ = builder.tests.group::<|test|::StorageRegionsTests::run>();
-}

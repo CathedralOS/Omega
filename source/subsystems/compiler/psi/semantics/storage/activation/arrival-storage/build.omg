@@ -1,8 +1,0 @@
-use arrival_storage_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "psi_semantics_arrival_storage" };
-    _ = builder.tests.group::<|tests|::PsiSemanticsArrivalStorageTests::run>();
-}
