@@ -18,8 +18,8 @@ pub(super) struct ReloadSpanPlan {
 pub(crate) struct ReloadSpanSnapshot {
     units_mask: RegisterMask,
     views_mask: RegisterMask,
-    seen_units: Vec<bool>,
-    seen_views: Vec<bool>,
+    seen_units: register_model::RegisterUnitList,
+    seen_views: arena::CsrTable<u16>,
     reserved_mask: RegisterMask,
     model_units_fit_mask: bool,
 }
@@ -38,17 +38,14 @@ impl ReloadSpanSnapshot {
         });
         let mut units_mask = RegisterMask::EMPTY;
         let mut views_mask = RegisterMask::EMPTY;
-        let mut seen_units = Vec::new();
-        let mut seen_views = Vec::new();
+        let mut high_units: Vec<RegisterUnitId> = Vec::new();
+        let mut high_views: Vec<u16> = Vec::new();
         let mut mark_unit = |unit: RegisterUnitId| {
             let idx = usize::from(unit.0);
             if idx < RegisterMask::CAPACITY {
                 units_mask.set(idx);
             } else {
-                if idx >= seen_units.len() {
-                    seen_units.resize(idx + 1, false);
-                }
-                seen_units[idx] = true;
+                high_units.push(unit);
             }
         };
         let mut mark_view = |view: register_model::RegisterViewId| {
@@ -56,10 +53,7 @@ impl ReloadSpanSnapshot {
             if idx < RegisterMask::CAPACITY {
                 views_mask.set(idx);
             } else {
-                if idx >= seen_views.len() {
-                    seen_views.resize(idx + 1, false);
-                }
-                seen_views[idx] = true;
+                high_views.push(view.0);
             }
         };
         for register in &function.virtual_registers {
@@ -91,6 +85,30 @@ impl ReloadSpanSnapshot {
         }
         units_mask |= block_units_mask;
         views_mask |= block_views_mask;
+        let seen_units = if high_units.is_empty() {
+            register_model::RegisterUnitList::new()
+        } else {
+            register_model::RegisterUnitList::from_sorted_dedup(high_units)
+        };
+        let seen_views = if high_views.is_empty() {
+            arena::CsrBuilder::new(0)
+                .start_fill::<u16>()
+                .expect("empty view CSR")
+                .finish()
+                .expect("empty view CSR")
+        } else {
+            high_views.sort_unstable();
+            high_views.dedup();
+            let mut builder = arena::CsrBuilder::new(1);
+            for _ in &high_views {
+                builder.count(0).expect("high view count fits in u32");
+            }
+            let mut fill = builder.start_fill::<u16>().expect("high view CSR offsets");
+            for &view in &high_views {
+                fill.push(0, view).expect("high view CSR scatter");
+            }
+            fill.finish().expect("high view CSR fill")
+        };
         let mut reserved_mask = RegisterMask::EMPTY;
         for &unit in environment.reservations().reserved_units() {
             if (unit.0 as usize) < RegisterMask::CAPACITY {
@@ -210,8 +228,8 @@ pub(super) fn plan_reload_spans_with_snapshot(
                     }
                 }
             }
-            for (idx, &seen) in snapshot.seen_views.iter().enumerate() {
-                if seen && let Some(view) = model.views.get(idx) {
+            for &view_id in snapshot.seen_views.items() {
+                if let Some(view) = model.views.get(usize::from(view_id)) {
                     for &unit in view.units.iter().chain(&view.write_units) {
                         pinned_mask.set(usize::from(unit.0));
                     }
@@ -222,11 +240,7 @@ pub(super) fn plan_reload_spans_with_snapshot(
             for bit in units_mask.iter_ones() {
                 implicit_use_units.push(RegisterUnitId(bit));
             }
-            for (idx, &seen) in snapshot.seen_units.iter().enumerate() {
-                if seen && let Ok(id) = u16::try_from(idx) {
-                    implicit_use_units.push(RegisterUnitId(id));
-                }
-            }
+            implicit_use_units.extend(snapshot.seen_units);
             if !high_units_buf.is_empty() {
                 implicit_use_units.extend_from_slice(&high_units_buf);
                 implicit_use_units.sort_unstable();
@@ -247,8 +261,8 @@ pub(super) fn plan_reload_spans_with_snapshot(
             for bit in pinned_mask.iter_ones() {
                 pinned_units.push(RegisterUnitId(bit));
             }
-            for (idx, &seen) in snapshot.seen_views.iter().enumerate() {
-                if seen && let Some(view) = model.views.get(idx) {
+            for &view_id in snapshot.seen_views.items() {
+                if let Some(view) = model.views.get(usize::from(view_id)) {
                     for &unit in view.units.iter().chain(&view.write_units) {
                         pinned_units.push(unit);
                     }

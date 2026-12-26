@@ -226,34 +226,24 @@ type Callees<'batch> = Option<(
 #[derive(Default)]
 pub(super) struct SingleFunctionRecoveryScratch {
     home_reuse: FunctionHomeReuse,
-    batch_indices: Vec<Option<BatchFunctionIndex>>,
     batch_index_scratch: super::candidates::BatchFunctionIndexScratch,
     reanalysis_scratch: selected_instruction_analyses::ReanalysisScratch,
-    rosters: Vec<Option<FunctionRoster>>,
     cold_split_state:
         crate::allocation::runtime_spill_and_split::cold_call_split::ColdCallSplitState,
     slot_reuse_scratch: crate::allocation::rewrites::runtime_spill::slot::BatchSlotReuseScratch,
     constants: crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch,
     pending_remats:
         crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch,
-    claimed_shared_slots: Vec<selected_instructions::LocalStorageSlotId>,
-    focus: Vec<VirtualRegisterId>,
 }
 
 impl SingleFunctionRecoveryScratch {
     fn reset_for_pass(&mut self, ipra: bool, post_coloring_coalescing: bool) {
         self.home_reuse
             .reset_for_single_function(ipra, post_coloring_coalescing);
-        for index in self.batch_indices.drain(..).flatten() {
-            self.batch_index_scratch.recycle(index);
-        }
-        self.rosters.clear();
         self.cold_split_state.clear_for_next_function();
         self.slot_reuse_scratch.clear_for_next_function();
         self.constants.clear_for_next_function();
         self.pending_remats.clear_for_next_function();
-        self.claimed_shared_slots.clear();
-        self.focus.clear();
     }
 }
 
@@ -554,10 +544,12 @@ fn recover_single_function_pass(
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
     let mut analysis_source = current.clone();
     let mut current_facts = initial_facts;
-    let batch_indices = &mut scratch.batch_indices;
+    let mut batch_indices_buf: Vec<Option<BatchFunctionIndex>> = Vec::new();
+    let batch_indices = &mut batch_indices_buf;
     let batch_index_scratch = &mut scratch.batch_index_scratch;
     let reanalysis_scratch = &mut scratch.reanalysis_scratch;
-    let rosters = &mut scratch.rosters;
+    let mut rosters_buf: Vec<Option<FunctionRoster>> = Vec::new();
+    let rosters = &mut rosters_buf;
     // Spill, split, and rematerialization rewrites only change instructions
     // inside existing blocks, never blocks or CFG edges, so block dominance
     // and loop block depths stay invariant across every iteration of this
@@ -570,7 +562,8 @@ fn recover_single_function_pass(
     let mut round = shortage::RoundShortage::default();
     let constants = &mut scratch.constants;
     let pending_remats = &mut scratch.pending_remats;
-    let focus = &mut scratch.focus;
+    let mut focus_buf: Vec<VirtualRegisterId> = Vec::new();
+    let focus = &mut focus_buf;
     let mut batch_spills = 0usize;
     let mut direct_batch = true;
     let mut pending_spills: Vec<(
@@ -578,7 +571,8 @@ fn recover_single_function_pass(
         crate::allocation::rewrites::runtime_spill::RuntimeSpillDerivation<'_>,
     )> = Vec::new();
     let mut pending_spills_function: Option<usize> = None;
-    let claimed_shared_slots = &mut scratch.claimed_shared_slots;
+    let mut claimed_shared_slots_buf: Vec<selected_instructions::LocalStorageSlotId> = Vec::new();
+    let claimed_shared_slots = &mut claimed_shared_slots_buf;
     let mut pending_cold_splits: Vec<
         crate::allocation::runtime_spill_and_split::cold_call_split::PlannedColdCallSplit<'_>,
     > = Vec::new();
