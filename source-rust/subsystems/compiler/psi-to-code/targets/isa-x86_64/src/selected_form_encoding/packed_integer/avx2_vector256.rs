@@ -90,137 +90,6 @@ fn xmm0_to_1_units(
     )
 }
 
-pub(super) fn handles(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::VZeroUpper
-            | Kind::PackedLoad512 { .. }
-            | Kind::PackedLoadInteger512 { .. }
-            | Kind::PackedStore512 { .. }
-            | Kind::PackedStoreInteger512 { .. }
-            | Kind::PackedCopy512Reg
-            | Kind::PackedIntegerBinary512 { .. }
-            | Kind::PackedIntegerUnary512 { .. }
-            | Kind::PackedInsertHigh256Of512Reg
-            | Kind::PackedExtract256Of512Reg { .. }
-            | Kind::PackedWidenU8x32ToI16x32Reg
-            | Kind::PackedBroadcastGpr512 { .. }
-            | Kind::PackedAddF32x16
-            | Kind::PackedMulF32x16
-            | Kind::Vpternlogd128 { .. }
-            | Kind::Vpternlogd256 { .. }
-            | Kind::Vpternlogd512 { .. }
-            | Kind::PackedFmaF32x16
-            | Kind::PackedUsdotAddU8I8x64ToI32x16
-            | Kind::PackedLoad256 { .. }
-            | Kind::PackedStore256 { .. }
-            | Kind::PackedMaterializeZero256
-            | Kind::PackedMaterializeZero512
-            | Kind::PackedBroadcastGpr256 { .. }
-            | Kind::PackedCopy256Reg
-            | Kind::PackedSplatF32x8Reg
-            | Kind::PackedAddF32x8Reg
-            | Kind::PackedSubF32x8Reg
-            | Kind::PackedMulF32x8Reg
-            | Kind::PackedFmaF32x8Reg
-            | Kind::PackedSdotAddI8x32ToI32x8Reg { .. }
-            | Kind::PackedUsdotAddU8I8x32ToI32x8Reg
-            | Kind::PackedAvxVnniDotAddU8I8x32Reg { .. }
-            | Kind::PackedConvertF16x8ToF32x8Reg
-            | Kind::PackedConvertF32x8ToF16x8Reg
-            | Kind::PackedHsumF32x8ToF32Reg
-            | Kind::PackedMinF32x8Reg
-            | Kind::PackedMaxF32x8Reg
-            | Kind::PackedConvertF32x8ToI32x8SaturatingReg
-            | Kind::PackedConvertI32x8ToF32x8Reg
-            | Kind::PackedAddI16x16Reg
-            | Kind::PackedSubI16x16Reg
-            | Kind::PackedMulI16x16Reg
-            | Kind::PackedMulHighI16x16Reg
-            | Kind::PackedMulHighRoundScaleI16x16Reg
-            | Kind::PackedMulHighRoundScaleI16x16RawReg
-            | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
-            | Kind::PackedAlignRightBytesU8x32Reg { .. }
-            | Kind::PackedPermute2x128I16x16Reg { .. }
-            | Kind::PackedMaddI16x16ToI32x8Reg
-            | Kind::PackedAddI32x8Reg
-            | Kind::PackedSubI32x8Reg
-            | Kind::PackedMulI32x8Reg
-            | Kind::PackedPackI32x8ToI16x16Reg
-            | Kind::PackedNarrowI16x16ToU8x32Reg
-            | Kind::PackedSraI16x16Reg { .. }
-            | Kind::PackedSraI32x8Reg { .. }
-            | Kind::PackedSllI32x8Reg { .. }
-            | Kind::PackedMinI32x8Reg
-            | Kind::PackedMaxI32x8Reg
-            | Kind::PackedSrlI32x8Reg { .. }
-            | Kind::PackedPermuteVarI32x8Reg
-            | Kind::PackedMinI16x16Reg
-            | Kind::PackedMaxI16x16Reg
-            | Kind::PackedMinU16x16Reg
-            | Kind::PackedMaxU16x16Reg
-            | Kind::PackedMinU32x8Reg
-            | Kind::PackedMaxU32x8Reg
-            | Kind::PackedSadU8x32Reg
-            | Kind::PackedAbsI8x32Reg
-            | Kind::PackedAbsI16x16Reg
-            | Kind::PackedAbsI32x8Reg
-            | Kind::PackedSllI16x16Reg { .. }
-            | Kind::PackedSrlI16x16Reg { .. }
-            | Kind::PackedMovemaskU8x32Reg
-            | Kind::PackedCmpGtI16x16Reg
-            | Kind::PackedCmpF32x8Reg { .. }
-            | Kind::PackedAndNotU8x32Reg
-            | Kind::PackedAbsDiffI16x16Reg
-            | Kind::PackedWidenU8x16ToI16x16Reg
-            | Kind::PackedWidenI16x8ToI32x8Reg
-            | Kind::PackedWidenU8x8ToI32x8Reg
-            | Kind::PackedUnpackLowBytesU8x32Reg
-            | Kind::PackedUnpackHighBytesU8x32Reg
-            | Kind::PackedAddU8x32Reg
-            | Kind::PackedSubU8x32Reg
-            | Kind::PackedSaturatingAddU8x32Reg
-            | Kind::PackedSaturatingSubU8x32Reg
-            | Kind::PackedSaturatingAddI16x16Reg
-            | Kind::PackedSaturatingSubI16x16Reg
-            | Kind::PackedXorU8x32Reg
-            | Kind::PackedAndU8x32Reg
-            | Kind::PackedOrU8x32Reg
-            | Kind::PackedSaturatingAddI8x32Reg
-            | Kind::PackedSaturatingAddU16x16Reg
-            | Kind::PackedSaturatingSubU16x16Reg
-            | Kind::PackedCmpEqI16x16Reg
-            | Kind::PackedAddI64x4Reg
-            | Kind::PackedSubI64x4Reg
-            | Kind::PackedCmpEqI64x4Reg
-            | Kind::PackedCmpGtI64x4Reg
-            | Kind::PackedSaturatingSubI8x32Reg
-            | Kind::PackedMinI8x32Reg
-            | Kind::PackedMaxI8x32Reg
-            | Kind::PackedCmpGtI8x32Reg
-            | Kind::PackedMinU8x32Reg
-            | Kind::PackedShuffleBytesU8x32Reg
-            | Kind::PackedMaxU8x32Reg
-            | Kind::PackedEqualU8x32Reg
-            | Kind::PackedUnpackLowWordsI16x16Reg
-            | Kind::PackedUnpackHighWordsI16x16Reg
-            | Kind::PackedPackInLanesI32x8ToI16x16Reg
-            | Kind::PackedUnpackLowDoublewordsI16x16Reg
-            | Kind::PackedUnpackHighDoublewordsI16x16Reg
-            | Kind::PackedUnpackLowQuadwordsI16x16Reg
-            | Kind::PackedUnpackHighQuadwordsI16x16Reg
-            | Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg
-            | Kind::PackedBroadcastLoad64To256 { .. }
-            | Kind::PackedBroadcastLoad128To256 { .. }
-            | Kind::PackedExtractLow128Of256Reg
-            | Kind::PackedExtractHigh128Of256Reg
-            | Kind::PackedBlendHalvesI256Reg
-            | Kind::PackedInsertHigh128Of256Reg
-            | Kind::PackedWidenLowInLanesU8x32Reg
-            | Kind::PackedWidenHighInLanesU8x32Reg
-    )
-}
-
 struct Vector256Spec {
     instructions: Vec<Insn>,     // Ordered AVX/AVX2/AVX-512 instructions to emit.
     reads: Vec<RegisterViewId>,  // Explicit operand views read.
@@ -251,11 +120,28 @@ fn pure(
     }
 }
 
-fn spec(
+fn try_spec(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
+) -> Option<Result<Vector256Spec, Error>> {
+    if let Some(result) = try_binary_ymm_op(physical, kind, alternative, operands)
+        .or_else(|| try_unary_ymm_op(physical, kind, alternative, operands))
+    {
+        return Some(result);
+    }
+    let mut handled = true;
+    let result = spec_other(physical, kind, alternative, operands, &mut handled);
+    handled.then_some(result)
+}
+
+fn spec_other(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    handled: &mut bool,
 ) -> Result<Vector256Spec, Error> {
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
@@ -1034,494 +920,6 @@ fn spec(
                 vec![1],
             ))
         }
-        Kind::PackedAddF32x8Reg
-        | Kind::PackedSubF32x8Reg
-        | Kind::PackedMulF32x8Reg
-        | Kind::PackedAddI16x16Reg
-        | Kind::PackedSubI16x16Reg
-        | Kind::PackedMulI16x16Reg
-        | Kind::PackedMulHighI16x16Reg
-        | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
-        | Kind::PackedAlignRightBytesU8x32Reg { .. }
-        | Kind::PackedPermute2x128I16x16Reg { .. }
-        | Kind::PackedMaddI16x16ToI32x8Reg
-        | Kind::PackedAddI32x8Reg
-        | Kind::PackedSubI32x8Reg
-        | Kind::PackedMulI32x8Reg
-        | Kind::PackedMinI32x8Reg
-        | Kind::PackedMaxI32x8Reg
-        | Kind::PackedPermuteVarI32x8Reg
-        | Kind::PackedMinI16x16Reg
-        | Kind::PackedMaxI16x16Reg
-        | Kind::PackedMinU16x16Reg
-        | Kind::PackedMaxU16x16Reg
-        | Kind::PackedMinU32x8Reg
-        | Kind::PackedMaxU32x8Reg
-        | Kind::PackedSadU8x32Reg
-        | Kind::PackedCmpGtI16x16Reg
-        | Kind::PackedCmpF32x8Reg { .. }
-        | Kind::PackedAndNotU8x32Reg
-        | Kind::PackedAddU8x32Reg
-        | Kind::PackedSubU8x32Reg
-        | Kind::PackedSaturatingAddU8x32Reg
-        | Kind::PackedSaturatingSubU8x32Reg
-        | Kind::PackedSaturatingAddI16x16Reg
-        | Kind::PackedSaturatingSubI16x16Reg
-        | Kind::PackedMulHighRoundScaleI16x16RawReg
-        | Kind::PackedXorU8x32Reg
-        | Kind::PackedAndU8x32Reg
-        | Kind::PackedOrU8x32Reg
-        | Kind::PackedSaturatingAddI8x32Reg
-        | Kind::PackedSaturatingAddU16x16Reg
-        | Kind::PackedSaturatingSubU16x16Reg
-        | Kind::PackedCmpEqI16x16Reg
-        | Kind::PackedAddI64x4Reg
-        | Kind::PackedSubI64x4Reg
-        | Kind::PackedCmpEqI64x4Reg
-        | Kind::PackedCmpGtI64x4Reg
-        | Kind::PackedSaturatingSubI8x32Reg
-        | Kind::PackedMinI8x32Reg
-        | Kind::PackedMaxI8x32Reg
-        | Kind::PackedCmpGtI8x32Reg
-        | Kind::PackedMinU8x32Reg
-        | Kind::PackedShuffleBytesU8x32Reg
-        | Kind::PackedMaxU8x32Reg
-        | Kind::PackedEqualU8x32Reg
-        | Kind::PackedUnpackLowWordsI16x16Reg
-        | Kind::PackedUnpackHighWordsI16x16Reg
-        | Kind::PackedUnpackLowBytesU8x32Reg
-        | Kind::PackedUnpackHighBytesU8x32Reg
-        | Kind::PackedPackInLanesI32x8ToI16x16Reg
-        | Kind::PackedUnpackLowDoublewordsI16x16Reg
-        | Kind::PackedUnpackHighDoublewordsI16x16Reg
-        | Kind::PackedUnpackLowQuadwordsI16x16Reg
-        | Kind::PackedUnpackHighQuadwordsI16x16Reg
-        | Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let family = match kind {
-                Kind::PackedAddF32x8Reg => Family::PackedAddF32x8Reg,
-                Kind::PackedSubF32x8Reg => Family::PackedSubF32x8Reg,
-                Kind::PackedMulF32x8Reg => Family::PackedMulF32x8Reg,
-                Kind::PackedAddI16x16Reg => Family::PackedAddI16x16Reg,
-                Kind::PackedSubI16x16Reg => Family::PackedSubI16x16Reg,
-                Kind::PackedMulI16x16Reg => Family::PackedMulI16x16Reg,
-                Kind::PackedMulHighI16x16Reg => Family::PackedMulHighI16x16Reg,
-                Kind::PackedMulAddBytesU8I8SatToI16x16Reg => {
-                    Family::PackedMulAddBytesU8I8SatToI16x16Reg
-                }
-                Kind::PackedAlignRightBytesU8x32Reg { .. } => Family::PackedAlignRightBytesU8x32Reg,
-                Kind::PackedPermute2x128I16x16Reg { .. } => Family::PackedPermute2x128I16x16Reg,
-                Kind::PackedMaddI16x16ToI32x8Reg => Family::PackedMaddI16x16ToI32x8Reg,
-                Kind::PackedAddI32x8Reg => Family::PackedAddI32x8Reg,
-                Kind::PackedSubI32x8Reg => Family::PackedSubI32x8Reg,
-                Kind::PackedMulI32x8Reg => Family::PackedMulI32x8Reg,
-                Kind::PackedMinI32x8Reg => Family::PackedMinI32x8Reg,
-                Kind::PackedMaxI32x8Reg => Family::PackedMaxI32x8Reg,
-                Kind::PackedPermuteVarI32x8Reg => Family::PackedPermuteVarI32x8Reg,
-                Kind::PackedMinI16x16Reg => Family::PackedMinI16x16Reg,
-                Kind::PackedMaxI16x16Reg => Family::PackedMaxI16x16Reg,
-                Kind::PackedMinU16x16Reg => Family::PackedMinU16x16Reg,
-                Kind::PackedMaxU16x16Reg => Family::PackedMaxU16x16Reg,
-                Kind::PackedMinU32x8Reg => Family::PackedMinU32x8Reg,
-                Kind::PackedMaxU32x8Reg => Family::PackedMaxU32x8Reg,
-                Kind::PackedSadU8x32Reg => Family::PackedSadU8x32Reg,
-                Kind::PackedCmpGtI16x16Reg => Family::PackedCmpGtI16x16Reg,
-                Kind::PackedCmpF32x8Reg { .. } => Family::PackedCmpF32x8Reg,
-                Kind::PackedAndNotU8x32Reg => Family::PackedAndNotU8x32Reg,
-                Kind::PackedAddU8x32Reg => Family::PackedAddU8x32Reg,
-                Kind::PackedSubU8x32Reg => Family::PackedSubU8x32Reg,
-                Kind::PackedSaturatingAddU8x32Reg => Family::PackedSaturatingAddU8x32Reg,
-                Kind::PackedSaturatingSubU8x32Reg => Family::PackedSaturatingSubU8x32Reg,
-                Kind::PackedSaturatingAddI16x16Reg => Family::PackedSaturatingAddI16x16Reg,
-                Kind::PackedSaturatingSubI16x16Reg => Family::PackedSaturatingSubI16x16Reg,
-                Kind::PackedMulHighRoundScaleI16x16RawReg => {
-                    Family::PackedMulHighRoundScaleI16x16RawReg
-                }
-                Kind::PackedXorU8x32Reg => Family::PackedXorU8x32Reg,
-                Kind::PackedAndU8x32Reg => Family::PackedAndU8x32Reg,
-                Kind::PackedOrU8x32Reg => Family::PackedOrU8x32Reg,
-                Kind::PackedSaturatingAddI8x32Reg => Family::PackedSaturatingAddI8x32Reg,
-                Kind::PackedSaturatingAddU16x16Reg => Family::PackedSaturatingAddU16x16Reg,
-                Kind::PackedSaturatingSubU16x16Reg => Family::PackedSaturatingSubU16x16Reg,
-                Kind::PackedCmpEqI16x16Reg => Family::PackedCmpEqI16x16Reg,
-                Kind::PackedAddI64x4Reg => Family::PackedAddI64x4Reg,
-                Kind::PackedSubI64x4Reg => Family::PackedSubI64x4Reg,
-                Kind::PackedCmpEqI64x4Reg => Family::PackedCmpEqI64x4Reg,
-                Kind::PackedCmpGtI64x4Reg => Family::PackedCmpGtI64x4Reg,
-                Kind::PackedSaturatingSubI8x32Reg => Family::PackedSaturatingSubI8x32Reg,
-                Kind::PackedMinI8x32Reg => Family::PackedMinI8x32Reg,
-                Kind::PackedMaxI8x32Reg => Family::PackedMaxI8x32Reg,
-                Kind::PackedCmpGtI8x32Reg => Family::PackedCmpGtI8x32Reg,
-                Kind::PackedMinU8x32Reg => Family::PackedMinU8x32Reg,
-                Kind::PackedShuffleBytesU8x32Reg => Family::PackedShuffleBytesU8x32Reg,
-                Kind::PackedMaxU8x32Reg => Family::PackedMaxU8x32Reg,
-                Kind::PackedEqualU8x32Reg => Family::PackedEqualU8x32Reg,
-                Kind::PackedUnpackLowWordsI16x16Reg => Family::PackedUnpackLowWordsI16x16Reg,
-                Kind::PackedUnpackHighWordsI16x16Reg => Family::PackedUnpackHighWordsI16x16Reg,
-                Kind::PackedUnpackLowBytesU8x32Reg => Family::PackedUnpackLowBytesU8x32Reg,
-                Kind::PackedUnpackHighBytesU8x32Reg => Family::PackedUnpackHighBytesU8x32Reg,
-                Kind::PackedPackInLanesI32x8ToI16x16Reg => {
-                    Family::PackedPackInLanesI32x8ToI16x16Reg
-                }
-                Kind::PackedUnpackLowDoublewordsI16x16Reg => {
-                    Family::PackedUnpackLowDoublewordsI16x16Reg
-                }
-                Kind::PackedUnpackHighDoublewordsI16x16Reg => {
-                    Family::PackedUnpackHighDoublewordsI16x16Reg
-                }
-                Kind::PackedUnpackLowQuadwordsI16x16Reg => {
-                    Family::PackedUnpackLowQuadwordsI16x16Reg
-                }
-                Kind::PackedUnpackHighQuadwordsI16x16Reg => {
-                    Family::PackedUnpackHighQuadwordsI16x16Reg
-                }
-                Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
-                    Family::PackedNarrowPairInLanesI16x16ToU8x32Reg
-                }
-                _ => unreachable!(),
-            };
-            check_alt(physical, alternative, family)?;
-            let &[lhs_id, rhs_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            if matches!(kind, Kind::PackedAlignRightBytesU8x32Reg { count } if count >= 16) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let left_ymm = resolve_ymm(physical, lhs_id)?;
-            let right_ymm = resolve_ymm(physical, rhs_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let insn = match kind {
-                Kind::PackedAddF32x8Reg => Insn::VaddpsYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSubF32x8Reg => Insn::VsubpsYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMulF32x8Reg => Insn::VmulpsYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedAddI16x16Reg => Insn::VpaddwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSubI16x16Reg => Insn::VpsubwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMulI16x16Reg => Insn::VpmullwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMulHighI16x16Reg => Insn::VpmulhwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMulAddBytesU8I8SatToI16x16Reg => Insn::VpmaddubswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedAlignRightBytesU8x32Reg { count } => Insn::VpalignrYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                    count,
-                },
-                Kind::PackedPermute2x128I16x16Reg { imm } => Insn::Vperm2i128Ymm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                    imm,
-                },
-                Kind::PackedMaddI16x16ToI32x8Reg => Insn::VpmaddwdYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedAddI32x8Reg => Insn::VpadddYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSubI32x8Reg => Insn::VpsubdYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMulI32x8Reg => Insn::VpmulldYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMinI32x8Reg => Insn::VpminsdYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMaxI32x8Reg => Insn::VpmaxsdYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedPermuteVarI32x8Reg => Insn::VpermdYmm {
-                    destination_ymm,
-                    indices_ymm: right_ymm,
-                    values_ymm: left_ymm,
-                },
-                Kind::PackedMinI16x16Reg => Insn::VpminswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMaxI16x16Reg => Insn::VpmaxswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMinU16x16Reg => Insn::VpminuwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMaxU16x16Reg => Insn::VpmaxuwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMinU32x8Reg => Insn::VpminudYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMaxU32x8Reg => Insn::VpmaxudYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSadU8x32Reg => Insn::VpsadbwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedCmpGtI16x16Reg => Insn::VpcmpgtwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedCmpF32x8Reg { predicate } => Insn::VcmppsYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                    predicate,
-                },
-                Kind::PackedAndNotU8x32Reg => Insn::VpandnYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedAddU8x32Reg => Insn::VpaddbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSubU8x32Reg => Insn::VpsubbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSaturatingAddU8x32Reg => Insn::VpaddusbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSaturatingSubU8x32Reg => Insn::VpsubusbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSaturatingAddI16x16Reg => Insn::VpaddswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSaturatingSubI16x16Reg => Insn::VpsubswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMulHighRoundScaleI16x16RawReg => Insn::VpmulhrswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedXorU8x32Reg => Insn::VpxorYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedAndU8x32Reg => Insn::VpandYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedOrU8x32Reg => Insn::VporYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSaturatingAddI8x32Reg => Insn::VpaddsbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSaturatingAddU16x16Reg => Insn::VpadduswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSaturatingSubU16x16Reg => Insn::VpsubuswYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedCmpEqI16x16Reg => Insn::VpcmpeqwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedAddI64x4Reg => Insn::VpaddqYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSubI64x4Reg => Insn::VpsubqYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedCmpEqI64x4Reg => Insn::VpcmpeqqYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedCmpGtI64x4Reg => Insn::VpcmpgtqYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedSaturatingSubI8x32Reg => Insn::VpsubsbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMinI8x32Reg => Insn::VpminsbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMaxI8x32Reg => Insn::VpmaxsbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedCmpGtI8x32Reg => Insn::VpcmpgtbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMinU8x32Reg => Insn::VpminubYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedShuffleBytesU8x32Reg => Insn::VpshufbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedMaxU8x32Reg => Insn::VpmaxubYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedEqualU8x32Reg => Insn::VpcmpeqbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedUnpackLowWordsI16x16Reg => Insn::VpunpcklwdYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedUnpackHighWordsI16x16Reg => Insn::VpunpckhwdYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedUnpackLowBytesU8x32Reg => Insn::VpunpcklbwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedUnpackHighBytesU8x32Reg => Insn::VpunpckhbwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedPackInLanesI32x8ToI16x16Reg => Insn::VpackssdwYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedUnpackLowDoublewordsI16x16Reg => Insn::VpunpckldqYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedUnpackHighDoublewordsI16x16Reg => Insn::VpunpckhdqYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedUnpackLowQuadwordsI16x16Reg => Insn::VpunpcklqdqYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedUnpackHighQuadwordsI16x16Reg => Insn::VpunpckhqdqYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg => Insn::VpackuswbYmm {
-                    destination_ymm,
-                    left_ymm,
-                    right_ymm,
-                },
-                _ => unreachable!(),
-            };
-            Ok(pure(
-                vec![insn],
-                vec![lhs_id, rhs_id],
-                vec![dst_id],
-                vec![0, 1],
-                vec![2],
-            ))
-        }
         Kind::PackedAbsDiffI16x16Reg => {
             check_alt(physical, alternative, Family::PackedAbsDiffI16x16Reg)?;
             let &[lhs_id, rhs_id, dst_id] = operands else {
@@ -1622,37 +1020,31 @@ fn spec(
             })
         }
         Kind::PackedPackI32x8ToI16x16Reg | Kind::PackedNarrowI16x16ToU8x32Reg => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let family = match kind {
-                Kind::PackedPackI32x8ToI16x16Reg => Family::PackedPackI32x8ToI16x16Reg,
-                Kind::PackedNarrowI16x16ToU8x32Reg => Family::PackedNarrowI16x16ToU8x32Reg,
-                _ => unreachable!(),
+            let narrow = matches!(kind, Kind::PackedNarrowI16x16ToU8x32Reg);
+            let family = if narrow {
+                Family::PackedNarrowI16x16ToU8x32Reg
+            } else {
+                Family::PackedPackI32x8ToI16x16Reg
             };
             check_alt(physical, alternative, family)?;
-            let &[lhs_id, rhs_id, dst_id] = operands else {
+            let &[left_id, right_id, destination_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            if matches!(kind, Kind::PackedAlignRightBytesU8x32Reg { count } if count >= 16) {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let left_ymm = resolve_ymm(physical, lhs_id)?;
-            let right_ymm = resolve_ymm(physical, rhs_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let pack = match kind {
-                Kind::PackedPackI32x8ToI16x16Reg => Insn::VpackssdwYmm {
+            let left_ymm = resolve_ymm(physical, left_id)?;
+            let right_ymm = resolve_ymm(physical, right_id)?;
+            let destination_ymm = resolve_ymm(physical, destination_id)?;
+            let pack = if narrow {
+                Insn::VpackuswbYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,
-                },
-                Kind::PackedNarrowI16x16ToU8x32Reg => Insn::VpackuswbYmm {
+                }
+            } else {
+                Insn::VpackssdwYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,
-                },
-                _ => unreachable!(),
+                }
             };
             // AVX2 vpackssdw/vpackuswb pack within each 128-bit lane:
             // [lo_a, lo_b, hi_a, hi_b]. vpermq with 0xD8 (3,1,2,0) restores
@@ -1664,53 +1056,10 @@ fn spec(
             };
             Ok(pure(
                 vec![pack, perm],
-                vec![lhs_id, rhs_id],
-                vec![dst_id],
+                vec![left_id, right_id],
+                vec![destination_id],
                 vec![0, 1],
                 vec![2],
-            ))
-        }
-        Kind::PackedAbsI8x32Reg | Kind::PackedAbsI16x16Reg | Kind::PackedAbsI32x8Reg => {
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_ymm = resolve_ymm(physical, src_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "the outer match selects the three packed absolute value widths"
-            )]
-            let (family, insn) = match kind {
-                Kind::PackedAbsI8x32Reg => (
-                    Family::PackedAbsI8x32Reg,
-                    Insn::VpabsbYmm {
-                        destination_ymm,
-                        source_ymm,
-                    },
-                ),
-                Kind::PackedAbsI16x16Reg => (
-                    Family::PackedAbsI16x16Reg,
-                    Insn::VpabswYmm {
-                        destination_ymm,
-                        source_ymm,
-                    },
-                ),
-                Kind::PackedAbsI32x8Reg => (
-                    Family::PackedAbsI32x8Reg,
-                    Insn::VpabsdYmm {
-                        destination_ymm,
-                        source_ymm,
-                    },
-                ),
-                _ => return Err(Error::EncodedFormMismatch),
-            };
-            check_alt(physical, alternative, family)?;
-            Ok(pure(
-                vec![insn],
-                vec![src_id],
-                vec![dst_id],
-                vec![0],
-                vec![1],
             ))
         }
         Kind::PackedMovemaskU8x32Reg => {
@@ -1725,114 +1074,6 @@ fn spec(
                     destination_gpr,
                     source_ymm,
                 }],
-                vec![src_id],
-                vec![dst_id],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedSraI16x16Reg { count }
-        | Kind::PackedSllI16x16Reg { count }
-        | Kind::PackedSrlI16x16Reg { count }
-        | Kind::PackedSraI32x8Reg { count }
-        | Kind::PackedSllI32x8Reg { count }
-        | Kind::PackedSrlI32x8Reg { count } => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let family = match kind {
-                Kind::PackedSraI16x16Reg { .. } => Family::PackedSraI16x16Reg,
-                Kind::PackedSllI16x16Reg { .. } => Family::PackedSllI16x16Reg,
-                Kind::PackedSrlI16x16Reg { .. } => Family::PackedSrlI16x16Reg,
-                Kind::PackedSraI32x8Reg { .. } => Family::PackedSraI32x8Reg,
-                Kind::PackedSllI32x8Reg { .. } => Family::PackedSllI32x8Reg,
-                Kind::PackedSrlI32x8Reg { .. } => Family::PackedSrlI32x8Reg,
-                _ => unreachable!(),
-            };
-            check_alt(physical, alternative, family)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_ymm = resolve_ymm(physical, src_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let insn = match kind {
-                Kind::PackedSraI16x16Reg { .. } => Insn::VpsrawImmYmm {
-                    destination_ymm,
-                    source_ymm,
-                    count,
-                },
-                Kind::PackedSllI16x16Reg { .. } => Insn::VpsllwImmYmm {
-                    destination_ymm,
-                    source_ymm,
-                    count,
-                },
-                Kind::PackedSrlI16x16Reg { .. } => Insn::VpsrlwImmYmm {
-                    destination_ymm,
-                    source_ymm,
-                    count,
-                },
-                Kind::PackedSraI32x8Reg { .. } => Insn::VpsradImmYmm {
-                    destination_ymm,
-                    source_ymm,
-                    count,
-                },
-                Kind::PackedSllI32x8Reg { .. } => Insn::VpslldImmYmm {
-                    destination_ymm,
-                    source_ymm,
-                    count,
-                },
-                Kind::PackedSrlI32x8Reg { .. } => Insn::VpsrldImmYmm {
-                    destination_ymm,
-                    source_ymm,
-                    count,
-                },
-                _ => unreachable!(),
-            };
-            Ok(pure(
-                vec![insn],
-                vec![src_id],
-                vec![dst_id],
-                vec![0],
-                vec![1],
-            ))
-        }
-        Kind::PackedWidenU8x16ToI16x16Reg
-        | Kind::PackedWidenI16x8ToI32x8Reg
-        | Kind::PackedWidenU8x8ToI32x8Reg => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let family = match kind {
-                Kind::PackedWidenU8x16ToI16x16Reg => Family::PackedWidenU8x16ToI16x16Reg,
-                Kind::PackedWidenI16x8ToI32x8Reg => Family::PackedWidenI16x8ToI32x8Reg,
-                Kind::PackedWidenU8x8ToI32x8Reg => Family::PackedWidenU8x8ToI32x8Reg,
-                _ => unreachable!(),
-            };
-            check_alt(physical, alternative, family)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let source_xmm = resolve_xmm(physical, src_id)?;
-            let destination_ymm = resolve_ymm(physical, dst_id)?;
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let insn = match kind {
-                Kind::PackedWidenU8x16ToI16x16Reg => Insn::VpmovzxbwYmm {
-                    destination_ymm,
-                    source_xmm,
-                },
-                Kind::PackedWidenI16x8ToI32x8Reg => Insn::VpmovsxwdYmm {
-                    destination_ymm,
-                    source_xmm,
-                },
-                Kind::PackedWidenU8x8ToI32x8Reg => Insn::VpmovzxbdYmm {
-                    destination_ymm,
-                    source_xmm,
-                },
-                _ => unreachable!(),
-            };
-            Ok(pure(
-                vec![insn],
                 vec![src_id],
                 vec![dst_id],
                 vec![0],
@@ -2147,20 +1388,19 @@ fn spec(
             })
         }
         Kind::PackedMinF32x8Reg | Kind::PackedMaxF32x8Reg => {
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (family, is_max) = match kind {
-                Kind::PackedMinF32x8Reg => (Family::PackedMinF32x8Reg, false),
-                Kind::PackedMaxF32x8Reg => (Family::PackedMaxF32x8Reg, true),
-                _ => unreachable!(),
+            let is_max = matches!(kind, Kind::PackedMaxF32x8Reg);
+            let family = if is_max {
+                Family::PackedMaxF32x8Reg
+            } else {
+                Family::PackedMinF32x8Reg
             };
             check_alt(physical, alternative, family)?;
-            let &[lhs_id, rhs_id, dst_id] = operands else {
+            let &[left_id, right_id, destination_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let left = resolve_ymm(physical, lhs_id)?;
-            let right = resolve_ymm(physical, rhs_id)?;
-            let destination = resolve_ymm(physical, dst_id)?;
+            let left = resolve_ymm(physical, left_id)?;
+            let right = resolve_ymm(physical, right_id)?;
+            let destination = resolve_ymm(physical, destination_id)?;
             let prefix_len = if left == 1 && right == 0 {
                 3
             } else if right == 0 {
@@ -2168,54 +1408,39 @@ fn spec(
             } else {
                 usize::from(left != 0) + usize::from(right != 1)
             };
-            let mut insns = Vec::with_capacity(prefix_len + MINMAX_LEN);
+            let mut instructions = Vec::with_capacity(prefix_len + MINMAX_LEN);
+            let mut push_mov = |destination_ymm, source_ymm| {
+                instructions.push(Insn::VmovapsYmmReg {
+                    destination_ymm,
+                    source_ymm,
+                });
+            };
             if left == 1 && right == 0 {
-                insns.push(Insn::VmovapsYmmReg {
-                    destination_ymm: 2,
-                    source_ymm: 0,
-                });
-                insns.push(Insn::VmovapsYmmReg {
-                    destination_ymm: 0,
-                    source_ymm: 1,
-                });
-                insns.push(Insn::VmovapsYmmReg {
-                    destination_ymm: 1,
-                    source_ymm: 2,
-                });
+                push_mov(2, 0);
+                push_mov(0, 1);
+                push_mov(1, 2);
             } else if right == 0 {
-                insns.push(Insn::VmovapsYmmReg {
-                    destination_ymm: 1,
-                    source_ymm: 0,
-                });
+                push_mov(1, 0);
                 if left != 0 {
-                    insns.push(Insn::VmovapsYmmReg {
-                        destination_ymm: 0,
-                        source_ymm: left,
-                    });
+                    push_mov(0, left);
                 }
             } else {
                 if left != 0 {
-                    insns.push(Insn::VmovapsYmmReg {
-                        destination_ymm: 0,
-                        source_ymm: left,
-                    });
+                    push_mov(0, left);
                 }
                 if right != 1 {
-                    insns.push(Insn::VmovapsYmmReg {
-                        destination_ymm: 1,
-                        source_ymm: right,
-                    });
+                    push_mov(1, right);
                 }
             }
-            insns.extend(float_minmax_num_insns(
+            instructions.extend(float_minmax_num_insns(
                 is_max,
                 FloatLanes::F32x8,
                 destination,
             ));
             Ok(Vector256Spec {
-                instructions: insns,
-                reads: vec![lhs_id, rhs_id],
-                writes: vec![dst_id],
+                instructions,
+                reads: vec![left_id, right_id],
+                writes: vec![destination_id],
                 ext_reads: vec![0, 1],
                 ext_writes: vec![2],
                 clobbers: ymm0_to_3_units(physical)?,
@@ -2267,7 +1492,278 @@ fn spec(
                 trap: Trap::NeverV1,
             })
         }
-        _ => Err(Error::EncodedFormMismatch),
+        _ => {
+            *handled = false;
+            Err(Error::EncodedFormMismatch)
+        }
+    }
+}
+
+fn finish_binary_ymm_reg(
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    family: Family,
+    reject_immediate: bool,
+    make_instruction: impl FnOnce(u8, u8, u8) -> Insn,
+) -> Result<Vector256Spec, Error> {
+    check_alt(physical, alternative, family)?;
+    let &[left_id, right_id, destination_id] = operands else {
+        return Err(Error::OperandCountMismatch);
+    };
+    if reject_immediate {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let instruction = make_instruction(
+        resolve_ymm(physical, left_id)?,
+        resolve_ymm(physical, right_id)?,
+        resolve_ymm(physical, destination_id)?,
+    );
+    Ok(pure(
+        vec![instruction],
+        vec![left_id, right_id],
+        vec![destination_id],
+        vec![0, 1],
+        vec![2],
+    ))
+}
+
+fn try_binary_ymm_op(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Option<Result<Vector256Spec, Error>> {
+    macro_rules! binary_ymm_ops {
+        (plain: { $($plain_kind:ident => $plain_insn:ident),+ $(,)? }) => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
+            match kind {
+                $(
+                    Kind::$plain_kind => Some(finish_binary_ymm_reg(
+                        physical,
+                        alternative,
+                        operands,
+                        Family::$plain_kind,
+                        false,
+                        |left_ymm, right_ymm, destination_ymm| Insn::$plain_insn {
+                            destination_ymm,
+                            left_ymm,
+                            right_ymm,
+                        },
+                    )),
+                )+
+                Kind::PackedAlignRightBytesU8x32Reg { count } => Some(finish_binary_ymm_reg(
+                    physical,
+                    alternative,
+                    operands,
+                    Family::PackedAlignRightBytesU8x32Reg,
+                    count >= 16,
+                    |left_ymm, right_ymm, destination_ymm| Insn::VpalignrYmm {
+                        destination_ymm,
+                        left_ymm,
+                        right_ymm,
+                        count,
+                    },
+                )),
+                Kind::PackedPermute2x128I16x16Reg { imm } => Some(finish_binary_ymm_reg(
+                    physical,
+                    alternative,
+                    operands,
+                    Family::PackedPermute2x128I16x16Reg,
+                    false,
+                    |left_ymm, right_ymm, destination_ymm| Insn::Vperm2i128Ymm {
+                        destination_ymm,
+                        left_ymm,
+                        right_ymm,
+                        imm,
+                    },
+                )),
+                Kind::PackedPermuteVarI32x8Reg => Some(finish_binary_ymm_reg(
+                    physical,
+                    alternative,
+                    operands,
+                    Family::PackedPermuteVarI32x8Reg,
+                    false,
+                    |left_ymm, right_ymm, destination_ymm| Insn::VpermdYmm {
+                        destination_ymm,
+                        indices_ymm: right_ymm,
+                        values_ymm: left_ymm,
+                    },
+                )),
+                Kind::PackedCmpF32x8Reg { predicate } => Some(finish_binary_ymm_reg(
+                    physical,
+                    alternative,
+                    operands,
+                    Family::PackedCmpF32x8Reg,
+                    false,
+                    |left_ymm, right_ymm, destination_ymm| Insn::VcmppsYmm {
+                        destination_ymm,
+                        left_ymm,
+                        right_ymm,
+                        predicate,
+                    },
+                )),
+                _ => None,
+            }
+        };
+    }
+
+    binary_ymm_ops! {
+        plain: {
+            PackedAddF32x8Reg => VaddpsYmm,
+            PackedSubF32x8Reg => VsubpsYmm,
+            PackedMulF32x8Reg => VmulpsYmm,
+            PackedAddI16x16Reg => VpaddwYmm,
+            PackedSubI16x16Reg => VpsubwYmm,
+            PackedMulI16x16Reg => VpmullwYmm,
+            PackedMulHighI16x16Reg => VpmulhwYmm,
+            PackedMulAddBytesU8I8SatToI16x16Reg => VpmaddubswYmm,
+            PackedMaddI16x16ToI32x8Reg => VpmaddwdYmm,
+            PackedAddI32x8Reg => VpadddYmm,
+            PackedSubI32x8Reg => VpsubdYmm,
+            PackedMulI32x8Reg => VpmulldYmm,
+            PackedMinI32x8Reg => VpminsdYmm,
+            PackedMaxI32x8Reg => VpmaxsdYmm,
+            PackedMinI16x16Reg => VpminswYmm,
+            PackedMaxI16x16Reg => VpmaxswYmm,
+            PackedMinU16x16Reg => VpminuwYmm,
+            PackedMaxU16x16Reg => VpmaxuwYmm,
+            PackedMinU32x8Reg => VpminudYmm,
+            PackedMaxU32x8Reg => VpmaxudYmm,
+            PackedSadU8x32Reg => VpsadbwYmm,
+            PackedCmpGtI16x16Reg => VpcmpgtwYmm,
+            PackedAndNotU8x32Reg => VpandnYmm,
+            PackedAddU8x32Reg => VpaddbYmm,
+            PackedSubU8x32Reg => VpsubbYmm,
+            PackedSaturatingAddU8x32Reg => VpaddusbYmm,
+            PackedSaturatingSubU8x32Reg => VpsubusbYmm,
+            PackedSaturatingAddI16x16Reg => VpaddswYmm,
+            PackedSaturatingSubI16x16Reg => VpsubswYmm,
+            PackedMulHighRoundScaleI16x16RawReg => VpmulhrswYmm,
+            PackedXorU8x32Reg => VpxorYmm,
+            PackedAndU8x32Reg => VpandYmm,
+            PackedOrU8x32Reg => VporYmm,
+            PackedSaturatingAddI8x32Reg => VpaddsbYmm,
+            PackedSaturatingAddU16x16Reg => VpadduswYmm,
+            PackedSaturatingSubU16x16Reg => VpsubuswYmm,
+            PackedCmpEqI16x16Reg => VpcmpeqwYmm,
+            PackedAddI64x4Reg => VpaddqYmm,
+            PackedSubI64x4Reg => VpsubqYmm,
+            PackedCmpEqI64x4Reg => VpcmpeqqYmm,
+            PackedCmpGtI64x4Reg => VpcmpgtqYmm,
+            PackedSaturatingSubI8x32Reg => VpsubsbYmm,
+            PackedMinI8x32Reg => VpminsbYmm,
+            PackedMaxI8x32Reg => VpmaxsbYmm,
+            PackedCmpGtI8x32Reg => VpcmpgtbYmm,
+            PackedMinU8x32Reg => VpminubYmm,
+            PackedShuffleBytesU8x32Reg => VpshufbYmm,
+            PackedMaxU8x32Reg => VpmaxubYmm,
+            PackedEqualU8x32Reg => VpcmpeqbYmm,
+            PackedUnpackLowWordsI16x16Reg => VpunpcklwdYmm,
+            PackedUnpackHighWordsI16x16Reg => VpunpckhwdYmm,
+            PackedUnpackLowBytesU8x32Reg => VpunpcklbwYmm,
+            PackedUnpackHighBytesU8x32Reg => VpunpckhbwYmm,
+            PackedPackInLanesI32x8ToI16x16Reg => VpackssdwYmm,
+            PackedUnpackLowDoublewordsI16x16Reg => VpunpckldqYmm,
+            PackedUnpackHighDoublewordsI16x16Reg => VpunpckhdqYmm,
+            PackedUnpackLowQuadwordsI16x16Reg => VpunpcklqdqYmm,
+            PackedUnpackHighQuadwordsI16x16Reg => VpunpckhqdqYmm,
+            PackedNarrowPairInLanesI16x16ToU8x32Reg => VpackuswbYmm,
+        }
+    }
+}
+
+fn try_unary_ymm_op(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Option<Result<Vector256Spec, Error>> {
+    macro_rules! unary_ymm_ops {
+        (
+            abs: { $($abs_kind:ident => $abs_insn:ident),+ $(,)? },
+            shift: { $($shift_kind:ident => $shift_insn:ident),+ $(,)? },
+            widen: { $($widen_kind:ident => $widen_insn:ident),+ $(,)? }
+        ) => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
+            match kind {
+                $(
+                    Kind::$abs_kind => Some((|| {
+                        let &[source_id, destination_id] = operands else {
+                            return Err(Error::OperandCountMismatch);
+                        };
+                        let source_ymm = resolve_ymm(physical, source_id)?;
+                        let destination_ymm = resolve_ymm(physical, destination_id)?;
+                        check_alt(physical, alternative, Family::$abs_kind)?;
+                        Ok(pure(
+                            vec![Insn::$abs_insn { destination_ymm, source_ymm }],
+                            vec![source_id],
+                            vec![destination_id],
+                            vec![0],
+                            vec![1],
+                        ))
+                    })()),
+                )+
+                $(
+                    Kind::$shift_kind { count } => Some((|| {
+                        check_alt(physical, alternative, Family::$shift_kind)?;
+                        let &[source_id, destination_id] = operands else {
+                            return Err(Error::OperandCountMismatch);
+                        };
+                        let source_ymm = resolve_ymm(physical, source_id)?;
+                        let destination_ymm = resolve_ymm(physical, destination_id)?;
+                        Ok(pure(
+                            vec![Insn::$shift_insn { destination_ymm, source_ymm, count }],
+                            vec![source_id],
+                            vec![destination_id],
+                            vec![0],
+                            vec![1],
+                        ))
+                    })()),
+                )+
+                $(
+                    Kind::$widen_kind => Some((|| {
+                        check_alt(physical, alternative, Family::$widen_kind)?;
+                        let &[source_id, destination_id] = operands else {
+                            return Err(Error::OperandCountMismatch);
+                        };
+                        let source_xmm = resolve_xmm(physical, source_id)?;
+                        let destination_ymm = resolve_ymm(physical, destination_id)?;
+                        Ok(pure(
+                            vec![Insn::$widen_insn { destination_ymm, source_xmm }],
+                            vec![source_id],
+                            vec![destination_id],
+                            vec![0],
+                            vec![1],
+                        ))
+                    })()),
+                )+
+                _ => None,
+            }
+        };
+    }
+
+    unary_ymm_ops! {
+        abs: {
+            PackedAbsI8x32Reg => VpabsbYmm,
+            PackedAbsI16x16Reg => VpabswYmm,
+            PackedAbsI32x8Reg => VpabsdYmm,
+        },
+        shift: {
+            PackedSraI16x16Reg => VpsrawImmYmm,
+            PackedSllI16x16Reg => VpsllwImmYmm,
+            PackedSrlI16x16Reg => VpsrlwImmYmm,
+            PackedSraI32x8Reg => VpsradImmYmm,
+            PackedSllI32x8Reg => VpslldImmYmm,
+            PackedSrlI32x8Reg => VpsrldImmYmm,
+        },
+        widen: {
+            PackedWidenU8x16ToI16x16Reg => VpmovzxbwYmm,
+            PackedWidenI16x8ToI32x8Reg => VpmovsxwdYmm,
+            PackedWidenU8x8ToI32x8Reg => VpmovzxbdYmm,
+        }
     }
 }
 
@@ -2304,30 +1800,36 @@ fn build_validated(spec: Vector256Spec, bytes: Vec<u8>) -> ValidatedX86_64Select
     }
 }
 
-pub(super) fn encode(
+pub(super) fn try_encode(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let spec = spec(physical, kind, alternative, operands)?;
-    let bytes = encode_spec(&spec)?;
-    Ok(build_validated(spec, bytes))
+) -> Option<Result<ValidatedX86_64SelectedFormEncoding, Error>> {
+    let spec_result = try_spec(physical, kind, alternative, operands)?;
+    Some((|| {
+        let spec = spec_result?;
+        let bytes = encode_spec(&spec)?;
+        Ok(build_validated(spec, bytes))
+    })())
 }
 
-pub(super) fn validate(
+pub(super) fn try_validate(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
     bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let spec = spec(physical, kind, alternative, operands)?;
-    let expected = encode_spec(&spec)?;
-    if bytes != expected {
-        return Err(Error::EncodedFormMismatch);
-    }
-    Ok(build_validated(spec, expected))
+) -> Option<Result<ValidatedX86_64SelectedFormEncoding, Error>> {
+    let spec_result = try_spec(physical, kind, alternative, operands)?;
+    Some((|| {
+        let spec = spec_result?;
+        let expected = encode_spec(&spec)?;
+        if bytes != expected {
+            return Err(Error::EncodedFormMismatch);
+        }
+        Ok(build_validated(spec, expected))
+    })())
 }
 
 fn signed_avx_vnni_dot(
