@@ -4471,6 +4471,8 @@ public machine test_slice_parameter_checks_the_captured_element_and_access(
     check_byte_view_parameter(bufs, signed, shared, shared, false);
     check_byte_view_parameter(bufs, scalar_u16_type(), shared, shared, false);
     let writable: u8 = |tags|::ACCESS_MUTABLE_BORROW;
+    check_byte_view_parameter(bufs, scalar_u8_type(), |sfield|::TAG_ACCESS_NONE, writable, true);
+    check_byte_view_parameter(bufs, scalar_u8_type(), |sfield|::TAG_ACCESS_NONE, shared, true);
     check_byte_view_parameter(bufs, scalar_u8_type(), writable, writable, true);
     check_byte_view_parameter(bufs, scalar_u8_type(), writable, shared, false);
     check_byte_view_parameter(bufs, scalar_u8_type(), shared, writable, false);

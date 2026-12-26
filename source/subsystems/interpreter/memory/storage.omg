@@ -188,7 +188,7 @@ public data LeafCell [copy] {
 // Indexed by structural catalog slot. Only the first alternative's payload
 // participates in zero initialization of an ordinary sum or mixed record.
 public data ZeroShape [copy] {
-    borrowed_byte_access: u8;
+    plain_byte_view: bool8;
     readable_byte_home: bool8;
     is_bounded_owned_bytes: bool8;
     is_byte_view: bool8;
@@ -200,6 +200,10 @@ public data ZeroShape [copy] {
     all_fields_end: u64;
     payload_start: u64;
     case_id: u64;
+}
+
+public machine shared_bytes(shape: @ZeroShape) -> bool8 {
+    shape.plain_byte_view && shape.byte_carrier_access == |tags|::ACCESS_SHARED_BORROW
 }
 
 public data RootSpan [copy] {
@@ -1441,9 +1445,15 @@ public machine set_private_fs_active(
     vm.private_fs_active = active;
 }
 
-// Writes `vm.out_buf[..byte_count]` into a writable byte place binding in the
-// interpreter's byte arena, returning the updated binding (mirrors
-// `read_stdin_line_into_place`).
+// Compaction moves a row toward the start of its root span without
+// extending the upper bound. New rows may extend either end.
+machine include_first(span: @mutable RootSpan, encoded: u32) {
+    transition span.first == 0u32 || encoded < span.first {
+        true -> { span.first = encoded; },
+        false -> {}
+    }
+}
+
 machine update_root_span_slot(
     span: @mutable RootSpan,
     entry_index: u64
@@ -1451,14 +1461,8 @@ machine update_root_span_slot(
     reaches none
     requires entry_index < MAX_U32_ENTRY_INDEX {
     let encoded: u32 = (entry_index + 1u64) as u32;
-    let cur_first: u32 = span.first;
+    include_first(span, encoded);
     let cur_last: u32 = span.last;
-    match cur_first == 0u32 || encoded < cur_first {
-        true -> {
-            span.first = encoded;
-        },
-        false -> {}
-    };
     match encoded > cur_last {
         true -> {
             span.last = encoded;
@@ -2819,11 +2823,7 @@ public machine frame_set_place_ref(
                                         false -> false,
                                         true -> {
                                             record_frame_dir_entry(@mutable vm.top_frame_dir, true, place_id, dir_epoch, found.index);
-                                            match has_quals {
-                                                true ->
-                                                    opt_set_at::<PlaceQualificationSpans>(@mutable vm.place_quals, found.index, PlaceQualificationSpans { .. }),
-                                                false -> true
-                                            }
+                                            !has_quals || opt_set_at::<PlaceQualificationSpans>(@mutable vm.place_quals, found.index, PlaceQualificationSpans { .. })
                                         }
                                     }
                                 },
@@ -4865,13 +4865,7 @@ machine prepare_cells_range(
                                         match kept < MAX_U32_ENTRY_INDEX && moved_root < root_bounds_mut.length {
                                             true -> {
                                                 let encoded: u32 = (kept + 1u64) as u32;
-                                                let cur_f: u32 = root_bounds_mut[moved_root].cell.first;
-                                                match cur_f == 0u32 || encoded < cur_f {
-                                                    true -> {
-                                                        root_bounds_mut[moved_root].cell.first = encoded;
-                                                    },
-                                                    false -> {}
-                                                };
+                                                include_first(@mutable root_bounds_mut[moved_root].cell, encoded);
                                             },
                                             false -> {}
                                         };
@@ -5051,13 +5045,7 @@ machine prepare_cases_range(
                                         match kept < MAX_U32_ENTRY_INDEX && moved_root < root_bounds_mut.length {
                                             true -> {
                                                 let encoded: u32 = (kept + 1u64) as u32;
-                                                let cur_f: u32 = root_bounds_mut[moved_root].case_span.first;
-                                                match cur_f == 0u32 || encoded < cur_f {
-                                                    true -> {
-                                                        root_bounds_mut[moved_root].case_span.first = encoded;
-                                                    },
-                                                    false -> {}
-                                                };
+                                                include_first(@mutable root_bounds_mut[moved_root].case_span, encoded);
                                             },
                                             false -> {}
                                         };
@@ -5223,13 +5211,7 @@ machine prepare_views_range(
                                         match kept < MAX_U32_ENTRY_INDEX && moved_root < root_bounds_mut.length {
                                             true -> {
                                                 let encoded: u32 = (kept + 1u64) as u32;
-                                                let cur_f: u32 = root_bounds_mut[moved_root].view.first;
-                                                match cur_f == 0u32 || encoded < cur_f {
-                                                    true -> {
-                                                        root_bounds_mut[moved_root].view.first = encoded;
-                                                    },
-                                                    false -> {}
-                                                };
+                                                include_first(@mutable root_bounds_mut[moved_root].view, encoded);
                                             },
                                             false -> {}
                                         };
@@ -5484,87 +5466,55 @@ public machine stage_place_bytes_to_out(
         true -> 1u64,
         false -> 0u64
     };
-    transition binding.len <= MAX_U64 - extra {
-        false -> false,
-        true -> {
+    transition {
+        binding.len > MAX_U64 - extra -> false,
+        _ -> {
             let total: u64 = binding.len + extra;
-            transition opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, total) {
+            transition {
+                !opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, total) -> false,
+                total > opt_len::<u8>(@vm.out_buf) || !stage_bytes(semantic, vm, binding) -> false,
+                append_newline && !opt_set_at::<u8>(@mutable vm.out_buf, binding.len, 10u8) -> false,
+                _ -> {
+                    vm.out_len = total;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine stage_bytes(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding
+) -> bool8 {
+    let start: u64 = binding.offset;
+    let count: u64 = binding.len;
+    transition {
+        binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME ->
+            stage_elem_view_loop(semantic, vm, binding, count, 0u64),
+        binding.kind == PLACE_BYTES_ARENA -> {
+            let size: u64 = |dyn|::len::<u8>(@vm.byte_arena);
+            transition start <= size && count <= size - start {
                 false -> false,
                 true -> {
-                    transition {
-                        binding.kind == PLACE_BYTES_SEMANTIC -> {
-                            transition binding.offset <= semantic.length && binding.len <= semantic.length - binding.offset {
-                                false -> false,
-                                true -> {
-                                    transition @mutable vm.out_buf.inner {
-                                        OptionalBufferInner::Empty -> {
-                                            transition total == 0u64 {
-                                                false -> false,
-                                                true -> {
-                                                    vm.out_len = 0u64;
-                                                    true
-                                                }
-                                            }
-                                        },
-                                        OptionalBufferInner::Live { buffer } -> {
-                                            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable buffer);
-                                            transition total <= out_mut.length {
-                                                false -> false,
-                                                true -> {
-                                                    copy_slice_to_out(@semantic[binding.offset..binding.offset + binding.len], out_mut, 0u64, 0u64);
-                                                    match append_newline {
-                                                        true -> {
-                                                            out_mut[binding.len] = 10u8;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    vm.out_len = total;
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        binding.kind == PLACE_BYTES_ARENA -> {
-                            let arena_len: u64 = |dyn|::len::<u8>(@vm.byte_arena);
-                            transition binding.offset <= arena_len && binding.len <= arena_len - binding.offset {
-                                false -> false,
-                                true -> {
-                                    copy_arena_to_out(vm, binding.offset, binding.len, 0u64, 0u64);
-                                    transition total <= opt_len::<u8>(@vm.out_buf) {
-                                        false -> false,
-                                        true -> {
-                                            match append_newline {
-                                                true -> {
-                                                    _ = opt_set_at::<u8>(@mutable vm.out_buf, binding.len, 10u8);
-                                                },
-                                                false -> {}
-                                            };
-                                            vm.out_len = total;
-                                            true
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && stage_elem_view_loop(semantic, vm, binding, binding.len, 0u64) -> {
-                            transition total <= opt_len::<u8>(@vm.out_buf) {
-                                false -> false,
-                                true -> {
-                                    match append_newline {
-                                        true -> {
-                                            _ = opt_set_at::<u8>(@mutable vm.out_buf, binding.len, 10u8);
-                                        },
-                                        false -> {}
-                                    };
-                                    vm.out_len = total;
-                                    true
-                                }
-                            }
-                        },
-                        _ -> false
+                    copy_arena_to_out(vm, start, count, 0u64, 0u64);
+                    true
+                }
+            }
+        },
+        binding.kind != PLACE_BYTES_SEMANTIC || start > semantic.length || count > semantic.length - start -> false,
+        _ -> {
+            transition @mutable vm.out_buf.inner {
+                OptionalBufferInner::Empty -> count == 0u64,
+                OptionalBufferInner::Live { buffer } -> {
+                    let out: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable buffer);
+                    transition count <= out.length {
+                        false -> false,
+                        true -> {
+                            copy_slice_to_out(@semantic[start..start + count], out, 0u64, 0u64);
+                            true
+                        }
                     }
                 }
             }
