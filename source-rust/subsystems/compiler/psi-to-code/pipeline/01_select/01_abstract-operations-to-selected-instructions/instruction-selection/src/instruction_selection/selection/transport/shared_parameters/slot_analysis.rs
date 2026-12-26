@@ -356,6 +356,8 @@ pub(super) fn analyze_slots(
             structural_type: decl.structural_type,
             access: decl.access,
             kind,
+            incoming_start: 0,
+            incoming_end: 0,
             unwritten: is_unwritten,
             has_case_dispatch: false,
             address_promotable: address_promotable && is_unwritten,
@@ -370,8 +372,7 @@ pub(super) fn analyze_slots(
             .map(|position| slot_to_idx[position].1)
     };
 
-    // Collect incoming edges into a flat CSR and record case-dispatch references across the CFG.
-    let mut incoming_counts = vec![0u32; slots.len()];
+    // Collect incoming edges into a flat CSR using `slot.incoming_end` as count + scatter cursor.
     let mut raw_incoming: Vec<(u32, EdgeSource)> = Vec::new();
     for row in function.blocks.iter() {
         for successor in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&row.terminator) {
@@ -398,7 +399,7 @@ pub(super) fn analyze_slots(
                 let dst_idx = dst_idx_u32 as usize;
                 if edge_has_work || !binding.source_indices.is_empty() {
                     raw_incoming.push((dst_idx_u32, EdgeSource::Opaque));
-                    incoming_counts[dst_idx] += 1;
+                    slots[dst_idx].incoming_end += 1;
                     slots[dst_idx].has_opaque_edge = true;
                     continue;
                 }
@@ -488,7 +489,7 @@ pub(super) fn analyze_slots(
                     slots[dst_idx].has_opaque_edge = true;
                 }
                 raw_incoming.push((dst_idx_u32, edge_source));
-                incoming_counts[dst_idx] += 1;
+                slots[dst_idx].incoming_end += 1;
             }
         }
     }
@@ -496,25 +497,23 @@ pub(super) fn analyze_slots(
     if raw_incoming.len() >= NONE_INDEX as usize {
         return SlotAnalysis::empty();
     }
-    let mut incoming_offsets = vec![0u32; slots.len() + 1];
-    for slot_index in 0..slots.len() {
-        incoming_offsets[slot_index + 1] =
-            incoming_offsets[slot_index] + incoming_counts[slot_index];
+    let mut running = 0u32;
+    for slot in &mut slots {
+        let count = slot.incoming_end;
+        slot.incoming_start = running;
+        slot.incoming_end = running;
+        running += count;
     }
-    incoming_counts.copy_from_slice(&incoming_offsets[..slots.len()]);
     let mut incoming_edges = vec![EdgeSource::Opaque; raw_incoming.len()];
     for (dst_idx_u32, edge_source) in raw_incoming {
-        let dst_idx = dst_idx_u32 as usize;
-        let write_pos = incoming_counts[dst_idx] as usize;
+        let slot = &mut slots[dst_idx_u32 as usize];
+        let write_pos = slot.incoming_end as usize;
         incoming_edges[write_pos] = edge_source;
-        incoming_counts[dst_idx] += 1;
+        slot.incoming_end += 1;
     }
 
-    for (slot_idx, slot) in slots.iter_mut().enumerate() {
-        if incoming_offsets[slot_idx] == incoming_offsets[slot_idx + 1]
-            || !slot.unwritten
-            || slot.has_case_dispatch
-        {
+    for slot in &mut slots {
+        if slot.incoming_start == slot.incoming_end || !slot.unwritten || slot.has_case_dispatch {
             slot.address_promotable = false;
         }
     }
@@ -523,7 +522,6 @@ pub(super) fn analyze_slots(
         entry_idx,
         entry_has_preds,
         slots,
-        incoming_offsets,
         incoming_edges,
     }
 }

@@ -83,15 +83,22 @@ impl<'a, 'b> SourceGeometry<'a, 'b> {
     }
 }
 
+const ORIGIN_FLAG_REACHED: u8 = 1 << 0;
+const ORIGIN_FLAG_STORAGE: u8 = 1 << 1;
+const ORIGIN_FLAG_UNKNOWN_STORAGE: u8 = 1 << 2;
+const ORIGIN_FLAG_SEEN: u8 = 1 << 3;
+
+struct OriginNode {
+    coordinate: terminal_psi::StructuralArgument,
+    flags: u8,
+    scalar_width: Option<u32>,
+}
+
 #[derive(Default)]
 struct OriginInventory {
-    coordinates: Vec<terminal_psi::StructuralArgument>, // Deduplicated by `same_descriptor_coordinate`; index is the dense node ID.
+    nodes: Vec<OriginNode>, // Deduplicated by `same_descriptor_coordinate`; index is the dense node ID.
     dependencies: Vec<(u32, u32, bool)>, // `(parent, child, is_scalar_width_edge)`; width edges terminate scalar-origin DFS.
     active: Vec<u32>,                    // DFS recursion stack of currently open node IDs.
-    origins: Vec<u32>, // Nodes that reached a valid provenance endpoint (concrete or returned).
-    storage_origins: Vec<u32>, // Nodes backed by concrete local/parameter storage.
-    unknown_storage: Vec<u32>, // Nodes whose returned origin lacks an exact backing width or coordinate.
-    scalar_widths: Vec<(u32, u32)>, // `(node, byte_width)` pairs for references with a statically known scalar codec.
 }
 
 impl OriginInventory {
@@ -99,10 +106,10 @@ impl OriginInventory {
         &mut self,
         coordinate: &terminal_psi::StructuralArgument,
     ) -> Result<bool, SelectedInstructionError> {
-        let previous = self.coordinates.iter().position(|previous| {
-            terminal_semantics::same_descriptor_coordinate(previous, coordinate)
+        let previous = self.nodes.iter().position(|previous| {
+            terminal_semantics::same_descriptor_coordinate(&previous.coordinate, coordinate)
         });
-        let index = u32::try_from(previous.unwrap_or(self.coordinates.len()))
+        let index = u32::try_from(previous.unwrap_or(self.nodes.len()))
             .map_err(|_| SelectedInstructionError::custody())?;
         if let Some(&parent) = self.active.last() {
             self.dependencies.push((parent, index, false));
@@ -110,24 +117,35 @@ impl OriginInventory {
         if previous.is_some() {
             return Ok(false);
         }
-        self.coordinates.push(coordinate.clone());
+        self.nodes.push(OriginNode {
+            coordinate: coordinate.clone(),
+            flags: 0,
+            scalar_width: None,
+        });
         self.active.push(index);
         Ok(true)
     }
 
     fn origin(&mut self) {
         if let Some(&index) = self.active.last() {
-            self.origins.push(index);
-            self.storage_origins.push(index);
+            self.nodes[index as usize].flags |= ORIGIN_FLAG_REACHED | ORIGIN_FLAG_STORAGE;
         }
     }
 
     fn returned_origin(&mut self, complete: bool) {
         if let Some(&index) = self.active.last() {
-            self.origins.push(index);
+            let node = &mut self.nodes[index as usize];
+            node.flags |= ORIGIN_FLAG_REACHED;
+            if !complete {
+                node.flags |= ORIGIN_FLAG_UNKNOWN_STORAGE;
+            }
         }
-        if !complete && let Some(&index) = self.active.last() {
-            self.unknown_storage.push(index);
+    }
+
+    fn record_scalar_width(&mut self, node: u32, width: u32) {
+        let slot = &mut self.nodes[node as usize].scalar_width;
+        if slot.is_none() {
+            *slot = Some(width);
         }
     }
 
@@ -136,12 +154,12 @@ impl OriginInventory {
     }
 
     fn validate(&self) -> Result<(), SelectedInstructionError> {
-        let node_count = self.coordinates.len();
+        let node_count = self.nodes.len();
         if node_count == 0 {
             return Ok(());
         }
         if node_count == 1 {
-            return if !self.origins.is_empty() {
+            return if (self.nodes[0].flags & ORIGIN_FLAG_REACHED) != 0 {
                 Ok(())
             } else {
                 Err(SelectedInstructionError::custody())
@@ -149,11 +167,10 @@ impl OriginInventory {
         }
         let mut reached = vec![false; node_count];
         let mut worklist: Vec<u32> = Vec::with_capacity(node_count);
-        for &index in &self.origins {
-            let slot = index as usize;
-            if !reached[slot] {
+        for (slot, node) in self.nodes.iter().enumerate() {
+            if (node.flags & ORIGIN_FLAG_REACHED) != 0 {
                 reached[slot] = true;
-                worklist.push(index);
+                worklist.push(slot as u32);
             }
         }
         if !self.dependencies.is_empty() && !worklist.is_empty() {
@@ -212,35 +229,16 @@ pub(crate) fn scalar_storage_origins(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     coordinate: &terminal_psi::StructuralArgument,
 ) -> Result<Option<Vec<ScalarStorageOrigin>>, SelectedInstructionError> {
-    const FLAG_UNKNOWN_STORAGE: u8 = 1 << 0;
-    const FLAG_STORAGE_ORIGIN: u8 = 1 << 1;
-    const FLAG_SEEN: u8 = 1 << 2;
-
     let mut geometry = SourceGeometry::new(function);
     let mut inventory = OriginInventory::default();
     collect_calls(&mut geometry, coordinate, &mut inventory, &mut Vec::new())?;
     inventory.validate()?;
-    let node_count = inventory.coordinates.len();
+    let node_count = inventory.nodes.len();
     if node_count == 0 {
         return Ok(None);
     }
 
-    // O(1) dense per-node tables + forward non-width dependency CSR for O(V + E) DFS.
-    let mut width_by_node = vec![None; node_count];
-    for &(node, width) in &inventory.scalar_widths {
-        let slot = &mut width_by_node[node as usize];
-        if slot.is_none() {
-            *slot = Some(width);
-        }
-    }
-    let mut node_flags = vec![0u8; node_count];
-    for &node in &inventory.unknown_storage {
-        node_flags[node as usize] |= FLAG_UNKNOWN_STORAGE;
-    }
-    for &node in &inventory.storage_origins {
-        node_flags[node as usize] |= FLAG_STORAGE_ORIGIN;
-    }
-
+    // Forward non-width dependency CSR for O(V + E) DFS over packed node metadata.
     let mut fwd_cursors = vec![0u32; node_count];
     for &(parent, _, is_scalar_width_edge) in &inventory.dependencies {
         if is_scalar_width_edge {
@@ -276,21 +274,19 @@ pub(crate) fn scalar_storage_origins(
     let mut origins = Vec::new();
     while let Some(node) = pending.pop() {
         let index = node as usize;
-        let flags = node_flags[index];
-        if (flags & FLAG_SEEN) != 0 {
+        let entry = &mut inventory.nodes[index];
+        if (entry.flags & ORIGIN_FLAG_SEEN) != 0 {
             continue;
         }
-        node_flags[index] = flags | FLAG_SEEN;
-        if let Some(width) = width_by_node[index] {
+        entry.flags |= ORIGIN_FLAG_SEEN;
+        if let Some(width) = entry.scalar_width {
             origins.push(ScalarStorageOrigin::Width(width));
         }
-        if (flags & FLAG_UNKNOWN_STORAGE) != 0 {
+        if (entry.flags & ORIGIN_FLAG_UNKNOWN_STORAGE) != 0 {
             return Ok(None);
         }
-        if (flags & FLAG_STORAGE_ORIGIN) != 0 {
-            origins.push(ScalarStorageOrigin::Source(
-                inventory.coordinates[index].clone(),
-            ));
+        if (entry.flags & ORIGIN_FLAG_STORAGE) != 0 {
+            origins.push(ScalarStorageOrigin::Source(entry.coordinate.clone()));
         }
         let range = fwd_offsets[index] as usize..fwd_offsets[index + 1] as usize;
         pending.extend_from_slice(&fwd_children[range]);
@@ -704,9 +700,7 @@ fn collect_calls(
                         .active
                         .last()
                         .ok_or_else(SelectedInstructionError::custody)?;
-                    visited
-                        .scalar_widths
-                        .push((owner, u32::from(codec.byte_size())));
+                    visited.record_scalar_width(owner, u32::from(codec.byte_size()));
                 }
                 I::Call(call) => {
                     let (result, _) =
@@ -871,9 +865,7 @@ fn collect_calls(
                             .active
                             .last()
                             .ok_or_else(SelectedInstructionError::custody)?;
-                        visited
-                            .scalar_widths
-                            .push((owner, u32::from(codec.byte_size())));
+                        visited.record_scalar_width(owner, u32::from(codec.byte_size()));
                     }
                 }
                 I::BorrowAt { .. } => {
@@ -893,9 +885,7 @@ fn collect_calls(
                             .active
                             .last()
                             .ok_or_else(SelectedInstructionError::custody)?;
-                        visited
-                            .scalar_widths
-                            .push((owner, u32::from(codec.byte_size())));
+                        visited.record_scalar_width(owner, u32::from(codec.byte_size()));
                     }
                 }
                 I::EstablishReference {
@@ -948,7 +938,7 @@ fn collect_calls(
                             return Err(SelectedInstructionError::custody());
                         }
                         edge.2 = true;
-                        visited.scalar_widths.push((owner, width));
+                        visited.record_scalar_width(owner, width);
                     }
                 }
                 I::EstablishRecord { fields, .. } => {

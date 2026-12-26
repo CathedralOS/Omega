@@ -1177,21 +1177,24 @@ fn local_slot_byte_size_lookup_preserves_first_match_for_inline_and_sorted_paths
 
 #[test]
 fn solve_roots_does_not_freeze_non_invariant_join_on_transient_invariant() {
-    let make_slot = |raw: u64, has_opaque_edge: bool| SlotInfo {
-        slot_id: LocalStorageSlotId::InvocationResult {
-            edge: semantic_vocabulary::EdgeId::new(raw).unwrap(),
-        },
-        block_idx: raw as u32,
-        byte_size: 16,
-        alignment: 8,
-        structural_type: StructuralTypeId::new(1).unwrap(),
-        access: StructuralAccess::Owned,
-        kind: SlotKind::WholeValue,
-        unwritten: true,
-        has_case_dispatch: false,
-        address_promotable: false,
-        has_opaque_edge,
-    };
+    let make_slot =
+        |raw: u64, has_opaque_edge: bool, incoming_start: u32, incoming_end: u32| SlotInfo {
+            slot_id: LocalStorageSlotId::InvocationResult {
+                edge: semantic_vocabulary::EdgeId::new(raw).unwrap(),
+            },
+            block_idx: raw as u32,
+            byte_size: 16,
+            alignment: 8,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            access: StructuralAccess::Owned,
+            kind: SlotKind::WholeValue,
+            unwritten: true,
+            has_case_dispatch: false,
+            address_promotable: false,
+            has_opaque_edge,
+            incoming_start,
+            incoming_end,
+        };
     // Slot 0: Pass-1 invariant Register(77).
     // Slot 1: Anchor (opaque edge).
     // Slot 2: Propagates Anchor(1) from Slot 1 (starts Top in Pass 2).
@@ -1202,12 +1205,11 @@ fn solve_roots_does_not_freeze_non_invariant_join_on_transient_invariant() {
         entry_idx: 0,
         entry_has_preds: false,
         slots: vec![
-            make_slot(1, false),
-            make_slot(2, true),
-            make_slot(3, false),
-            make_slot(4, false),
+            make_slot(1, false, 0, 1),
+            make_slot(2, true, 1, 2),
+            make_slot(3, false, 2, 3),
+            make_slot(4, false, 3, 5),
         ],
-        incoming_offsets: vec![0, 1, 2, 3, 5],
         incoming_edges: vec![
             EdgeSource::Invariant(InvariantSource::Register(VirtualRegisterId(77))),
             EdgeSource::Opaque,
