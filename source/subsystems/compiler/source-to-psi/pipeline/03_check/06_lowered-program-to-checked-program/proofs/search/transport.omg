@@ -51,7 +51,7 @@ public machine contradictory(
         false -> false,
         true -> {
             let row: |graph|::Cell = rows[remaining - 1u64];
-            let conflict: bool8 = match row.level != 0u64 && |graph|::relation(row.node.kind) {
+            let conflict: bool8 = match !row.pruned && row.level != 0u64 && |graph|::relation(row.node.kind) {
                 false -> false,
                 true -> {
                     let subject: u32 = row.node.left.subject;

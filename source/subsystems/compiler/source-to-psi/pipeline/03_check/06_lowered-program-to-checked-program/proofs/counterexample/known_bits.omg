@@ -752,8 +752,8 @@ machine backward_step_watch_shift(
 ) -> bool8
     requires index <= node_targets.length {
     let shift_all: u64 = all_bits_u64(shift_bits.width);
-    match node.width > 0u32 && node.width <= 64u32 && node.left_node < index && (shift_bits.mask & shift_all) == shift_all && shift_bits.value < (node.width as u64)
-            && shift_bits.value < 64u64 {
+    match node.width > 0u32 && node.width <= 64u32 && shift_bits.width > 0u32 && node.left_node < index && (shift_bits.mask & shift_all) == shift_all
+            && shift_bits.value < (node.width as u64) && shift_bits.value < 64u64 {
         false -> true,
         true -> {
             let all: u64 = all_bits_u64(node.width);
@@ -811,7 +811,9 @@ machine backward_step_watch_shift(
                         }
                     }
                 },
-                _ -> false
+                _ ->
+                    // Sound refuter default: never fabricate a conflict for an unmodeled kind.
+                    true
             }
         }
     }
@@ -866,6 +868,10 @@ machine backward_step_watch_binary(
         },
         node.kind == TERM_SHL || node.kind == TERM_SHR_LOGICAL || node.kind == TERM_SHR_ARITH ->
             backward_step_watch_shift(node, index, target, right_bound, node_targets),
+        // Matches Rust `constrain_term_bits` (`Ok(false)` = no constraint, consistent)
+        // for `WrappingIntegerAdd` and unmodeled kinds; returning `false` in this refuter
+        // would unsoundly fabricate a contradiction.
+        node.kind == TERM_WRAP_ADD -> true,
         _ -> true
     }
 }

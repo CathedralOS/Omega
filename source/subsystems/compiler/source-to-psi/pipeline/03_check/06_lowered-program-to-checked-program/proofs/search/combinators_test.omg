@@ -251,3 +251,56 @@ public machine unit_disjunction_eliminates_false_arm()
     rows[5] = pair(|tables|::PROP_DISJUNCTION, 2u32, 4u32, true);
     expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
 }
+
+public machine pruned_rows_cannot_prove_or_contradict()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 5] = [
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_FALSEHOOD, 0u32, 0u32, true),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false)
+    ];
+    let req: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    // Pruned falsehood and pruned order premise must neither contradict nor supply an edge.
+    rows[2].pruned = true;
+    rows[3].pruned = true;
+    expect(|structural|::initialize(@mutable rows[..], 5u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    // Even if a caller manually stamped `level = 1` on a pruned row, `scan` and `candidate` ignore it.
+    rows[2].level = 1u64;
+    rows[3].level = 1u64;
+    expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    // Positive twin: unpruning the order premise proves `x <= y`.
+    rows[3].pruned = false;
+    expect(|structural|::initialize(@mutable rows[..], 5u64));
+    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    // Positive twin: unpruning the falsehood premise contradicts and proves any goal.
+    rows[2].pruned = false;
+    rows[3].pruned = true;
+    expect(|structural|::initialize(@mutable rows[..], 5u64));
+    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+}
+
+public machine vacuous_implication_triggers_modus_ponens()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 7] = [
+        term(64u32),
+        term(64u32),
+        pair(|tables|::PROP_FALSEHOOD, 0u32, 0u32, false),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false),
+        pair(|tables|::PROP_IMPLICATION, 2u32, 3u32, false),
+        pair(|tables|::PROP_IMPLICATION, 5u32, 4u32, true)
+    ];
+    let req: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    // Positive: `(FALSE -> (x < y)) -> (x <= y)` yields `x <= y` via vacuous implication introduction.
+    expect(|structural|::initialize(@mutable rows[..], 7u64));
+    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    // Negative twin: replacing `FALSE` with `(x < y)` leaves `((x < y) -> (x < y))` unproved by direct step.
+    rows[5] = pair(|tables|::PROP_IMPLICATION, 3u32, 3u32, false);
+    expect(|structural|::initialize(@mutable rows[..], 7u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
+}
