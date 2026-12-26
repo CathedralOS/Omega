@@ -2,77 +2,39 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(in crate::side_table_lowering) struct BoundaryTraitMethodOwner {
+    pub(in crate::side_table_lowering) handle: syntax_trees::item::ItemHandle,
+    pub(in crate::side_table_lowering) has_overloads: bool,
+    pub(in crate::side_table_lowering) installed_protocol:
+        Option<Option<terminal_check_tables::program::BuildProtocolOperation>>,
+}
+
+#[derive(Default)]
+pub(in crate::side_table_lowering) struct BoundaryTraitMethodOptions<'a> {
+    pub(in crate::side_table_lowering) signatures: Option<&'a arena::IdTable<MachineId, Signature>>,
+    pub(in crate::side_table_lowering) type_args: &'a [u32],
+    pub(in crate::side_table_lowering) request: Option<(SymbolId, BuildRequestOperation)>,
+    pub(in crate::side_table_lowering) description:
+        Option<language_core::build_operations::BuildOperation>,
+    pub(in crate::side_table_lowering) owner_trait: Option<BoundaryTraitMethodOwner>,
+}
+
 pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
     trait_name: &str,
     method_name: &str,
     sig_handle: syntax_trees::item::StateSignatureHandle,
-    type_args: &[u32],
-    request: Option<(SymbolId, BuildRequestOperation)>,
-    description: Option<language_core::build_operations::BuildOperation>,
+    options: BoundaryTraitMethodOptions<'_>,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
-    register_boundary_trait_method_with_owner_and_signatures(
-        context,
-        None,
-        bootstrap_machine,
-        trait_name,
-        method_name,
-        sig_handle,
-        type_args,
-        request,
-        description,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
-    context: &mut SideTableContext<'_>,
-    bootstrap_machine: MachineId,
-    trait_name: &str,
-    method_name: &str,
-    sig_handle: syntax_trees::item::StateSignatureHandle,
-    type_args: &[u32],
-    request: Option<(SymbolId, BuildRequestOperation)>,
-    description: Option<language_core::build_operations::BuildOperation>,
-    owner_trait: Option<(
-        syntax_trees::item::ItemHandle,
-        bool,
-        Option<Option<terminal_check_tables::program::BuildProtocolOperation>>,
-    )>,
-) -> Option<semantic_vocabulary::BoundaryMachineId> {
-    register_boundary_trait_method_with_owner_and_signatures(
-        context,
-        None,
-        bootstrap_machine,
-        trait_name,
-        method_name,
-        sig_handle,
+    let BoundaryTraitMethodOptions {
+        signatures,
         type_args,
         request,
         description,
         owner_trait,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn register_boundary_trait_method_with_owner_and_signatures(
-    context: &mut SideTableContext<'_>,
-    signatures: Option<&arena::IdTable<MachineId, Signature>>,
-    bootstrap_machine: MachineId,
-    trait_name: &str,
-    method_name: &str,
-    sig_handle: syntax_trees::item::StateSignatureHandle,
-    type_args: &[u32],
-    request: Option<(SymbolId, BuildRequestOperation)>,
-    description: Option<language_core::build_operations::BuildOperation>,
-    owner_trait: Option<(
-        syntax_trees::item::ItemHandle,
-        bool,
-        Option<Option<terminal_check_tables::program::BuildProtocolOperation>>,
-    )>,
-) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    } = options;
     use language_core::bundled_files::BuildCompanionFile;
     use terminal_check_tables::program::{
         BuildProtocolOperation, TerminalBuildFilesystemOperation as Filesystem,
@@ -235,14 +197,14 @@ fn register_boundary_trait_method_with_owner_and_signatures(
     } else {
         None
     };
-    let known_installed_protocol = owner_trait.and_then(|(_, _, protocol)| protocol);
+    let known_installed_protocol = owner_trait.and_then(|owner| owner.installed_protocol);
     let resolved_owner: Option<(
         syntax_trees::item::ItemHandle,
         &syntax_trees::item::TraitDefinition,
         Option<bool>,
     )> = match owner_trait {
-        Some((handle, has_overloads, _)) => match context.syntax.items.item(handle) {
-            Item::Trait(trait_def) => Some((handle, trait_def, Some(has_overloads))),
+        Some(owner) => match context.syntax.items.item(owner.handle) {
+            Item::Trait(trait_def) => Some((owner.handle, trait_def, Some(owner.has_overloads))),
             _ => None,
         },
         None => context.syntax.root_item_handles().iter().find_map(|&item| {
@@ -1693,17 +1655,17 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     type_arg_refs.clone(),
                 );
                 context.boundary_method = Some(sig_handle);
-                let lowered = register_boundary_trait_method_with_owner_and_signatures(
+                let lowered = register_boundary_trait_method(
                     context,
-                    Some(signatures),
                     bootstrap_machine,
                     trait_name,
                     method_name,
                     sig_handle,
-                    &type_args,
-                    None,
-                    None,
-                    None,
+                    BoundaryTraitMethodOptions {
+                        signatures: Some(signatures),
+                        type_args: &type_args,
+                        ..BoundaryTraitMethodOptions::default()
+                    },
                 );
                 context.boundary_method = None;
                 context.active_spec_type_arg_refs = prev_arg_refs;
@@ -1944,9 +1906,7 @@ fn ensure_native_callback_inbound_boundaries(
             &trait_name,
             &method_name,
             sig_handle,
-            &[],
-            None,
-            None,
+            BoundaryTraitMethodOptions::default(),
         ) else {
             continue;
         };

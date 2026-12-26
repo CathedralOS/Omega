@@ -10014,9 +10014,7 @@ fn build_program_companion_registers_launch_program_request() {
         "Launcher",
         "launch_program",
         sig,
-        &[],
-        None,
-        None,
+        super::declarations::BoundaryTraitMethodOptions::default(),
     )
     .expect("Launcher::launch_program boundary must register");
     assert!(
@@ -10048,9 +10046,7 @@ fn build_program_companion_registers_launch_program_request() {
         "Launcher",
         "launch_program",
         sig,
-        &[],
-        None,
-        None,
+        super::declarations::BoundaryTraitMethodOptions::default(),
     );
     assert!(
         non_companion_ctx.build_requests.is_empty(),
