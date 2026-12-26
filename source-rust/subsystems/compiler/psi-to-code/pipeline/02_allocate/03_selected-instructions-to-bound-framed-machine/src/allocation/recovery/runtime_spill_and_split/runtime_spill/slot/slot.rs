@@ -485,28 +485,32 @@ impl<T> SparseBlockTable<T> {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct BlockLoadMark {
+    range: (u32, u32),
+    end_of_block: bool,
+}
+
 struct BlockLoadMarks {
-    ranges: Vec<(u32, u32)>,
+    blocks: Vec<BlockLoadMark>,
     items: Vec<usize>,
+    touched_blocks: Vec<usize>,
     scratch_pairs: Vec<(usize, usize)>,
 }
 
 impl BlockLoadMarks {
     fn new(block_count: usize) -> Self {
         Self {
-            ranges: vec![(0, 0); block_count],
+            blocks: vec![BlockLoadMark::default(); block_count],
             items: Vec::new(),
+            touched_blocks: Vec::new(),
             scratch_pairs: Vec::new(),
         }
     }
 
-    fn rebuild(
-        &mut self,
-        window_positions: &[(usize, usize, bool)],
-        touched_load_blocks: &mut Vec<usize>,
-    ) {
-        for block_index in touched_load_blocks.drain(..) {
-            self.ranges[block_index] = (0, 0);
+    fn rebuild(&mut self, window_positions: &[(usize, usize, bool)], window_ends: &[usize]) {
+        for block_index in self.touched_blocks.drain(..) {
+            self.blocks[block_index] = BlockLoadMark::default();
         }
         self.items.clear();
         self.scratch_pairs.clear();
@@ -528,29 +532,76 @@ impl BlockLoadMarks {
                 cursor += 1;
             }
             let end = self.items.len() as u32;
-            self.ranges[block_index] = (start, end);
-            touched_load_blocks.push(block_index);
+            self.blocks[block_index].range = (start, end);
+            self.touched_blocks.push(block_index);
+        }
+        for &block_index in window_ends {
+            let mark = &mut self.blocks[block_index];
+            let already_touched = mark.range.0 != mark.range.1 || mark.end_of_block;
+            mark.end_of_block = true;
+            if !already_touched {
+                self.touched_blocks.push(block_index);
+            }
         }
     }
 
     #[inline]
     fn block_slice(&self, block_index: usize) -> &[usize] {
-        let (start, end) = self.ranges[block_index];
+        let (start, end) = self.blocks[block_index].range;
         if start == end {
             &[]
         } else {
             &self.items[start as usize..end as usize]
         }
     }
+
+    #[inline]
+    fn has_end_of_block(&self, block_index: usize) -> bool {
+        self.blocks[block_index].end_of_block
+    }
+
+    #[inline]
+    fn has_any_loads(&self) -> bool {
+        !self.touched_blocks.is_empty()
+    }
+
+    #[inline]
+    fn touched_blocks(&self) -> &[usize] {
+        &self.touched_blocks
+    }
+}
+
+const WINDOW_BLOCK_BOUNDARY_STORE: u8 = 1 << 0;
+const WINDOW_BLOCK_HAS_LOADS: u8 = 1 << 1;
+const WINDOW_BLOCK_NEEDS_ENTRY_NEW: u8 = 1 << 2;
+
+#[derive(Clone, Copy, Default)]
+struct WindowBlockSummary {
+    anchored_stores: (u32, u32),
+    last_store: Option<StorePosition>,
+    flags: u8,
+}
+
+impl WindowBlockSummary {
+    #[inline]
+    fn boundary_store(self) -> bool {
+        self.flags & WINDOW_BLOCK_BOUNDARY_STORE != 0
+    }
+
+    #[inline]
+    fn has_loads(self) -> bool {
+        self.flags & WINDOW_BLOCK_HAS_LOADS != 0
+    }
+
+    #[inline]
+    fn needs_entry_new(self) -> bool {
+        self.flags & WINDOW_BLOCK_NEEDS_ENTRY_NEW != 0
+    }
 }
 
 struct WindowSummary {
-    boundary_store: Vec<bool>,
-    anchored_store_ranges: Vec<(u32, u32)>,
+    blocks: Vec<WindowBlockSummary>,
     anchored_store_items: Vec<usize>,
-    last_store: Vec<Option<StorePosition>>,
-    has_loads: Vec<bool>,
-    needs_entry_new: Vec<bool>,
     store_blocks: Vec<usize>,
     load_blocks: Vec<usize>,
     active_blocks: Vec<usize>,
@@ -560,12 +611,8 @@ struct WindowSummary {
 impl WindowSummary {
     fn new(block_count: usize) -> Self {
         Self {
-            boundary_store: vec![false; block_count],
-            anchored_store_ranges: vec![(0, 0); block_count],
+            blocks: vec![WindowBlockSummary::default(); block_count],
             anchored_store_items: Vec::new(),
-            last_store: vec![None; block_count],
-            has_loads: vec![false; block_count],
-            needs_entry_new: vec![false; block_count],
             store_blocks: Vec::new(),
             load_blocks: Vec::new(),
             active_blocks: Vec::new(),
@@ -575,7 +622,7 @@ impl WindowSummary {
 
     #[inline]
     fn anchored_stores_of(&self, block_index: usize) -> &[usize] {
-        let (start, end) = self.anchored_store_ranges[block_index];
+        let (start, end) = self.blocks[block_index].anchored_stores;
         if start == end {
             &[]
         } else {
@@ -585,11 +632,7 @@ impl WindowSummary {
 
     fn reset(&mut self) {
         for &b in &self.active_blocks {
-            self.boundary_store[b] = false;
-            self.anchored_store_ranges[b] = (0, 0);
-            self.last_store[b] = None;
-            self.has_loads[b] = false;
-            self.needs_entry_new[b] = false;
+            self.blocks[b] = WindowBlockSummary::default();
         }
         self.anchored_store_items.clear();
         self.store_blocks.clear();
@@ -673,11 +716,23 @@ struct WindowUse {
     reload: usize,
 }
 
+#[derive(Clone, Copy)]
+struct CandidateSlotEntry {
+    slot: LocalStorageSlotId,
+    affinity_stamp: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct InstEffectWord {
+    mem: u64,
+    call: u64,
+}
+
 /// Reusable per-function scratch for `slot::assign` across batched spills in a
 /// single recovery round.
 ///
 /// `block_positions` and `successors` depend only on CFG edges (invariant across
-/// the entire function recovery loop). `all_candidate_slots` and `raw_slots`
+/// the entire function recovery loop). `candidate_slots` and `raw_slots`
 /// depend only on the immutable `Arc<SelectedFunction>` snapshot and are reused
 /// across every spill in the same batch until a rewrite changes the `Arc`.
 #[derive(Default)]
@@ -685,54 +740,55 @@ pub(crate) struct BatchSlotReuseScratch {
     snapshot_function: Option<std::sync::Arc<SelectedFunction>>,
     block_positions: Vec<u32>,
     successors: Vec<BlockSuccessors>,
-    all_candidate_slots: Vec<LocalStorageSlotId>,
+    candidate_slots: Vec<CandidateSlotEntry>,
     raw_slots: Option<RawCandidateSlots>,
     scratch: Option<ShareableScratch>,
     load_marks: Option<BlockLoadMarks>,
-    touched_load_blocks: Vec<usize>,
-    end_marks: Vec<bool>,
-    touched_end_blocks: Vec<usize>,
     summary: Option<WindowSummary>,
     summary_blocks: Vec<usize>,
     affinity_slot_indices: Vec<usize>,
     cold_def_affinity_indices: Vec<usize>,
-    affinity_stamp: Vec<u32>,
     next_affinity_stamp: u32,
     pub(super) reload_span_snapshot: Option<super::derivation::ReloadSpanSnapshot>,
     pub(super) call_boundary_snapshot: Option<super::derivation::CallBoundarySnapshot>,
     origin_index: Option<selected_instructions::compaction::OriginInstructionIndex>,
     settlement_blocks: Option<Vec<bool>>,
-    inst_has_mem_access: Option<Vec<u64>>,
-    inst_has_call: Option<Vec<u64>>,
+    inst_effect_bits: Option<Vec<InstEffectWord>>,
 }
 
 #[inline]
-fn inst_bit_contains(bits: &[u64], id: SelectedInstructionId) -> bool {
+fn inst_has_mem(bits: &[InstEffectWord], id: SelectedInstructionId) -> bool {
     let idx = id.0 as usize;
     bits.get(idx >> 6)
-        .is_some_and(|&word| (word & (1u64 << (idx & 63))) != 0)
+        .is_some_and(|word| (word.mem & (1u64 << (idx & 63))) != 0)
 }
 
-fn build_inst_mem_and_call_bits(function: &SelectedFunction) -> (Vec<u64>, Vec<u64>) {
-    let mut mem_bits = Vec::new();
+#[inline]
+fn inst_has_mem_or_call(bits: &[InstEffectWord], id: SelectedInstructionId) -> bool {
+    let idx = id.0 as usize;
+    bits.get(idx >> 6)
+        .is_some_and(|word| ((word.mem | word.call) & (1u64 << (idx & 63))) != 0)
+}
+
+fn build_inst_effect_bits(function: &SelectedFunction) -> Vec<InstEffectWord> {
+    let mut bits = Vec::new();
     for access in &function.memory_accesses {
         let idx = access.instruction.0 as usize;
         let word = idx >> 6;
-        if word >= mem_bits.len() {
-            mem_bits.resize(word + 1, 0u64);
+        if word >= bits.len() {
+            bits.resize(word + 1, InstEffectWord::default());
         }
-        mem_bits[word] |= 1u64 << (idx & 63);
+        bits[word].mem |= 1u64 << (idx & 63);
     }
-    let mut call_bits = Vec::new();
     for call in &function.calls {
         let idx = call.instruction.0 as usize;
         let word = idx >> 6;
-        if word >= call_bits.len() {
-            call_bits.resize(word + 1, 0u64);
+        if word >= bits.len() {
+            bits.resize(word + 1, InstEffectWord::default());
         }
-        call_bits[word] |= 1u64 << (idx & 63);
+        bits[word].call |= 1u64 << (idx & 63);
     }
-    (mem_bits, call_bits)
+    bits
 }
 
 impl BatchSlotReuseScratch {
@@ -740,22 +796,17 @@ impl BatchSlotReuseScratch {
         self.snapshot_function = None;
         self.block_positions.clear();
         self.successors.clear();
-        self.all_candidate_slots.clear();
+        self.candidate_slots.clear();
         self.raw_slots = None;
-        self.touched_load_blocks.clear();
-        self.end_marks.clear();
-        self.touched_end_blocks.clear();
         self.summary_blocks.clear();
         self.affinity_slot_indices.clear();
         self.cold_def_affinity_indices.clear();
-        self.affinity_stamp.clear();
         self.next_affinity_stamp = 0;
         self.reload_span_snapshot = None;
         self.call_boundary_snapshot = None;
         self.origin_index = None;
         self.settlement_blocks = None;
-        self.inst_has_mem_access = None;
-        self.inst_has_call = None;
+        self.inst_effect_bits = None;
     }
 
     pub(super) fn prepare_snapshot_tables(
@@ -769,14 +820,13 @@ impl BatchSlotReuseScratch {
         });
         if !snapshot_matches {
             self.snapshot_function = function_arc.map(std::sync::Arc::clone);
-            self.all_candidate_slots.clear();
+            self.candidate_slots.clear();
             self.raw_slots = None;
             self.reload_span_snapshot = None;
             self.call_boundary_snapshot = None;
             self.origin_index = None;
             self.settlement_blocks = None;
-            self.inst_has_mem_access = None;
-            self.inst_has_call = None;
+            self.inst_effect_bits = None;
             self.next_affinity_stamp = 0;
         }
     }
@@ -814,8 +864,6 @@ impl BatchSlotReuseScratch {
             }
             self.scratch = Some(ShareableScratch::new(block_count));
             self.load_marks = Some(BlockLoadMarks::new(block_count));
-            self.end_marks.clear();
-            self.end_marks.resize(block_count, false);
             self.summary = Some(WindowSummary::new(block_count));
         }
         let snapshot_matches = function_arc.is_some_and(|arc| {
@@ -824,7 +872,7 @@ impl BatchSlotReuseScratch {
                 .is_some_and(|existing| std::sync::Arc::ptr_eq(existing, arc))
         });
         if !snapshot_matches
-            || (self.all_candidate_slots.is_empty()
+            || (self.candidate_slots.is_empty()
                 && !function.local_storage_slots.is_empty()
                 && self.raw_slots.is_none())
         {
@@ -833,11 +881,10 @@ impl BatchSlotReuseScratch {
                 self.call_boundary_snapshot = None;
                 self.origin_index = None;
                 self.settlement_blocks = None;
-                self.inst_has_mem_access = None;
-                self.inst_has_call = None;
+                self.inst_effect_bits = None;
             }
             self.snapshot_function = function_arc.map(std::sync::Arc::clone);
-            self.all_candidate_slots.clear();
+            self.candidate_slots.clear();
             let mut seen_candidate_registers = SmallU32Set::new();
             for slot in &function.local_storage_slots {
                 if slot.byte_size == 8
@@ -845,13 +892,13 @@ impl BatchSlotReuseScratch {
                     && let LocalStorageSlotId::Spill { register } = slot.id
                     && seen_candidate_registers.insert(register.0)
                 {
-                    self.all_candidate_slots.push(slot.id);
+                    self.candidate_slots.push(CandidateSlotEntry {
+                        slot: slot.id,
+                        affinity_stamp: 0,
+                    });
                 }
             }
             self.raw_slots = None;
-            self.affinity_stamp.clear();
-            self.affinity_stamp
-                .resize(self.all_candidate_slots.len(), 0);
             self.next_affinity_stamp = 0;
         }
     }
@@ -907,7 +954,7 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                 excluded_spill_registers.insert(register.0);
             }
         }
-        has_eligible_candidate = reuse.all_candidate_slots.iter().any(|slot| match *slot {
+        has_eligible_candidate = reuse.candidate_slots.iter().any(|entry| match entry.slot {
             LocalStorageSlotId::Spill { register } => {
                 !excluded_spill_registers.contains(register.0)
             }
@@ -1279,30 +1326,18 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
         binding_rewrites: Vec::new(),
     };
     let mut window_slot: Vec<LocalStorageSlotId> = vec![private; window_count];
-    if !reuse.all_candidate_slots.is_empty()
-        && (reuse.inst_has_mem_access.is_none() || reuse.inst_has_call.is_none())
-    {
-        let (mem, calls) = build_inst_mem_and_call_bits(function);
-        reuse.inst_has_mem_access = Some(mem);
-        reuse.inst_has_call = Some(calls);
+    if !reuse.candidate_slots.is_empty() && reuse.inst_effect_bits.is_none() {
+        reuse.inst_effect_bits = Some(build_inst_effect_bits(function));
     }
-    let candidate_slots = &reuse.all_candidate_slots;
+    let candidate_slots = &mut reuse.candidate_slots;
     let raw_slots = &mut reuse.raw_slots;
     let scratch = reuse.scratch.as_mut().expect("scratch prepared");
     let load_marks = reuse.load_marks.as_mut().expect("load_marks prepared");
-    let touched_load_blocks = &mut reuse.touched_load_blocks;
-    let end_marks = &mut reuse.end_marks;
-    let touched_end_blocks = &mut reuse.touched_end_blocks;
-    for b in touched_end_blocks.drain(..) {
-        end_marks[b] = false;
-    }
-    let mem_bits = reuse.inst_has_mem_access.as_deref().unwrap_or(&[]);
-    let call_bits = reuse.inst_has_call.as_deref().unwrap_or(&[]);
+    let effect_bits = reuse.inst_effect_bits.as_deref().unwrap_or(&[]);
     let summary = reuse.summary.as_mut().expect("summary prepared");
     let summary_blocks = &mut reuse.summary_blocks;
     let affinity_slot_indices = &mut reuse.affinity_slot_indices;
     let cold_def_affinity_indices = &mut reuse.cold_def_affinity_indices;
-    let affinity_stamp = &mut reuse.affinity_stamp;
     let next_affinity_stamp = &mut reuse.next_affinity_stamp;
     let is_excluded_slot = |slot: LocalStorageSlotId| match slot {
         LocalStorageSlotId::Spill { register } => excluded_spill_registers.contains(register.0),
@@ -1331,15 +1366,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
         let window_ends =
             &window_end_blocks[window_end_offsets[window]..window_end_offsets[window + 1]];
 
-        load_marks.rebuild(window_positions, touched_load_blocks);
-        for b in touched_end_blocks.drain(..) {
-            end_marks[b] = false;
-        }
-        for &block_index in window_ends {
-            end_marks[block_index] = true;
-            touched_end_blocks.push(block_index);
-        }
-        let has_loads = !touched_load_blocks.is_empty() || !touched_end_blocks.is_empty();
+        load_marks.rebuild(window_positions, window_ends);
+        let has_loads = load_marks.has_any_loads();
         if window_definitions.is_empty() && !has_loads {
             window_slot[window] = private;
             continue;
@@ -1354,11 +1382,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                     boundary: &boundary,
                     anchored: &anchored,
                     def_blocks: &def_blocks,
-                    touched_load_blocks,
-                    touched_end_blocks,
                     window_definitions,
                     load_marks,
-                    end_marks,
                 },
                 summary_blocks,
                 summary,
@@ -1373,7 +1398,9 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
             affinity_slot_indices.clear();
             cold_def_affinity_indices.clear();
             if *next_affinity_stamp >= u32::MAX - 2 {
-                affinity_stamp.fill(0);
+                for entry in candidate_slots.iter_mut() {
+                    entry.affinity_stamp = 0;
+                }
                 *next_affinity_stamp = 0;
             }
             let hot_affinity_stamp = *next_affinity_stamp + 1;
@@ -1394,8 +1421,7 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                         victim_dead_after_spill,
                         already_elided: &[],
                         protected_registers: &[],
-                        mem_bits,
-                        call_bits,
+                        effect_bits,
                     })
                     && !is_excluded_slot(chain.source_slot)
                     && let Some(slot_idx) = classified.slot_index(chain.source_slot)
@@ -1434,14 +1460,14 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                         .as_ref()
                         .is_none_or(|seen| seen[definition.block_index]);
                     if is_hot {
-                        if affinity_stamp[slot_idx] != hot_affinity_stamp {
-                            affinity_stamp[slot_idx] = hot_affinity_stamp;
+                        if candidate_slots[slot_idx].affinity_stamp != hot_affinity_stamp {
+                            candidate_slots[slot_idx].affinity_stamp = hot_affinity_stamp;
                             affinity_slot_indices.push(slot_idx);
                         }
-                    } else if affinity_stamp[slot_idx] != hot_affinity_stamp
-                        && affinity_stamp[slot_idx] != cold_affinity_stamp
+                    } else if candidate_slots[slot_idx].affinity_stamp != hot_affinity_stamp
+                        && candidate_slots[slot_idx].affinity_stamp != cold_affinity_stamp
                     {
-                        affinity_stamp[slot_idx] = cold_affinity_stamp;
+                        candidate_slots[slot_idx].affinity_stamp = cold_affinity_stamp;
                         cold_def_affinity_indices.push(slot_idx);
                     }
                 }
@@ -1452,44 +1478,39 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                     block_index,
                     index,
                     victim,
-                    mem_bits,
-                    call_bits,
+                    effect_bits,
                 ) && !is_excluded_slot(chain.target_slot)
                     && let Some(slot_idx) = classified.slot_index(chain.target_slot)
-                    && affinity_stamp[slot_idx] != hot_affinity_stamp
+                    && candidate_slots[slot_idx].affinity_stamp != hot_affinity_stamp
                 {
-                    affinity_stamp[slot_idx] = hot_affinity_stamp;
+                    candidate_slots[slot_idx].affinity_stamp = hot_affinity_stamp;
                     affinity_slot_indices.push(slot_idx);
                 }
             }
             for slot_idx in cold_def_affinity_indices.drain(..) {
-                if affinity_stamp[slot_idx] != hot_affinity_stamp {
-                    affinity_stamp[slot_idx] = hot_affinity_stamp;
+                if candidate_slots[slot_idx].affinity_stamp != hot_affinity_stamp {
+                    candidate_slots[slot_idx].affinity_stamp = hot_affinity_stamp;
                     affinity_slot_indices.push(slot_idx);
                 }
             }
             for &slot_idx in affinity_slot_indices.iter() {
                 if let Some(accesses) = classified.get(slot_idx)
-                    && shareable(
-                        accesses, summary, successors, load_marks, end_marks, scratch,
-                    )
+                    && shareable(accesses, summary, successors, load_marks, scratch)
                 {
-                    chosen = Some(candidate_slots[slot_idx]);
+                    chosen = Some(candidate_slots[slot_idx].slot);
                     break;
                 }
             }
             if chosen.is_none() {
-                for (slot_idx, &slot) in candidate_slots.iter().enumerate() {
-                    if affinity_stamp[slot_idx] == hot_affinity_stamp || is_excluded_slot(slot) {
+                for (slot_idx, entry) in candidate_slots.iter().enumerate() {
+                    if entry.affinity_stamp == hot_affinity_stamp || is_excluded_slot(entry.slot) {
                         continue;
                     }
                     let Some(accesses) = classified.get(slot_idx) else {
                         continue;
                     };
-                    if shareable(
-                        accesses, summary, successors, load_marks, end_marks, scratch,
-                    ) {
-                        chosen = Some(slot);
+                    if shareable(accesses, summary, successors, load_marks, scratch) {
+                        chosen = Some(entry.slot);
                         break;
                     }
                 }
@@ -1540,8 +1561,7 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
             window_uses: &window_uses,
             dominance,
             victim_dead_after_spill,
-            mem_bits,
-            call_bits,
+            effect_bits,
             origin_index_table: elision_origin_index,
             settlement_blocks_table: elision_settlement_blocks,
         };
@@ -1568,29 +1588,62 @@ fn find(parent: &mut [u32], member: usize) -> usize {
     root
 }
 
-struct RawCandidateSlots {
-    slot_lookup: Vec<u32>,
-    invalid: Vec<bool>,
-    access_offsets: Vec<usize>,
-    access_items: Vec<(usize, usize, Event)>,
-    terminal_load_offsets: Vec<usize>,
-    terminal_load_items: Vec<usize>,
-    finalized: Vec<Option<CandidateAccesses>>,
+struct RawCandidateSlot {
+    access_range: (u32, u32),
+    terminal_load_range: (u32, u32),
+    invalid: bool,
+    finalized: Option<CandidateAccesses>,
 }
 
+struct RawCandidateSlots {
+    slot_lookup: Vec<u32>,
+    slots: Vec<RawCandidateSlot>,
+    access_items: Vec<(usize, usize, Event)>,
+    terminal_load_items: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
 struct ForwardStoreChain {
     target_slot: LocalStorageSlotId,
     store_pos: usize,
-    chain_ids: Vec<SelectedInstructionId>,
-    dead_regs: Vec<VirtualRegisterId>,
+    chain_ids: [SelectedInstructionId; 3],
+    chain_len: u8,
+    dead_regs: [VirtualRegisterId; 2],
+    dead_len: u8,
     binding_rewrite: Option<(VirtualRegisterId, VirtualRegisterId)>,
 }
 
+impl ForwardStoreChain {
+    #[inline]
+    fn chain_ids(&self) -> &[SelectedInstructionId] {
+        &self.chain_ids[..self.chain_len as usize]
+    }
+
+    #[inline]
+    fn dead_regs(&self) -> &[VirtualRegisterId] {
+        &self.dead_regs[..self.dead_len as usize]
+    }
+}
+
+#[derive(Clone, Copy)]
 struct BackwardLoadChain {
     source_slot: LocalStorageSlotId,
     load_pos: usize,
     def_pos: usize,
-    dead_ids: Vec<SelectedInstructionId>,
-    dead_regs: Vec<VirtualRegisterId>,
+    dead_ids: [SelectedInstructionId; 3],
+    dead_regs: [VirtualRegisterId; 3],
+    dead_len: u8,
     binding_rewrite: Option<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
+}
+
+impl BackwardLoadChain {
+    #[inline]
+    fn dead_ids(&self) -> &[SelectedInstructionId] {
+        &self.dead_ids[..self.dead_len as usize]
+    }
+
+    #[inline]
+    fn dead_regs(&self) -> &[VirtualRegisterId] {
+        &self.dead_regs[..self.dead_len as usize]
+    }
 }
