@@ -1546,3 +1546,392 @@ fn feature_probe_branch_blocks_guard_only_dedicated_probe_arms() {
         .expect("probe arms should be detected");
     assert_eq!(guarded, vec![false, true, true, false]);
 }
+
+#[test]
+fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let elem_ty = test_support::ty(1);
+    let types = vec![primitive_decl(
+        &mut names,
+        elem_ty,
+        ScalarType::Integer(test_support::u32_type()),
+    )];
+    let avx2_helper = MachineId::new(99).unwrap();
+    let build_plain = |feature: target::CpuFeature, claims: Vec<terminal_psi::EntryClaim>| {
+        let probe_value = ValueId::new(10).unwrap();
+        let mut func = test_support::function_with_body(
+            Vec::new(),
+            vec![
+                AbstractBlock {
+                    block: test_support::block_id(1),
+                    structural_parameters: Vec::new(),
+                    parameters: Vec::new(),
+                    operations: vec![
+                        AbstractOperation::RegisterAccess {
+                            psi_operation: test_support::op(1),
+                            service: None,
+                            event: RegisterAccessEvent::CpuFeatureProbe(feature),
+                            result: Some(AbstractResult {
+                                value: probe_value,
+                                scalar_type: ScalarType::Boolean,
+                            }),
+                        },
+                        AbstractOperation::Conditional {
+                            condition: probe_value,
+                            when_true: AbstractSuccessor {
+                                psi_edge: test_support::edge(1),
+                                target: test_support::block_id(2),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                cleanup_actions: Vec::new(),
+                            },
+                            when_false: AbstractSuccessor {
+                                psi_edge: test_support::edge(2),
+                                target: test_support::block_id(3),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                cleanup_actions: Vec::new(),
+                            },
+                        },
+                    ],
+                },
+                AbstractBlock {
+                    block: test_support::block_id(2),
+                    structural_parameters: vec![test_support::parameter_at(50, elem_ty)],
+                    parameters: Vec::new(),
+                    operations: vec![
+                        AbstractOperation::Call {
+                            psi_operation: test_support::op(2),
+                            suspension_crossing: None,
+                            result: ValueId::new(90).unwrap(),
+                            scalar_type: ScalarType::Boolean,
+                            callee: avx2_helper,
+                            arguments: Vec::new(),
+                            requirement_obligations: Vec::new(),
+                            crash_continuations: Vec::new(),
+                        },
+                        AbstractOperation::ReturnUnit {
+                            psi_edge: test_support::edge(3),
+                            cleanup_actions: Vec::new(),
+                        },
+                    ],
+                },
+                AbstractBlock {
+                    block: test_support::block_id(3),
+                    structural_parameters: Vec::new(),
+                    parameters: Vec::new(),
+                    operations: vec![AbstractOperation::ReturnUnit {
+                        psi_edge: test_support::edge(4),
+                        cleanup_actions: Vec::new(),
+                    }],
+                },
+            ],
+        );
+        func.block_entry_claims = claims;
+        func
+    };
+
+    // 1. Plain Avx2 on macos_arm64 folds and drops the dead branch (empty claims).
+    let avx2 = target::CpuFeature::X86_64(target::X86TargetFeature::Avx2);
+    let mut plain = build_plain(avx2, Vec::new());
+    assert!(fold_impossible_cpu_feature_probes(
+        &mut plain,
+        target::NativeTarget::macos_arm64(),
+        &types
+    ));
+    assert!(
+        plain
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .all(|op| direct_callee_machine(op) != Some(avx2_helper))
+    );
+
+    // 2. Non-conflicting entry claim (references an entry-block/unrelated place) still folds.
+    let non_conflicting_claim = terminal_psi::EntryClaim {
+        claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
+        input: test_support::place(999),
+        path: Vec::new(),
+    };
+    let mut with_safe_claim = build_plain(avx2, vec![non_conflicting_claim]);
+    assert!(fold_impossible_cpu_feature_probes(
+        &mut with_safe_claim,
+        target::NativeTarget::macos_arm64(),
+        &types
+    ));
+    assert!(
+        with_safe_claim
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .all(|op| direct_callee_machine(op) != Some(avx2_helper))
+    );
+
+    // 3. Conflicting entry claim referencing an unreachable block's structural param fails closed.
+    let conflicting_claim = terminal_psi::EntryClaim {
+        claim: semantic_vocabulary::ClaimId::new(2).unwrap(),
+        input: test_support::place(50),
+        path: Vec::new(),
+    };
+    let mut with_bad_claim = build_plain(avx2, vec![conflicting_claim]);
+    let before = with_bad_claim.blocks.clone();
+    assert!(!fold_impossible_cpu_feature_probes(
+        &mut with_bad_claim,
+        target::NativeTarget::macos_arm64(),
+        &types
+    ));
+    assert_eq!(with_bad_claim.blocks, before);
+
+    // 4. Dead Aarch64 probe on linux_x64 folds; same-arch probes are retained.
+    let dotprod = target::CpuFeature::Aarch64(target::Aarch64TargetFeature::DotProd);
+    let mut neon_on_x64 = build_plain(dotprod, Vec::new());
+    assert!(fold_impossible_cpu_feature_probes(
+        &mut neon_on_x64,
+        target::NativeTarget::linux_x64(),
+        &types
+    ));
+    assert!(
+        neon_on_x64
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .all(|op| direct_callee_machine(op) != Some(avx2_helper))
+    );
+    let mut dotprod_on_arm64 = build_plain(dotprod, Vec::new());
+    assert!(!fold_impossible_cpu_feature_probes(
+        &mut dotprod_on_arm64,
+        target::NativeTarget::linux_arm64(),
+        &types
+    ));
+    let mut avx2_on_x64 = build_plain(avx2, Vec::new());
+    assert!(!fold_impossible_cpu_feature_probes(
+        &mut avx2_on_x64,
+        target::NativeTarget::linux_x64(),
+        &types
+    ));
+
+    // 5. Short-circuit `cpu_supports(Avx2) && cond` via single-predecessor join block param folds completely.
+    let probe_val = ValueId::new(10).unwrap();
+    let false_const = ValueId::new(11).unwrap();
+    let cond_param = ValueId::new(12).unwrap();
+    let join_param = ValueId::new(13).unwrap();
+    let mut short_circuit = test_support::function_with_body(
+        Vec::new(),
+        vec![
+            AbstractBlock {
+                block: test_support::block_id(1),
+                structural_parameters: Vec::new(),
+                parameters: Vec::new(),
+                operations: vec![
+                    AbstractOperation::RegisterAccess {
+                        psi_operation: test_support::op(1),
+                        service: None,
+                        event: RegisterAccessEvent::CpuFeatureProbe(avx2),
+                        result: Some(AbstractResult {
+                            value: probe_val,
+                            scalar_type: ScalarType::Boolean,
+                        }),
+                    },
+                    AbstractOperation::BooleanConstant {
+                        psi_operation: test_support::op(2),
+                        result: false_const,
+                        result_type: ScalarType::Boolean,
+                        value: false,
+                    },
+                    AbstractOperation::Conditional {
+                        condition: probe_val,
+                        when_true: AbstractSuccessor {
+                            psi_edge: test_support::edge(1),
+                            target: test_support::block_id(2),
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            cleanup_actions: Vec::new(),
+                        },
+                        when_false: AbstractSuccessor {
+                            psi_edge: test_support::edge(2),
+                            target: test_support::block_id(3),
+                            bindings: vec![ValueBinding {
+                                parameter: join_param,
+                                argument: false_const,
+                                scalar_type: ScalarType::Boolean,
+                            }],
+                            structural_bindings: Vec::new(),
+                            cleanup_actions: Vec::new(),
+                        },
+                    },
+                ],
+            },
+            AbstractBlock {
+                block: test_support::block_id(2),
+                structural_parameters: Vec::new(),
+                parameters: vec![AbstractParameter {
+                    value: cond_param,
+                    scalar_type: ScalarType::Boolean,
+                }],
+                operations: vec![AbstractOperation::Jump {
+                    psi_edge: test_support::edge(3),
+                    target: test_support::block_id(3),
+                    bindings: vec![ValueBinding {
+                        parameter: join_param,
+                        argument: cond_param,
+                        scalar_type: ScalarType::Boolean,
+                    }],
+                    structural_bindings: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                }],
+            },
+            AbstractBlock {
+                block: test_support::block_id(3),
+                structural_parameters: Vec::new(),
+                parameters: vec![AbstractParameter {
+                    value: join_param,
+                    scalar_type: ScalarType::Boolean,
+                }],
+                operations: vec![AbstractOperation::Conditional {
+                    condition: join_param,
+                    when_true: AbstractSuccessor {
+                        psi_edge: test_support::edge(4),
+                        target: test_support::block_id(4),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                    when_false: AbstractSuccessor {
+                        psi_edge: test_support::edge(5),
+                        target: test_support::block_id(5),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                }],
+            },
+            AbstractBlock {
+                block: test_support::block_id(4),
+                structural_parameters: Vec::new(),
+                parameters: Vec::new(),
+                operations: vec![
+                    AbstractOperation::Call {
+                        psi_operation: test_support::op(3),
+                        suspension_crossing: None,
+                        result: ValueId::new(91).unwrap(),
+                        scalar_type: ScalarType::Boolean,
+                        callee: avx2_helper,
+                        arguments: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                        crash_continuations: Vec::new(),
+                    },
+                    AbstractOperation::ReturnUnit {
+                        psi_edge: test_support::edge(6),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            },
+            AbstractBlock {
+                block: test_support::block_id(5),
+                structural_parameters: Vec::new(),
+                parameters: Vec::new(),
+                operations: vec![AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(7),
+                    cleanup_actions: Vec::new(),
+                }],
+            },
+        ],
+    );
+    assert!(fold_impossible_cpu_feature_probes(
+        &mut short_circuit,
+        target::NativeTarget::macos_arm64(),
+        &types
+    ));
+    assert!(
+        short_circuit
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .all(|op| direct_callee_machine(op) != Some(avx2_helper))
+    );
+}
+
+#[test]
+fn compute_reachable_from_roots_retains_direct_select_machine_and_extra_roots_only() {
+    let entry_id = MachineId::new(1).unwrap();
+    let live_id = MachineId::new(2).unwrap();
+    let indirect_id = MachineId::new(3).unwrap();
+    let dead_avx2_id = MachineId::new(4).unwrap();
+    let extra_root_id = MachineId::new(5).unwrap();
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let descriptor_id = semantic_vocabulary::MachineDescriptorId::new(1).unwrap();
+    let contract_id = semantic_vocabulary::CallableContractId::new(1).unwrap();
+    let callables = terminal_psi::TerminalCallableCatalog {
+        contracts: Vec::new(),
+        descriptors: vec![terminal_psi::TerminalMachineDescriptor {
+            id: descriptor_id,
+            contract: contract_id,
+            machine: indirect_id,
+            origin: terminal_psi::TerminalMachineDescriptorOrigin {
+                application: names.intern("indirect"),
+                conformance: None,
+                requirement: None,
+            },
+            refinement_obligations: Vec::new(),
+            refinement_evidence: Vec::new(),
+        }],
+        machine_envelopes: Vec::new(),
+        boundary_envelopes: Vec::new(),
+        declaration_envelopes: Vec::new(),
+    };
+    let mut entry = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::Call {
+                    psi_operation: test_support::op(1),
+                    suspension_crossing: None,
+                    result: ValueId::new(92).unwrap(),
+                    scalar_type: ScalarType::Boolean,
+                    callee: live_id,
+                    arguments: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+                AbstractOperation::SelectMachine {
+                    psi_operation: test_support::op(2),
+                    descriptor: descriptor_id,
+                    result: AbstractResult {
+                        value: ValueId::new(1).unwrap(),
+                        scalar_type: ScalarType::Callable(contract_id),
+                    },
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(1),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    entry.machine = entry_id;
+    let empty_fn = |id: MachineId| {
+        let mut func = test_support::function_with_body(
+            Vec::new(),
+            vec![test_support::entry(
+                1,
+                vec![AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(1),
+                    cleanup_actions: Vec::new(),
+                }],
+            )],
+        );
+        func.machine = id;
+        func
+    };
+    let functions = vec![
+        entry,
+        empty_fn(live_id),
+        empty_fn(indirect_id),
+        empty_fn(dead_avx2_id),
+        empty_fn(extra_root_id),
+    ];
+    let keep = compute_reachable_from_roots(&functions, &callables, &[entry_id, extra_root_id])
+        .expect("all descriptors resolve");
+    assert_eq!(keep, vec![true, true, true, false, true]);
+}

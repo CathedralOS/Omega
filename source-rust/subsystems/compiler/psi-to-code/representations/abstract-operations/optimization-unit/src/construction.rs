@@ -2190,3 +2190,127 @@ pub fn refresh_functions_after_abstract_inlining(
     merge_refreshed_functions(unit, built);
     Ok(())
 }
+
+/// Drop unreachable functions from `plan` and `unit` in lockstep after abstract
+/// inlining and cross-ISA probe folding, keeping surviving row digests aligned
+/// and recomputing the canonical unit digest and identity.
+pub fn prune_unreachable_functions_after_abstract_inlining(
+    unit: &mut PsiOptimizationUnit,
+    plan: &mut AbstractOperationPlan,
+    keep: &[bool],
+) {
+    assert_eq!(
+        plan.functions.len(),
+        unit.functions.rows.len(),
+        "plan and unit function rosters must match when pruning unreachable functions"
+    );
+    assert_eq!(
+        keep.len(),
+        plan.functions.len(),
+        "reachability mask length must match function count when pruning unreachable functions"
+    );
+    if keep.iter().all(|&flag| flag) {
+        return;
+    }
+    let mut plan_cursor = 0usize;
+    plan.functions.retain(|_| {
+        let retain = keep[plan_cursor];
+        plan_cursor += 1;
+        retain
+    });
+    let mut row_cursor = 0usize;
+    unit.functions.rows.retain(|_| {
+        let retain = keep[row_cursor];
+        row_cursor += 1;
+        retain
+    });
+    let mut surviving_digests = Vec::with_capacity(unit.functions.rows.len());
+    for (index, digest) in unit.functions.row_digests.iter().enumerate() {
+        if keep[index] {
+            surviving_digests.push(*digest);
+        }
+    }
+    unit.functions.row_digests = surviving_digests.into_boxed_slice();
+    unit.functions.digest =
+        super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
+    if !unit.accepted_obligation_facts.is_empty() {
+        let mut surviving_machines: Vec<MachineId> = plan
+            .functions
+            .iter()
+            .map(|function| function.machine)
+            .collect();
+        if surviving_machines.len() > 1 && !surviving_machines.is_sorted() {
+            surviving_machines.sort_unstable();
+        }
+        let mut inlined_operations: Vec<(MachineId, OperationId)> = Vec::new();
+        let mut inlined_edges: Vec<(MachineId, semantic_vocabulary::EdgeId)> = Vec::new();
+        let mut inlined_blocks: Vec<(MachineId, BlockId)> = Vec::new();
+        let mut inlined_obligations: Vec<(MachineId, ObligationId)> = Vec::new();
+        for function in &plan.functions {
+            let origins = &function.inlined_origins;
+            for row in &origins.operations {
+                if surviving_machines
+                    .binary_search(&row.origin_machine)
+                    .is_err()
+                {
+                    inlined_operations.push((row.origin_machine, row.origin_operation));
+                }
+            }
+            for row in &origins.edges {
+                if surviving_machines
+                    .binary_search(&row.origin_machine)
+                    .is_err()
+                {
+                    inlined_edges.push((row.origin_machine, row.origin_edge));
+                }
+            }
+            for row in &origins.blocks {
+                if surviving_machines
+                    .binary_search(&row.origin_machine)
+                    .is_err()
+                {
+                    inlined_blocks.push((row.origin_machine, row.origin_block));
+                }
+            }
+            for row in origins.obligations.iter() {
+                if surviving_machines
+                    .binary_search(&row.origin_machine)
+                    .is_err()
+                {
+                    inlined_obligations.push((row.origin_machine, row.origin_obligation));
+                }
+            }
+        }
+        inlined_operations.sort_unstable();
+        inlined_operations.dedup();
+        inlined_edges.sort_unstable();
+        inlined_edges.dedup();
+        inlined_blocks.sort_unstable();
+        inlined_blocks.dedup();
+        inlined_obligations.sort_unstable();
+        inlined_obligations.dedup();
+        unit.accepted_obligation_facts.retain(|fact| {
+            if surviving_machines.binary_search(&fact.machine).is_ok()
+                || inlined_obligations
+                    .binary_search(&(fact.machine, fact.obligation))
+                    .is_ok()
+            {
+                return true;
+            }
+            match fact.owner.sealed_site_owner() {
+                operation_evidence::fact_transport::SealedSiteOwner::Operation(operation) => {
+                    inlined_operations
+                        .binary_search(&(fact.machine, operation))
+                        .is_ok()
+                }
+                operation_evidence::fact_transport::SealedSiteOwner::Edge(edge) => {
+                    inlined_edges.binary_search(&(fact.machine, edge)).is_ok()
+                }
+                operation_evidence::fact_transport::SealedSiteOwner::Terminator(block) => {
+                    inlined_blocks.binary_search(&(fact.machine, block)).is_ok()
+                }
+            }
+        });
+    }
+    unit.identity = recompute_psi_optimization_unit_identity(unit);
+}

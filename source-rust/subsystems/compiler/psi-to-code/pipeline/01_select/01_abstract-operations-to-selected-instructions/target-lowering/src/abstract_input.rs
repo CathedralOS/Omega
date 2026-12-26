@@ -203,13 +203,6 @@ pub(crate) fn admit_abstract_body(
     } else if retain_original || wants_inlining {
         optimization_unit::restore_plan_blocks(&mut plan, &unit);
     }
-    if retain_original {
-        retain_obligation_origins(
-            &mut plan.proved_value_ranges,
-            &unit,
-            lowering_facts.module(),
-        )?;
-    }
     let modified_machines = crate::abstract_inlining::inline_acyclic_calls(
         &mut plan,
         &mut unit,
@@ -218,6 +211,13 @@ pub(crate) fn admit_abstract_body(
         selections,
         take_blocks,
     )?;
+    if retain_original {
+        retain_obligation_origins(
+            &mut plan.proved_value_ranges,
+            &unit,
+            lowering_facts.module(),
+        )?;
+    }
     if !selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
         plan.structural_types = plan
             .structural_types
