@@ -833,15 +833,12 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                         return Some(outside);
                     }
                 }
-                if let LicmPtrRoot::StructuralParam { place, .. } = root {
-                    for &(param_place, root_vreg, def_block) in &ptr_info.param_root_vreg {
-                        if param_place == place
-                            && !loop_defs.contains(root_vreg.0)
-                            && def_block.is_none_or(|db| dominates(&doms, db, preheader))
-                        {
-                            return Some(root_vreg);
-                        }
-                    }
+                if let LicmPtrRoot::StructuralParam { place, .. } = root
+                    && let Some(&(root_vreg, def_block)) = ptr_info.param_root_vreg.get(&place)
+                    && !loop_defs.contains(root_vreg.0)
+                    && def_block.is_none_or(|db| dominates(&doms, db, preheader))
+                {
+                    return Some(root_vreg);
                 }
                 None
             };

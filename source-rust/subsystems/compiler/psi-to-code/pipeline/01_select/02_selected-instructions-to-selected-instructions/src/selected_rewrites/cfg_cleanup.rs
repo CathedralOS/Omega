@@ -130,23 +130,17 @@ pub(crate) struct EdgeCopyRows<'a> {
 #[derive(Default)]
 pub(crate) struct CfgCleanupScratch {
     index_by_id: StampMap<usize>,
-    pred_counts: Vec<usize>,
-    removed: Vec<bool>,
+    pred_counts: StampMap<usize>,
+    removed: StampSet,
     bound: StampSet,
     settlement_blocks: StampSet,
-    settlement_term_blocks: Vec<(selected_instructions::SelectedBlockId, usize)>,
-    block_param_pairs: Vec<(u32, u32)>,
-    bypasses: Vec<(usize, usize)>,
     block_param_blocks: StampSet,
     trivial_next: StampMap<SelectedBlockId>,
-    trivial_keys: Vec<SelectedBlockId>,
     resolved: StampMap<(SelectedBlockId, BlockId)>,
     visited: StampSet,
     fallthrough_pred_counts: StampMap<usize>,
     fallthrough_next: StampMap<SelectedBlockId>,
-    reachable: Vec<bool>,
-    stack: Vec<usize>,
-    block_origin_memory_access_blocks: Vec<semantic_vocabulary::BlockId>,
+    reachable: StampSet,
 }
 
 /// Folds `A -> E -> B` into `A` when `A` jumps unconditionally to edge-transfer block `E`,
@@ -171,17 +165,16 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
     let removed = &mut scratch.removed;
     let bound = &mut scratch.bound;
     let settlement_blocks = &mut scratch.settlement_blocks;
-    let settlement_term_blocks = &mut scratch.settlement_term_blocks;
+    let mut settlement_term_blocks: Vec<(selected_instructions::SelectedBlockId, usize)> =
+        Vec::new();
     settlement_blocks.clear();
-    settlement_term_blocks.clear();
     for settlement in &function.boundary_settlements {
         settlement_blocks.insert(settlement.block.0);
         settlement_term_blocks.push((settlement.block, settlement.instruction_index as usize));
     }
     // Pre-index `BlockParameter` vreg indices by target block once (this pass
     // never adds/removes `virtual_registers`), eliminating the O(B^2 * V) scan.
-    let block_param_pairs = &mut scratch.block_param_pairs;
-    block_param_pairs.clear();
+    let mut block_param_pairs: Vec<(u32, u32)> = Vec::new();
     for (index, reg) in function.virtual_registers.iter().enumerate() {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
             block_param_pairs.push((block.0, index as u32));
@@ -190,7 +183,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
     if block_param_pairs.len() > 1 {
         block_param_pairs.sort_unstable_by_key(|&(block_id, _)| block_id);
     }
-    let bypasses = &mut scratch.bypasses;
+    let mut bypasses: Vec<(usize, usize)> = Vec::new();
     let mut next_inst_id: Option<u32> = None;
     loop {
         index_by_id.clear();
@@ -198,11 +191,11 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
             index_by_id.insert(b.id.0, i);
         }
         pred_counts.clear();
-        pred_counts.resize(function.blocks.len(), 0);
+        pred_counts.prepare_len(function.blocks.len());
         for block in function.blocks.iter() {
             for succ in terminator_successors(&block.terminator) {
                 if let Some(&dst) = index_by_id.get(succ.block.0) {
-                    pred_counts[dst] += 1;
+                    *pred_counts.get_or_insert_with(dst as u32, || 0) += 1;
                 }
             }
         }
@@ -238,7 +231,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
             let e = &function.blocks[e_idx];
             if e_idx == a_idx
                 || e.id == function.entry_block
-                || pred_counts[e_idx] != 1
+                || pred_counts.get(e_idx as u32).copied().unwrap_or(0) != 1
                 || settlement_blocks.contains(e.id.0)
                 || !matches!(e.origin, SelectedBlockOrigin::EdgeTransfer { .. })
             {
@@ -343,7 +336,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
             if b_idx == a_idx
                 || b_idx == e_idx
                 || b.id == function.entry_block
-                || pred_counts[b_idx] != 1
+                || pred_counts.get(b_idx as u32).copied().unwrap_or(0) != 1
                 || !matches!(
                     b.origin,
                     SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
@@ -401,7 +394,6 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
         }
         if !bypasses.is_empty() {
             removed.clear();
-            removed.resize(function.blocks.len(), false);
             for &(a_idx, e_idx) in bypasses.iter() {
                 let (e_provenance, mut new_succ) =
                     let_else_jump(&function.blocks[e_idx].terminator);
@@ -415,7 +407,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                     merge_provenance_and_work(&mut instruction.provenance, e_provenance, a_work);
                     *successor = new_succ;
                 }
-                removed[e_idx] = true;
+                removed.insert(e_idx as u32);
             }
             remove_blocks(&mut function.blocks, removed);
             continue;
@@ -560,22 +552,21 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
             }
         }
         removed.clear();
-        removed.extend(
-            function
-                .blocks
-                .iter()
-                .map(|block| block.id == e_id || block.id == b_id),
-        );
+        for (idx, block) in function.blocks.iter().enumerate() {
+            if block.id == e_id || block.id == b_id {
+                removed.insert(idx as u32);
+            }
+        }
         remove_blocks(&mut function.blocks, removed);
     }
 }
 
 /// Removes blocks marked in `removed` in place while keeping the rest in order.
-fn remove_blocks(blocks: &mut SelectedBlocks, removed: &[bool]) {
+fn remove_blocks(blocks: &mut SelectedBlocks, removed: &StampSet) {
     let mut rows: Vec<&mut SelectedBlock> = blocks.iter_mut().collect();
     let mut kept = 0;
-    for (index, &gone) in removed.iter().enumerate() {
-        if gone {
+    for index in 0..rows.len() {
+        if removed.contains(index as u32) {
             continue;
         }
         if kept != index {
@@ -676,13 +667,13 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
     }
     let by_id = &mut scratch.index_by_id;
     let trivial_next = &mut scratch.trivial_next;
-    let trivial_keys = &mut scratch.trivial_keys;
+    let mut trivial_keys: Vec<SelectedBlockId> = Vec::new();
     let resolved = &mut scratch.resolved;
     let visited = &mut scratch.visited;
     let fallthrough_pred_counts = &mut scratch.fallthrough_pred_counts;
     let fallthrough_next = &mut scratch.fallthrough_next;
     let reachable = &mut scratch.reachable;
-    let stack = &mut scratch.stack;
+    let mut stack: Vec<usize> = Vec::new();
     let removed = &mut scratch.removed;
     loop {
         by_id.clear();
@@ -853,28 +844,28 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
             by_id.insert(b.id.0, i);
         }
         reachable.clear();
-        reachable.resize(function.blocks.len(), false);
         if let Some(&entry_idx) = by_id.get(function.entry_block.0) {
             stack.clear();
             stack.push(entry_idx);
-            reachable[entry_idx] = true;
+            reachable.insert(entry_idx as u32);
             while let Some(idx) = stack.pop() {
                 for succ in terminator_successors(&function.blocks[idx].terminator) {
                     if let Some(&next) = by_id.get(succ.block.0)
-                        && !reachable[next]
+                        && reachable.insert(next as u32)
                     {
-                        reachable[next] = true;
                         stack.push(next);
                     }
                 }
             }
             removed.clear();
             let mut any_removed = false;
-            for (idx, &is_reachable) in reachable.iter().enumerate() {
+            for (idx, block) in function.blocks.iter().enumerate() {
                 let is_dead =
-                    !is_reachable && !settlement_blocks.contains(function.blocks[idx].id.0);
-                any_removed |= is_dead;
-                removed.push(is_dead);
+                    !reachable.contains(idx as u32) && !settlement_blocks.contains(block.id.0);
+                if is_dead {
+                    any_removed = true;
+                    removed.insert(idx as u32);
+                }
             }
             if any_removed {
                 remove_blocks(&mut function.blocks, removed);
@@ -916,8 +907,7 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
     }
     // Only Stage 09's `StructuralBlockParameter` view descriptors and `NormalizedForeignCall`
     // results match `SelectedMemoryAccessOrigin::Block(owner)` against `block.source_block()`.
-    let block_origin_memory_access_blocks = &mut scratch.block_origin_memory_access_blocks;
-    block_origin_memory_access_blocks.clear();
+    let mut block_origin_memory_access_blocks: Vec<semantic_vocabulary::BlockId> = Vec::new();
     for access in &function.memory_accesses {
         if let (
             selected_instructions::SelectedMemoryAccessOrigin::Block(owner),
@@ -948,7 +938,7 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
     let pred_counts = &mut scratch.pred_counts;
     for same_source_only in [true, false] {
         removed.clear();
-        removed.resize(function.blocks.len(), false);
+        let mut any_removed = false;
         index_by_id.clear();
         fallthrough_next.clear();
         let mut fallthrough_edges = 0usize;
@@ -961,17 +951,17 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
             }
         }
         pred_counts.clear();
-        pred_counts.resize(function.blocks.len(), 0);
+        pred_counts.prepare_len(function.blocks.len());
         for block in function.blocks.iter() {
             for succ in terminator_successors(&block.terminator) {
                 if let Some(&dst) = index_by_id.get(succ.block.0) {
-                    pred_counts[dst] += 1;
+                    *pred_counts.get_or_insert_with(dst as u32, || 0) += 1;
                 }
             }
         }
 
         for b1_idx in 0..function.blocks.len() {
-            if removed[b1_idx] {
+            if removed.contains(b1_idx as u32) {
                 continue;
             }
             loop {
@@ -1001,7 +991,7 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
                     let Some(&b2_idx) = index_by_id.get(successor.block.0) else {
                         break;
                     };
-                    if b1_idx == b2_idx || removed[b2_idx] {
+                    if b1_idx == b2_idx || removed.contains(b2_idx as u32) {
                         break;
                     }
                     let b2 = &function.blocks[b2_idx];
@@ -1119,7 +1109,7 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
                         false
                     };
                     if b2.id == function.entry_block
-                        || pred_counts[b2_idx] != 1
+                        || pred_counts.get(b2_idx as u32).copied().unwrap_or(0) != 1
                         || !source_ok
                         || block_param_blocks.contains(b2.id.0)
                         || b1_has_terminator_settlement
@@ -1207,11 +1197,12 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
                         settlement_blocks.insert(b1_id.0);
                     }
                 }
-                removed[b2_idx] = true;
+                removed.insert(b2_idx as u32);
+                any_removed = true;
             }
         }
 
-        if removed.iter().any(|&r| r) {
+        if any_removed {
             remove_blocks(&mut function.blocks, removed);
         }
     }
