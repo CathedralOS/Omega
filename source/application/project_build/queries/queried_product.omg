@@ -3,6 +3,7 @@ use {compiler_facade}/publication/build_publication.omg;
 // its Build publication, receiver, authored imports and source acquisition
 // alive throughout. The Product has its own symbol and type workspace.
 use project_build/planning/activation.omg;
+use {omega_interpreter}/record_requests.omg as requests;
 use {build_entry}/host/queries/query_product.omg as named;
 use {build_entry}/host/queries/query_requests.omg as queries;
 use {build_entry}/host/queries/query_subject.omg as subject;
@@ -157,6 +158,7 @@ public machine resume(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    calls: @[|requests|::Site],
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
@@ -177,6 +179,7 @@ public machine resume(
         encoded,
         payload,
         execution,
+        calls,
         catalog_bufs,
         vm
     ).step
@@ -199,6 +202,7 @@ public machine resume_checked_loaded(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    calls: @[|requests|::Site],
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
@@ -222,6 +226,7 @@ public machine resume_checked_loaded(
         encoded,
         payload,
         execution,
+        calls,
         catalog_bufs,
         vm
     )
@@ -243,6 +248,7 @@ public machine resume_checked(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    calls: @[|requests|::Site],
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
@@ -266,6 +272,7 @@ public machine resume_checked(
         encoded,
         payload,
         execution,
+        calls,
         catalog_bufs,
         vm
     )
@@ -289,6 +296,7 @@ public machine resume_checked_page_loaded(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    calls: @[|requests|::Site],
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
@@ -312,6 +320,7 @@ public machine resume_checked_page_loaded(
         encoded,
         payload,
         execution,
+        calls,
         catalog_bufs,
         vm
     )
@@ -334,6 +343,7 @@ public machine resume_checked_page(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    calls: @[|requests|::Site],
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
@@ -357,6 +367,7 @@ public machine resume_checked_page(
         encoded,
         payload,
         execution,
+        calls,
         catalog_bufs,
         vm
     )
@@ -381,6 +392,7 @@ machine resume_checked_with_roots(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    calls: @[|requests|::Site],
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
@@ -390,7 +402,7 @@ machine resume_checked_with_roots(
     let imports: u64 = author.import_count;
     let used: u64 = author.used as u64;
     transition {
-        count == 0 || count > execution.dependencies.calls.length || names > execution.identities.length -> refuse_with(vm, 1u8),
+        count == 0 || count > calls.length || names > execution.identities.length -> refuse_with(vm, 1u8),
         imports > author.imports.length || used > author.members.length || author.tables.text.count != 1 -> refuse_with(vm, 2u8),
         (author.tables.text.sources[0].text_len as u64) != build.source.len -> refuse_with(vm, 3u8),
         _ -> {
@@ -400,7 +412,7 @@ machine resume_checked_with_roots(
                 |build_publication|::sites(publication),
                 service_names,
                 entry,
-                @execution.dependencies.calls[..count],
+                @calls[..count],
                 @vm.waiting,
                 build,
                 generation,
@@ -434,7 +446,7 @@ machine resume_checked_with_roots(
                     let binding_ok: bool8 = match execution.dependencies.request_binding_ready {
                         true -> true,
                         false ->
-                            match |engine|::verify_request_binding(artifact, @execution.dependencies.calls[..count], vm) {
+                            match |engine|::verify_request_binding(artifact, @calls[..count], vm) {
                                 |engine|::VerifiedBindingResult::Refused -> false,
                                 |engine|::VerifiedBindingResult::Verified { binding as verified_binding } -> {
                                     execution.dependencies.request_binding = verified_binding;
@@ -459,7 +471,7 @@ machine resume_checked_with_roots(
                                 entry,
                                 |build_publication|::sites(publication),
                                 service_names,
-                                @execution.dependencies.calls[..count],
+                                @calls[..count],
                                 @execution.dependencies.request_binding,
                                 build,
                                 generation,

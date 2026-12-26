@@ -313,6 +313,7 @@ machine resume_local_query(
         encoded,
         payload,
         execution,
+        |installed|::calls_slice(session_buffers),
         @session_buffers.catalog_bufs,
         vm
     );
@@ -370,6 +371,7 @@ machine drive_step(
         publication,
         |installed|::published_service_names(session_buffers),
         execution,
+        session_buffers,
         vm,
         roots,
         build,

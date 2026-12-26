@@ -1165,8 +1165,9 @@ machine compile_batch(
                         true -> ARTIFACT_END + |executable|::MAX_ARTIFACT_BYTES,
                         false -> ARTIFACT_END
                     };
-                    let outcome: |req_outcome|::CompilerRequestOutcome = match |db|::allocate_zeroed::<u8>(capacity) {
+                    transition |db|::allocate_zeroed::<u8>(capacity) {
                         |db|::CreateOutcome::Failed -> {
+                            |frontend|::stage06_workspace_release(move stage06);
                             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                             |req_outcome|::outcome_internal_failure()
                         },
@@ -1190,11 +1191,10 @@ machine compile_batch(
                                 buffers
                             );
                             |db|::release::<u8>(move storage);
+                            |frontend|::stage06_workspace_release(move stage06);
                             built
                         }
-                    };
-                    |frontend|::stage06_workspace_release(move stage06);
-                    outcome
+                    }
                 }
             }
         }

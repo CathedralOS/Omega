@@ -646,12 +646,12 @@ machine admit_single_page_large(
     reaches |vm|::OsPageMemory {
     let needed: u64 = session.groups.count;
     transition |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
-        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY),
+        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
         |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
             match |db|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
                 |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Failed -> {
                     |db|::release::<|policy|::AuthoredFormationRow>(move owned_rows);
-                    refused(|policy|::DECL_CAPACITY)
+                    refused(|policy|::DECL_CAPACITY_EXCEEDED)
                 },
                 |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Ok { buffer as owned_events } -> {
                     mutable rows: |db|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;
@@ -884,12 +884,12 @@ machine admit_pages_large<'a>(
     reaches |vm|::OsPageMemory {
     let needed: u64 = session.groups.count;
     transition |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
-        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY),
+        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
         |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
             match |db|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
                 |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Failed -> {
                     |db|::release::<|policy|::AuthoredFormationRow>(move owned_rows);
-                    refused(|policy|::DECL_CAPACITY)
+                    refused(|policy|::DECL_CAPACITY_EXCEEDED)
                 },
                 |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Ok { buffer as owned_events } -> {
                     mutable rows: |db|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;

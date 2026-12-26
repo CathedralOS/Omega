@@ -12,7 +12,6 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/driver/source_batch/source_declarations.omg as declarations;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as scope;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/inputs/build_sources.omg as sources;

@@ -11,7 +11,6 @@ use project_build/testing/test_schedule.omg as registered_plan;
 use {application_test_groups}/planning/adapter_plan.omg;
 use {application_test_groups}/admission/registered_sources.omg;
 use {compiler_source_to_psi}/driver/source_batch/support/adapter_requests.omg;
-use {compiler_facade}/publication/test_discovery.omg;
 use {application_test_groups}/planning/roster.omg;
 use {application_test_groups}/planning/preflight.omg;
 use {application_test_groups}/reporting/counts.omg;
@@ -43,7 +42,6 @@ use project_build/native/native_measurement.omg as measurement;
 use project_build/planning/product_usage.omg as usage;
 use project_build/queries/bundled_input.omg as bundled;
 use project_build/planning/child_input.omg as acquisition;
-use {pm_build_source_acquisition}/build_source_acquisition.omg as closure;
 use project_build/inputs/path_input.omg as local_child;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
 use project_build/queries/local_query.omg;
@@ -681,7 +679,7 @@ machine allocate_child_candidates(
             |installed|::release_session_buffers(move root_session);
             BuildBuffersOutcome::Failed
         },
-        |children|::WorkspaceOutcome::Ok { workspace as child_candidates } ->
+        |children|::WorkspaceOutcome::Ok { work as child_candidates } ->
             allocate_product_providers(
                 move root_session,
                 move child_session,
@@ -5922,8 +5920,11 @@ machine acquire_children(
             |scope|::reset(@mutable child.scopes, @mutable buffers.child_scopes, @mutable child.query.inputs.packages, @mutable buffers.child_packages);
             |db|::clear::<u8>(@mutable buffers.cursor_spellings);
             child.execution.dependencies.last_activation = runtime.dependencies.last_activation;
-            let complete: bool8 = match |frontend|::stage06_workspace_create() {
-                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
+            transition |frontend|::stage06_workspace_create() {
+                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+                    let failed: bool8 = fail_child(command, path, "virtual memory allocation failed");
+                    finish_visit_children(runtime, child, buffers, failed)
+                },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
                     mutable storage: |frontend|::Stage06Workspace = move owned;
                     let visited: bool8 = blocks? visit_children_with_workspace(
@@ -5943,21 +5944,29 @@ machine acquire_children(
                         buffers
                     );
                     |frontend|::stage06_workspace_release(move storage);
-                    visited
+                    finish_visit_children(runtime, child, buffers, visited)
                 }
-            };
-            runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
-            |installed|::clear(@mutable child.execution.dependencies, @mutable buffers.child_session);
-            match complete {
-                true -> |checked|::reset(@mutable child.scopes.completed, @mutable buffers.child_scopes.completed),
-                false -> {
-                    |scope|::reset(@mutable child.scopes, @mutable buffers.child_scopes, @mutable child.query.inputs.packages, @mutable buffers.child_packages);
-                    discard_children(child, @mutable buffers.child_candidates);
-                }
-            };
-            complete
+            }
         }
     }
+}
+
+machine finish_visit_children(
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    child: @mutable ChildWorkspace,
+    buffers: @mutable BuildBuffers,
+    complete: bool8
+) -> bool8 {
+    runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
+    |installed|::clear(@mutable child.execution.dependencies, @mutable buffers.child_session);
+    match complete {
+        true -> |checked|::reset(@mutable child.scopes.completed, @mutable buffers.child_scopes.completed),
+        false -> {
+            |scope|::reset(@mutable child.scopes, @mutable buffers.child_scopes, @mutable child.query.inputs.packages, @mutable buffers.child_packages);
+            discard_children(child, @mutable buffers.child_candidates);
+        }
+    };
+    complete
 }
 
 machine discard_children(
@@ -6830,6 +6839,7 @@ machine prepare_after_admission(
                                 root_bound_pool,
                                 @buffers.product_manifest,
                                 @buffers.product_plan,
+                                @buffers.root_session.targeted_provider_names,
                                 @buffers.product_providers,
                                 product_checked
                             ),
@@ -6855,6 +6865,7 @@ machine prepare_after_admission(
                                 root_bound_pool,
                                 @buffers.product_manifest,
                                 @buffers.product_plan,
+                                @buffers.root_session.targeted_provider_names,
                                 @buffers.product_providers,
                                 product_checked
                             )
@@ -6989,6 +7000,7 @@ machine prepare_bound_member<'stage, 'library>(
     product: @mutable |bound|::Workspace,
     bound_pool: @mutable [u8],
     product_plan: @|planner|::DynamicPlanBuffers,
+    policy_names: @|retained_inputs|::CompanionNames,
     product_providers: @|returned_providers|::ExecutedBuffers,
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
@@ -7060,6 +7072,7 @@ machine prepare_bound_member<'stage, 'library>(
                         product,
                         bound_pool,
                         product_plan,
+                        policy_names,
                         product_providers,
                         product_checked
                     )
@@ -7274,6 +7287,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     product: @mutable |bound|::Workspace,
     bound_pool: @[u8],
     product_plan: @|planner|::DynamicPlanBuffers,
+    policy_names: @|retained_inputs|::CompanionNames,
     product_providers: @|returned_providers|::ExecutedBuffers,
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
@@ -7300,7 +7314,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
         body,
         used,
         product,
-        @buffers.root_session.targeted_provider_names,
+        policy_names,
         product_providers,
         bound_pool,
         product_checked
@@ -7325,6 +7339,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 product,
                 bound_pool,
                 product_plan,
+                policy_names,
                 product_providers,
                 product_checked
             ),
@@ -7342,7 +7357,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 body,
                 used,
                 product,
-                @buffers.root_session.targeted_provider_names,
+                policy_names,
                 product_providers,
                 bound_pool,
                 product_checked
@@ -7387,6 +7402,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
     product: @mutable |bound|::Workspace,
     bound_pool: @[u8],
     product_plan: @|planner|::DynamicPlanBuffers,
+    policy_names: @|retained_inputs|::CompanionNames,
     product_providers: @|returned_providers|::ExecutedBuffers,
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
@@ -7420,7 +7436,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                         body,
                         used,
                         product,
-                        @buffers.root_session.targeted_provider_names,
+                        policy_names,
                         product_providers,
                         bound_pool,
                         product_checked
@@ -7446,6 +7462,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                                 product,
                                 bound_pool,
                                 product_plan,
+                                policy_names,
                                 product_providers,
                                 product_checked
                             )
@@ -7469,6 +7486,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                                 product,
                                 bound_pool,
                                 product_plan,
+                                policy_names,
                                 product_providers,
                                 product_checked
                             );
@@ -7500,6 +7518,7 @@ machine finish_select_and_report_bound_member(
     product: @mutable |bound|::Workspace,
     bound_pool: @[u8],
     product_plan: @|planner|::DynamicPlanBuffers,
+    policy_names: @|retained_inputs|::CompanionNames,
     product_providers: @|returned_providers|::ExecutedBuffers,
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
@@ -7520,7 +7539,7 @@ machine finish_select_and_report_bound_member(
         body,
         used,
         product,
-        @buffers.root_session.targeted_provider_names,
+        policy_names,
         product_providers,
         bound_pool,
         product_checked
@@ -7573,6 +7592,7 @@ machine finish_application<'stage, 'library>(
     bound_pool: @mutable [u8],
     product_manifest: @|planner|::DynamicManifestBuffers,
     product_plan: @|planner|::DynamicPlanBuffers,
+    policy_names: @|retained_inputs|::CompanionNames,
     product_providers: @|returned_providers|::ExecutedBuffers,
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> bool8
@@ -7609,6 +7629,7 @@ machine finish_application<'stage, 'library>(
                         product,
                         bound_pool,
                         product_plan,
+                        policy_names,
                         product_providers,
                         product_checked
                     );
@@ -7661,6 +7682,7 @@ machine finish_application<'stage, 'library>(
                 product,
                 bound_pool,
                 product_plan,
+                policy_names,
                 product_providers,
                 product_checked
             );

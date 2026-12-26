@@ -157,7 +157,9 @@ machine record_root_const_string(
     symbols: @[u32],
     index: u64,
     program: @mutable |lpir|::LoweredProgram
-) {
+)
+    requires index < |parser|::ROOT_ITEM_CAPACITY
+    reaches |vmem|::OsPageMemory {
     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
     let value: |pside|::ConstValue = match symbol != |rside|::SYMBOL_NONE {
         true -> |pside|::get_sym_const(prepared, symbol),
