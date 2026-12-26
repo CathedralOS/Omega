@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Canonical facade entrypoints for Stage 06 proof arithmetic.
 // Wires all 4 sibling modules (bounds_and_images, linear, ranges, widths),
 // including all 26 unbounded caller-slice and scratch APIs.
@@ -298,6 +299,7 @@ public machine arithmetic_prove_arithmetic_interval_slice(
 // --- linear unbounded caller-slice entrypoints ---
 
 public machine arithmetic_linear_form_from_expr_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     nodes: @[|lin|::LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -308,12 +310,12 @@ public machine arithmetic_linear_form_from_expr_slice(
 ) -> |lin|::ExprNormalizeResult
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
-    ensures result.form.term_count <= |lin|::MAX_FORM_TERMS
     ensures result.next_atom_count <= atoms.length {
-    |lin|::linear_form_from_expr_slice(nodes, node_count, root_index, atoms, atom_count, frames, step_budget)
+    |lin|::linear_form_from_expr_slice(term_store, nodes, node_count, root_index, atoms, atom_count, frames, step_budget)
 }
 
 public machine arithmetic_linear_form_from_existing_expr_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     nodes: @[|lin|::LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -323,12 +325,12 @@ public machine arithmetic_linear_form_from_existing_expr_slice(
     step_budget: u64
 ) -> |lin|::LinearFormResult
     requires node_count <= nodes.length
-    requires atom_count <= atoms.length
-    ensures result.form.term_count <= |lin|::MAX_FORM_TERMS {
-    |lin|::linear_form_from_existing_expr_slice(nodes, node_count, root_index, atoms, atom_count, frames, step_budget)
+    requires atom_count <= atoms.length {
+    |lin|::linear_form_from_existing_expr_slice(term_store, nodes, node_count, root_index, atoms, atom_count, frames, step_budget)
 }
 
 public machine arithmetic_is_linear_scalar_expr_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     nodes: @[|lin|::LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -337,10 +339,11 @@ public machine arithmetic_is_linear_scalar_expr_slice(
     step_budget: u64
 ) -> bool8
     requires node_count <= nodes.length {
-    |lin|::is_linear_scalar_expr_slice(nodes, node_count, root_index, scratch_atoms, frames, step_budget)
+    |lin|::is_linear_scalar_expr_slice(term_store, nodes, node_count, root_index, scratch_atoms, frames, step_budget)
 }
 
 public machine arithmetic_build_linear_basis_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     equation_forms: @[|lin|::LinearForm],
     equation_count: u64,
     basis: @mutable [|lin|::LinearBasisRow],
@@ -350,10 +353,11 @@ public machine arithmetic_build_linear_basis_slice(
 ) -> |lin|::BasisBuildSliceResult
     requires equation_count <= equation_forms.length
     ensures result.basis_count <= basis.length {
-    |lin|::build_linear_basis_slice(equation_forms, equation_count, basis, basis_uses, working_uses, contradiction_uses)
+    |lin|::build_linear_basis_slice(term_store, equation_forms, equation_count, basis, basis_uses, working_uses, contradiction_uses)
 }
 
 public machine arithmetic_reduce_linear_target_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     basis: @[|lin|::LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -363,10 +367,11 @@ public machine arithmetic_reduce_linear_target_slice(
     exact_coefficients: @mutable [i64]
 ) -> |lin|::TargetReductionSliceResult
     requires basis_count <= basis.length {
-    |lin|::reduce_linear_target_slice(basis, basis_uses, basis_count, equation_count, target_form, working_uses, exact_coefficients)
+    |lin|::reduce_linear_target_slice(term_store, basis, basis_uses, basis_count, equation_count, target_form, working_uses, exact_coefficients)
 }
 
 public machine arithmetic_solve_linear_constant_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     basis: @[|lin|::LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -376,10 +381,11 @@ public machine arithmetic_solve_linear_constant_slice(
     exact_coefficients: @mutable [i64]
 ) -> |lin|::OptionalI64
     requires basis_count <= basis.length {
-    |lin|::solve_linear_constant_slice(basis, basis_uses, basis_count, equation_count, subject_form, working_uses, exact_coefficients)
+    |lin|::solve_linear_constant_slice(term_store, basis, basis_uses, basis_count, equation_count, subject_form, working_uses, exact_coefficients)
 }
 
 public machine arithmetic_solve_linear_equality_from_basis_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     basis: @[|lin|::LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -390,10 +396,21 @@ public machine arithmetic_solve_linear_equality_from_basis_slice(
     exact_coefficients: @mutable [i64]
 ) -> |lin|::TargetReductionSliceResult
     requires basis_count <= basis.length {
-    |lin|::solve_linear_equality_from_basis_slice(basis, basis_uses, basis_count, equation_count, left_form, right_form, working_uses, exact_coefficients)
+    |lin|::solve_linear_equality_from_basis_slice(
+        term_store,
+        basis,
+        basis_uses,
+        basis_count,
+        equation_count,
+        left_form,
+        right_form,
+        working_uses,
+        exact_coefficients
+    )
 }
 
 public machine arithmetic_solve_linear_order_from_basis_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     basis: @[|lin|::LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -406,6 +423,7 @@ public machine arithmetic_solve_linear_order_from_basis_slice(
 ) -> |lin|::TargetReductionSliceResult
     requires basis_count <= basis.length {
     |lin|::solve_linear_order_from_basis_slice(
+        term_store,
         basis,
         basis_uses,
         basis_count,
@@ -419,6 +437,7 @@ public machine arithmetic_solve_linear_order_from_basis_slice(
 }
 
 public machine arithmetic_check_linear_equality_contradiction_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<|lin|::LinearTerm>,
     basis: @[|lin|::LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -429,10 +448,21 @@ public machine arithmetic_check_linear_equality_contradiction_slice(
     exact_coefficients: @mutable [i64]
 ) -> bool8
     requires basis_count <= basis.length {
-    |lin|::check_linear_equality_contradiction_slice(basis, basis_uses, basis_count, equation_count, left_form, right_form, working_uses, exact_coefficients)
+    |lin|::check_linear_equality_contradiction_slice(
+        term_store,
+        basis,
+        basis_uses,
+        basis_count,
+        equation_count,
+        left_form,
+        right_form,
+        working_uses,
+        exact_coefficients
+    )
 }
 
 public machine arithmetic_filter_acyclic_value_equalities_slice(
+    dependencies: @[u64],
     definitions: @[|lin|::ValueEqualityDef],
     definition_count: u64,
     linear_only: bool8,
@@ -443,7 +473,7 @@ public machine arithmetic_filter_acyclic_value_equalities_slice(
 ) -> |lin|::AcyclicFilterResult
     requires definition_count <= definitions.length
     ensures result.kept_count <= kept_fact_indices.length {
-    |lin|::filter_acyclic_value_equalities_slice(definitions, definition_count, linear_only, kept_def_indices, worklist, seen, kept_fact_indices)
+    |lin|::filter_acyclic_value_equalities_slice(dependencies, definitions, definition_count, linear_only, kept_def_indices, worklist, seen, kept_fact_indices)
 }
 
 // --- widths unbounded caller-scratch entrypoints ---

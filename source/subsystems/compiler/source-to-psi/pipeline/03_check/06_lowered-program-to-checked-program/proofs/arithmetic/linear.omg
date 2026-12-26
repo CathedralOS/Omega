@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Stage 06 linear arithmetic prover: expression normalization, canonical affine
 // combinations, exact checked integer arithmetic, unimodular Euclidean Gaussian
 // elimination, order-premise implication and chaining, contradiction detection,
@@ -16,16 +17,6 @@ public const I64_FAST_MUL_LIMIT: i64 = 3037000499i64;
 
 public const INVALID_ATOM_ID: u64 = 18446744073709551615u64;
 public const INVALID_INDEX: u64 = 18446744073709551615u64;
-
-// Mirrors `linear.rs::MAX_CHAIN_EQUATIONS`, `MAX_EQUATIONS`, and `diff_is_nonnegative` atom cap.
-public const MAX_CHAIN_EQUATIONS: u64 = 32u64;
-public const MAX_EQUATIONS: u64 = 256u64;
-public const MAX_NONNEGATIVE_DIFF_ATOMS: u64 = 16u64;
-
-// Fixed flat-table capacities for zero-allocation Stage 06 proving.
-public const MAX_FORM_TERMS: u64 = 32u64;
-public const MAX_EUCLIDEAN_STEPS: u64 = 128u64;
-public const MAX_VALUE_DEPS: u64 = 8u64;
 
 // Integer carrier classification mirroring `IntegerType` in `linear.rs`.
 public const CARRIER_MATHEMATICAL: u8 = 0u8;
@@ -94,11 +85,11 @@ public data LinearTerm [copy] {
 }
 
 // Canonical affine combination: `constant + sum_{term} (term.coefficient * atom[term.atom_id])`.
-// Invariant: `term_count <= MAX_FORM_TERMS`, `terms[0..term_count]` strictly ascending by
-// `atom_id`, every active `coefficient != 0i64`, and unused tail slots zeroed.
+// Active terms have strictly increasing atom IDs and nonzero coefficients.
 public data LinearForm [copy] {
     term_count: u64;
-    terms: [LinearTerm; 32];
+    first: LinearTerm;
+    tail_start: u64;
     constant: i64;
 }
 
@@ -115,7 +106,7 @@ public data ExprNormalizeResult [copy] {
 
 // One row in the unimodular row-echelon basis paired with an external flat row-major
 // `basis_uses` slice (`basis_uses[row_index * equation_count .. (row_index + 1) * equation_count]`),
-// supporting up to `MAX_EQUATIONS` (256) equations (`linear.rs::Row`).
+// one column per input equation.
 public data LinearBasisRow [copy] {
     active: bool8;
     pivot_atom: u64;
@@ -178,7 +169,7 @@ public data ValueEqualityDef [copy] {
     is_linear_rhs: bool8;
     is_self_equal: bool8;
     dep_count: u64;
-    deps: [u64; 8];
+    dep_start: u64;
 }
 
 public data AcyclicFilterResult [copy] {
@@ -487,18 +478,17 @@ public machine checked_rem_i64(
 
 machine gcd_nonnegative_step(
     first_value: i64,
-    second_value: i64,
-    remaining_steps: u64
+    second_value: i64
 ) -> i64
     requires first_value >= 0i64
     requires second_value >= 0i64
     ensures result >= 0i64
-    terminates by remaining_steps {
-    match second_value == 0i64 || remaining_steps == 0u64 {
+    terminates by second_value as u64 {
+    match second_value == 0i64 {
         true -> first_value,
         false -> {
             let remainder: i64 = first_value % second_value;
-            gcd_nonnegative_step(second_value, remainder, remaining_steps - 1u64)
+            gcd_nonnegative_step(second_value, remainder)
         }
     }
 }
@@ -510,7 +500,7 @@ public machine gcd_nonnegative_i64(
     requires first_value >= 0i64
     requires second_value >= 0i64
     ensures result >= 0i64 {
-    gcd_nonnegative_step(first_value, second_value, MAX_EUCLIDEAN_STEPS)
+    gcd_nonnegative_step(first_value, second_value)
 }
 
 // --- 3. Atom Interner & Overlay Lookup ---
@@ -677,7 +667,7 @@ public machine linear_form_atom(
     mutable atom_form: LinearForm;
     atom_form.term_count = 1u64;
     atom_form.constant = 0i64;
-    atom_form.terms[0u64] = LinearTerm { atom_id: atom_id, coefficient: 1i64 };
+    atom_form.first = LinearTerm { atom_id: atom_id, coefficient: 1i64 };
     atom_form
 }
 
@@ -688,113 +678,69 @@ machine linear_form_failed(
     LinearFormResult { succeeded: false, form: linear_form_zero() }
 }
 
-machine linear_form_copy_terms_step(
-    source_form: @LinearForm,
-    destination_form: @mutable LinearForm,
-    active_count: u64,
-    term_index: u64
-)
-    requires active_count <= MAX_FORM_TERMS
-    requires source_form.term_count == active_count
-    requires term_index <= active_count
-    terminates by active_count - term_index {
-    match term_index < active_count {
-        false -> {},
-        true -> {
-            destination_form.terms[term_index] = source_form.terms[term_index];
-            linear_form_copy_terms_step(source_form, destination_form, active_count, term_index + 1u64)
-        }
-    }
+// Forms keep a singleton inline. Larger forms refer to immutable tails in
+// the solver's append-only term buffer. A copied row remains valid after growth.
+data TermRead [copy] {
+    present: bool8;
+    term: LinearTerm;
 }
 
-machine linear_form_zero_tail_step(
-    destination_form: @mutable LinearForm,
-    term_index: u64
-)
-    requires term_index <= MAX_FORM_TERMS
-    terminates by MAX_FORM_TERMS - term_index {
-    match term_index < MAX_FORM_TERMS {
-        false -> {},
-        true -> {
-            destination_form.terms[term_index] = LinearTerm { atom_id: 0u64, coefficient: 0i64 };
-            linear_form_zero_tail_step(destination_form, term_index + 1u64)
-        }
+machine form_valid(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    form: @LinearForm
+) -> bool8 {
+    form.tail_start <= term_store.length && (form.term_count -| 1u64) <= term_store.length -| form.tail_start
+}
+
+machine read_term(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    form: @LinearForm,
+    index: u64
+) -> TermRead {
+    let terms: @[LinearTerm] = |dyn|::as_slice::<LinearTerm>(term_store);
+    let slot: u64 = form.tail_start +| (index -| 1u64);
+    match index < form.term_count {
+        false -> TermRead { present: false, term: form.first },
+        true ->
+            match index == 0u64 {
+                true -> TermRead { present: true, term: form.first },
+                false ->
+                    match slot < terms.length {
+                        true -> TermRead { present: true, term: terms[slot] },
+                        false -> TermRead { present: false, term: form.first }
+                    }
+            }
     }
 }
 
 public machine linear_form_copy(
     source_form: @LinearForm
-) -> LinearForm
-    ensures result.term_count <= MAX_FORM_TERMS {
-    mutable copied_form: LinearForm = linear_form_zero();
-    match source_form.term_count <= MAX_FORM_TERMS {
-        false -> copied_form,
-        true -> {
-            let active_count: u64 = source_form.term_count;
-            copied_form.constant = source_form.constant;
-            linear_form_copy_terms_step(source_form, @mutable copied_form, active_count, 0u64);
-            copied_form.term_count = active_count;
-            copied_form
-        }
+) -> LinearForm {
+    LinearForm {
+        term_count: source_form.term_count,
+        first: source_form.first,
+        tail_start: source_form.tail_start,
+        constant: source_form.constant
     }
 }
 
 machine linear_form_assign(
     destination_form: @mutable LinearForm,
     source_form: @LinearForm
-)
-    requires source_form.term_count <= MAX_FORM_TERMS {
-    let active_count: u64 = source_form.term_count;
+) {
     destination_form.constant = source_form.constant;
-    linear_form_copy_terms_step(source_form, destination_form, active_count, 0u64);
-    linear_form_zero_tail_step(destination_form, active_count);
-    destination_form.term_count = active_count;
-}
-
-machine linear_form_swap_terms_step(
-    first_form: @mutable LinearForm,
-    second_form: @mutable LinearForm,
-    swap_count: u64,
-    term_index: u64
-)
-    requires swap_count <= MAX_FORM_TERMS
-    requires term_index <= swap_count
-    terminates by swap_count - term_index {
-    match term_index < swap_count {
-        false -> {},
-        true -> {
-            let saved_term: LinearTerm = first_form.terms[term_index];
-            first_form.terms[term_index] = second_form.terms[term_index];
-            second_form.terms[term_index] = saved_term;
-            linear_form_swap_terms_step(first_form, second_form, swap_count, term_index + 1u64)
-        }
-    }
+    destination_form.first = source_form.first;
+    destination_form.tail_start = source_form.tail_start;
+    destination_form.term_count = source_form.term_count;
 }
 
 machine linear_form_swap(
     first_form: @mutable LinearForm,
     second_form: @mutable LinearForm
 ) {
-    let first_count: u64 = first_form.term_count;
-    let second_count: u64 = second_form.term_count;
-    let swap_count: u64 = match first_count > second_count {
-        true ->
-            match first_count <= MAX_FORM_TERMS {
-                true -> first_count,
-                false -> MAX_FORM_TERMS
-            },
-        false ->
-            match second_count <= MAX_FORM_TERMS {
-                true -> second_count,
-                false -> MAX_FORM_TERMS
-            }
-    };
-    let saved_constant: i64 = first_form.constant;
-    first_form.constant = second_form.constant;
-    second_form.constant = saved_constant;
-    first_form.term_count = second_count;
-    second_form.term_count = first_count;
-    linear_form_swap_terms_step(first_form, second_form, swap_count, 0u64);
+    let saved: LinearForm = linear_form_copy(first_form);
+    linear_form_assign(first_form, second_form);
+    linear_form_assign(second_form, @saved);
 }
 
 machine copy_uses_step(
@@ -829,21 +775,21 @@ public machine linear_form_is_constant(
 }
 
 machine linear_form_equals_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     term_index: u64
 ) -> bool8
-    requires left_form.term_count <= MAX_FORM_TERMS
     requires right_form.term_count == left_form.term_count
     requires term_index <= left_form.term_count
     terminates by left_form.term_count - term_index {
     match term_index < left_form.term_count {
         false -> true,
         true -> {
-            let left_term: LinearTerm = left_form.terms[term_index];
-            let right_term: LinearTerm = right_form.terms[term_index];
+            let left_term: LinearTerm = read_term(term_store, left_form, term_index).term;
+            let right_term: LinearTerm = read_term(term_store, right_form, term_index).term;
             match left_term.atom_id == right_term.atom_id && left_term.coefficient == right_term.coefficient {
-                true -> linear_form_equals_step(left_form, right_form, term_index + 1u64),
+                true -> linear_form_equals_step(term_store, left_form, right_form, term_index + 1u64),
                 false -> false
             }
         }
@@ -851,23 +797,24 @@ machine linear_form_equals_step(
 }
 
 public machine linear_form_equals(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> bool8 {
-    match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count == left_form.term_count && left_form.constant == right_form.constant {
+    match form_valid(term_store, left_form) && form_valid(term_store, right_form) && right_form.term_count == left_form.term_count && left_form.constant == right_form.constant {
         false -> false,
-        true -> linear_form_equals_step(left_form, right_form, 0u64)
+        true -> linear_form_equals_step(term_store, left_form, right_form, 0u64)
     }
 }
 
 machine linear_form_bsearch_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     target_atom: u64,
     low: u64,
     high: u64,
     active_count: u64
 ) -> AtomSearchResult
-    requires active_count <= MAX_FORM_TERMS
     requires form.term_count == active_count
     requires low <= high && high <= active_count
     ensures result.slot_index <= active_count
@@ -876,13 +823,13 @@ machine linear_form_bsearch_step(
         false -> AtomSearchResult { found: false, slot_index: low },
         true -> {
             let mid: u64 = low + ((high - low) / 2u64);
-            let mid_atom: u64 = form.terms[mid].atom_id;
+            let mid_atom: u64 = read_term(term_store, form, mid).term.atom_id;
             match mid_atom == target_atom {
                 true -> AtomSearchResult { found: true, slot_index: mid },
                 false ->
                     match mid_atom < target_atom {
-                        true -> linear_form_bsearch_step(form, target_atom, mid + 1u64, high, active_count),
-                        false -> linear_form_bsearch_step(form, target_atom, low, mid, active_count)
+                        true -> linear_form_bsearch_step(term_store, form, target_atom, mid + 1u64, high, active_count),
+                        false -> linear_form_bsearch_step(term_store, form, target_atom, low, mid, active_count)
                     }
             }
         }
@@ -890,476 +837,182 @@ machine linear_form_bsearch_step(
 }
 
 machine linear_form_find_slot_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     target_atom: u64,
     active_count: u64,
     slot_index: u64
 ) -> AtomSearchResult
-    requires active_count <= MAX_FORM_TERMS
     requires form.term_count == active_count
     requires slot_index <= active_count
     ensures result.slot_index <= active_count {
-    linear_form_bsearch_step(form, target_atom, slot_index, active_count, active_count)
+    linear_form_bsearch_step(term_store, form, target_atom, slot_index, active_count, active_count)
 }
 
 public machine linear_form_get_coefficient(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     target_atom: u64
 ) -> OptionalI64 {
-    match form.term_count <= MAX_FORM_TERMS {
+    match form_valid(term_store, form) {
         false -> none_i64(),
         true -> {
             let active_count: u64 = form.term_count;
-            let search: AtomSearchResult = linear_form_find_slot_step(form, target_atom, active_count, 0u64);
+            let search: AtomSearchResult = linear_form_find_slot_step(term_store, form, target_atom, active_count, 0u64);
             match search.found && search.slot_index < active_count {
-                true -> some_i64(form.terms[search.slot_index].coefficient),
+                true -> some_i64(read_term(term_store, form, search.slot_index).term.coefficient),
                 false -> none_i64()
             }
         }
     }
 }
 
-machine linear_form_shift_left_step(
-    form: @mutable LinearForm,
-    active_count: u64,
-    current_index: u64
-)
-    requires active_count <= MAX_FORM_TERMS
-    requires active_count >= 1u64
-    requires current_index < active_count
-    terminates by active_count - current_index {
-    match current_index + 1u64 < active_count {
-        false -> {
-            form.terms[current_index] = LinearTerm { atom_id: 0u64, coefficient: 0i64 };
-        },
-        true -> {
-            form.terms[current_index] = form.terms[current_index + 1u64];
-            linear_form_shift_left_step(form, active_count, current_index + 1u64)
-        }
-    }
-}
-
-machine linear_form_shift_right_step(
-    form: @mutable LinearForm,
-    insert_index: u64,
-    shift_index: u64
-)
-    requires shift_index < MAX_FORM_TERMS
-    requires insert_index <= shift_index
-    terminates by shift_index - insert_index {
-    match shift_index > insert_index {
-        false -> {},
-        true -> {
-            form.terms[shift_index] = form.terms[shift_index - 1u64];
-            linear_form_shift_right_step(form, insert_index, shift_index - 1u64)
-        }
-    }
-}
-
-// Mirrors `Form::add_atom`: sorted slot lookup, checked addition, automatic zero cancellation,
-// sorted insertion, and capacity refusal at `MAX_FORM_TERMS`.
 public machine linear_form_add_atom(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     target_atom: u64,
     coefficient: i64
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
-    match form.term_count <= MAX_FORM_TERMS {
-        false -> linear_form_failed(),
-        true ->
-            match coefficient == 0i64 {
-                true -> LinearFormResult { succeeded: true, form: linear_form_copy(form) },
-                false -> {
-                    let active_count: u64 = form.term_count;
-                    let search: AtomSearchResult = linear_form_find_slot_step(form, target_atom, active_count, 0u64);
-                    mutable updated_form: LinearForm = linear_form_copy(form);
-                    match search.found && search.slot_index < active_count {
-                        true -> {
-                            let summed: OptionalI64 = checked_add_i64(form.terms[search.slot_index].coefficient, coefficient);
-                            match summed.present {
-                                false -> linear_form_failed(),
-                                true ->
-                                    match summed.value == 0i64 {
-                                        true -> {
-                                            linear_form_shift_left_step(@mutable updated_form, active_count, search.slot_index);
-                                            updated_form.term_count = active_count - 1u64;
-                                            LinearFormResult { succeeded: true, form: updated_form }
-                                        },
-                                        false -> {
-                                            updated_form.terms[search.slot_index].coefficient = summed.value;
-                                            updated_form.term_count = active_count;
-                                            LinearFormResult { succeeded: true, form: updated_form }
-                                        }
-                                    }
-                            }
-                        },
-                        false ->
-                            match active_count < MAX_FORM_TERMS && search.slot_index <= active_count {
-                                false -> linear_form_failed(),
-                                true -> {
-                                    linear_form_shift_right_step(@mutable updated_form, search.slot_index, active_count);
-                                    updated_form.terms[search.slot_index] = LinearTerm { atom_id: target_atom, coefficient: coefficient };
-                                    updated_form.term_count = active_count + 1u64;
-                                    LinearFormResult { succeeded: true, form: updated_form }
-                                }
-                            }
-                    }
-                }
-            }
-    }
+) -> LinearFormResult {
+    let atom: LinearForm = linear_form_atom(target_atom);
+    linear_form_add_scaled(term_store, form, @atom, coefficient)
 }
 
-machine linear_form_scale_step(
-    source_form: @LinearForm,
-    output_form: @mutable LinearForm,
-    active_count: u64,
-    term_index: u64,
-    factor: i64
-) -> bool8
-    requires active_count <= MAX_FORM_TERMS
-    requires source_form.term_count == active_count
-    requires term_index <= active_count
-    terminates by active_count - term_index {
-    match term_index < active_count {
-        false -> true,
-        true -> {
-            let source_term: LinearTerm = source_form.terms[term_index];
-            let scaled_coeff: OptionalI64 = checked_mul_i64(source_term.coefficient, factor);
-            match scaled_coeff.present {
-                false -> false,
-                true -> {
-                    output_form.terms[term_index] = LinearTerm {
-                        atom_id: source_term.atom_id,
-                        coefficient: scaled_coeff.value
-                    };
-                    linear_form_scale_step(source_form, output_form, active_count, term_index + 1u64, factor)
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `Form::scale_in_place`.
 public machine linear_form_scale(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     factor: i64
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
-    match form.term_count <= MAX_FORM_TERMS {
-        false -> linear_form_failed(),
-        true ->
-            match factor == 1i64 {
-                true -> LinearFormResult { succeeded: true, form: linear_form_copy(form) },
+) -> LinearFormResult {
+    let zero: LinearForm = linear_form_zero();
+    linear_form_add_scaled(term_store, @zero, form, factor)
+}
+
+machine append_term(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
+    output_form: @mutable LinearForm,
+    term: LinearTerm
+) -> bool8 {
+    match term.coefficient == 0i64 {
+        true -> true,
+        false ->
+            match output_form.term_count == 0u64 {
+                true -> {
+                    output_form.first = term;
+                    output_form.term_count = 1u64;
+                    true
+                },
                 false ->
-                    match factor == 0i64 {
-                        true -> LinearFormResult { succeeded: true, form: linear_form_zero() },
-                        false -> {
-                            let scaled_constant: OptionalI64 = checked_mul_i64(form.constant, factor);
-                            match scaled_constant.present {
-                                false -> linear_form_failed(),
-                                true -> {
-                                    mutable output_form: LinearForm = linear_form_zero();
-                                    output_form.constant = scaled_constant.value;
-                                    let active_count: u64 = form.term_count;
-                                    let scaled_all: bool8 = linear_form_scale_step(form, @mutable output_form, active_count, 0u64, factor);
-                                    match scaled_all {
-                                        false -> linear_form_failed(),
-                                        true -> {
-                                            output_form.term_count = active_count;
-                                            LinearFormResult { succeeded: true, form: output_form }
-                                        }
-                                    }
-                                }
-                            }
+                    match output_form.term_count < INVALID_INDEX && |dyn|::push_in_place::<LinearTerm>(term_store, term) {
+                        false -> false,
+                        true -> {
+                            output_form.term_count = output_form.term_count + 1u64;
+                            true
                         }
                     }
             }
     }
 }
 
+// Consume each distinct atom exactly once. Do not borrow a term across growth.
 machine linear_form_merge_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
-    left_count: u64,
     right_form: @LinearForm,
-    right_count: u64,
     factor: i64,
     left_index: u64,
     right_index: u64,
     output_form: @mutable LinearForm,
-    write_index: u64
-) -> OptionalU64
-    requires left_count <= MAX_FORM_TERMS
-    requires right_count <= MAX_FORM_TERMS
-    requires left_form.term_count == left_count
-    requires right_form.term_count == right_count
-    requires left_index <= left_count
-    requires right_index <= right_count
-    requires write_index <= MAX_FORM_TERMS
-    ensures result.value <= MAX_FORM_TERMS
-    terminates by left_count - left_index + right_count - right_index {
-    match left_index < left_count && right_index < right_count {
-        true -> {
-            let left_term: LinearTerm = left_form.terms[left_index];
-            let right_term: LinearTerm = right_form.terms[right_index];
-            match left_term.atom_id < right_term.atom_id {
-                true ->
-                    match write_index < MAX_FORM_TERMS {
-                        false -> none_u64(),
-                        true -> {
-                            output_form.terms[write_index] = left_term;
-                            linear_form_merge_step(
-                                left_form,
-                                left_count,
-                                right_form,
-                                right_count,
-                                factor,
-                                left_index + 1u64,
-                                right_index,
-                                output_form,
-                                write_index + 1u64
-                            )
-                        }
-                    },
-                false ->
-                    match left_term.atom_id > right_term.atom_id {
-                        true -> {
-                            let scaled_right: OptionalI64 = checked_mul_i64(right_term.coefficient, factor);
-                            match scaled_right.present {
-                                false -> none_u64(),
-                                true ->
-                                    match scaled_right.value == 0i64 {
-                                        true ->
-                                            linear_form_merge_step(
-                                                left_form,
-                                                left_count,
-                                                right_form,
-                                                right_count,
-                                                factor,
-                                                left_index,
-                                                right_index + 1u64,
-                                                output_form,
-                                                write_index
-                                            ),
-                                        false ->
-                                            match write_index < MAX_FORM_TERMS {
-                                                false -> none_u64(),
-                                                true -> {
-                                                    output_form.terms[write_index] = LinearTerm { atom_id: right_term.atom_id, coefficient: scaled_right.value };
-                                                    linear_form_merge_step(
-                                                        left_form,
-                                                        left_count,
-                                                        right_form,
-                                                        right_count,
-                                                        factor,
-                                                        left_index,
-                                                        right_index + 1u64,
-                                                        output_form,
-                                                        write_index + 1u64
-                                                    )
-                                                }
-                                            }
-                                    }
-                            }
-                        },
-                        false -> {
-                            let scaled_right: OptionalI64 = checked_mul_i64(right_term.coefficient, factor);
-                            match scaled_right.present {
-                                false -> none_u64(),
-                                true -> {
-                                    let combined: OptionalI64 = checked_add_i64(left_term.coefficient, scaled_right.value);
-                                    match combined.present {
-                                        false -> none_u64(),
-                                        true ->
-                                            match combined.value == 0i64 {
-                                                true ->
-                                                    linear_form_merge_step(
-                                                        left_form,
-                                                        left_count,
-                                                        right_form,
-                                                        right_count,
-                                                        factor,
-                                                        left_index + 1u64,
-                                                        right_index + 1u64,
-                                                        output_form,
-                                                        write_index
-                                                    ),
-                                                false ->
-                                                    match write_index < MAX_FORM_TERMS {
-                                                        false -> none_u64(),
-                                                        true -> {
-                                                            output_form.terms[write_index] = LinearTerm {
-                                                                atom_id: left_term.atom_id,
-                                                                coefficient: combined.value
-                                                            };
-                                                            linear_form_merge_step(
-                                                                left_form,
-                                                                left_count,
-                                                                right_form,
-                                                                right_count,
-                                                                factor,
-                                                                left_index + 1u64,
-                                                                right_index + 1u64,
-                                                                output_form,
-                                                                write_index + 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-        },
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let left: TermRead = read_term(term_store, left_form, left_index);
+    let right: TermRead = read_term(term_store, right_form, right_index);
+    match !left.present && !right.present {
+        true -> left_index == left_form.term_count && right_index == right_form.term_count,
         false ->
-            match left_index < left_count {
-                true ->
-                    match write_index < MAX_FORM_TERMS {
-                        false -> none_u64(),
+            match remaining > 0u64 {
+                false -> false,
+                true -> {
+                    let take_left: bool8 = left.present && (!right.present || left.term.atom_id <= right.term.atom_id);
+                    let take_right: bool8 = right.present && (!left.present || right.term.atom_id <= left.term.atom_id);
+                    let atom_id: u64 = match take_left {
+                        true -> left.term.atom_id,
+                        false -> right.term.atom_id
+                    };
+                    let base: i64 = match take_left {
+                        true -> left.term.coefficient,
+                        false -> 0i64
+                    };
+                    let scaled: OptionalI64 = match take_right {
+                        true -> checked_mul_i64(right.term.coefficient, factor),
+                        false -> some_i64(0i64)
+                    };
+                    let combined: OptionalI64 = checked_add_i64(base, scaled.value);
+                    match scaled.present && combined.present && append_term(
+                            term_store,
+                            output_form,
+                            LinearTerm { atom_id: atom_id, coefficient: combined.value }
+                        ) {
+                        false -> false,
                         true -> {
-                            output_form.terms[write_index] = left_form.terms[left_index];
-                            linear_form_merge_step(
-                                left_form,
-                                left_count,
-                                right_form,
-                                right_count,
-                                factor,
-                                left_index + 1u64,
-                                right_index,
-                                output_form,
-                                write_index + 1u64
-                            )
+                            let next_left: u64 = match take_left {
+                                true -> left_index +| 1u64,
+                                false -> left_index
+                            };
+                            let next_right: u64 = match take_right {
+                                true -> right_index +| 1u64,
+                                false -> right_index
+                            };
+                            linear_form_merge_step(term_store, left_form, right_form, factor, next_left, next_right, output_form, remaining - 1u64)
                         }
-                    },
-                false ->
-                    match right_index < right_count {
-                        true -> {
-                            let right_term: LinearTerm = right_form.terms[right_index];
-                            let scaled_right: OptionalI64 = checked_mul_i64(right_term.coefficient, factor);
-                            match scaled_right.present {
-                                false -> none_u64(),
-                                true ->
-                                    match scaled_right.value == 0i64 {
-                                        true ->
-                                            linear_form_merge_step(
-                                                left_form,
-                                                left_count,
-                                                right_form,
-                                                right_count,
-                                                factor,
-                                                left_index,
-                                                right_index + 1u64,
-                                                output_form,
-                                                write_index
-                                            ),
-                                        false ->
-                                            match write_index < MAX_FORM_TERMS {
-                                                false -> none_u64(),
-                                                true -> {
-                                                    output_form.terms[write_index] = LinearTerm { atom_id: right_term.atom_id, coefficient: scaled_right.value };
-                                                    linear_form_merge_step(
-                                                        left_form,
-                                                        left_count,
-                                                        right_form,
-                                                        right_count,
-                                                        factor,
-                                                        left_index,
-                                                        right_index + 1u64,
-                                                        output_form,
-                                                        write_index + 1u64
-                                                    )
-                                                }
-                                            }
-                                    }
-                            }
-                        },
-                        false -> some_u64(write_index)
                     }
+                }
             }
     }
 }
 
-// Mirrors `Form::add_scaled_in_place`: computes `target_form + factor * other_form`.
 machine linear_form_zero_into(
     destination: @mutable LinearForm
 ) {
-    destination.term_count = 0u64;
-    destination.constant = 0i64;
-}
-
-machine linear_form_copy_into(
-    destination: @mutable LinearForm,
-    source_form: @LinearForm
-) {
-    match source_form.term_count <= MAX_FORM_TERMS {
-        false -> linear_form_zero_into(destination),
-        true -> {
-            let active_count: u64 = source_form.term_count;
-            destination.constant = source_form.constant;
-            linear_form_copy_terms_step(source_form, destination, active_count, 0u64);
-            destination.term_count = active_count;
-        }
-    }
+    let zero: LinearForm = linear_form_zero();
+    linear_form_assign(destination, @zero);
 }
 
 public machine linear_form_add_scaled_into(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     target_form: @LinearForm,
     other_form: @LinearForm,
     factor: i64,
     out_form: @mutable LinearForm
 ) -> bool8 {
-    match target_form.term_count <= MAX_FORM_TERMS && other_form.term_count <= MAX_FORM_TERMS {
-        false -> {
-            linear_form_zero_into(out_form);
-            false
-        },
+    linear_form_zero_into(out_form);
+    let scaled: OptionalI64 = checked_mul_i64(other_form.constant, factor);
+    let sum: OptionalI64 = checked_add_i64(target_form.constant, scaled.value);
+    match form_valid(term_store, target_form) && form_valid(term_store, other_form) && scaled.present && sum.present {
+        false -> false,
         true ->
-            match factor == 0i64 {
+            match factor == 0i64 || other_form.term_count == 0u64 {
                 true -> {
-                    linear_form_copy_into(out_form, target_form);
+                    linear_form_assign(out_form, target_form);
+                    out_form.constant = sum.value;
                     true
                 },
                 false -> {
-                    let scaled_const: OptionalI64 = checked_mul_i64(other_form.constant, factor);
-                    match scaled_const.present {
-                        false -> {
-                            linear_form_zero_into(out_form);
-                            false
-                        },
+                    mutable merged: LinearForm = linear_form_constant(sum.value);
+                    merged.tail_start = term_store.length;
+                    match linear_form_merge_step(
+                            term_store,
+                            target_form,
+                            other_form,
+                            factor,
+                            0u64,
+                            0u64,
+                            @mutable merged,
+                            target_form.term_count +| other_form.term_count
+                        ) {
+                        false -> false,
                         true -> {
-                            let new_constant: OptionalI64 = checked_add_i64(target_form.constant, scaled_const.value);
-                            match new_constant.present {
-                                false -> {
-                                    linear_form_zero_into(out_form);
-                                    false
-                                },
-                                true -> {
-                                    out_form.term_count = 0u64;
-                                    out_form.constant = new_constant.value;
-                                    let merged_count: OptionalU64 = linear_form_merge_step(
-                                        target_form,
-                                        target_form.term_count,
-                                        other_form,
-                                        other_form.term_count,
-                                        factor,
-                                        0u64,
-                                        0u64,
-                                        out_form,
-                                        0u64
-                                    );
-                                    match merged_count.present && merged_count.value <= MAX_FORM_TERMS {
-                                        false -> {
-                                            linear_form_zero_into(out_form);
-                                            false
-                                        },
-                                        true -> {
-                                            out_form.term_count = merged_count.value;
-                                            true
-                                        }
-                                    }
-                                }
-                            }
+                            linear_form_assign(out_form, @merged);
+                            true
                         }
                     }
                 }
@@ -1368,48 +1021,49 @@ public machine linear_form_add_scaled_into(
 }
 
 public machine linear_form_subtract_into(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     out_form: @mutable LinearForm
 ) -> bool8 {
-    linear_form_add_scaled_into(left_form, right_form, -1i64, out_form)
+    linear_form_add_scaled_into(term_store, left_form, right_form, -1i64, out_form)
 }
 
 public machine linear_form_add_scaled(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     target_form: @LinearForm,
     other_form: @LinearForm,
     factor: i64
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
+) -> LinearFormResult {
     mutable out_form: LinearForm;
-    let succeeded: bool8 = linear_form_add_scaled_into(target_form, other_form, factor, @mutable out_form);
-    match succeeded && out_form.term_count <= MAX_FORM_TERMS {
+    let succeeded: bool8 = linear_form_add_scaled_into(term_store, target_form, other_form, factor, @mutable out_form);
+    match succeeded {
         true -> LinearFormResult { succeeded: true, form: out_form },
         false -> linear_form_failed()
     }
 }
 
 public machine linear_form_add(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
-    linear_form_add_scaled(left_form, right_form, 1i64)
+) -> LinearFormResult {
+    linear_form_add_scaled(term_store, left_form, right_form, 1i64)
 }
 
 public machine linear_form_subtract(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
-    linear_form_add_scaled(left_form, right_form, -1i64)
+) -> LinearFormResult {
+    linear_form_add_scaled(term_store, left_form, right_form, -1i64)
 }
 
 public machine linear_form_negate(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     form: @LinearForm
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
-    linear_form_scale(form, -1i64)
+) -> LinearFormResult {
+    linear_form_scale(term_store, form, -1i64)
 }
 
 // --- 5. Linear Expression Tree Normalization (1:1 with `Form::of`, `of_scalar`, `of_existing`) ---
@@ -1461,24 +1115,24 @@ machine expr_kind_is_binary(
 }
 
 machine expr_combine_linear_binary(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     node_kind: u8,
     left_form: @LinearForm,
     right_form: @LinearForm
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
+) -> LinearFormResult {
     match node_kind == LINEAR_EXPR_ADD {
-        true -> linear_form_add_scaled(left_form, right_form, 1i64),
+        true -> linear_form_add_scaled(term_store, left_form, right_form, 1i64),
         false ->
             match node_kind == LINEAR_EXPR_SUBTRACT {
-                true -> linear_form_add_scaled(left_form, right_form, -1i64),
+                true -> linear_form_add_scaled(term_store, left_form, right_form, -1i64),
                 false ->
                     match node_kind == LINEAR_EXPR_MULTIPLY {
                         true ->
                             match left_form.term_count == 0u64 {
-                                true -> linear_form_scale(right_form, left_form.constant),
+                                true -> linear_form_scale(term_store, right_form, left_form.constant),
                                 false ->
                                     match right_form.term_count == 0u64 {
-                                        true -> linear_form_scale(left_form, right_form.constant),
+                                        true -> linear_form_scale(term_store, left_form, right_form.constant),
                                         false -> linear_form_failed()
                                     }
                             },
@@ -1532,6 +1186,7 @@ machine expr_make_leaf_atom(
 }
 
 machine normalize_expr_workstack_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     atoms: @mutable [AtomDescriptor],
@@ -1546,8 +1201,6 @@ machine normalize_expr_workstack_step(
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
     requires frame_count <= frames.length
-    requires result_form.term_count <= MAX_FORM_TERMS
-    ensures result.form.term_count <= MAX_FORM_TERMS
     ensures result.next_atom_count <= atoms.length
     terminates by remaining_steps {
     match remaining_steps == 0u64 {
@@ -1574,6 +1227,7 @@ machine normalize_expr_workstack_step(
                                     match result_succeeded {
                                         true ->
                                             normalize_expr_workstack_step(
+                                                term_store,
                                                 nodes,
                                                 node_count,
                                                 atoms,
@@ -1589,6 +1243,7 @@ machine normalize_expr_workstack_step(
                                             match top_frame.node_index < node_count && top_frame.saved_atom_count <= atoms.length {
                                                 false ->
                                                     normalize_expr_workstack_step(
+                                                        term_store,
                                                         nodes,
                                                         node_count,
                                                         atoms,
@@ -1606,6 +1261,7 @@ machine normalize_expr_workstack_step(
                                                     match interned.succeeded {
                                                         false ->
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1619,6 +1275,7 @@ machine normalize_expr_workstack_step(
                                                             ),
                                                         true ->
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1642,6 +1299,7 @@ machine normalize_expr_workstack_step(
                                                     match top_frame.is_scalar_mode && top_frame.saved_atom_count <= atoms.length {
                                                         true ->
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1655,6 +1313,7 @@ machine normalize_expr_workstack_step(
                                                             ),
                                                         false ->
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1671,6 +1330,7 @@ machine normalize_expr_workstack_step(
                                                     match top_frame.node_index < node_count && frame_count < frames.length {
                                                         false ->
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1692,6 +1352,7 @@ machine normalize_expr_workstack_step(
                                                                 atom_count
                                                             );
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1710,6 +1371,7 @@ machine normalize_expr_workstack_step(
                                             match top_frame.stage == EXPR_FRAME_WAIT_RIGHT && result_succeeded && top_frame.node_index < node_count {
                                                 false ->
                                                     normalize_expr_workstack_step(
+                                                        term_store,
                                                         nodes,
                                                         node_count,
                                                         atoms,
@@ -1734,6 +1396,7 @@ machine normalize_expr_workstack_step(
                                                             match interned.succeeded {
                                                                 false ->
                                                                     normalize_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -1747,6 +1410,7 @@ machine normalize_expr_workstack_step(
                                                                     ),
                                                                 true ->
                                                                     normalize_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -1762,11 +1426,13 @@ machine normalize_expr_workstack_step(
                                                         },
                                                         false -> {
                                                             let combined: LinearFormResult = expr_combine_linear_binary(
+                                                                term_store,
                                                                 parent_node.kind,
                                                                 @left_form,
                                                                 @right_form
                                                             );
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1795,6 +1461,7 @@ machine normalize_expr_workstack_step(
                             match current_frame.node_index < node_count {
                                 false ->
                                     normalize_expr_workstack_step(
+                                        term_store,
                                         nodes,
                                         node_count,
                                         atoms,
@@ -1821,6 +1488,7 @@ machine normalize_expr_workstack_step(
                                                         ) {
                                                         false ->
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1835,6 +1503,7 @@ machine normalize_expr_workstack_step(
                                                         true -> {
                                                             frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
                                                             normalize_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -1859,6 +1528,7 @@ machine normalize_expr_workstack_step(
                                                                 ) {
                                                                 false ->
                                                                     normalize_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -1873,6 +1543,7 @@ machine normalize_expr_workstack_step(
                                                                 true -> {
                                                                     frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
                                                                     normalize_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -1892,6 +1563,7 @@ machine normalize_expr_workstack_step(
                                                                     match carrier_is_computational(current_node.carrier_kind) && frame_count < frames.length {
                                                                         false ->
                                                                             normalize_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -1913,6 +1585,7 @@ machine normalize_expr_workstack_step(
                                                                                 atom_count
                                                                             );
                                                                             normalize_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -1930,6 +1603,7 @@ machine normalize_expr_workstack_step(
                                                                     match current_node.kind == LINEAR_EXPR_LITERAL {
                                                                         true ->
                                                                             normalize_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -1946,6 +1620,7 @@ machine normalize_expr_workstack_step(
                                                                                     || carrier_is_address(current_node.carrier_kind)) {
                                                                                 false ->
                                                                                     normalize_expr_workstack_step(
+                                                                                        term_store,
                                                                                         nodes,
                                                                                         node_count,
                                                                                         atoms,
@@ -1967,6 +1642,7 @@ machine normalize_expr_workstack_step(
                                                                                     match interned.succeeded {
                                                                                         false ->
                                                                                             normalize_expr_workstack_step(
+                                                                                                term_store,
                                                                                                 nodes,
                                                                                                 node_count,
                                                                                                 atoms,
@@ -1980,6 +1656,7 @@ machine normalize_expr_workstack_step(
                                                                                             ),
                                                                                         true ->
                                                                                             normalize_expr_workstack_step(
+                                                                                                term_store,
                                                                                                 nodes,
                                                                                                 node_count,
                                                                                                 atoms,
@@ -2002,6 +1679,7 @@ machine normalize_expr_workstack_step(
                                             match current_node.kind == LINEAR_EXPR_LITERAL {
                                                 true ->
                                                     normalize_expr_workstack_step(
+                                                        term_store,
                                                         nodes,
                                                         node_count,
                                                         atoms,
@@ -2019,6 +1697,7 @@ machine normalize_expr_workstack_step(
                                                             match frame_count < frames.length {
                                                                 false ->
                                                                     normalize_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2036,6 +1715,7 @@ machine normalize_expr_workstack_step(
                                                                     frames[top_index].saved_atom_count = atom_count;
                                                                     frames[frame_count] = expr_work_frame_eval(current_node.left_child, false, atom_count);
                                                                     normalize_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2055,6 +1735,7 @@ machine normalize_expr_workstack_step(
                                                                     match frame_count < frames.length {
                                                                         false ->
                                                                             normalize_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2076,6 +1757,7 @@ machine normalize_expr_workstack_step(
                                                                                 atom_count
                                                                             );
                                                                             normalize_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2095,6 +1777,7 @@ machine normalize_expr_workstack_step(
                                                                     match interned.succeeded {
                                                                         false ->
                                                                             normalize_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2108,6 +1791,7 @@ machine normalize_expr_workstack_step(
                                                                             ),
                                                                         true ->
                                                                             normalize_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2135,6 +1819,7 @@ machine normalize_expr_workstack_step(
 }
 
 public machine linear_form_from_expr_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -2145,13 +1830,12 @@ public machine linear_form_from_expr_slice(
 ) -> ExprNormalizeResult
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
-    ensures result.form.term_count <= MAX_FORM_TERMS
     ensures result.next_atom_count <= atoms.length {
     match frames.length == 0u64 || step_budget == 0u64 {
         true -> expr_normalize_failed(atom_count),
         false -> {
             frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
-            normalize_expr_workstack_step(nodes, node_count, atoms, atom_count, frames, 1u64, false, false, linear_form_zero(), step_budget)
+            normalize_expr_workstack_step(term_store, nodes, node_count, atoms, atom_count, frames, 1u64, false, false, linear_form_zero(), step_budget)
         }
     }
 }
@@ -2163,8 +1847,7 @@ machine expr_lookup_existing_atom_form(
     atom_count: u64,
     descriptor: AtomDescriptor
 ) -> LinearFormResult
-    requires atom_count <= atoms.length
-    ensures result.form.term_count <= MAX_FORM_TERMS {
+    requires atom_count <= atoms.length {
     let found: AtomInternResult = atom_lookup_step(atoms, atom_count, descriptor, 0u64);
     match found.succeeded {
         true -> LinearFormResult { succeeded: true, form: linear_form_atom(found.atom_id) },
@@ -2173,6 +1856,7 @@ machine expr_lookup_existing_atom_form(
 }
 
 machine normalize_existing_expr_workstack_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     atoms: @[AtomDescriptor],
@@ -2187,8 +1871,6 @@ machine normalize_existing_expr_workstack_step(
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
     requires frame_count <= frames.length
-    requires result_form.term_count <= MAX_FORM_TERMS
-    ensures result.form.term_count <= MAX_FORM_TERMS
     terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> linear_form_failed(),
@@ -2210,6 +1892,7 @@ machine normalize_existing_expr_workstack_step(
                                     match result_succeeded {
                                         true ->
                                             normalize_existing_expr_workstack_step(
+                                                term_store,
                                                 nodes,
                                                 node_count,
                                                 atoms,
@@ -2225,6 +1908,7 @@ machine normalize_existing_expr_workstack_step(
                                             match top_frame.node_index < node_count {
                                                 false ->
                                                     normalize_existing_expr_workstack_step(
+                                                        term_store,
                                                         nodes,
                                                         node_count,
                                                         atoms,
@@ -2240,6 +1924,7 @@ machine normalize_existing_expr_workstack_step(
                                                     let opaque_atom: AtomDescriptor = expr_make_embed_opaque_atom(nodes[top_frame.node_index]);
                                                     let found: LinearFormResult = expr_lookup_existing_atom_form(atoms, atom_count, opaque_atom);
                                                     normalize_existing_expr_workstack_step(
+                                                        term_store,
                                                         nodes,
                                                         node_count,
                                                         atoms,
@@ -2262,6 +1947,7 @@ machine normalize_existing_expr_workstack_step(
                                                     match top_frame.node_index < node_count && !top_frame.is_scalar_mode {
                                                         false ->
                                                             normalize_existing_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -2278,6 +1964,7 @@ machine normalize_existing_expr_workstack_step(
                                                             match parent_node.kind == LINEAR_EXPR_MULTIPLY {
                                                                 false ->
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2297,6 +1984,7 @@ machine normalize_existing_expr_workstack_step(
                                                                         product_atom
                                                                     );
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2316,6 +2004,7 @@ machine normalize_existing_expr_workstack_step(
                                                     match top_frame.node_index < node_count && frame_count < frames.length {
                                                         false ->
                                                             normalize_existing_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -2337,6 +2026,7 @@ machine normalize_existing_expr_workstack_step(
                                                                 atom_count
                                                             );
                                                             normalize_existing_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -2355,6 +2045,7 @@ machine normalize_existing_expr_workstack_step(
                                             match top_frame.stage == EXPR_FRAME_WAIT_RIGHT && top_frame.node_index < node_count {
                                                 false ->
                                                     normalize_existing_expr_workstack_step(
+                                                        term_store,
                                                         nodes,
                                                         node_count,
                                                         atoms,
@@ -2373,6 +2064,7 @@ machine normalize_existing_expr_workstack_step(
                                                             match !top_frame.is_scalar_mode && parent_node.kind == LINEAR_EXPR_MULTIPLY {
                                                                 false ->
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2392,6 +2084,7 @@ machine normalize_existing_expr_workstack_step(
                                                                         product_atom
                                                                     );
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2419,6 +2112,7 @@ machine normalize_existing_expr_workstack_step(
                                                                         product_atom
                                                                     );
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2433,11 +2127,13 @@ machine normalize_existing_expr_workstack_step(
                                                                 },
                                                                 false -> {
                                                                     let combined: LinearFormResult = expr_combine_linear_binary(
+                                                                        term_store,
                                                                         parent_node.kind,
                                                                         @left_form,
                                                                         @right_form
                                                                     );
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2468,6 +2164,7 @@ machine normalize_existing_expr_workstack_step(
                             match current_frame.node_index < node_count {
                                 false ->
                                     normalize_existing_expr_workstack_step(
+                                        term_store,
                                         nodes,
                                         node_count,
                                         atoms,
@@ -2494,6 +2191,7 @@ machine normalize_existing_expr_workstack_step(
                                                         ) {
                                                         false ->
                                                             normalize_existing_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -2508,6 +2206,7 @@ machine normalize_existing_expr_workstack_step(
                                                         true -> {
                                                             frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
                                                             normalize_existing_expr_workstack_step(
+                                                                term_store,
                                                                 nodes,
                                                                 node_count,
                                                                 atoms,
@@ -2532,6 +2231,7 @@ machine normalize_existing_expr_workstack_step(
                                                                 ) {
                                                                 false ->
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2546,6 +2246,7 @@ machine normalize_existing_expr_workstack_step(
                                                                 true -> {
                                                                     frames[top_index] = expr_work_frame_eval(current_node.left_child, true, atom_count);
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2565,6 +2266,7 @@ machine normalize_existing_expr_workstack_step(
                                                                     match carrier_is_computational(current_node.carrier_kind) && frame_count < frames.length {
                                                                         false ->
                                                                             normalize_existing_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2586,6 +2288,7 @@ machine normalize_existing_expr_workstack_step(
                                                                                 atom_count
                                                                             );
                                                                             normalize_existing_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2603,6 +2306,7 @@ machine normalize_existing_expr_workstack_step(
                                                                     match current_node.kind == LINEAR_EXPR_LITERAL {
                                                                         true ->
                                                                             normalize_existing_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2619,6 +2323,7 @@ machine normalize_existing_expr_workstack_step(
                                                                                     || carrier_is_address(current_node.carrier_kind)) {
                                                                                 false ->
                                                                                     normalize_existing_expr_workstack_step(
+                                                                                        term_store,
                                                                                         nodes,
                                                                                         node_count,
                                                                                         atoms,
@@ -2638,6 +2343,7 @@ machine normalize_existing_expr_workstack_step(
                                                                                         descriptor
                                                                                     );
                                                                                     normalize_existing_expr_workstack_step(
+                                                                                        term_store,
                                                                                         nodes,
                                                                                         node_count,
                                                                                         atoms,
@@ -2659,6 +2365,7 @@ machine normalize_existing_expr_workstack_step(
                                             match current_node.kind == LINEAR_EXPR_LITERAL {
                                                 true ->
                                                     normalize_existing_expr_workstack_step(
+                                                        term_store,
                                                         nodes,
                                                         node_count,
                                                         atoms,
@@ -2676,6 +2383,7 @@ machine normalize_existing_expr_workstack_step(
                                                             match frame_count < frames.length {
                                                                 false ->
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2693,6 +2401,7 @@ machine normalize_existing_expr_workstack_step(
                                                                     frames[top_index].saved_atom_count = atom_count;
                                                                     frames[frame_count] = expr_work_frame_eval(current_node.left_child, false, atom_count);
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2712,6 +2421,7 @@ machine normalize_existing_expr_workstack_step(
                                                                     match frame_count < frames.length {
                                                                         false ->
                                                                             normalize_existing_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2733,6 +2443,7 @@ machine normalize_existing_expr_workstack_step(
                                                                                 atom_count
                                                                             );
                                                                             normalize_existing_expr_workstack_step(
+                                                                                term_store,
                                                                                 nodes,
                                                                                 node_count,
                                                                                 atoms,
@@ -2750,6 +2461,7 @@ machine normalize_existing_expr_workstack_step(
                                                                     let descriptor: AtomDescriptor = expr_make_leaf_atom(current_node);
                                                                     let found: LinearFormResult = expr_lookup_existing_atom_form(atoms, atom_count, descriptor);
                                                                     normalize_existing_expr_workstack_step(
+                                                                        term_store,
                                                                         nodes,
                                                                         node_count,
                                                                         atoms,
@@ -2776,6 +2488,7 @@ machine normalize_existing_expr_workstack_step(
 }
 
 public machine linear_form_from_existing_expr_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -2785,13 +2498,24 @@ public machine linear_form_from_existing_expr_slice(
     step_budget: u64
 ) -> LinearFormResult
     requires node_count <= nodes.length
-    requires atom_count <= atoms.length
-    ensures result.form.term_count <= MAX_FORM_TERMS {
+    requires atom_count <= atoms.length {
     match frames.length == 0u64 || step_budget == 0u64 {
         true -> linear_form_failed(),
         false -> {
             frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
-            normalize_existing_expr_workstack_step(nodes, node_count, atoms, atom_count, frames, 1u64, false, false, linear_form_zero(), step_budget)
+            normalize_existing_expr_workstack_step(
+                term_store,
+                nodes,
+                node_count,
+                atoms,
+                atom_count,
+                frames,
+                1u64,
+                false,
+                false,
+                linear_form_zero(),
+                step_budget
+            )
         }
     }
 }
@@ -2799,6 +2523,7 @@ public machine linear_form_from_existing_expr_slice(
 // Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527) over caller-owned
 // scratch atom and workstack slices.
 public machine is_linear_scalar_expr_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     nodes: @[LinearExprNode],
     node_count: u64,
     root_index: u64,
@@ -2812,6 +2537,7 @@ public machine is_linear_scalar_expr_slice(
         false -> {
             frames[0u64] = expr_work_frame_eval(root_index, true, 0u64);
             let normalized: ExprNormalizeResult = normalize_expr_workstack_step(
+                term_store,
                 nodes,
                 node_count,
                 scratch_atoms,
@@ -2848,48 +2574,41 @@ machine atom_is_known_nonnegative(
 }
 
 machine diff_is_nonnegative_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     left_count: u64,
     right_form: @LinearForm,
     right_count: u64,
     left_index: u64,
     right_index: u64,
-    nonzero_count: u64,
     atoms: @[AtomDescriptor],
     atom_count: u64,
     check_atoms: bool8
 ) -> bool8
-    requires left_count <= MAX_FORM_TERMS
-    requires right_count <= MAX_FORM_TERMS
     requires left_form.term_count == left_count
     requires right_form.term_count == right_count
     requires left_index <= left_count
     requires right_index <= right_count
     requires atom_count <= atoms.length
-    requires nonzero_count <= MAX_NONNEGATIVE_DIFF_ATOMS
+    requires left_count <= INVALID_INDEX - right_count
     terminates by left_count - left_index + right_count - right_index {
     match left_index < left_count && right_index < right_count {
         true -> {
-            let left_term: LinearTerm = left_form.terms[left_index];
-            let right_term: LinearTerm = right_form.terms[right_index];
+            let left_term: LinearTerm = read_term(term_store, left_form, left_index).term;
+            let right_term: LinearTerm = read_term(term_store, right_form, right_index).term;
             match left_term.atom_id < right_term.atom_id {
                 true ->
-                    match left_term.coefficient > 0i64 && nonzero_count < MAX_NONNEGATIVE_DIFF_ATOMS && atom_is_known_nonnegative(
-                            left_term.atom_id,
-                            atoms,
-                            atom_count,
-                            check_atoms
-                        ) {
+                    match left_term.coefficient > 0i64 && atom_is_known_nonnegative(left_term.atom_id, atoms, atom_count, check_atoms) {
                         false -> false,
                         true ->
                             diff_is_nonnegative_step(
+                                term_store,
                                 left_form,
                                 left_count,
                                 right_form,
                                 right_count,
                                 left_index + 1u64,
                                 right_index,
-                                nonzero_count + 1u64,
                                 atoms,
                                 atom_count,
                                 check_atoms
@@ -2899,7 +2618,7 @@ machine diff_is_nonnegative_step(
                     match left_term.atom_id > right_term.atom_id {
                         true -> {
                             let negated_coeff: OptionalI64 = checked_neg_i64(right_term.coefficient);
-                            match negated_coeff.present && negated_coeff.value > 0i64 && nonzero_count < MAX_NONNEGATIVE_DIFF_ATOMS && atom_is_known_nonnegative(
+                            match negated_coeff.present && negated_coeff.value > 0i64 && atom_is_known_nonnegative(
                                     right_term.atom_id,
                                     atoms,
                                     atom_count,
@@ -2908,13 +2627,13 @@ machine diff_is_nonnegative_step(
                                 false -> false,
                                 true ->
                                     diff_is_nonnegative_step(
+                                        term_store,
                                         left_form,
                                         left_count,
                                         right_form,
                                         right_count,
                                         left_index,
                                         right_index + 1u64,
-                                        nonzero_count + 1u64,
                                         atoms,
                                         atom_count,
                                         check_atoms
@@ -2929,34 +2648,29 @@ machine diff_is_nonnegative_step(
                                     match difference_coeff.value == 0i64 {
                                         true ->
                                             diff_is_nonnegative_step(
+                                                term_store,
                                                 left_form,
                                                 left_count,
                                                 right_form,
                                                 right_count,
                                                 left_index + 1u64,
                                                 right_index + 1u64,
-                                                nonzero_count,
                                                 atoms,
                                                 atom_count,
                                                 check_atoms
                                             ),
                                         false ->
-                                            match nonzero_count < MAX_NONNEGATIVE_DIFF_ATOMS && atom_is_known_nonnegative(
-                                                    left_term.atom_id,
-                                                    atoms,
-                                                    atom_count,
-                                                    check_atoms
-                                                ) {
+                                            match atom_is_known_nonnegative(left_term.atom_id, atoms, atom_count, check_atoms) {
                                                 false -> false,
                                                 true ->
                                                     diff_is_nonnegative_step(
+                                                        term_store,
                                                         left_form,
                                                         left_count,
                                                         right_form,
                                                         right_count,
                                                         left_index + 1u64,
                                                         right_index + 1u64,
-                                                        nonzero_count + 1u64,
                                                         atoms,
                                                         atom_count,
                                                         check_atoms
@@ -2971,23 +2685,18 @@ machine diff_is_nonnegative_step(
         false ->
             match left_index < left_count {
                 true -> {
-                    let left_term: LinearTerm = left_form.terms[left_index];
-                    match left_term.coefficient > 0i64 && nonzero_count < MAX_NONNEGATIVE_DIFF_ATOMS && atom_is_known_nonnegative(
-                            left_term.atom_id,
-                            atoms,
-                            atom_count,
-                            check_atoms
-                        ) {
+                    let left_term: LinearTerm = read_term(term_store, left_form, left_index).term;
+                    match left_term.coefficient > 0i64 && atom_is_known_nonnegative(left_term.atom_id, atoms, atom_count, check_atoms) {
                         false -> false,
                         true ->
                             diff_is_nonnegative_step(
+                                term_store,
                                 left_form,
                                 left_count,
                                 right_form,
                                 right_count,
                                 left_index + 1u64,
                                 right_index,
-                                nonzero_count + 1u64,
                                 atoms,
                                 atom_count,
                                 check_atoms
@@ -2997,9 +2706,9 @@ machine diff_is_nonnegative_step(
                 false ->
                     match right_index < right_count {
                         true -> {
-                            let right_term: LinearTerm = right_form.terms[right_index];
+                            let right_term: LinearTerm = read_term(term_store, right_form, right_index).term;
                             let negated_coeff: OptionalI64 = checked_neg_i64(right_term.coefficient);
-                            match negated_coeff.present && negated_coeff.value > 0i64 && nonzero_count < MAX_NONNEGATIVE_DIFF_ATOMS && atom_is_known_nonnegative(
+                            match negated_coeff.present && negated_coeff.value > 0i64 && atom_is_known_nonnegative(
                                     right_term.atom_id,
                                     atoms,
                                     atom_count,
@@ -3008,13 +2717,13 @@ machine diff_is_nonnegative_step(
                                 false -> false,
                                 true ->
                                     diff_is_nonnegative_step(
+                                        term_store,
                                         left_form,
                                         left_count,
                                         right_form,
                                         right_count,
                                         left_index,
                                         right_index + 1u64,
-                                        nonzero_count + 1u64,
                                         atoms,
                                         atom_count,
                                         check_atoms
@@ -3027,14 +2736,13 @@ machine diff_is_nonnegative_step(
     }
 }
 
-// Mirrors `linear.rs::diff_is_nonnegative` (lines 657-732): returns true iff
-// `left_form - right_form` has nonnegative constant, at most 16 nonzero atoms,
-// and strictly positive coefficients on every surviving atom.
+// Every surviving coefficient must be positive.
 public machine diff_is_nonnegative(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> bool8 {
-    match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count <= MAX_FORM_TERMS {
+    match left_form.term_count <= INVALID_INDEX - right_form.term_count && form_valid(term_store, left_form) && form_valid(term_store, right_form) {
         false -> false,
         true -> {
             let constant_diff: OptionalI64 = checked_sub_i64(left_form.constant, right_form.constant);
@@ -3043,11 +2751,11 @@ public machine diff_is_nonnegative(
                 true -> {
                     mutable empty_atoms: [AtomDescriptor; 1];
                     diff_is_nonnegative_step(
+                        term_store,
                         left_form,
                         left_form.term_count,
                         right_form,
                         right_form.term_count,
-                        0u64,
                         0u64,
                         0u64,
                         @empty_atoms[..],
@@ -3063,35 +2771,49 @@ public machine diff_is_nonnegative(
 // Full sound nonnegative-difference check: requires every surviving nonzero atom
 // in `left_form - right_form` to be marked `known_nonnegative` in `atoms`.
 public machine diff_is_nonnegative_with_atoms(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     atoms: @[AtomDescriptor],
     atom_count: u64
 ) -> bool8
     requires atom_count <= atoms.length {
-    match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count <= MAX_FORM_TERMS {
+    match left_form.term_count <= INVALID_INDEX - right_form.term_count && form_valid(term_store, left_form) && form_valid(term_store, right_form) {
         false -> false,
         true -> {
             let constant_diff: OptionalI64 = checked_sub_i64(left_form.constant, right_form.constant);
             match constant_diff.present && constant_diff.value >= 0i64 {
                 false -> false,
-                true -> diff_is_nonnegative_step(left_form, left_form.term_count, right_form, right_form.term_count, 0u64, 0u64, 0u64, atoms, atom_count, true)
+                true ->
+                    diff_is_nonnegative_step(
+                        term_store,
+                        left_form,
+                        left_form.term_count,
+                        right_form,
+                        right_form.term_count,
+                        0u64,
+                        0u64,
+                        atoms,
+                        atom_count,
+                        true
+                    )
             }
         }
     }
 }
 
 public machine form_is_nonnegative_with_atoms(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     form: @LinearForm,
     atoms: @[AtomDescriptor],
     atom_count: u64
 ) -> bool8
     requires atom_count <= atoms.length {
     let zero_form: LinearForm = linear_form_zero();
-    diff_is_nonnegative_with_atoms(form, @zero_form, atoms, atom_count)
+    diff_is_nonnegative_with_atoms(term_store, form, @zero_form, atoms, atom_count)
 }
 
-// --- 7. Flat Row-Major Slice Basis & Target Reduction (up to `MAX_EQUATIONS`) ---
+// --- 7. Flat Row-Major Slice Basis & Target Reduction ---
 
 machine scale_and_subtract_uses_step(
     uses: @mutable [i64],
@@ -3198,6 +2920,7 @@ machine subtract_scaled_i64_slices_step(
 }
 
 machine row_reduce_with_slice_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     current_form: @mutable LinearForm,
     current_uses: @mutable [i64],
     previous_form: @mutable LinearForm,
@@ -3209,14 +2932,14 @@ machine row_reduce_with_slice_step(
     requires equation_count <= current_uses.length
     requires equation_count <= previous_uses.length
     terminates by remaining_steps {
-    let current_coeff: OptionalI64 = linear_form_get_coefficient(current_form, pivot_atom);
+    let current_coeff: OptionalI64 = linear_form_get_coefficient(term_store, current_form, pivot_atom);
     match current_coeff.present {
         false -> true,
         true ->
             match remaining_steps == 0u64 {
                 true -> false,
                 false -> {
-                    let leading_coeff: OptionalI64 = linear_form_get_coefficient(previous_form, pivot_atom);
+                    let leading_coeff: OptionalI64 = linear_form_get_coefficient(term_store, previous_form, pivot_atom);
                     match leading_coeff.present {
                         false -> false,
                         true -> {
@@ -3230,6 +2953,7 @@ machine row_reduce_with_slice_step(
                                             linear_form_swap(current_form, previous_form);
                                             swap_i64_slices_step(current_uses, previous_uses, equation_count, 0u64);
                                             row_reduce_with_slice_step(
+                                                term_store,
                                                 current_form,
                                                 current_uses,
                                                 previous_form,
@@ -3249,6 +2973,7 @@ machine row_reduce_with_slice_step(
                                                         false -> false,
                                                         true -> {
                                                             let reduced_form: LinearFormResult = linear_form_add_scaled(
+                                                                term_store,
                                                                 current_form,
                                                                 previous_form,
                                                                 negative_quotient.value
@@ -3268,6 +2993,7 @@ machine row_reduce_with_slice_step(
                                                                         false -> false,
                                                                         true ->
                                                                             row_reduce_with_slice_step(
+                                                                                term_store,
                                                                                 current_form,
                                                                                 current_uses,
                                                                                 previous_form,
@@ -3294,6 +3020,7 @@ machine row_reduce_with_slice_step(
 }
 
 machine reduce_row_against_basis_slice_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     working_form: @mutable LinearForm,
     working_uses: @mutable [i64],
     basis: @mutable [LinearBasisRow],
@@ -3317,18 +3044,22 @@ machine reduce_row_against_basis_slice_step(
                     let row_end: u64 = row_offset + equation_count;
                     let pivot_atom: u64 = basis[basis_index].pivot_atom;
                     let reduced: bool8 = row_reduce_with_slice_step(
+                        term_store,
                         working_form,
                         working_uses,
                         @mutable basis[basis_index].form,
                         @mutable basis_uses[row_offset..row_end],
                         pivot_atom,
                         equation_count,
-                        MAX_EUCLIDEAN_STEPS
+                        // Euclid halves the smaller magnitude within two divisions.
+                        // Each division can also need a row swap.
+                        4u64 * 8u64 * size_of::<i64>()
                     );
                     match reduced {
                         false -> false,
                         true ->
                             reduce_row_against_basis_slice_step(
+                                term_store,
                                 working_form,
                                 working_uses,
                                 basis,
@@ -3357,6 +3088,7 @@ machine basis_build_slice_failed(
 }
 
 machine build_linear_basis_slice_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     equation_forms: @[LinearForm],
     equation_count: u64,
     equation_index: u64,
@@ -3370,7 +3102,6 @@ machine build_linear_basis_slice_step(
     contradiction_uses: @mutable [i64]
 ) -> BasisBuildSliceResult
     requires equation_count <= equation_forms.length
-    requires equation_count <= MAX_EQUATIONS
     requires equation_count <= working_uses.length
     requires equation_count <= contradiction_uses.length
     requires equation_index <= equation_count
@@ -3387,13 +3118,14 @@ machine build_linear_basis_slice_step(
                 contradiction_constant: contradiction_constant
             },
         true -> {
-            match equation_forms[equation_index].term_count <= MAX_FORM_TERMS {
+            match form_valid(term_store, @equation_forms[equation_index]) {
                 false -> basis_build_slice_failed(),
                 true -> {
                     mutable working_form: LinearForm = equation_forms[equation_index];
                     zero_i64_prefix_step(working_uses, equation_count, 0u64);
                     working_uses[equation_index] = 1i64;
                     let reduced: bool8 = reduce_row_against_basis_slice_step(
+                        term_store,
                         @mutable working_form,
                         working_uses,
                         basis,
@@ -3406,7 +3138,7 @@ machine build_linear_basis_slice_step(
                     match reduced {
                         false -> basis_build_slice_failed(),
                         true ->
-                            match working_form.term_count > 0u64 && working_form.term_count <= MAX_FORM_TERMS {
+                            match working_form.term_count > 0u64 {
                                 true ->
                                     match basis_count < basis.length && equation_count <= basis_uses.length - basis_uses_offset {
                                         false -> basis_build_slice_failed(),
@@ -3414,11 +3146,12 @@ machine build_linear_basis_slice_step(
                                             let row_end: u64 = basis_uses_offset + equation_count;
                                             basis[basis_count] = LinearBasisRow {
                                                 active: true,
-                                                pivot_atom: working_form.terms[0u64].atom_id,
+                                                pivot_atom: working_form.first.atom_id,
                                                 form: working_form
                                             };
                                             copy_uses_step(@mutable basis_uses[basis_uses_offset..row_end], @working_uses[..], equation_count, 0u64);
                                             build_linear_basis_slice_step(
+                                                term_store,
                                                 equation_forms,
                                                 equation_count,
                                                 equation_index + 1u64,
@@ -3438,6 +3171,7 @@ machine build_linear_basis_slice_step(
                                         true -> {
                                             copy_uses_step(contradiction_uses, @working_uses[..], equation_count, 0u64);
                                             build_linear_basis_slice_step(
+                                                term_store,
                                                 equation_forms,
                                                 equation_count,
                                                 equation_index + 1u64,
@@ -3453,6 +3187,7 @@ machine build_linear_basis_slice_step(
                                         },
                                         false ->
                                             build_linear_basis_slice_step(
+                                                term_store,
                                                 equation_forms,
                                                 equation_count,
                                                 equation_index + 1u64,
@@ -3475,9 +3210,10 @@ machine build_linear_basis_slice_step(
 }
 
 // Flat row-major slice basis builder mirroring `linear.rs::build_basis` up to
-// `MAX_EQUATIONS` (256), dirty-scratch safe across `basis_uses`, `working_uses`,
+// the caller-provided dimensions, dirty-scratch safe across `basis_uses`, `working_uses`,
 // and `contradiction_uses`.
 public machine build_linear_basis_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     equation_forms: @[LinearForm],
     equation_count: u64,
     basis: @mutable [LinearBasisRow],
@@ -3487,11 +3223,24 @@ public machine build_linear_basis_slice(
 ) -> BasisBuildSliceResult
     requires equation_count <= equation_forms.length
     ensures result.basis_count <= basis.length {
-    match equation_count <= MAX_EQUATIONS && equation_count <= working_uses.length && equation_count <= contradiction_uses.length {
+    match equation_count <= working_uses.length && equation_count <= contradiction_uses.length {
         false -> basis_build_slice_failed(),
         true -> {
             zero_i64_prefix_step(contradiction_uses, equation_count, 0u64);
-            build_linear_basis_slice_step(equation_forms, equation_count, 0u64, basis, basis_uses, 0u64, 0u64, working_uses, false, 0i64, contradiction_uses)
+            build_linear_basis_slice_step(
+                term_store,
+                equation_forms,
+                equation_count,
+                0u64,
+                basis,
+                basis_uses,
+                0u64,
+                0u64,
+                working_uses,
+                false,
+                0i64,
+                contradiction_uses
+            )
         }
     }
 }
@@ -3544,6 +3293,7 @@ machine divide_uses_exact_slice_step(
 }
 
 machine reduce_target_against_basis_slice_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3567,10 +3317,11 @@ machine reduce_target_against_basis_slice_step(
                 true -> {
                     let row_end: u64 = row_offset + equation_count;
                     let pivot_atom: u64 = basis[basis_index].pivot_atom;
-                    let current_coeff: OptionalI64 = linear_form_get_coefficient(working_form, pivot_atom);
+                    let current_coeff: OptionalI64 = linear_form_get_coefficient(term_store, working_form, pivot_atom);
                     match current_coeff.present {
                         false ->
                             reduce_target_against_basis_slice_step(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -3582,7 +3333,7 @@ machine reduce_target_against_basis_slice_step(
                                 target_scale
                             ),
                         true -> {
-                            let leading_coeff: OptionalI64 = linear_form_get_coefficient(@basis[basis_index].form, pivot_atom);
+                            let leading_coeff: OptionalI64 = linear_form_get_coefficient(term_store, @basis[basis_index].form, pivot_atom);
                             match leading_coeff.present {
                                 false -> none_i64(),
                                 true -> {
@@ -3601,11 +3352,12 @@ machine reduce_target_against_basis_slice_step(
                                                         false -> none_i64(),
                                                         true -> {
                                                             let negative_subtract: OptionalI64 = checked_neg_i64(subtract_factor.value);
-                                                            let scaled_form: LinearFormResult = linear_form_scale(working_form, scale_factor.value);
+                                                            let scaled_form: LinearFormResult = linear_form_scale(term_store, working_form, scale_factor.value);
                                                             match negative_subtract.present && scaled_form.succeeded {
                                                                 false -> none_i64(),
                                                                 true -> {
                                                                     let reduced_form: LinearFormResult = linear_form_add_scaled(
+                                                                        term_store,
                                                                         @scaled_form.form,
                                                                         @basis[basis_index].form,
                                                                         negative_subtract.value
@@ -3627,6 +3379,7 @@ machine reduce_target_against_basis_slice_step(
                                                                                 false -> none_i64(),
                                                                                 true ->
                                                                                     reduce_target_against_basis_slice_step(
+                                                                                        term_store,
                                                                                         basis,
                                                                                         basis_uses,
                                                                                         basis_count,
@@ -3658,9 +3411,10 @@ machine reduce_target_against_basis_slice_step(
 }
 
 // Mirrors `CachedLinearSystem::reduce_target` over a flat row-major basis slice
-// (`equation_count <= MAX_EQUATIONS`), writing exact coefficients into
+// using caller-provided storage, writing exact coefficients into
 // `exact_coefficients[0..equation_count]`. Dirty-scratch safe.
 public machine reduce_linear_target_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3670,13 +3424,14 @@ public machine reduce_linear_target_slice(
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
     requires basis_count <= basis.length {
-    match equation_count <= MAX_EQUATIONS && equation_count <= working_uses.length && equation_count <= exact_coefficients.length && target_form.term_count <= MAX_FORM_TERMS {
+    match equation_count <= working_uses.length && equation_count <= exact_coefficients.length && form_valid(term_store, target_form) {
         false -> target_reduction_slice_failed(),
         true -> {
             mutable working_form: LinearForm = linear_form_copy(target_form);
             zero_i64_prefix_step(working_uses, equation_count, 0u64);
             zero_i64_prefix_step(exact_coefficients, equation_count, 0u64);
             let final_scale: OptionalI64 = reduce_target_against_basis_slice_step(
+                term_store,
                 basis,
                 basis_uses,
                 basis_count,
@@ -3721,6 +3476,7 @@ public machine reduce_linear_target_slice(
 }
 
 public machine solve_linear_constant_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3730,13 +3486,14 @@ public machine solve_linear_constant_slice(
     exact_coefficients: @mutable [i64]
 ) -> OptionalI64
     requires basis_count <= basis.length {
-    match subject_form.term_count <= MAX_FORM_TERMS {
+    match form_valid(term_store, subject_form) {
         false -> none_i64(),
         true ->
             match subject_form.term_count == 0u64 {
                 true -> some_i64(subject_form.constant),
                 false -> {
                     let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -3755,6 +3512,7 @@ public machine solve_linear_constant_slice(
 }
 
 public machine solve_linear_equality_from_basis_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3765,11 +3523,12 @@ public machine solve_linear_equality_from_basis_slice(
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
     requires basis_count <= basis.length {
-    let target: LinearFormResult = linear_form_subtract(left_form, right_form);
+    let target: LinearFormResult = linear_form_subtract(term_store, left_form, right_form);
     match target.succeeded && !linear_form_is_zero(@target.form) {
         false -> target_reduction_slice_failed(),
         true -> {
             let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                term_store,
                 basis,
                 basis_uses,
                 basis_count,
@@ -3778,7 +3537,7 @@ public machine solve_linear_equality_from_basis_slice(
                 working_uses,
                 exact_coefficients
             );
-            match reduction.solved && reduction.residual == 0i64 && reduction.used_equation_count >= 1u64 && reduction.used_equation_count <= MAX_CHAIN_EQUATIONS {
+            match reduction.solved && reduction.residual == 0i64 && reduction.used_equation_count >= 1u64 && reduction.used_equation_count <= equation_count {
                 true -> reduction,
                 false -> target_reduction_slice_failed()
             }
@@ -3787,6 +3546,7 @@ public machine solve_linear_equality_from_basis_slice(
 }
 
 public machine solve_linear_order_from_basis_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3798,11 +3558,12 @@ public machine solve_linear_order_from_basis_slice(
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
     requires basis_count <= basis.length {
-    let target: LinearFormResult = linear_form_subtract(left_form, right_form);
+    let target: LinearFormResult = linear_form_subtract(term_store, left_form, right_form);
     match target.succeeded {
         false -> target_reduction_slice_failed(),
         true -> {
             let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                term_store,
                 basis,
                 basis_uses,
                 basis_count,
@@ -3815,7 +3576,7 @@ public machine solve_linear_order_from_basis_slice(
                 true -> reduction.residual < 0i64,
                 false -> reduction.residual <= 0i64
             };
-            match reduction.solved && residual_ok && reduction.used_equation_count >= 1u64 && reduction.used_equation_count <= MAX_CHAIN_EQUATIONS {
+            match reduction.solved && residual_ok && reduction.used_equation_count >= 1u64 && reduction.used_equation_count <= equation_count {
                 true -> reduction,
                 false -> target_reduction_slice_failed()
             }
@@ -3824,6 +3585,7 @@ public machine solve_linear_order_from_basis_slice(
 }
 
 public machine check_linear_equality_contradiction_slice(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -3834,7 +3596,7 @@ public machine check_linear_equality_contradiction_slice(
     exact_coefficients: @mutable [i64]
 ) -> bool8
     requires basis_count <= basis.length {
-    let target: LinearFormResult = linear_form_subtract(left_form, right_form);
+    let target: LinearFormResult = linear_form_subtract(term_store, left_form, right_form);
     match target.succeeded {
         false -> false,
         true ->
@@ -3842,6 +3604,7 @@ public machine check_linear_equality_contradiction_slice(
                 true -> target.form.constant != 0i64,
                 false -> {
                     let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -3871,12 +3634,13 @@ machine empty_order_premise(
 }
 
 public machine normalize_order_premise(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     strict_order: bool8,
     fact_index: u64
 ) -> OrderPremiseResult {
-    match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count <= MAX_FORM_TERMS {
+    match form_valid(term_store, left_form) && form_valid(term_store, right_form) {
         false -> OrderPremiseResult { succeeded: false, premise: empty_order_premise() },
         true ->
             OrderPremiseResult {
@@ -3896,16 +3660,17 @@ public machine normalize_order_premise(
 // Mirrors `linear.rs` lines 1983-2007: normalizes `left_form <= minuend_form - subtrahend_form`
 // (or `<`) into `left_form + subtrahend_form <= minuend_form` without losing exactness.
 public machine normalize_subtract_order_premise(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     minuend_form: @LinearForm,
     subtrahend_form: @LinearForm,
     strict_order: bool8,
     fact_index: u64
 ) -> OrderPremiseResult {
-    match minuend_form.term_count <= MAX_FORM_TERMS {
+    match form_valid(term_store, minuend_form) {
         false -> OrderPremiseResult { succeeded: false, premise: empty_order_premise() },
         true -> {
-            let shifted_left: LinearFormResult = linear_form_add(left_form, subtrahend_form);
+            let shifted_left: LinearFormResult = linear_form_add(term_store, left_form, subtrahend_form);
             match shifted_left.succeeded {
                 false -> OrderPremiseResult { succeeded: false, premise: empty_order_premise() },
                 true ->
@@ -3928,12 +3693,13 @@ public machine normalize_subtract_order_premise(
 // Canonical integer nonnegativity form of an order relation `left <= right` (or `<`):
 // `right - left - (1 if strict_order else 0) >= 0`.
 machine order_slack_form_into(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     strict_order: bool8,
     out_form: @mutable LinearForm
 ) -> bool8 {
-    match linear_form_subtract_into(right_form, left_form, out_form) {
+    match linear_form_subtract_into(term_store, right_form, left_form, out_form) {
         false -> false,
         true ->
             match strict_order {
@@ -3956,13 +3722,13 @@ machine order_slack_form_into(
 }
 
 machine order_slack_form(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     left_form: @LinearForm,
     right_form: @LinearForm,
     strict_order: bool8
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
+) -> LinearFormResult {
     mutable out_form: LinearForm;
-    match order_slack_form_into(left_form, right_form, strict_order, @mutable out_form) && out_form.term_count <= MAX_FORM_TERMS {
+    match order_slack_form_into(term_store, left_form, right_form, strict_order, @mutable out_form) {
         true -> LinearFormResult { succeeded: true, form: out_form },
         false -> linear_form_failed()
     }
@@ -3990,11 +3756,12 @@ machine order_implication_proved_into(
     out_result.used_basis = used_basis;
     out_result.first_premise_index = first_premise_index;
     out_result.second_premise_index = second_premise_index;
-    linear_form_copy_into(@mutable out_result.diff_left, diff_left);
+    linear_form_assign(@mutable out_result.diff_left, diff_left);
     linear_form_zero_into(@mutable out_result.diff_right);
 }
 
 machine prove_order_from_premise_step_into(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     premises: @[OrderPremise],
     premise_count: u64,
     premise_index: u64,
@@ -4010,14 +3777,15 @@ machine prove_order_from_premise_step_into(
     requires premise_count <= premises.length
     requires premise_index <= premise_count
     requires atom_count <= atoms.length
-    requires goal_left.term_count <= MAX_FORM_TERMS
-    requires goal_right.term_count <= MAX_FORM_TERMS
     terminates by premise_count - premise_index {
     match premise_index < premise_count {
         false -> false,
         true ->
-            match premises[premise_index].active && premises[premise_index].left_form.term_count <= MAX_FORM_TERMS && premises[premise_index].right_form.term_count <= MAX_FORM_TERMS
-                    && diff_is_nonnegative_with_atoms(@premises[premise_index].left_form, goal_left, atoms, atom_count) && diff_is_nonnegative_with_atoms(
+            match premises[premise_index].active && form_valid(term_store, @premises[premise_index].left_form) && form_valid(
+                    term_store,
+                    @premises[premise_index].right_form
+                ) && diff_is_nonnegative_with_atoms(term_store, @premises[premise_index].left_form, goal_left, atoms, atom_count) && diff_is_nonnegative_with_atoms(
+                    term_store,
                     goal_right,
                     @premises[premise_index].right_form,
                     atoms,
@@ -4025,6 +3793,7 @@ machine prove_order_from_premise_step_into(
                 ) {
                 false ->
                     prove_order_from_premise_step_into(
+                        term_store,
                         premises,
                         premise_count,
                         premise_index + 1u64,
@@ -4038,8 +3807,8 @@ machine prove_order_from_premise_step_into(
                         out_result
                     ),
                 true -> {
-                    let left_ok: bool8 = linear_form_subtract_into(@premises[premise_index].left_form, goal_left, left_bridge_buf);
-                    let right_ok: bool8 = linear_form_subtract_into(goal_right, @premises[premise_index].right_form, right_bridge_buf);
+                    let left_ok: bool8 = linear_form_subtract_into(term_store, @premises[premise_index].left_form, goal_left, left_bridge_buf);
+                    let right_ok: bool8 = linear_form_subtract_into(term_store, goal_right, @premises[premise_index].right_form, right_bridge_buf);
                     let strict_satisfied: bool8 = match goal_strict {
                         false -> true,
                         true ->
@@ -4054,12 +3823,13 @@ machine prove_order_from_premise_step_into(
                             out_result.used_basis = false;
                             out_result.first_premise_index = premise_index;
                             out_result.second_premise_index = INVALID_INDEX;
-                            linear_form_copy_into(@mutable out_result.diff_left, left_bridge_buf);
-                            linear_form_copy_into(@mutable out_result.diff_right, right_bridge_buf);
+                            linear_form_assign(@mutable out_result.diff_left, left_bridge_buf);
+                            linear_form_assign(@mutable out_result.diff_right, right_bridge_buf);
                             true
                         },
                         false ->
                             prove_order_from_premise_step_into(
+                                term_store,
                                 premises,
                                 premise_count,
                                 premise_index + 1u64,
@@ -4083,6 +3853,7 @@ machine prove_order_from_premise_step_into(
 // when both `prem_left - goal_left` and `goal_right - prem_right` are nonnegative linear
 // combinations of nonnegative atoms.
 public machine prove_linear_order_from_premise(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     premises: @[OrderPremise],
     premise_count: u64,
     atoms: @[AtomDescriptor],
@@ -4094,12 +3865,13 @@ public machine prove_linear_order_from_premise(
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
     mutable out_result: OrderImplicationResult;
-    match goal_left.term_count <= MAX_FORM_TERMS && goal_right.term_count <= MAX_FORM_TERMS {
+    match form_valid(term_store, goal_left) && form_valid(term_store, goal_right) {
         false -> order_implication_failed_into(@mutable out_result),
         true -> {
             mutable left_bridge_buf: LinearForm;
             mutable right_bridge_buf: LinearForm;
             match prove_order_from_premise_step_into(
+                    term_store,
                     premises,
                     premise_count,
                     0u64,
@@ -4123,6 +3895,7 @@ public machine prove_linear_order_from_premise(
 // Checks whether `candidate_form >= 0` holds either directly from nonnegative atoms
 // or modulo the equality basis (with exact integer residual >= 0).
 machine form_proved_nonnegative(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4135,13 +3908,14 @@ machine form_proved_nonnegative(
 ) -> bool8
     requires basis_count <= basis.length
     requires atom_count <= atoms.length {
-    match form_is_nonnegative_with_atoms(candidate_form, atoms, atom_count) {
+    match form_is_nonnegative_with_atoms(term_store, candidate_form, atoms, atom_count) {
         true -> true,
         false ->
             match basis_count > 0u64 {
                 false -> false,
                 true -> {
                     let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -4150,13 +3924,14 @@ machine form_proved_nonnegative(
                         working_uses,
                         exact_coefficients
                     );
-                    reduction.solved && reduction.residual >= 0i64 && reduction.used_equation_count <= MAX_CHAIN_EQUATIONS
+                    reduction.solved && reduction.residual >= 0i64 && reduction.used_equation_count <= equation_count
                 }
             }
     }
 }
 
 machine prove_order_single_premise_slack_step_into(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4184,6 +3959,7 @@ machine prove_order_single_premise_slack_step_into(
             match premises[premise_index].active {
                 false ->
                     prove_order_single_premise_slack_step_into(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -4202,6 +3978,7 @@ machine prove_order_single_premise_slack_step_into(
                     ),
                 true ->
                     match order_slack_form_into(
+                            term_store,
                             @premises[premise_index].left_form,
                             @premises[premise_index].right_form,
                             premises[premise_index].strict_order,
@@ -4209,6 +3986,7 @@ machine prove_order_single_premise_slack_step_into(
                         ) {
                         false ->
                             prove_order_single_premise_slack_step_into(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4226,9 +4004,10 @@ machine prove_order_single_premise_slack_step_into(
                                 out_result
                             ),
                         true -> {
-                            let rem_ok: bool8 = linear_form_subtract_into(goal_slack, premise_slack_buf, remainder_buf);
-                            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(remainder_buf, atoms, atom_count);
+                            let rem_ok: bool8 = linear_form_subtract_into(term_store, goal_slack, premise_slack_buf, remainder_buf);
+                            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(term_store, remainder_buf, atoms, atom_count);
                             let basis_ok: bool8 = !direct_ok && rem_ok && form_proved_nonnegative(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4246,6 +4025,7 @@ machine prove_order_single_premise_slack_step_into(
                                 },
                                 false ->
                                     prove_order_single_premise_slack_step_into(
+                                        term_store,
                                         basis,
                                         basis_uses,
                                         basis_count,
@@ -4270,6 +4050,7 @@ machine prove_order_single_premise_slack_step_into(
 }
 
 machine prove_order_pair_inner_step_into(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4298,6 +4079,7 @@ machine prove_order_pair_inner_step_into(
             match premises[second_index].active {
                 false ->
                     prove_order_pair_inner_step_into(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -4317,6 +4099,7 @@ machine prove_order_pair_inner_step_into(
                     ),
                 true ->
                     match order_slack_form_into(
+                            term_store,
                             @premises[second_index].left_form,
                             @premises[second_index].right_form,
                             premises[second_index].strict_order,
@@ -4324,6 +4107,7 @@ machine prove_order_pair_inner_step_into(
                         ) {
                         false ->
                             prove_order_pair_inner_step_into(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4342,9 +4126,10 @@ machine prove_order_pair_inner_step_into(
                                 out_result
                             ),
                         true -> {
-                            let rem_ok: bool8 = linear_form_subtract_into(after_first_slack, second_slack_buf, remainder_buf);
-                            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(remainder_buf, atoms, atom_count);
+                            let rem_ok: bool8 = linear_form_subtract_into(term_store, after_first_slack, second_slack_buf, remainder_buf);
+                            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(term_store, remainder_buf, atoms, atom_count);
                             let basis_ok: bool8 = !direct_ok && rem_ok && form_proved_nonnegative(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4362,6 +4147,7 @@ machine prove_order_pair_inner_step_into(
                                 },
                                 false ->
                                     prove_order_pair_inner_step_into(
+                                        term_store,
                                         basis,
                                         basis_uses,
                                         basis_count,
@@ -4387,6 +4173,7 @@ machine prove_order_pair_inner_step_into(
 }
 
 machine prove_order_pair_outer_step_into(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4416,6 +4203,7 @@ machine prove_order_pair_outer_step_into(
             match premises[first_index].active {
                 false ->
                     prove_order_pair_outer_step_into(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -4436,6 +4224,7 @@ machine prove_order_pair_outer_step_into(
                     ),
                 true ->
                     match order_slack_form_into(
+                            term_store,
                             @premises[first_index].left_form,
                             @premises[first_index].right_form,
                             premises[first_index].strict_order,
@@ -4443,6 +4232,7 @@ machine prove_order_pair_outer_step_into(
                         ) {
                         false ->
                             prove_order_pair_outer_step_into(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4462,9 +4252,10 @@ machine prove_order_pair_outer_step_into(
                                 out_result
                             ),
                         true ->
-                            match linear_form_subtract_into(goal_slack, first_slack_buf, after_first_buf) {
+                            match linear_form_subtract_into(term_store, goal_slack, first_slack_buf, after_first_buf) {
                                 false ->
                                     prove_order_pair_outer_step_into(
+                                        term_store,
                                         basis,
                                         basis_uses,
                                         basis_count,
@@ -4485,6 +4276,7 @@ machine prove_order_pair_outer_step_into(
                                     ),
                                 true ->
                                     match prove_order_pair_inner_step_into(
+                                            term_store,
                                             basis,
                                             basis_uses,
                                             basis_count,
@@ -4505,6 +4297,7 @@ machine prove_order_pair_outer_step_into(
                                         true -> true,
                                         false ->
                                             prove_order_pair_outer_step_into(
+                                                term_store,
                                                 basis,
                                                 basis_uses,
                                                 basis_count,
@@ -4533,6 +4326,7 @@ machine prove_order_pair_outer_step_into(
 // Unified linear inequality implication prover writing directly into `out_result`
 // (zero `OrderPremise` copies, zero `LinearFormResult` / `OrderImplicationResult` return copies!).
 public machine prove_linear_order_implication_into(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4552,19 +4346,20 @@ public machine prove_linear_order_implication_into(
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
     mutable goal_slack_buf: LinearForm;
-    match order_slack_form_into(goal_left, goal_right, goal_strict, @mutable goal_slack_buf) {
+    match order_slack_form_into(term_store, goal_left, goal_right, goal_strict, @mutable goal_slack_buf) {
         false -> {
             order_implication_failed_into(out_result);
             false
         },
         true ->
-            match form_is_nonnegative_with_atoms(@goal_slack_buf, atoms, atom_count) {
+            match form_is_nonnegative_with_atoms(term_store, @goal_slack_buf, atoms, atom_count) {
                 true -> {
                     order_implication_proved_into(out_result, false, INVALID_INDEX, INVALID_INDEX, @goal_slack_buf);
                     true
                 },
                 false ->
                     match form_proved_nonnegative(
+                            term_store,
                             basis,
                             basis_uses,
                             basis_count,
@@ -4582,7 +4377,8 @@ public machine prove_linear_order_implication_into(
                         false -> {
                             mutable scratch_a: LinearForm;
                             mutable scratch_b: LinearForm;
-                            let direct_ok: bool8 = goal_left.term_count <= MAX_FORM_TERMS && goal_right.term_count <= MAX_FORM_TERMS && prove_order_from_premise_step_into(
+                            let direct_ok: bool8 = form_valid(term_store, goal_left) && form_valid(term_store, goal_right) && prove_order_from_premise_step_into(
+                                term_store,
                                 premises,
                                 premise_count,
                                 0u64,
@@ -4599,6 +4395,7 @@ public machine prove_linear_order_implication_into(
                                 true -> true,
                                 false ->
                                     match prove_order_single_premise_slack_step_into(
+                                            term_store,
                                             basis,
                                             basis_uses,
                                             basis_count,
@@ -4620,6 +4417,7 @@ public machine prove_linear_order_implication_into(
                                             mutable scratch_c: LinearForm;
                                             mutable scratch_d: LinearForm;
                                             match prove_order_pair_outer_step_into(
+                                                    term_store,
                                                     basis,
                                                     basis_uses,
                                                     basis_count,
@@ -4654,6 +4452,7 @@ public machine prove_linear_order_implication_into(
 }
 
 public machine prove_linear_order_implication(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4673,6 +4472,7 @@ public machine prove_linear_order_implication(
     requires atom_count <= atoms.length {
     mutable out_result: OrderImplicationResult;
     _ = prove_linear_order_implication_into(
+        term_store,
         basis,
         basis_uses,
         basis_count,
@@ -4694,6 +4494,7 @@ public machine prove_linear_order_implication(
 // Contradiction check: a slack form `S >= 0` is contradictory iff `-S - 1 >= 0`
 // (equivalently `S <= -1`) is provable from nonnegative atoms and/or the equality basis.
 machine slack_is_contradictory(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4706,16 +4507,17 @@ machine slack_is_contradictory(
 ) -> bool8
     requires basis_count <= basis.length
     requires atom_count <= atoms.length {
-    let negated_slack: LinearFormResult = linear_form_negate(slack_form);
+    let negated_slack: LinearFormResult = linear_form_negate(term_store, slack_form);
     match negated_slack.succeeded {
         false -> false,
         true -> {
             let minus_one: LinearForm = linear_form_constant(-1i64);
-            let strict_negation: LinearFormResult = linear_form_add(@negated_slack.form, @minus_one);
+            let strict_negation: LinearFormResult = linear_form_add(term_store, @negated_slack.form, @minus_one);
             match strict_negation.succeeded {
                 false -> false,
                 true ->
                     form_proved_nonnegative(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -4732,6 +4534,7 @@ machine slack_is_contradictory(
 }
 
 machine detect_single_contradiction_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4759,6 +4562,7 @@ machine detect_single_contradiction_step(
             match premises[premise_index].active {
                 false ->
                     detect_single_contradiction_step(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -4773,8 +4577,9 @@ machine detect_single_contradiction_step(
                     ),
                 true -> {
                     let premise: OrderPremise = premises[premise_index];
-                    let slack: LinearFormResult = order_slack_form(@premise.left_form, @premise.right_form, premise.strict_order);
+                    let slack: LinearFormResult = order_slack_form(term_store, @premise.left_form, @premise.right_form, premise.strict_order);
                     match slack.succeeded && slack_is_contradictory(
+                            term_store,
                             basis,
                             basis_uses,
                             basis_count,
@@ -4792,6 +4597,7 @@ machine detect_single_contradiction_step(
                             },
                         false ->
                             detect_single_contradiction_step(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4812,6 +4618,7 @@ machine detect_single_contradiction_step(
 }
 
 machine detect_pair_contradiction_inner_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4841,6 +4648,7 @@ machine detect_pair_contradiction_inner_step(
             match premises[second_index].active {
                 false ->
                     detect_pair_contradiction_inner_step(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -4857,12 +4665,18 @@ machine detect_pair_contradiction_inner_step(
                     ),
                 true -> {
                     let second_premise: OrderPremise = premises[second_index];
-                    let second_slack: LinearFormResult = order_slack_form(@second_premise.left_form, @second_premise.right_form, second_premise.strict_order);
+                    let second_slack: LinearFormResult = order_slack_form(
+                        term_store,
+                        @second_premise.left_form,
+                        @second_premise.right_form,
+                        second_premise.strict_order
+                    );
                     let summed_slack: LinearFormResult = match second_slack.succeeded {
-                        true -> linear_form_add(first_slack, @second_slack.form),
+                        true -> linear_form_add(term_store, first_slack, @second_slack.form),
                         false -> linear_form_failed()
                     };
                     match summed_slack.succeeded && slack_is_contradictory(
+                            term_store,
                             basis,
                             basis_uses,
                             basis_count,
@@ -4880,6 +4694,7 @@ machine detect_pair_contradiction_inner_step(
                             },
                         false ->
                             detect_pair_contradiction_inner_step(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4902,6 +4717,7 @@ machine detect_pair_contradiction_inner_step(
 }
 
 machine detect_pair_contradiction_outer_step(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4929,6 +4745,7 @@ machine detect_pair_contradiction_outer_step(
             match premises[first_index].active {
                 false ->
                     detect_pair_contradiction_outer_step(
+                        term_store,
                         basis,
                         basis_uses,
                         basis_count,
@@ -4943,10 +4760,16 @@ machine detect_pair_contradiction_outer_step(
                     ),
                 true -> {
                     let first_premise: OrderPremise = premises[first_index];
-                    let first_slack: LinearFormResult = order_slack_form(@first_premise.left_form, @first_premise.right_form, first_premise.strict_order);
+                    let first_slack: LinearFormResult = order_slack_form(
+                        term_store,
+                        @first_premise.left_form,
+                        @first_premise.right_form,
+                        first_premise.strict_order
+                    );
                     match first_slack.succeeded {
                         false ->
                             detect_pair_contradiction_outer_step(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4961,6 +4784,7 @@ machine detect_pair_contradiction_outer_step(
                             ),
                         true -> {
                             let pair_hit: ContradictionResult = detect_pair_contradiction_inner_step(
+                                term_store,
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4979,6 +4803,7 @@ machine detect_pair_contradiction_outer_step(
                                 true -> pair_hit,
                                 false ->
                                     detect_pair_contradiction_outer_step(
+                                        term_store,
                                         basis,
                                         basis_uses,
                                         basis_count,
@@ -5001,6 +4826,7 @@ machine detect_pair_contradiction_outer_step(
 }
 
 public machine detect_order_contradiction(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -5016,6 +4842,7 @@ public machine detect_order_contradiction(
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
     let single_hit: ContradictionResult = detect_single_contradiction_step(
+        term_store,
         basis,
         basis_uses,
         basis_count,
@@ -5032,6 +4859,7 @@ public machine detect_order_contradiction(
         true -> single_hit,
         false ->
             detect_pair_contradiction_outer_step(
+                term_store,
                 basis,
                 basis_uses,
                 basis_count,
@@ -5050,6 +4878,7 @@ public machine detect_order_contradiction(
 // Exact unsigned subtraction underflow prevention (`subtrahend <= minuend`).
 // Directly discharges loops like `codegen_heavy` (`remaining > 0 -> remaining - 1 >= 0`).
 public machine prove_unsigned_subtraction_no_underflow(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -5067,6 +4896,7 @@ public machine prove_unsigned_subtraction_no_underflow(
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
     let implication: OrderImplicationResult = prove_linear_order_implication(
+        term_store,
         basis,
         basis_uses,
         basis_count,
@@ -5089,6 +4919,7 @@ public machine prove_unsigned_subtraction_no_underflow(
 // Directly discharges `codegen_heavy` (`remaining <= 8 -> remaining - 1 < 8`,
 // `remaining <= 40 -> remaining - 1 < 40`, and `index <= length - offset -> index + offset <= length`).
 public machine prove_unsigned_subtraction_upper_bound(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -5107,11 +4938,12 @@ public machine prove_unsigned_subtraction_upper_bound(
     requires basis_count <= basis.length
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
-    let shifted_bound: LinearFormResult = linear_form_add(bound_form, subtrahend_form);
+    let shifted_bound: LinearFormResult = linear_form_add(term_store, bound_form, subtrahend_form);
     match shifted_bound.succeeded {
         false -> false,
         true -> {
             let implication: OrderImplicationResult = prove_linear_order_implication(
+                term_store,
                 basis,
                 basis_uses,
                 basis_count,
@@ -5134,6 +4966,7 @@ public machine prove_unsigned_subtraction_upper_bound(
 // Full exact unsigned subtraction safety check (`0 <= minuend - subtrahend <= minuend <= U_MAX`):
 // proves both `subtrahend <= minuend` (no underflow) and `0 <= subtrahend` (no overflow above `minuend`).
 public machine prove_exact_unsigned_subtraction_safe(
+    term_store: @mutable |dyn|::DynamicBuffer<LinearTerm>,
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -5151,6 +4984,7 @@ public machine prove_exact_unsigned_subtraction_safe(
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
     let no_underflow: bool8 = prove_unsigned_subtraction_no_underflow(
+        term_store,
         basis,
         basis_uses,
         basis_count,
@@ -5166,6 +5000,7 @@ public machine prove_exact_unsigned_subtraction_safe(
     );
     let zero_form: LinearForm = linear_form_zero();
     let nonneg_subtrahend: OrderImplicationResult = prove_linear_order_implication(
+        term_store,
         basis,
         basis_uses,
         basis_count,
@@ -5212,7 +5047,7 @@ machine find_kept_subject_step(
     }
 }
 
-machine u64_array64_contains_step(
+machine dependencies_contain_step(
     entries: @[u64],
     entry_count: u64,
     target_value: u64,
@@ -5226,7 +5061,7 @@ machine u64_array64_contains_step(
         true ->
             match entries[scan_index] == target_value {
                 true -> true,
-                false -> u64_array64_contains_step(entries, entry_count, target_value, scan_index + 1u64)
+                false -> dependencies_contain_step(entries, entry_count, target_value, scan_index + 1u64)
             }
     }
 }
@@ -5272,7 +5107,7 @@ machine enqueue_deps_step(
                         next_seen_count: seen_count
                     },
                 false ->
-                    match u64_array64_contains_step(@seen[..], seen_count, dependency_subject, 0u64) {
+                    match dependencies_contain_step(@seen[..], seen_count, dependency_subject, 0u64) {
                         true -> enqueue_deps_step(deps, dep_count, dep_index + 1u64, forbidden_subject, worklist, worklist_count, seen, seen_count),
                         false ->
                             match seen_count < seen.length && worklist_count < worklist.length {
@@ -5310,6 +5145,7 @@ data ReachabilityOutcome [copy] {
 }
 
 machine reaches_subject_worklist_step(
+    dependencies: @[u64],
     definitions: @[ValueEqualityDef],
     kept_def_indices: @[u64],
     kept_count: u64,
@@ -5336,6 +5172,7 @@ machine reaches_subject_worklist_step(
                     match def_index < definitions.length {
                         false ->
                             reaches_subject_worklist_step(
+                                dependencies,
                                 definitions,
                                 kept_def_indices,
                                 kept_count,
@@ -5348,11 +5185,15 @@ machine reaches_subject_worklist_step(
                             ),
                         true -> {
                             let kept_def: ValueEqualityDef = definitions[def_index];
-                            match kept_def.dep_count <= MAX_VALUE_DEPS {
+                            let kept_def_deps: @[u64] = match kept_def.dep_start <= dependencies.length {
+                                true -> @dependencies[kept_def.dep_start..],
+                                false -> @dependencies[0u64..0u64]
+                            };
+                            match kept_def.dep_start <= dependencies.length && kept_def.dep_count <= kept_def_deps.length {
                                 false -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
                                 true -> {
                                     let enqueued: EnqueueDepsResult = enqueue_deps_step(
-                                        @kept_def.deps[..],
+                                        kept_def_deps,
                                         kept_def.dep_count,
                                         0u64,
                                         forbidden_subject,
@@ -5368,6 +5209,7 @@ machine reaches_subject_worklist_step(
                                                 true -> ReachabilityOutcome { reaches_subject: true, overflowed: false },
                                                 false ->
                                                     reaches_subject_worklist_step(
+                                                        dependencies,
                                                         definitions,
                                                         kept_def_indices,
                                                         kept_count,
@@ -5390,6 +5232,7 @@ machine reaches_subject_worklist_step(
 }
 
 machine filter_acyclic_slice_step(
+    dependencies: @[u64],
     definitions: @[ValueEqualityDef],
     definition_count: u64,
     definition_index: u64,
@@ -5411,109 +5254,57 @@ machine filter_acyclic_slice_step(
         true -> {
             let candidate: ValueEqualityDef = definitions[definition_index];
             let already_defined: bool8 = find_kept_subject_step(definitions, @kept_def_indices[..], kept_count, candidate.subject_id, 0u64) != INVALID_INDEX;
-            let eligible: bool8 = candidate.is_integer_subject && !candidate.is_self_equal && !already_defined && candidate.dep_count <= MAX_VALUE_DEPS
-                && !(linear_only && candidate.is_value_subject && !candidate.is_linear_rhs);
-            match eligible {
-                false ->
-                    filter_acyclic_slice_step(
-                        definitions,
-                        definition_count,
-                        definition_index + 1u64,
-                        linear_only,
-                        kept_def_indices,
-                        kept_fact_indices,
-                        worklist,
-                        seen,
-                        kept_count
-                    ),
+            let eligible: bool8 = candidate.is_integer_subject && !candidate.is_self_equal && !already_defined && !(linear_only && candidate.is_value_subject
+                && !candidate.is_linear_rhs);
+            let candidate_deps: @[u64] = match candidate.dep_start <= dependencies.length {
+                true -> @dependencies[candidate.dep_start..],
+                false -> @dependencies[0u64..0u64]
+            };
+            match candidate.dep_start <= dependencies.length && candidate.dep_count <= candidate_deps.length {
+                false -> AcyclicFilterResult { succeeded: false, kept_count: kept_count },
                 true ->
-                    match kept_count < kept_fact_indices.length && kept_count < kept_def_indices.length {
-                        false -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+                    match eligible {
+                        false ->
+                            filter_acyclic_slice_step(
+                                dependencies,
+                                definitions,
+                                definition_count,
+                                definition_index + 1u64,
+                                linear_only,
+                                kept_def_indices,
+                                kept_fact_indices,
+                                worklist,
+                                seen,
+                                kept_count
+                            ),
                         true ->
-                            match candidate.dep_count == 0u64 {
-                                true -> {
-                                    kept_def_indices[kept_count] = definition_index;
-                                    kept_fact_indices[kept_count] = candidate.fact_index;
-                                    filter_acyclic_slice_step(
-                                        definitions,
-                                        definition_count,
-                                        definition_index + 1u64,
-                                        linear_only,
-                                        kept_def_indices,
-                                        kept_fact_indices,
-                                        worklist,
-                                        seen,
-                                        kept_count + 1u64
-                                    )
-                                },
-                                false ->
-                                    match kept_count == 0u64 {
-                                        true ->
-                                            match u64_array64_contains_step(@candidate.deps[..], candidate.dep_count, candidate.subject_id, 0u64) {
-                                                true ->
-                                                    filter_acyclic_slice_step(
-                                                        definitions,
-                                                        definition_count,
-                                                        definition_index + 1u64,
-                                                        linear_only,
-                                                        kept_def_indices,
-                                                        kept_fact_indices,
-                                                        worklist,
-                                                        seen,
-                                                        kept_count
-                                                    ),
-                                                false -> {
-                                                    kept_def_indices[kept_count] = definition_index;
-                                                    kept_fact_indices[kept_count] = candidate.fact_index;
-                                                    filter_acyclic_slice_step(
-                                                        definitions,
-                                                        definition_count,
-                                                        definition_index + 1u64,
-                                                        linear_only,
-                                                        kept_def_indices,
-                                                        kept_fact_indices,
-                                                        worklist,
-                                                        seen,
-                                                        kept_count + 1u64
-                                                    )
-                                                }
-                                            },
-                                        false -> {
-                                            let seeded: EnqueueDepsResult = enqueue_deps_step(
-                                                @candidate.deps[..],
-                                                candidate.dep_count,
-                                                0u64,
-                                                candidate.subject_id,
+                            match kept_count < kept_fact_indices.length && kept_count < kept_def_indices.length {
+                                false -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+                                true ->
+                                    match candidate.dep_count == 0u64 {
+                                        true -> {
+                                            kept_def_indices[kept_count] = definition_index;
+                                            kept_fact_indices[kept_count] = candidate.fact_index;
+                                            filter_acyclic_slice_step(
+                                                dependencies,
+                                                definitions,
+                                                definition_count,
+                                                definition_index + 1u64,
+                                                linear_only,
+                                                kept_def_indices,
+                                                kept_fact_indices,
                                                 worklist,
-                                                0u64,
                                                 seen,
-                                                0u64
-                                            );
-                                            let reach: ReachabilityOutcome = match seeded.overflowed {
-                                                true -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
-                                                false ->
-                                                    match seeded.reaches_subject {
-                                                        true -> ReachabilityOutcome { reaches_subject: true, overflowed: false },
-                                                        false ->
-                                                            reaches_subject_worklist_step(
-                                                                definitions,
-                                                                @kept_def_indices[..],
-                                                                kept_count,
-                                                                candidate.subject_id,
-                                                                worklist,
-                                                                seeded.next_worklist_count,
-                                                                seen,
-                                                                seeded.next_seen_count,
-                                                                seen.length
-                                                            )
-                                                    }
-                                            };
-                                            match reach.overflowed {
-                                                true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
-                                                false ->
-                                                    match reach.reaches_subject {
+                                                kept_count + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            match kept_count == 0u64 {
+                                                true ->
+                                                    match dependencies_contain_step(candidate_deps, candidate.dep_count, candidate.subject_id, 0u64) {
                                                         true ->
                                                             filter_acyclic_slice_step(
+                                                                dependencies,
                                                                 definitions,
                                                                 definition_count,
                                                                 definition_index + 1u64,
@@ -5528,6 +5319,7 @@ machine filter_acyclic_slice_step(
                                                             kept_def_indices[kept_count] = definition_index;
                                                             kept_fact_indices[kept_count] = candidate.fact_index;
                                                             filter_acyclic_slice_step(
+                                                                dependencies,
                                                                 definitions,
                                                                 definition_count,
                                                                 definition_index + 1u64,
@@ -5539,9 +5331,75 @@ machine filter_acyclic_slice_step(
                                                                 kept_count + 1u64
                                                             )
                                                         }
+                                                    },
+                                                false -> {
+                                                    let seeded: EnqueueDepsResult = enqueue_deps_step(
+                                                        candidate_deps,
+                                                        candidate.dep_count,
+                                                        0u64,
+                                                        candidate.subject_id,
+                                                        worklist,
+                                                        0u64,
+                                                        seen,
+                                                        0u64
+                                                    );
+                                                    let reach: ReachabilityOutcome = match seeded.overflowed {
+                                                        true -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
+                                                        false ->
+                                                            match seeded.reaches_subject {
+                                                                true -> ReachabilityOutcome { reaches_subject: true, overflowed: false },
+                                                                false ->
+                                                                    reaches_subject_worklist_step(
+                                                                        dependencies,
+                                                                        definitions,
+                                                                        @kept_def_indices[..],
+                                                                        kept_count,
+                                                                        candidate.subject_id,
+                                                                        worklist,
+                                                                        seeded.next_worklist_count,
+                                                                        seen,
+                                                                        seeded.next_seen_count,
+                                                                        seen.length
+                                                                    )
+                                                            }
+                                                    };
+                                                    match reach.overflowed {
+                                                        true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+                                                        false ->
+                                                            match reach.reaches_subject {
+                                                                true ->
+                                                                    filter_acyclic_slice_step(
+                                                                        dependencies,
+                                                                        definitions,
+                                                                        definition_count,
+                                                                        definition_index + 1u64,
+                                                                        linear_only,
+                                                                        kept_def_indices,
+                                                                        kept_fact_indices,
+                                                                        worklist,
+                                                                        seen,
+                                                                        kept_count
+                                                                    ),
+                                                                false -> {
+                                                                    kept_def_indices[kept_count] = definition_index;
+                                                                    kept_fact_indices[kept_count] = candidate.fact_index;
+                                                                    filter_acyclic_slice_step(
+                                                                        dependencies,
+                                                                        definitions,
+                                                                        definition_count,
+                                                                        definition_index + 1u64,
+                                                                        linear_only,
+                                                                        kept_def_indices,
+                                                                        kept_fact_indices,
+                                                                        worklist,
+                                                                        seen,
+                                                                        kept_count + 1u64
+                                                                    )
+                                                                }
+                                                            }
                                                     }
+                                                }
                                             }
-                                        }
                                     }
                             }
                     }
@@ -5553,6 +5411,7 @@ machine filter_acyclic_slice_step(
 // Unbounded slice entry mirroring `Prover::acyclic_value_equalities`: fails
 // closed (`succeeded == false`) on scratch or output buffer overflow.
 public machine filter_acyclic_value_equalities_slice(
+    dependencies: @[u64],
     definitions: @[ValueEqualityDef],
     definition_count: u64,
     linear_only: bool8,
@@ -5563,7 +5422,7 @@ public machine filter_acyclic_value_equalities_slice(
 ) -> AcyclicFilterResult
     requires definition_count <= definitions.length
     ensures result.kept_count <= kept_fact_indices.length {
-    filter_acyclic_slice_step(definitions, definition_count, 0u64, linear_only, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
+    filter_acyclic_slice_step(dependencies, definitions, definition_count, 0u64, linear_only, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
 }
 
 // ============================================================================
@@ -5645,8 +5504,14 @@ machine linear_expr_has_right_child(
     kind == LINEAR_EXPR_ADD || kind == LINEAR_EXPR_SUBTRACT || kind == LINEAR_EXPR_MULTIPLY
 }
 
-// Lexicographic structural comparison of two `LinearExprNode` trees using a
-// single bounded explicit stack (zero mutual recursion).
+data ComparisonFrame [copy] {
+    left: u64;
+    right: u64;
+}
+
+const LINEAR_CMP_INVALID: i8 = 2i8;
+
+// Exhaustion or malformed operands cannot establish equality.
 public machine compare_linear_expr_nodes(
     nodes: @[LinearExprNode],
     node_count: u64,
@@ -5655,38 +5520,48 @@ public machine compare_linear_expr_nodes(
 ) -> i8
     requires node_count <= nodes.length {
     transition {
-        left_root >= node_count || right_root >= node_count -> linear_cmp_u64(left_root, right_root),
+        left_root >= node_count || right_root >= node_count -> LINEAR_CMP_INVALID,
         left_root == right_root -> LINEAR_CMP_EQUAL,
         _ -> {
-            mutable left_stack: [u64; 64];
-            mutable right_stack: [u64; 64];
-            left_stack[0u64] = left_root;
-            right_stack[0u64] = right_root;
-            compare_step(nodes, node_count, @mutable left_stack[..], @mutable right_stack[..], 1u64, 256u64)
+            transition |dyn|::allocate_zeroed::<ComparisonFrame>(node_count +| 1u64) {
+                |dyn|::CreateOutcome::Failed -> LINEAR_CMP_INVALID,
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable storage: |dyn|::DynamicBuffer<ComparisonFrame> = move buffer;
+                    let stack: @mutable [ComparisonFrame] = |dyn|::as_mut_slice::<ComparisonFrame>(@mutable storage);
+                    let order: i8 = match stack.length > 0u64 {
+                        false -> LINEAR_CMP_INVALID,
+                        true -> {
+                            stack[0u64] = ComparisonFrame { left: left_root, right: right_root };
+                            compare_step(nodes, node_count, stack, 1u64, stack.length *| stack.length)
+                        }
+                    };
+                    |dyn|::release::<ComparisonFrame>(move storage);
+                    order
+                }
+            }
         }
     }
 
     machine compare_step(
         nodes: @[LinearExprNode],
         node_count: u64,
-        left_stack: @mutable [u64],
-        right_stack: @mutable [u64],
+        stack: @mutable [ComparisonFrame],
         stack_len: u64,
         remaining_steps: u64
     ) -> i8
         requires node_count <= nodes.length
-        requires stack_len <= left_stack.length && left_stack.length == right_stack.length
+        requires stack_len <= stack.length
         terminates by remaining_steps {
         transition {
             stack_len == 0u64 -> LINEAR_CMP_EQUAL,
-            remaining_steps == 0u64 -> LINEAR_CMP_EQUAL,
+            remaining_steps == 0u64 -> LINEAR_CMP_INVALID,
             _ -> {
                 let top_slot: u64 = stack_len - 1u64;
-                let left_idx: u64 = left_stack[top_slot];
-                let right_idx: u64 = right_stack[top_slot];
+                let left_idx: u64 = stack[top_slot].left;
+                let right_idx: u64 = stack[top_slot].right;
                 transition {
-                    left_idx == right_idx -> compare_step(nodes, node_count, left_stack, right_stack, top_slot, remaining_steps - 1u64),
-                    left_idx >= node_count || right_idx >= node_count -> linear_cmp_u64(left_idx, right_idx),
+                    left_idx >= node_count || right_idx >= node_count -> LINEAR_CMP_INVALID,
+                    left_idx == right_idx -> compare_step(nodes, node_count, stack, top_slot, remaining_steps - 1u64),
                     _ -> {
                         let left_node: LinearExprNode = nodes[left_idx];
                         let right_node: LinearExprNode = nodes[right_idx];
@@ -5694,22 +5569,24 @@ public machine compare_linear_expr_nodes(
                         transition {
                             hdr_cmp != LINEAR_CMP_EQUAL -> hdr_cmp,
                             linear_expr_has_right_child(left_node.kind) ->
-                                match top_slot + 1u64 < left_stack.length {
-                                    false -> linear_cmp_u64(left_idx, right_idx),
+                                match top_slot + 1u64 < stack.length {
+                                    false -> LINEAR_CMP_INVALID,
                                     true -> {
-                                        left_stack[top_slot] = left_node.right_child;
-                                        right_stack[top_slot] = right_node.right_child;
-                                        left_stack[top_slot + 1u64] = left_node.left_child;
-                                        right_stack[top_slot + 1u64] = right_node.left_child;
-                                        compare_step(nodes, node_count, left_stack, right_stack, top_slot + 2u64, remaining_steps - 1u64)
+                                        stack[top_slot].left = left_node.right_child;
+                                        stack[top_slot].right = right_node.right_child;
+                                        stack[top_slot + 1u64].left = left_node.left_child;
+                                        stack[top_slot + 1u64].right = right_node.left_child;
+                                        compare_step(nodes, node_count, stack, top_slot + 2u64, remaining_steps - 1u64)
                                     }
                                 },
                             linear_expr_has_left_child(left_node.kind) -> {
-                                left_stack[top_slot] = left_node.left_child;
-                                right_stack[top_slot] = right_node.left_child;
-                                compare_step(nodes, node_count, left_stack, right_stack, top_slot + 1u64, remaining_steps - 1u64)
+                                stack[top_slot].left = left_node.left_child;
+                                stack[top_slot].right = right_node.left_child;
+                                compare_step(nodes, node_count, stack, top_slot + 1u64, remaining_steps - 1u64)
                             },
-                            _ -> compare_step(nodes, node_count, left_stack, right_stack, top_slot, remaining_steps - 1u64)
+                            left_node.kind == LINEAR_EXPR_LITERAL || left_node.kind == LINEAR_EXPR_ATOM || left_node.kind == LINEAR_EXPR_OPAQUE ->
+                                compare_step(nodes, node_count, stack, top_slot, remaining_steps - 1u64),
+                            _ -> LINEAR_CMP_INVALID
                         }
                     }
                 }
@@ -5727,7 +5604,8 @@ public machine canonicalize_integer_math_equality_operands(
     right_index: u64
 ) -> CanonicalMathEqualityPair
     requires node_count <= nodes.length {
-    transition left_index >= node_count || right_index >= node_count {
+    let order: i8 = compare_linear_expr_nodes(nodes, node_count, left_index, right_index);
+    transition order == LINEAR_CMP_INVALID {
         true -> CanonicalMathEqualityPair {
                 valid: false,
                 left_index: 0u64,
@@ -5735,7 +5613,7 @@ public machine canonicalize_integer_math_equality_operands(
                 swapped: false
             },
         false ->
-            match compare_linear_expr_nodes(nodes, node_count, left_index, right_index) == LINEAR_CMP_GREATER {
+            match order == LINEAR_CMP_GREATER {
                 true -> CanonicalMathEqualityPair {
                         valid: true,
                         left_index: right_index,

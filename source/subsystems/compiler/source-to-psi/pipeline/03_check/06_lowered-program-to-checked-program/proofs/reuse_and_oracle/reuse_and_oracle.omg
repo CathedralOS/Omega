@@ -584,8 +584,9 @@ public machine reuse_instantiation_build_from_machines_slice(
     work_pairs: @mutable [|model|::StructuralTypePair],
     taken: @mutable [bool8],
     max_structural_steps: u64,
-    max_pairing_steps: u64
-) -> |specialization|::InstantiationBuildResult {
+    max_pairing_steps: u64,
+    out_state: @mutable |model|::InstantiationState
+) -> u8 {
     |specialization|::instantiation_build_from_machines_slice(
         same_module,
         generic_summary,
@@ -613,7 +614,8 @@ public machine reuse_instantiation_build_from_machines_slice(
         work_pairs,
         taken,
         max_structural_steps,
-        max_pairing_steps
+        max_pairing_steps,
+        out_state
     )
 }
 

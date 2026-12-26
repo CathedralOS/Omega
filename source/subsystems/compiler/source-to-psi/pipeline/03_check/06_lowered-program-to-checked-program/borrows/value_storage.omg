@@ -60,8 +60,6 @@ machine mutable_reference_free(
     }
 }
 
-const SMALL_VISIT_CAP: u64 = 256u64;
-
 machine walk(
     program: @|lpir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -72,53 +70,22 @@ machine walk(
     // Each carrier finishes once. Allow even overlapping case field spans,
     // one pass over the type arguments and a step to finish a unary carrier.
     let steps: u64 = (|lpir|::MAX_RECORD_CASES + 1) * (|lpir|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
-    transition (root as u64) <= SMALL_VISIT_CAP && (facts.pool.count as u64) <= SMALL_VISIT_CAP {
-        true -> {
-            mutable small_visits: [Visit; SMALL_VISIT_CAP];
-            small_visits[(root as u64) - 1].parent = root;
-            visit(program, facts, @mutable small_visits[..], root, allow_shared_refs, SMALL_VISIT_CAP * steps)
-        },
-        false -> walk_large(program, facts, root, allow_shared_refs, steps, 0u8)
-    }
-
-    // 1-step recursion barrier prevents acyclic call inlining from hoisting
-    // dynamic allocation setup into `walk`'s hot small-path prologue.
-    machine walk_large(
-        program: @|lpir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        root: u32,
-        allow_shared_refs: bool8,
-        steps: u64,
-        enter: u8
-    ) -> bool8
-        requires root > 0 && (root as u64) <= |types|::MAX_TYPES && enter <= 1u8
-        terminates by 1u8 - enter {
-        transition enter == 0u8 {
-            true -> walk_large(program, facts, root, allow_shared_refs, steps, 1u8),
-            false -> {
-                let root_u64: u64 = root as u64;
-                let pool_count: u64 = facts.pool.count as u64;
-                let needed: u64 = match root_u64 >= pool_count {
-                    true -> root_u64,
-                    false -> pool_count
-                };
-                transition |dyn|::allocate_zeroed::<Visit>(needed) {
-                    |dyn|::CreateOutcome::Failed -> false,
-                    |dyn|::CreateOutcome::Ok { buffer } -> {
-                        mutable visits: |dyn|::DynamicBuffer<Visit> = move buffer;
-                        let slots: @mutable [Visit] = |dyn|::as_mut_slice::<Visit>(@mutable visits);
-                        let ok: bool8 = match root_u64 - 1u64 < slots.length {
-                            false -> false,
-                            true -> {
-                                slots[root_u64 - 1u64].parent = root;
-                                visit(program, facts, slots, root, allow_shared_refs, needed *| steps)
-                            }
-                        };
-                        |dyn|::release::<Visit>(move visits);
-                        ok
-                    }
+    let needed: u64 = facts.pool.count as u64;
+    transition |dyn|::allocate_zeroed::<Visit>(needed) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable visits: |dyn|::DynamicBuffer<Visit> = move buffer;
+            let slots: @mutable [Visit] = |dyn|::as_mut_slice::<Visit>(@mutable visits);
+            let slot: u64 = (root as u64) - 1u64;
+            let ok: bool8 = match slot < slots.length {
+                false -> false,
+                true -> {
+                    slots[slot].parent = root;
+                    visit(program, facts, slots, root, allow_shared_refs, needed *| steps)
                 }
-            }
+            };
+            |dyn|::release::<Visit>(move visits);
+            ok
         }
     }
 }

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Comprehensive positive and negative unit tests for Stage 06 proof reuse
 // (`specialization.rs`, `carry.rs`, and `transport.rs`) ported in
 // `specialization_and_transport.omg`.
@@ -245,7 +246,7 @@ public machine test_type_parameter_and_width_argument_instantiation()
     satisfies SpecializationAndTransportTests::run
     crashes? Trap {
     // `a_type_parameter_keeps_one_type_across_scalar_and_storage_uses`
-    mutable type_instance: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(1u64, 0u64, 0u64);
+    mutable type_instance: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
     let bool_no_storage: |model|::TypeArgument = |model|::TypeArgument {
         kind: |model|::TYPE_ARG_SCALAR,
         scalar_type: |terms_and_equality|::scalar_type_boolean(),
@@ -276,10 +277,27 @@ public machine test_type_parameter_and_width_argument_instantiation()
     assert_true(!|term_transport|::instantiation_bind_type(@mutable type_instance, 0u64, bool_storage_two));
     assert_true(!|term_transport|::instantiation_bind_type(@mutable type_instance, 0u64, structural_one));
 
+    bind_more_types(@mutable type_instance, bool_storage_one, 1u64);
+    assert_true(!|term_transport|::instantiation_bind_type(@mutable type_instance, 16u64, bool_storage_two));
+
     // `a_width_argument_substitutes_only_its_own_machine_carriers`
     let u64_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 64u64);
     let u8_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 8u64);
-    mutable width_instance: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(7u64, 1u64, 1u64);
+    mutable wide_instance: |model|::InstantiationState = test_state(7u64, 1u64, 17u64);
+    assert_true(|term_transport|::instantiation_bind_value_parameter(
+        @mutable wide_instance,
+        18u64,
+        u64_type,
+        |terms_and_equality|::integer_literal_unsigned(8u64)
+    ));
+    assert_true(!|term_transport|::instantiation_bind_value_parameter(
+        @mutable wide_instance,
+        18u64,
+        u64_type,
+        |terms_and_equality|::integer_literal_unsigned(9u64)
+    ));
+    |terms_and_equality|::release_state(move wide_instance);
+    mutable width_instance: |model|::InstantiationState = test_state(7u64, 1u64, 1u64);
     assert_true(|term_transport|::instantiation_bind_value_parameter(
         @mutable width_instance,
         2u64,
@@ -294,7 +312,7 @@ public machine test_type_parameter_and_width_argument_instantiation()
     assert_true(!resolved_eight.present);
 
     // Zero width is rejected by `IntegerType::new` (`1..=4096`).
-    mutable zero_width_instance: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(7u64, 1u64, 1u64);
+    mutable zero_width_instance: |model|::InstantiationState = test_state(7u64, 1u64, 1u64);
     assert_true(|term_transport|::instantiation_bind_value_parameter(
         @mutable zero_width_instance,
         2u64,
@@ -424,10 +442,13 @@ public machine test_type_parameter_and_width_argument_instantiation()
         256u64
     );
     assert_true(bad_width_term.status == |model|::STATUS_UNMAPPED_NODE);
+    |terms_and_equality|::release_state(move zero_width_instance);
+    |terms_and_equality|::release_state(move width_instance);
+    |terms_and_equality|::release_state(move type_instance);
 }
 
 // 2. Mirrors `specialization.rs::tests`, structural type matching, and `specialized_index`.
-public machine test_instantiation_from_machines_requires_pairing_cap_and_structural_matching()
+public machine test_instantiation_from_machines_requires_pairing_and_structural_matching()
     satisfies SpecializationAndTransportTests::run
     crashes? Trap {
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
@@ -556,7 +577,8 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
     mutable build_taken: [bool8; 32];
 
     // Positive twin: matches even with extra requires clause in slot 0 and matching requires in slot 1.
-    let ok_build: |specialization|::InstantiationBuildResult = |specialization|::instantiation_build_from_machines_slice(
+    mutable ok_build_state: |model|::InstantiationState = test_state(0u64, 0u64, 0u64);
+    let ok_build: u8 = |specialization|::instantiation_build_from_machines_slice(
         true,
         g_summary,
         s_summary_ok,
@@ -583,10 +605,11 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @mutable build_work_pairs[..],
         @mutable build_taken[..],
         256u64,
-        1024u64
+        1024u64,
+        @mutable ok_build_state
     );
-    assert_true(ok_build.status == |model|::STATUS_OK);
-    let moved_param: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(@ok_build.state, 2u64);
+    assert_true(ok_build == |model|::STATUS_OK);
+    let moved_param: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(@ok_build_state, 2u64);
     assert_true(moved_param.kind == |model|::MOVED_LITERAL && moved_param.literal_value.unsigned_value == 7u64);
 
     // Negative twin 1: mismatched guarantee (`result <= 9` vs `input <= 7`) -> ForeignIdentity.
@@ -594,7 +617,8 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
     s_summary_bad_ens.ensures_start = 1u64;
     s_summary_bad_ens.requires_start = 1u64;
     s_summary_bad_ens.requires_count = 1u64;
-    let bad_ens_build: |specialization|::InstantiationBuildResult = |specialization|::instantiation_build_from_machines_slice(
+    mutable bad_ens_build_state: |model|::InstantiationState = test_state(0u64, 0u64, 0u64);
+    let bad_ens_build: u8 = |specialization|::instantiation_build_from_machines_slice(
         true,
         g_summary,
         s_summary_bad_ens,
@@ -621,14 +645,16 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @mutable build_work_pairs[..],
         @mutable build_taken[..],
         256u64,
-        1024u64
+        1024u64,
+        @mutable bad_ens_build_state
     );
-    assert_true(bad_ens_build.status == |model|::STATUS_FOREIGN_IDENTITY);
+    assert_true(bad_ens_build == |model|::STATUS_FOREIGN_IDENTITY);
 
     // Negative twin 2: mismatched formal count -> ForeignIdentity.
     mutable s_summary_bad_formals: |model|::MachineContractSummary = s_summary_ok;
     s_summary_bad_formals.scalar_parameter_count = 2u64;
-    let bad_formals_build: |specialization|::InstantiationBuildResult = |specialization|::instantiation_build_from_machines_slice(
+    mutable bad_formals_build_state: |model|::InstantiationState = test_state(0u64, 0u64, 0u64);
+    let bad_formals_build: u8 = |specialization|::instantiation_build_from_machines_slice(
         true,
         g_summary,
         s_summary_bad_formals,
@@ -655,16 +681,26 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @mutable build_work_pairs[..],
         @mutable build_taken[..],
         256u64,
-        1024u64
+        1024u64,
+        @mutable bad_formals_build_state
     );
-    assert_true(bad_formals_build.status == |model|::STATUS_FOREIGN_IDENTITY);
+    assert_true(bad_formals_build == |model|::STATUS_FOREIGN_IDENTITY);
 
-    // Negative twin 3: > 8 requires clauses -> Unsupported (pairing complexity cap).
+    // All nine clauses must bind the same value.
+    s_requires[0u64] = 1u64;
+    s_requires[2u64] = 1u64;
+    s_requires[3u64] = 1u64;
+    s_requires[4u64] = 1u64;
+    s_requires[5u64] = 1u64;
+    s_requires[6u64] = 1u64;
+    s_requires[7u64] = 1u64;
+    s_requires[8u64] = 1u64;
     mutable g_summary_large: |model|::MachineContractSummary = g_summary;
     g_summary_large.requires_count = 9u64;
     mutable s_summary_large: |model|::MachineContractSummary = s_summary_ok;
     s_summary_large.requires_count = 9u64;
-    let capped_build: |specialization|::InstantiationBuildResult = |specialization|::instantiation_build_from_machines_slice(
+    mutable large_build_state: |model|::InstantiationState = test_state(0u64, 0u64, 0u64);
+    let large_build: u8 = |specialization|::instantiation_build_from_machines_slice(
         true,
         g_summary_large,
         s_summary_large,
@@ -691,12 +727,13 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @mutable build_work_pairs[..],
         @mutable build_taken[..],
         256u64,
-        1024u64
+        1024u64,
+        @mutable large_build_state
     );
-    assert_true(capped_build.status == |model|::STATUS_UNSUPPORTED);
+    assert_true(large_build == |model|::STATUS_OK);
 
     // Structural type matching: Reference -> FixedArray(Parameter) -> TypeParameter binds both extent and rigid type!
-    mutable struct_state: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(1u64, 1u64, 1u64);
+    mutable struct_state: |model|::InstantiationState = test_state(1u64, 1u64, 1u64);
     mutable g_storage: [|model|::GenericStorageBinding; 1];
     g_storage[0u64] = |model|::GenericStorageBinding {
         storage_type_id: 30u64,
@@ -757,7 +794,8 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
     assert_true(struct_res.matched && struct_res.next_visited_count == 3u64);
     let moved_extent: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(@struct_state, 2u64);
     assert_true(moved_extent.kind == |model|::MOVED_LITERAL && moved_extent.literal_value.unsigned_value == 16u64);
-    assert_true(struct_state.type_binding_count == 1u64 && struct_state.type_bindings[0u64].argument.storage_type_id == 130u64);
+    let bindings: @[|model|::RigidTypeBinding] = |dyn|::as_slice::<|model|::RigidTypeBinding>(@struct_state.type_bindings);
+    assert_true(bindings.length == 1u64 && bindings[0u64].argument.storage_type_id == 130u64);
 
     // `check_specialized_index_identity` positive & negative twins.
     mutable tpl_ops: [|model|::ClauseIdentityOperand; 2];
@@ -825,6 +863,11 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @closed_sc[..],
         @closed_ops[0u64..0u64]
     ));
+    |terms_and_equality|::release_state(move struct_state);
+    |terms_and_equality|::release_state(move large_build_state);
+    |terms_and_equality|::release_state(move bad_formals_build_state);
+    |terms_and_equality|::release_state(move bad_ens_build_state);
+    |terms_and_equality|::release_state(move ok_build_state);
 }
 
 // 3. Mirrors `ieee_transport_tests`, `meaning_unification_tests`, and `integer_float_reuse_tests`.
@@ -835,7 +878,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     let f64_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_ieee_float(|model|::FLOAT_FORMAT_BINARY64);
     let i32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_SIGNED, 32u64);
 
-    mutable dummy_state: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(7u64, 3u64, 0u64);
+    mutable dummy_state: |model|::InstantiationState = test_state(7u64, 3u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
     mutable empty_actuals: [u64; 1];
     mutable swap_map: [|model|::ExplicitValueMapping; 2];
@@ -1185,6 +1228,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @mutable cmp_right[..],
         256u64
     ));
+    |terms_and_equality|::release_state(move dummy_state);
 }
 
 // 4. Diamond DAG sharing, CITED_PROOF replacement, affine witness axioms, and unsupported rules.
@@ -1192,7 +1236,7 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
     satisfies SpecializationAndTransportTests::run
     crashes? Trap {
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
-    mutable dummy_state: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(1u64, 1u64, 0u64);
+    mutable dummy_state: |model|::InstantiationState = test_state(1u64, 1u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
     mutable empty_actuals: [u64; 1];
     mutable explicit_vals: [|model|::ExplicitValueMapping; 2];
@@ -1535,6 +1579,7 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         256u64
     );
     assert_true(forbid_axiom_res.status == |model|::STATUS_FOREIGN_IDENTITY);
+    |terms_and_equality|::release_state(move dummy_state);
 }
 
 // 5. Carry correspondence, selection, witness validation, obligations, and assumption resolution.
@@ -1542,7 +1587,7 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
     satisfies SpecializationAndTransportTests::run
     crashes? Trap {
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
-    mutable state: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(1u64, 1u64, 1u64);
+    mutable state: |model|::InstantiationState = test_state(1u64, 1u64, 1u64);
     assert_true(|term_transport|::instantiation_bind_value_parameter(@mutable state, 2u64, u32_type, |terms_and_equality|::integer_literal_unsigned(5u64)));
 
     // Template values: v1 (formal 0), v2 (value param), v3 (result).
@@ -1906,6 +1951,7 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
         1u64
     );
     assert_true(w_foreign.status == |model|::STATUS_FOREIGN_IDENTITY);
+    |terms_and_equality|::release_state(move state);
 }
 
 // 6. Relation lifting, restatement, unique proof matching, ScalarActuals, and reverify_at_call.
@@ -2556,7 +2602,7 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     crashes? Trap {
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
     let policy: |model|::TransportPolicy = make_default_policy(|model|::TRANSPORT_MODE_INSTANTIATION);
-    let inst: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(1u64, 0u64, 0u64);
+    let inst: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
     mutable empty_actuals: [u64; 1];
     mutable empty_explicit: [|model|::ExplicitValueMapping; 1];
@@ -2574,6 +2620,18 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     init_left_nested_scalar_chain_step(@mutable src_terms[..], u32_type, 36u64, 0u64);
     mutable dst_terms: [|model|::ScalarTermNode; 64];
 
+    let local_scalar: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        36u64,
+        @mutable dst_terms[..],
+        make_zero_counts()
+    );
+    assert_true(local_scalar.status == |model|::STATUS_OK && local_scalar.counts.scalar_term_count == 37u64);
     let scalar_ok: |model|::NodeTransportResult = |ro_ep|::reuse_transport_scalar_term_slice(
         policy,
         @inst,
@@ -2829,6 +2887,7 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
         512u64
     );
     assert_true(dag_empty_stack.status == |model|::STATUS_CAPACITY_EXCEEDED);
+    |terms_and_equality|::release_state(move inst);
 }
 
 machine fill_bool_slice_step(
@@ -2901,7 +2960,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     satisfies SpecializationAndTransportTests::run
     crashes? Trap {
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
-    mutable inst: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(1u64, 0u64, 0u64);
+    mutable inst: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
     mutable empty_storage: [|model|::GenericStorageBinding; 1];
 
@@ -3060,7 +3119,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     );
     assert_true(pair_ok == |model|::STATUS_OK);
 
-    // Undersized 32-slot taken slice rejects 40 spec requires with STATUS_CAPACITY_EXCEEDED, and > 8 generic requires stays STATUS_UNSUPPORTED.
+    // Undersized 32-slot taken slice rejects 40 spec requires with STATUS_CAPACITY_EXCEEDED, and nine generic clauses can pair.
     let pair_short_taken: u8 = |ro_ep|::reuse_instantiation_pair_requires_clauses_slice(
         @mutable inst,
         @empty_values[0u64..0u64],
@@ -3103,7 +3162,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable taken_48[..],
         1024u64
     );
-    assert_true(pair_over_8 == |model|::STATUS_UNSUPPORTED);
+    assert_true(pair_over_8 == |model|::STATUS_OK);
 
     // 3b. instantiation_build_from_machines_slice via facade with 40 spec requires (> legacy 32 cap).
     mutable empty_sparams: [|model|::StructuralParamRow; 1];
@@ -3143,7 +3202,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         ensures_start: 0u64,
         ensures_count: 1u64
     };
-    let build_slice_ok: |specialization|::InstantiationBuildResult = |ro_ep|::reuse_instantiation_build_from_machines_slice(
+    mutable build_slice_ok_state: |model|::InstantiationState = test_state(0u64, 0u64, 0u64);
+    let build_slice_ok: u8 = |ro_ep|::reuse_instantiation_build_from_machines_slice(
         true,
         generic_build_summary,
         spec_build_summary,
@@ -3170,11 +3230,13 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable work_pairs_8[..],
         @mutable taken_48[..],
         256u64,
-        1024u64
+        1024u64,
+        @mutable build_slice_ok_state
     );
-    assert_true(build_slice_ok.status == |model|::STATUS_OK);
+    assert_true(build_slice_ok == |model|::STATUS_OK);
 
-    let build_slice_small_taken: |specialization|::InstantiationBuildResult = |ro_ep|::reuse_instantiation_build_from_machines_slice(
+    mutable build_slice_small_taken_state: |model|::InstantiationState = test_state(0u64, 0u64, 0u64);
+    let build_slice_small_taken: u8 = |ro_ep|::reuse_instantiation_build_from_machines_slice(
         true,
         generic_build_summary,
         spec_build_summary,
@@ -3201,9 +3263,10 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable work_pairs_8[..],
         @mutable taken_48[0u64..8u64],
         256u64,
-        1024u64
+        1024u64,
+        @mutable build_slice_small_taken_state
     );
-    assert_true(build_slice_small_taken.status == |model|::STATUS_CAPACITY_EXCEEDED);
+    assert_true(build_slice_small_taken == |model|::STATUS_CAPACITY_EXCEEDED);
 
     // 4. 36-deep left-nested fixed-integer equality (> legacy 32 stack/local_map/scratch_maths caps)
     //    across lift_fixed_integer_relation_slice, carry_same_relation_slice, and carry_match_unique_proof_slice.
@@ -3347,13 +3410,16 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         512u64
     );
     assert_true(unique_short_stack.status == |model|::STATUS_UNPROVED_NO_DERIVATION);
+    |terms_and_equality|::release_state(move build_slice_small_taken_state);
+    |terms_and_equality|::release_state(move build_slice_ok_state);
+    |terms_and_equality|::release_state(move inst);
 }
 
 public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
     satisfies SpecializationAndTransportTests::run
     crashes? Trap {
     let u64_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 64u64);
-    let dummy_state: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(1u64, 1u64, 0u64);
+    let dummy_state: |model|::InstantiationState = test_state(1u64, 1u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
     mutable empty_actuals: [u64; 1];
     mutable swap_map: [|model|::ExplicitValueMapping; 2];
@@ -3523,4 +3589,50 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
     assert_true(rem_node.rule_kind == |model|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO);
     assert_true(rem_node.child_list_count == 2u64 && dst_proof_children.length >= 2u64 && rem_node.child_list_start < dst_proof_children.length - 1u64);
     assert_true(dst_proof_children[rem_node.child_list_start] == dst_proof_children[rem_node.child_list_start + 1u64]);
+    |terms_and_equality|::release_state(move dummy_state);
+}
+
+machine test_state(
+    owner: u64,
+    authored: u64,
+    rigid: u64
+) -> |model|::InstantiationState
+    crashes? Trap {
+    transition |terms_and_equality|::instantiation_state_new(owner, authored, rigid) {
+        |terms_and_equality|::CreateState::Failed -> {
+            crash Trap;
+        },
+        |terms_and_equality|::CreateState::Ready { state } -> move state
+    }
+}
+
+machine bind_more_types(
+    state: @mutable |model|::InstantiationState,
+    argument: |model|::TypeArgument,
+    ordinal: u64
+)
+    requires ordinal <= 17u64
+    terminates by 17u64 - ordinal
+    crashes? Trap {
+    match ordinal < 17u64 {
+        false -> {},
+        true -> {
+            assert_true(|term_transport|::instantiation_bind_type(state, ordinal, argument));
+            bind_more_types(state, argument, ordinal + 1u64)
+        }
+    }
+}
+
+public machine test_comparison_visits_the_leaf_after_512_steps()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap {
+    let scalar: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
+    mutable left: [|model|::ScalarTermNode; 259];
+    left[0u64] = make_unsigned_int_term(scalar, 7u64);
+    init_left_nested_scalar_chain_step(@mutable left[..], scalar, 257u64, 0u64);
+    mutable right: [|model|::ScalarTermNode; 259] = left;
+    assert_true(|terms_and_equality|::local_compare_scalar_terms(@left[..], 257u64, @right[..], 257u64) == |model|::CMP_EQUAL);
+    right[258u64] = make_unsigned_int_term(scalar, 9u64);
+    right[257u64].right_term = 258u64;
+    assert_true(|terms_and_equality|::local_compare_scalar_terms(@left[..], 257u64, @right[..], 257u64) != |model|::CMP_EQUAL);
 }

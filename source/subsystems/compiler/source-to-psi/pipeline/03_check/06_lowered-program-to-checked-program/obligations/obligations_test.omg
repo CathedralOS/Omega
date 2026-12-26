@@ -206,8 +206,8 @@ public machine test_wired_formation_and_obligation_checks_entrypoints()
     satisfies Stage06ObligationsTests::run
     crashes? Trap {
     // stage06_formation::content_projections positive + negative twins
-    expect_true(|entrypoints|::formation_check_expression_depth(256u64) == 0u64);
-    expect_true(|entrypoints|::formation_check_expression_depth(257u64) != 0u64);
+    expect_true(|entrypoints|::formation_check_expression_depth(512u64, 513u64) == 0u64);
+    expect_true(|entrypoints|::formation_check_expression_depth(512u64, 512u64) != 0u64);
     expect_true(|entrypoints|::formation_validate_embedded_scalar(false, true, 64u64) == 0u64);
     expect_true(|entrypoints|::formation_validate_embedded_scalar(false, false, 64u64) != 0u64);
     expect_true(|entrypoints|::formation_validate_interval_set(4u64, 12u64) == 0u64);

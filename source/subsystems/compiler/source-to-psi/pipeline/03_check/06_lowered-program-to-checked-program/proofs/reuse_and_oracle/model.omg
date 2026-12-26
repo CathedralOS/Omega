@@ -1,18 +1,9 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Constants and `[copy]` data records for Stage 06 proof reuse and transport.
 // --- 1. Constants & Status Codes ---
 
 public const INVALID_INDEX: u64 = 18446744073709551615u64;
 public const MAXIMUM_FIXED_INTEGER_WIDTH: u64 = 4096u64;
-public const MAX_REQUIRES_PAIRING_CLAUSES: u64 = 8u64;
-
-public const MAX_VALUE_PARAMETERS: u64 = 16u64;
-public const MAX_RIGID_TYPE_BINDINGS: u64 = 16u64;
-public const MAX_STRUCTURAL_VISITED: u64 = 32u64;
-public const MAX_LEAF_TERMS: u64 = 32u64;
-public const MAX_TERM_WORK_STACK: u64 = 32u64;
-public const MAX_PROOF_WORK_STACK: u64 = 64u64;
-public const MAX_TRANSPORT_WORK_STEPS: u64 = 512u64;
-public const MAX_STRUCTURAL_WORK_STEPS: u64 = 256u64;
 public const MAX_PAIRING_WORK_STEPS: u64 = 65536u64;
 public const MAX_PROOF_ARENA_CAPACITY: u64 = 1048576u64;
 
@@ -265,13 +256,12 @@ public data BoundValueParameter [copy] {
     literal_value: IntegerLiteralValue;
 }
 
-public data InstantiationState [copy] {
+public data InstantiationState [linear] {
     owner_machine_id: u64;
     authored_formal_count: u64;
     rigid_value_parameter_count: u64;
-    bound_parameters: [BoundValueParameter; 16];
-    type_binding_count: u64;
-    type_bindings: [RigidTypeBinding; 16];
+    bound_parameters: |dyn|::DynamicBuffer<BoundValueParameter>;
+    type_bindings: |dyn|::DynamicBuffer<RigidTypeBinding>;
 }
 
 public data MovedValueResult [copy] {
@@ -612,5 +602,12 @@ public data WorkFrame [copy] {
 public data RequiresPairFrame [copy] {
     next_candidate: u64;
     chosen_candidate: u64;
-    saved_bound: [BoundValueParameter; 16];
+}
+
+// A binary walk can have two child edges plus one completion per node.
+// Count explicit list edges separately. The product also bounds pair walks.
+public machine transport_steps(
+    slots: u64
+) -> u64 {
+    (slots +| 1u64) *| (slots +| 1u64) *| 4u64
 }
