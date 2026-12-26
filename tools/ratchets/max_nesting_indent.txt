@@ -624,10 +624,6 @@
 88 source/subsystems/compiler/psi/semantics/access/lifecycles/result_contract.omg
 72 source/subsystems/compiler/psi/semantics/access/referent/access_referent.omg
 60 source/subsystems/compiler/psi/semantics/access/view-plans/access_view_plans.omg
-72 source/subsystems/compiler/psi/semantics/descriptors/contents/incoming_memberships.omg
-56 source/subsystems/compiler/psi/semantics/descriptors/invocations/descriptor_invocations.omg
-52 source/subsystems/compiler/psi/semantics/descriptors/lifetimes/loan-choices/loan_choices.omg
-56 source/subsystems/compiler/psi/semantics/descriptors/lifetimes/residences/residences.omg
 56 source/subsystems/compiler/psi/semantics/descriptors/lifetimes/transport/flat_interner_and_overflow.omg
 88 source/subsystems/compiler/psi/semantics/descriptors/membership-presentations/membership_presentations.omg
 80 source/subsystems/compiler/psi/semantics/descriptors/primitive-store-memberships/primitive_store_memberships.omg
