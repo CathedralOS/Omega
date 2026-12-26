@@ -12147,3 +12147,311 @@ public machine test_live_emit_pipeline_runs_x86_peephole_with_twins(
         true
     ) == 6u64);
 }
+
+// End-to-end live Stage 04 `x86_peephole/carry.omg::fuse_carry_window` execution
+// through `emit_image_with_selections` under `OPT_POST_ALLOC_PEEPHOLE`.
+public machine test_live_emit_pipeline_runs_x86_carry_fusion_with_twins(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let peep_tag: [u8; 1] = [|catalog|::OPT_POST_ALLOC_PEEPHOLE];
+    let peep_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@peep_tag[..]).selections;
+    let empty_sel: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+
+    seed_bound_add_constants(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    bufs.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+        condition_preg: 2u8,
+        ..
+    };
+
+    // 1. Positive twin: `cmp rax, rbx; setb cl; movzbl ecx, cl; sub rdx, rcx; mov ecx, 7`
+    //    fuses `setb cl; movzbl ecx, cl; sub rdx, rcx` -> `sbb $0, %rdx` (saves 5 bytes).
+    bufs.bound.instruction_count = 4u64;
+    bufs.bf_blocks[0].instructions_len = 4u64;
+    bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CMP_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        source_left_preg: 0u8,
+        source_right_preg: 3u8,
+        auxiliary_kind: |machine_forms|::CMP_RR_PLAIN,
+        writes_flags: true,
+        ..
+    };
+    bufs.bf_instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MAT_BOOL,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        auxiliary_kind: 2u8,
+        reads_flags: true,
+        ..
+    };
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SUB_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 2u8,
+        source_left_preg: 2u8,
+        source_right_preg: 1u8,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
+        ..
+    };
+    bufs.bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        immediate_value: 7u64,
+        ..
+    };
+    let sbb_base: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        empty_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let sbb_opt: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        peep_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(sbb_base.admitted && sbb_opt.admitted && sbb_base.text_byte_length >= 5u64 && sbb_opt.text_byte_length == sbb_base.text_byte_length - 5u64);
+
+    // 2. Positive twin with extended register `r8`: 4B `setb` + 4B `movzbl` + 3B `sub` -> 4B `sbb` (saves 7 bytes).
+    bufs.bf_instructions[1].destination_preg = 8u8;
+    bufs.bf_instructions[2].source_right_preg = 8u8;
+    bufs.bf_instructions[3].destination_preg = 8u8;
+    let sbb8_base: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        empty_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let sbb8_opt: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        peep_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(sbb8_base.admitted && sbb8_opt.admitted && sbb8_base.text_byte_length >= 7u64 && sbb8_opt.text_byte_length == sbb8_base.text_byte_length - 7u64);
+
+    // 3. Negative twin: `rcx` stays conservatively live at block exit without overwrite.
+    bufs.bf_instructions[1].destination_preg = 1u8;
+    bufs.bf_instructions[2].source_right_preg = 1u8;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bf_blocks[0].instructions_len = 3u64;
+    let live_tmp_base: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        empty_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let live_tmp_opt: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        peep_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(live_tmp_base.admitted && live_tmp_opt.admitted && live_tmp_opt.text_byte_length == live_tmp_base.text_byte_length);
+
+    // 4. Negative twin: reading `rcx` before overwriting it keeps `setb; movzbl; sub` intact.
+    bufs.bound.instruction_count = 5u64;
+    bufs.bf_blocks[0].instructions_len = 5u64;
+    bufs.bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_I64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        ..
+    };
+    bufs.bf_instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        immediate_value: 7u64,
+        ..
+    };
+    let read_tmp_base: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        empty_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let read_tmp_opt: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        peep_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(read_tmp_base.admitted && read_tmp_opt.admitted && read_tmp_opt.text_byte_length == read_tmp_base.text_byte_length);
+
+    // 5. Negative twin: trailing `OP_MAT_BOOL` keeps `RFLAGS` live across `sub`.
+    bufs.bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MAT_BOOL,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 0u8,
+        auxiliary_kind: 0u8,
+        reads_flags: true,
+        ..
+    };
+    let live_flags_base: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        empty_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let live_flags_opt: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        peep_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(live_flags_base.admitted && live_flags_opt.admitted && live_flags_opt.text_byte_length == live_flags_base.text_byte_length);
+
+    // 6. Positive twin: intervening independent `mov r9d, 7` between `movzbl` and `sub`
+    //    does not block carry fusion (saves 5 bytes, `sbb $0, %rdx` still marked flag reader).
+    bufs.bound.instruction_count = 5u64;
+    bufs.bf_blocks[0].instructions_len = 5u64;
+    bufs.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 9u8,
+        immediate_value: 7u64,
+        ..
+    };
+    bufs.bf_instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SUB_RR,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 2u8,
+        source_left_preg: 2u8,
+        source_right_preg: 1u8,
+        auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
+        ..
+    };
+    bufs.bf_instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: 1u8,
+        immediate_value: 7u64,
+        ..
+    };
+    let inter_base: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        empty_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let inter_opt: |emitter|::EmittedNativeImage = emit_image_with_selections(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        peep_sel,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(inter_base.admitted && inter_opt.admitted && inter_base.text_byte_length >= 5u64 && inter_opt.text_byte_length == inter_base.text_byte_length - 5u64);
+}
