@@ -976,7 +976,7 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
                     expected
                         .projected_qualifications
                         .iter()
-                        .all(|row| row.path == path)
+                        .all(|row| row.path.as_ref() == path.as_slice())
                 });
             let supported = |carrier, whole: &[_], projected: &[_]| {
                 projected.is_empty()

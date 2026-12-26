@@ -129,7 +129,7 @@ fn parameter_has_backing_grant(
                 .additional_input_qualifications
                 .iter()
                 .any(|qualification| {
-                    qualification.path.as_slice() == region_path.as_slice()
+                    qualification.path.as_ref() == region_path.as_slice()
                         && qualification.domain == granted
                 })
     } else {

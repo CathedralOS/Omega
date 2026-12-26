@@ -281,7 +281,7 @@ pub(crate) fn validate_establish_scalar_array(
                 result
                     .projected_qualifications
                     .iter()
-                    .all(|row| row.path == path)
+                    .all(|row| row.path.as_ref() == path.as_slice())
             })
         {
             return malformed("scalar array membership must select every primitive leaf");
