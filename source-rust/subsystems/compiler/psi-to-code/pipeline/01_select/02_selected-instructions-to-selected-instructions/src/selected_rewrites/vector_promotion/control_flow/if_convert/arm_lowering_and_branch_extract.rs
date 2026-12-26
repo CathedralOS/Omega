@@ -314,24 +314,19 @@ pub(super) fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor
         .all(|sb| matches!(sb.transport, SelectedStructuralTransport::Unused))
 }
 
-pub(super) fn flags_live_on_entry_by_index<'a>(
+pub(super) fn compute_flags_live_on_entry(
     blocks: &selected_instructions::SelectedBlocks,
     index_by_id: &DenseIdMap<SelectedBlockId, usize>,
     flag_units: &[register_model::RegisterUnitId],
-    scratch: &'a mut FlagLivenessScratch,
-) -> &'a [bool] {
-    let block_count = blocks.len();
-    scratch.live_in.clear();
-    scratch.live_in.resize(block_count, false);
-    if flag_units.is_empty() || block_count == 0 {
-        return &scratch.live_in;
+    block_states: &mut [BlockIfConvertState],
+) {
+    if flag_units.is_empty() || blocks.is_empty() {
+        return;
     }
     let touches_flags = |units: &[register_model::RegisterUnitId]| {
         units.iter().any(|unit| flag_units.contains(unit))
     };
-    scratch.passes.clear();
-    scratch.passes.resize(block_count, false);
-    scratch.pending.clear();
+    let mut pending: Vec<usize> = Vec::new();
     for (block_index, block) in blocks.iter().enumerate() {
         let mut reads_before_write = false;
         let mut block_passes = true;
@@ -358,63 +353,55 @@ pub(super) fn flags_live_on_entry_by_index<'a>(
             reads_before_write = true;
             block_passes = false;
         }
-        scratch.live_in[block_index] = reads_before_write;
-        scratch.passes[block_index] = block_passes;
+        block_states[block_index].set_flags_live_in(reads_before_write);
+        block_states[block_index].set_passes_flags(block_passes);
         if reads_before_write {
-            scratch.pending.push(block_index);
+            pending.push(block_index);
         }
     }
-    if !scratch.pending.is_empty() {
-        // Flat 2-vec CSR predecessor graph (zero per-block heap Vecs).
-        scratch.pred_counts.clear();
-        scratch.pred_counts.resize(block_count, 0);
+    if !pending.is_empty() {
+        // Build flat CSR predecessor edges directly using `flag_pred_start`/`flag_pred_end`.
         for (block_index, block) in blocks.iter().enumerate() {
-            if !scratch.passes[block_index] {
+            if !block_states[block_index].passes_flags() {
                 continue;
             }
             for succ in terminator_successors(&block.terminator) {
                 if let Some(&target) = index_by_id.get(&succ.block) {
-                    scratch.pred_counts[target] += 1;
+                    block_states[target].flag_pred_end += 1;
                 }
             }
         }
-        scratch.pred_offsets.clear();
-        scratch.pred_offsets.reserve(block_count + 1);
-        let mut total = 0usize;
-        for &count in &scratch.pred_counts {
-            scratch.pred_offsets.push(total);
+        let mut total = 0u32;
+        for state in block_states.iter_mut() {
+            let count = state.flag_pred_end;
+            state.flag_pred_start = total;
+            state.flag_pred_end = total;
             total += count;
         }
-        scratch.pred_offsets.push(total);
-        scratch.pred_sources.clear();
-        scratch.pred_sources.resize(total, 0);
-        scratch
-            .pred_counts
-            .copy_from_slice(&scratch.pred_offsets[..block_count]);
+        let mut pred_sources = vec![0usize; total as usize];
         for (block_index, block) in blocks.iter().enumerate() {
-            if !scratch.passes[block_index] {
+            if !block_states[block_index].passes_flags() {
                 continue;
             }
             for succ in terminator_successors(&block.terminator) {
                 if let Some(&target) = index_by_id.get(&succ.block) {
-                    let slot = scratch.pred_counts[target];
-                    scratch.pred_sources[slot] = block_index;
-                    scratch.pred_counts[target] = slot + 1;
+                    let slot = block_states[target].flag_pred_end as usize;
+                    pred_sources[slot] = block_index;
+                    block_states[target].flag_pred_end += 1;
                 }
             }
         }
-        while let Some(block_index) = scratch.pending.pop() {
-            let start = scratch.pred_offsets[block_index];
-            let end = scratch.pred_offsets[block_index + 1];
-            for &pred in &scratch.pred_sources[start..end] {
-                if !scratch.live_in[pred] {
-                    scratch.live_in[pred] = true;
-                    scratch.pending.push(pred);
+        while let Some(block_index) = pending.pop() {
+            let start = block_states[block_index].flag_pred_start as usize;
+            let end = block_states[block_index].flag_pred_end as usize;
+            for &pred in &pred_sources[start..end] {
+                if !block_states[pred].is_flags_live_in() {
+                    block_states[pred].set_flags_live_in(true);
+                    pending.push(pred);
                 }
             }
         }
     }
-    &scratch.live_in
 }
 
 pub(super) fn work_units(work: &[operation_evidence::provenance::WorkSettlement]) -> u64 {
@@ -1250,7 +1237,7 @@ pub(super) fn follow_arm_chain_endpoint(
     entry_idx: usize,
     blocks: &selected_instructions::SelectedBlocks,
     index_by_id: &DenseIdMap<SelectedBlockId, usize>,
-    pred_counts: &[usize],
+    block_states: &[BlockIfConvertState],
     block_has_params: &DenseIdSet<SelectedBlockId>,
 ) -> Option<(usize, bool)> {
     let mut cur_edge = start_edge;
@@ -1261,7 +1248,7 @@ pub(super) fn follow_arm_chain_endpoint(
     for visited_len in 0..MAX_ARM_CHAIN_LEN {
         if cur_idx == entry_idx
             || cur_idx == header_idx
-            || pred_counts[cur_idx] != 1
+            || block_states[cur_idx].pred_count != 1
             || !bindings_all_unused(&cur_edge.bindings)
             || block_has_params.contains(&blocks[cur_idx].id)
             || visited[..visited_len].contains(&cur_idx)
@@ -1302,10 +1289,8 @@ pub(super) fn follow_arm_chain<'a>(
     entry_idx: usize,
     blocks: &'a selected_instructions::SelectedBlocks,
     index_by_id: &DenseIdMap<SelectedBlockId, usize>,
-    pred_counts: &[usize],
+    block_states: &[BlockIfConvertState],
     block_has_params: &DenseIdSet<SelectedBlockId>,
-    removed: &[bool],
-    touched: &[bool],
 ) -> Option<(
     usize,
     &'a selected_instructions::SelectedSuccessor,
@@ -1315,11 +1300,12 @@ pub(super) fn follow_arm_chain<'a>(
     let mut cur_idx = *index_by_id.get(&cur_edge.block)?;
     let mut chain = ArmChain::new();
     for _ in 0..MAX_ARM_CHAIN_LEN {
+        let state = block_states[cur_idx];
         if cur_idx == entry_idx
             || cur_idx == header_idx
-            || removed[cur_idx]
-            || touched[cur_idx]
-            || pred_counts[cur_idx] != 1
+            || state.is_removed()
+            || state.is_touched()
+            || state.pred_count != 1
             || !bindings_all_unused(&cur_edge.bindings)
             || block_has_params.contains(&blocks[cur_idx].id)
             || chain.contains(&cur_idx)
