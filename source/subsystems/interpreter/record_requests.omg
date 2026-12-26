@@ -119,6 +119,7 @@ public data Pending [copy] {
 // A suspended invocation owns a single unanswered call. The serial
 // advances across re-initializations of this interpreter workspace.
 public data Waiting {
+    process_stream: bool8;
     serial: u64;
     call: Pending;
     summary: |mi|::ModuleSummary;

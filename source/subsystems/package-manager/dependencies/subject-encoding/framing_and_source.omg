@@ -1,1077 +1,186 @@
-// 1:1 Omega port of `dependencies/graph/subject/encoding/{framing.rs, source.rs}`:
-// - `BoundedEncoder`: canonical LE byte framing with doubling reservation & monotone budget accounting
-// - `encode_package_key` / `encode_source_lineage` / `encode_resolution` / `encode_source_identity`
-//   matching exact Rust wire tags and single-pass lineage validation
+// Canonical binary fields over the recovered text pool. Counting and hashing use
+// the same writes. A failed pass never publishes its partial digest.
+use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {package_manager_subject_text_framing}/source_closure_wire.omg as wire;
 
-public const ENC_OK: u64 = 0u64;
-public const ENC_ERR_RECORD_OR_BUDGET: u64 = 1u64;
-public const ENC_ERR_FIELD_LIMIT: u64 = 2u64;
-public const ENC_ERR_COUNT_RANGE: u64 = 3u64;
-public const ENC_ERR_IDENTITY_BOUNDS: u64 = 4u64;
-public const ENC_ERR_NON_UTF8: u64 = 5u64;
-public const ENC_ERR_INVALID_TAG: u64 = 6u64;
-
-// Lineage wire tags (exact match to encoding/source.rs)
-public const TAG_LIN_GITHUB: u8 = 0u8;
-public const TAG_LIN_GITLAB: u8 = 1u8;
-public const TAG_LIN_GIT: u8 = 2u8;
-public const TAG_LIN_WORKSPACE: u8 = 3u8;
-public const TAG_LIN_EXTERNAL_LOCAL: u8 = 4u8;
-public const TAG_LIN_BUNDLED: u8 = 5u8;
-
-// Git transport wire tags
-public const TAG_TRANSPORT_HTTPS: u8 = 0u8;
-public const TAG_TRANSPORT_SSH_URL: u8 = 1u8;
-public const TAG_TRANSPORT_SCP_LIKE: u8 = 2u8;
-
-// Resolution wire tags (exact match to encoding/source.rs)
-public const TAG_RES_GIT: u8 = 0u8;
-public const TAG_RES_WORKSPACE: u8 = 1u8;
-public const TAG_RES_EXTERNAL_LOCAL: u8 = 2u8;
-public const TAG_RES_BUNDLED: u8 = 3u8;
-
-public data SliceEncoder [copy] {
-    len: u64;
+public data Encoder {
+    length: u64;
     maximum: u64;
-    budget_used: u64;
-    budget_max: u64;
-    counting: bool8;
     failed: bool8;
-    lineage_validations: u64;
+    hashing: bool8;
+    hasher: |blake3|::Hasher;
 }
 
-public machine slice_encoder_new(
-    maximum: u64,
-    budget_max: u64
-) -> SliceEncoder {
-    SliceEncoder {
-        len: 0u64,
-        maximum: maximum,
-        budget_used: 0u64,
-        budget_max: budget_max,
-        counting: false,
-        failed: false,
-        lineage_validations: 0u64
-    }
-}
-
-public machine slice_encoder_push_bytes(
-    encoder: @mutable SliceEncoder,
-    output: @mutable [u8],
-    bytes: @[u8]
-) -> bool8 {
-    transition encoder.failed {
-        true -> false,
-        false -> {
-            let start: u64 = encoder.len;
-            let used: u64 = encoder.budget_used;
-            let max_limit: u64 = match encoder.maximum <= output.length {
-                true -> encoder.maximum,
-                false -> output.length
-            };
-            let budget_max: u64 = encoder.budget_max;
-            transition start > max_limit || bytes.length > max_limit - start || start > output.length || bytes.length > output.length - start
-                    || used > budget_max || bytes.length > budget_max - used {
-                true -> {
-                    encoder.failed = true;
-                    false
-                },
-                false -> {
-                    transition encoder.counting {
-                        true -> {
-                            encoder.len = start + bytes.length;
-                            encoder.budget_used = used + bytes.length;
-                            true
-                        },
-                        false -> {
-                            copy_into(output, start, bytes, 0u64);
-                            encoder.len = start + bytes.length;
-                            encoder.budget_used = used + bytes.length;
-                            true
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine copy_into(
-        destination: @mutable [u8],
-        start: u64,
-        source: @[u8],
-        index: u64
-    )
-        requires start <= destination.length && source.length <= destination.length - start && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
-            false -> {},
-            true -> {
-                destination[start + index] = source[index];
-                copy_into(destination, start, source, index + 1u64)
-            }
-        }
-    }
-}
-
-public data BoundedEncoder [copy] {
-    buf: [u8; 256];
-    len: u64;
-    reserved: u64;
-    maximum: u64;
-    budget_used: u64;
-    budget_max: u64;
-    counting: bool8;
-    failed: bool8;
-    lineage_validations: u64;
-}
-
-public data EncSourceLineage [copy] {
-    tag: u8;
-    transport: u8;
-    has_user: bool8;
-    has_port: bool8;
-    port: u16;
-    utf8_valid: bool8;
-    digest: [u8; 32];
-    seg0_len: u64;
-    seg0_fill: u8;
-    seg1_len: u64;
-    seg1_fill: u8;
-    seg2_len: u64;
-    seg2_fill: u8;
-}
-
-public data EncPackageKey [copy] {
-    name_len: u64;
-    name_fill: u8;
-    lineage: EncSourceLineage;
-}
-
-public data EncResolution [copy] {
-    tag: u8;
-    git_hex_len: u64;
-    commit_fill: u8;
-    tree_fill: u8;
-    content: [u8; 32];
-}
-
-public data EncSourceIdentity [copy] {
-    key: EncPackageKey;
-    resolution: EncResolution;
-}
-
-public machine encoder_new(
-    maximum: u64,
-    budget_max: u64
-) -> BoundedEncoder {
-    let clamped_max: u64 = min_u64(maximum, 256u64);
-    BoundedEncoder {
-        buf: [
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 0u64,
-        reserved: 0u64,
-        maximum: clamped_max,
-        budget_used: 0u64,
-        budget_max: budget_max,
-        counting: false,
-        failed: false,
-        lineage_validations: 0u64
-    }
-}
-
-// Mirrors `encoding/framing.rs::Encoder::counting` for zero-allocation limit checks.
-public machine encoder_counting(
+public machine counting(
     maximum: u64
-) -> BoundedEncoder {
-    let base: BoundedEncoder = encoder_new(maximum, 0u64);
-    BoundedEncoder {
-        buf: base.buf,
-        len: 0u64,
-        reserved: 0u64,
-        maximum: base.maximum,
-        budget_used: 0u64,
-        budget_max: 0u64,
-        counting: true,
-        failed: false,
-        lineage_validations: 0u64
-    }
+) -> Encoder {
+    Encoder { length: 0u64, maximum: maximum, failed: false, hashing: false, hasher: |blake3|::init() }
 }
 
-machine min_u64(
-    left: u64,
-    right: u64
-) -> u64
-    ensures result <= left, result <= right {
-    transition (left <= right) {
-        true -> {
-            left
-        },
-        false -> {
-            right
-        }
-    }
-}
-
-machine max_u64(
-    left: u64,
-    right: u64
-) -> u64 {
-    transition (left >= right) {
-        true -> {
-            left
-        },
-        false -> {
-            right
-        }
-    }
-}
-
-public machine encoder_snapshot(
-    enc: @BoundedEncoder
-) -> BoundedEncoder {
-    BoundedEncoder {
-        buf: enc.buf,
-        len: enc.len,
-        reserved: enc.reserved,
-        maximum: enc.maximum,
-        budget_used: enc.budget_used,
-        budget_max: enc.budget_max,
-        counting: enc.counting,
-        failed: enc.failed,
-        lineage_validations: enc.lineage_validations
-    }
-}
-
-public machine encoder_commit(
-    destination: @mutable BoundedEncoder,
-    source: @BoundedEncoder
-) {
-    destination.buf = source.buf;
-    destination.len = source.len;
-    destination.reserved = source.reserved;
-    destination.maximum = source.maximum;
-    destination.budget_used = source.budget_used;
-    destination.budget_max = source.budget_max;
-    destination.counting = source.counting;
-    destination.failed = source.failed;
-    destination.lineage_validations = source.lineage_validations;
-}
-
-public machine encoder_finish_tx(
-    enc: @mutable BoundedEncoder,
-    work: @BoundedEncoder,
-    rc: u64
-) -> u64 {
-    transition (rc == ENC_OK) {
-        true -> {
-            encoder_commit(enc, work);
-            ENC_OK
-        },
-        false -> {
-            transition (rc == ENC_ERR_RECORD_OR_BUDGET) {
-                true -> {
-                    enc.failed = true;
-                    ENC_ERR_RECORD_OR_BUDGET
-                },
-                false -> rc
-            }
-        }
-    }
-}
-
-public machine encoder_scratch(
-    enc: @mutable BoundedEncoder,
-    bytes: u64
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            transition (enc.counting) {
-                true -> ENC_OK,
-                false -> {
-                    let used: u64 = enc.budget_used;
-                    let max_b: u64 = enc.budget_max;
-                    transition (used <= max_b && bytes <= max_b - used) {
-                        true -> {
-                            enc.budget_used = used + bytes;
-                            ENC_OK
-                        },
-                        false -> {
-                            enc.failed = true;
-                            ENC_ERR_RECORD_OR_BUDGET
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine encoder_check(
-    enc: @mutable BoundedEncoder
-) -> u64 {
-    transition (enc.failed) {
-        true -> {
-            ENC_ERR_RECORD_OR_BUDGET
-        },
-        false -> {
-            ENC_OK
-        }
-    }
-}
-
-machine ensure_capacity(
-    enc: @mutable BoundedEncoder,
-    required: u64
+machine reserve(
+    enc: @mutable Encoder,
+    size: u64
 ) -> bool8 {
-    let max_b: u64 = enc.maximum;
-    let outcome: u64 = enc.reserved;
-    transition (required <= max_b && required <= 256u64) {
+    match enc.failed || enc.length > enc.maximum || size > enc.maximum - enc.length {
         true -> {
-            transition (required > outcome) {
-                true -> {
-                    let doubled: u64 = outcome * 2u64;
-                    let target_cap: u64 = min_u64(max_u64(doubled, required), max_b);
-                    transition (target_cap >= outcome) {
-                        true -> {
-                            let delta: u64 = target_cap - outcome;
-                            let sc: u64 = encoder_scratch(enc, delta);
-                            transition (sc == ENC_OK) {
-                                true -> {
-                                    enc.reserved = target_cap;
-                                    true
-                                },
-                                false -> {
-                                    enc.failed = true;
-                                    false
-                                }
-                            }
-                        },
-                        false -> {
-                            enc.failed = true;
-                            false
-                        }
-                    }
-                },
-                false -> {
-                    true
-                }
-            }
-        },
-        false -> {
             enc.failed = true;
             false
-        }
-    }
-}
-
-machine write_fill_loop(
-    enc: @mutable BoundedEncoder,
-    start: u64,
-    index: u64,
-    count: u64,
-    fill: u8
-) -> u64
-    requires index <= count
-    requires count <= 256u64
-    terminates by count - index {
-    transition (index < count && start <= 256u64 && index < 256u64) {
-        true -> {
-            let slot: u64 = start + index;
-            transition (slot < 256u64) {
-                true -> {
-                    enc.buf[slot] = fill;
-                    write_fill_loop(enc, start, index + 1u64, count, fill)
-                },
-                false -> {
-                    0u64
-                }
-            }
         },
         false -> {
-            0u64
+            enc.length = enc.length + size;
+            enc.hashing
         }
     }
 }
 
-machine write_bytes_loop(
-    enc: @mutable BoundedEncoder,
-    start: u64,
-    index: u64,
-    bytes: @[u8]
-) -> u64
-    requires index <= bytes.length
-    requires bytes.length <= 256u64
-    terminates by bytes.length - index {
-    transition (index < bytes.length && start <= 256u64 && index < 256u64) {
-        true -> {
-            let slot: u64 = start + index;
-            transition (slot < 256u64) {
-                true -> {
-                    enc.buf[slot] = bytes[index];
-                    write_bytes_loop(enc, start, index + 1u64, bytes)
-                },
-                false -> 0u64
-            }
-        },
-        false -> 0u64
-    }
-}
-
-public machine encoder_fixed_bytes(
-    enc: @mutable BoundedEncoder,
-    bytes: @[u8]
-) -> u64 {
-    transition (enc.failed || bytes.length == 0u64) {
-        true -> encoder_check(enc),
-        false -> {
-            let cur_len: u64 = enc.len;
-            transition (cur_len <= 256u64 && bytes.length <= 256u64 - cur_len) {
-                false -> {
-                    enc.failed = true;
-                    ENC_ERR_RECORD_OR_BUDGET
-                },
-                true -> {
-                    let req: u64 = cur_len + bytes.length;
-                    transition (enc.counting) {
-                        true -> {
-                            transition (req <= enc.maximum) {
-                                true -> {
-                                    enc.len = req;
-                                    ENC_OK
-                                },
-                                false -> {
-                                    enc.failed = true;
-                                    ENC_ERR_RECORD_OR_BUDGET
-                                }
-                            }
-                        },
-                        false -> {
-                            let ok: bool8 = ensure_capacity(enc, req);
-                            transition (ok) {
-                                true -> {
-                                    _ = write_bytes_loop(enc, cur_len, 0u64, bytes);
-                                    enc.len = req;
-                                    ENC_OK
-                                },
-                                false -> ENC_ERR_RECORD_OR_BUDGET
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine encoder_fixed_fill(
-    enc: @mutable BoundedEncoder,
-    count: u64,
-    fill: u8
-) -> u64 {
-    transition (enc.failed || count == 0u64) {
-        true -> {
-            encoder_check(enc)
-        },
-        false -> {
-            let cur_len: u64 = enc.len;
-            transition (cur_len <= 256u64 && count <= 256u64 - cur_len) {
-                true -> {
-                    let req: u64 = cur_len + count;
-                    transition (enc.counting) {
-                        true -> {
-                            transition (req <= enc.maximum) {
-                                true -> {
-                                    enc.len = req;
-                                    ENC_OK
-                                },
-                                false -> {
-                                    enc.failed = true;
-                                    ENC_ERR_RECORD_OR_BUDGET
-                                }
-                            }
-                        },
-                        false -> {
-                            let ok: bool8 = ensure_capacity(enc, req);
-                            transition (ok) {
-                                true -> {
-                                    _ = write_fill_loop(enc, cur_len, 0u64, count, fill);
-                                    enc.len = req;
-                                    ENC_OK
-                                },
-                                false -> {
-                                    ENC_ERR_RECORD_OR_BUDGET
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    enc.failed = true;
-                    ENC_ERR_RECORD_OR_BUDGET
-                }
-            }
-        }
-    }
-}
-
-public machine encoder_byte(
-    enc: @mutable BoundedEncoder,
-    value: u8
-) -> u64 {
-    encoder_fixed_fill(enc, 1u64, value)
-}
-
-machine encoder_u16_le_inner(
-    enc: @mutable BoundedEncoder,
-    value: u16
-) -> u64 {
-    let b0: u8 = (value & 255u16) as u8;
-    let b1: u8 = ((value >> 8u16) & 255u16) as u8;
-    let first_value: u64 = encoder_byte(enc, b0);
-    transition (first_value != ENC_OK) {
-        true -> first_value,
-        false -> encoder_byte(enc, b1)
-    }
-}
-
-public machine encoder_u16_le(
-    enc: @mutable BoundedEncoder,
-    value: u16
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            mutable work: BoundedEncoder = encoder_snapshot(enc);
-            let rc: u64 = encoder_u16_le_inner(@mutable work, value);
-            encoder_finish_tx(enc, @work, rc)
-        }
-    }
-}
-
-machine encoder_u32_le_inner(
-    enc: @mutable BoundedEncoder,
-    value: u32
-) -> u64 {
-    let b0: u8 = (value & 255u32) as u8;
-    let b1: u8 = ((value >> 8u32) & 255u32) as u8;
-    let b2: u8 = ((value >> 16u32) & 255u32) as u8;
-    let b3: u8 = ((value >> 24u32) & 255u32) as u8;
-    let first_value: u64 = encoder_byte(enc, b0);
-    transition (first_value != ENC_OK) {
-        true -> first_value,
-        false -> {
-            let second_value: u64 = encoder_byte(enc, b1);
-            transition (second_value != ENC_OK) {
-                true -> second_value,
-                false -> {
-                    let r2: u64 = encoder_byte(enc, b2);
-                    transition (r2 != ENC_OK) {
-                        true -> r2,
-                        false -> encoder_byte(enc, b3)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine encoder_u32_le(
-    enc: @mutable BoundedEncoder,
-    value: u32
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            mutable work: BoundedEncoder = encoder_snapshot(enc);
-            let rc: u64 = encoder_u32_le_inner(@mutable work, value);
-            encoder_finish_tx(enc, @work, rc)
-        }
-    }
-}
-
-public machine encoder_count(
-    enc: @mutable BoundedEncoder,
-    value: u64
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            transition (value <= 4294967295u64) {
-                true -> encoder_u32_le(enc, value as u32),
-                false -> ENC_ERR_COUNT_RANGE
-            }
-        }
-    }
-}
-
-machine encoder_bytes_bounded_inner(
-    enc: @mutable BoundedEncoder,
-    byte_len: u64,
-    fill: u8,
-    maximum_bytes: u64
-) -> u64 {
-    transition (byte_len > maximum_bytes) {
-        true -> ENC_ERR_FIELD_LIMIT,
-        false -> {
-            transition (byte_len > 4294967295u64) {
-                true -> ENC_ERR_COUNT_RANGE,
-                false -> {
-                    let c_res: u64 = encoder_u32_le_inner(enc, byte_len as u32);
-                    transition (c_res != ENC_OK) {
-                        true -> c_res,
-                        false -> {
-                            transition (byte_len > 0u64) {
-                                true -> encoder_fixed_fill(enc, byte_len, fill),
-                                false -> encoder_check(enc)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine encoder_bytes_bounded(
-    enc: @mutable BoundedEncoder,
-    byte_len: u64,
-    fill: u8,
-    maximum_bytes: u64
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            mutable work: BoundedEncoder = encoder_snapshot(enc);
-            let rc: u64 = encoder_bytes_bounded_inner(@mutable work, byte_len, fill, maximum_bytes);
-            encoder_finish_tx(enc, @work, rc)
-        }
-    }
-}
-
-machine check_id_len(
-    length: u64,
-    max_id: u64
-) -> u64 {
-    transition (length == 0u64 || length > max_id) {
-        true -> {
-            ENC_ERR_IDENTITY_BOUNDS
-        },
-        false -> {
-            ENC_OK
-        }
-    }
-}
-
-machine bump_lineage_validations(
-    enc: @mutable BoundedEncoder
+public machine fixed(
+    enc: @mutable Encoder,
+    value: @[u8]
 ) {
-    let cur_v: u64 = enc.lineage_validations;
-    transition (cur_v < 1000000u64) {
-        true -> {
-            enc.lineage_validations = cur_v + 1u64;
-        },
+    transition reserve(enc, value.length) {
+        true -> |blake3|::update_slice(@mutable enc.hasher, value),
         false -> {}
     }
 }
 
-machine validate_lineage_once(
-    enc: @mutable BoundedEncoder,
-    lineage: EncSourceLineage,
-    max_id: u64
-) -> u64 {
-    bump_lineage_validations(enc);
-    let target: u8 = lineage.tag;
-    transition (target == TAG_LIN_GITHUB) {
+public machine byte(
+    enc: @mutable Encoder,
+    value: u8
+) {
+    transition reserve(enc, 1u64) {
+        true -> |blake3|::update_byte(@mutable enc.hasher, value),
+        false -> {}
+    }
+}
+
+public machine short(
+    enc: @mutable Encoder,
+    value: u16
+) {
+    byte(enc, (value & 255u16) as u8);
+    byte(enc, (value >> 8u16) as u8);
+}
+
+public machine count(
+    enc: @mutable Encoder,
+    value: u64
+) {
+    transition value > 4294967295u64 {
+        true -> { enc.failed = true; },
+        false -> {
+            mutable field: [u8; 4];
+            |bytes|::store_u32_le(@mutable field[..], 0u64, value as u32);
+            fixed(enc, @field[..]);
+        }
+    }
+}
+
+public machine field(
+    enc: @mutable Encoder,
+    pool: @[u8],
+    span: |wire|::WireSpan
+) {
+    transition span.offset > pool.length || span.length > pool.length - span.offset {
+        true -> { enc.failed = true; },
+        false -> {
+            count(enc, span.length);
+            fixed(enc, @pool[span.offset..span.offset + span.length]);
+        }
+    }
+}
+
+public machine optional(
+    enc: @mutable Encoder,
+    pool: @[u8],
+    present: bool8,
+    span: |wire|::WireSpan
+) {
+    transition present {
         true -> {
-            let first_value: u64 = check_id_len(lineage.seg0_len, max_id);
-            transition (first_value != ENC_OK) {
-                true -> {
-                    first_value
-                },
-                false -> {
-                    check_id_len(lineage.seg1_len, max_id)
-                }
-            }
+            byte(enc, 1u8);
+            field(enc, pool, span);
         },
-        false -> {
-            transition (target == TAG_LIN_GITLAB) {
-                true -> {
-                    check_id_len(lineage.seg0_len, max_id)
-                },
-                false -> {
-                    transition (target == TAG_LIN_GIT) {
-                        true -> {
-                            transition (lineage.transport > TAG_TRANSPORT_SCP_LIKE || (lineage.transport == TAG_TRANSPORT_SCP_LIKE && lineage.has_port)) {
-                                true -> {
-                                    ENC_ERR_INVALID_TAG
-                                },
-                                false -> {
-                                    let ru: u64 = validate_opt_user(lineage.has_user, lineage.seg0_len, max_id);
-                                    transition (ru != ENC_OK) {
-                                        true -> {
-                                            ru
-                                        },
-                                        false -> {
-                                            let rh: u64 = check_id_len(lineage.seg1_len, max_id);
-                                            transition (rh != ENC_OK) {
-                                                true -> {
-                                                    rh
-                                                },
-                                                false -> {
-                                                    check_id_len(lineage.seg2_len, max_id)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition (target == TAG_LIN_EXTERNAL_LOCAL) {
-                                true -> {
-                                    transition (lineage.utf8_valid) {
-                                        true -> {
-                                            check_id_len(lineage.seg0_len, max_id)
-                                        },
-                                        false -> {
-                                            ENC_ERR_NON_UTF8
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition (target == TAG_LIN_WORKSPACE || target == TAG_LIN_BUNDLED) {
-                                        true -> {
-                                            check_id_len(lineage.seg0_len, max_id)
-                                        },
-                                        false -> {
-                                            ENC_ERR_INVALID_TAG
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        false -> byte(enc, 0u8)
     }
 }
 
-machine validate_opt_user(
-    has_user: bool8,
-    length: u64,
-    max_id: u64
-) -> u64 {
-    transition (has_user) {
-        true -> {
-            check_id_len(length, max_id)
+public machine lineage(
+    enc: @mutable Encoder,
+    pool: @[u8],
+    source: @|wire|::WireLineage
+) {
+    transition {
+        source.kind == |wire|::LINEAGE_GITHUB -> {
+            byte(enc, 0u8);
+            field(enc, pool, source.field_a);
+            field(enc, pool, source.field_b);
         },
-        false -> {
-            ENC_OK
-        }
-    }
-}
-
-machine encode_source_lineage_validated(
-    enc: @mutable BoundedEncoder,
-    lineage: EncSourceLineage,
-    max_id: u64
-) -> u64 {
-    let target: u8 = lineage.tag;
-    transition (target == TAG_LIN_GITHUB) {
-        true -> {
-            _ = encoder_byte(enc, TAG_LIN_GITHUB);
-            let first_value: u64 = encoder_bytes_bounded(enc, lineage.seg0_len, lineage.seg0_fill, max_id);
-            transition (first_value != ENC_OK) {
-                true -> {
-                    first_value
-                },
-                false -> {
-                    encoder_bytes_bounded(enc, lineage.seg1_len, lineage.seg1_fill, max_id)
-                }
-            }
+        source.kind == |wire|::LINEAGE_GITLAB -> {
+            byte(enc, 1u8);
+            field(enc, pool, source.field_a);
         },
-        false -> {
-            transition (target == TAG_LIN_GITLAB) {
-                true -> {
-                    _ = encoder_byte(enc, TAG_LIN_GITLAB);
-                    encoder_bytes_bounded(enc, lineage.seg0_len, lineage.seg0_fill, max_id)
-                },
-                false -> {
-                    transition (target == TAG_LIN_GIT) {
-                        true -> {
-                            _ = encoder_byte(enc, TAG_LIN_GIT);
-                            _ = encoder_byte(enc, lineage.transport);
-                            let ru: u64 = encode_git_user(enc, lineage.has_user, lineage.seg0_len, lineage.seg0_fill, max_id);
-                            transition (ru != ENC_OK) {
-                                true -> {
-                                    ru
-                                },
-                                false -> {
-                                    let rh: u64 = encoder_bytes_bounded(enc, lineage.seg1_len, lineage.seg1_fill, max_id);
-                                    transition (rh != ENC_OK) {
-                                        true -> {
-                                            rh
-                                        },
-                                        false -> {
-                                            _ = encode_git_port(enc, lineage.has_port, lineage.port);
-                                            encoder_bytes_bounded(enc, lineage.seg2_len, lineage.seg2_fill, max_id)
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            // Bundled (5), Workspace (3), ExternalLocal (4): tag + 32-byte digest + bounded seg0
-                            _ = encoder_byte(enc, target);
-                            _ = encoder_fixed_bytes(enc, @lineage.digest[..]);
-                            encoder_bytes_bounded(enc, lineage.seg0_len, lineage.seg0_fill, max_id)
-                        }
-                    }
+        source.kind == |wire|::LINEAGE_GIT_HTTPS || source.kind == |wire|::LINEAGE_GIT_SSH || source.kind == |wire|::LINEAGE_GIT_SCP -> {
+            byte(enc, 2u8);
+            byte(enc, (source.kind - |wire|::LINEAGE_GIT_HTTPS) as u8);
+            optional(enc, pool, source.field_a.length != 0u64, source.field_a);
+            field(enc, pool, source.field_b);
+            match {
+                !source.has_port -> byte(enc, 0u8),
+                source.kind == |wire|::LINEAGE_GIT_SCP -> { enc.failed = true; },
+                _ -> {
+                    byte(enc, 1u8);
+                    short(enc, source.port);
                 }
-            }
-        }
-    }
-}
-
-machine encode_git_user(
-    enc: @mutable BoundedEncoder,
-    has_user: bool8,
-    length: u64,
-    fill: u8,
-    max_id: u64
-) -> u64 {
-    transition (has_user) {
-        true -> {
-            _ = encoder_byte(enc, 1u8);
-            encoder_bytes_bounded(enc, length, fill, max_id)
+            };
+            field(enc, pool, source.field_c);
         },
-        false -> {
-            encoder_byte(enc, 0u8)
-        }
-    }
-}
-
-machine encode_git_port(
-    enc: @mutable BoundedEncoder,
-    has_port: bool8,
-    port: u16
-) -> u64 {
-    transition (has_port) {
-        true -> {
-            _ = encoder_byte(enc, 1u8);
-            encoder_u16_le(enc, port)
+        source.kind == |wire|::LINEAGE_BUNDLED || source.kind == |wire|::LINEAGE_WORKSPACE || source.kind == |wire|::LINEAGE_EXTERNAL_LOCAL -> {
+            byte(enc, match {
+                source.kind == |wire|::LINEAGE_BUNDLED -> 5u8,
+                source.kind == |wire|::LINEAGE_WORKSPACE -> 3u8,
+                _ -> 4u8
+            });
+            fixed(enc, @source.digest[..]);
+            field(enc, pool, source.field_b);
         },
-        false -> {
-            encoder_byte(enc, 0u8)
-        }
+        _ -> { enc.failed = true; }
     }
 }
 
-machine encode_source_lineage_inner(
-    enc: @mutable BoundedEncoder,
-    lineage: EncSourceLineage,
-    max_id: u64
-) -> u64 {
-    let rv: u64 = validate_lineage_once(enc, lineage, max_id);
-    transition (rv != ENC_OK) {
-        true -> rv,
-        false -> encode_source_lineage_validated(enc, lineage, max_id)
-    }
+public machine key(
+    enc: @mutable Encoder,
+    pool: @[u8],
+    package: @|wire|::WirePackageKey
+) {
+    field(enc, pool, package.name);
+    lineage(enc, pool, @package.lineage);
 }
 
-public machine encode_source_lineage(
-    enc: @mutable BoundedEncoder,
-    lineage: EncSourceLineage,
-    max_id: u64
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            mutable work: BoundedEncoder = encoder_snapshot(enc);
-            let rc: u64 = encode_source_lineage_inner(@mutable work, lineage, max_id);
-            encoder_finish_tx(enc, @work, rc)
-        }
-    }
-}
-
-machine encode_package_key_inner(
-    enc: @mutable BoundedEncoder,
-    key: EncPackageKey,
-    max_id: u64
-) -> u64 {
-    let rn: u64 = check_id_len(key.name_len, max_id);
-    transition (rn != ENC_OK) {
-        true -> rn,
-        false -> {
-            let rl: u64 = validate_lineage_once(enc, key.lineage, max_id);
-            transition (rl != ENC_OK) {
-                true -> rl,
-                false -> {
-                    let rb: u64 = encoder_bytes_bounded_inner(enc, key.name_len, key.name_fill, max_id);
-                    transition (rb != ENC_OK) {
-                        true -> rb,
-                        false -> encode_source_lineage_validated(enc, key.lineage, max_id)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors backported Rust optimization: validates package name + lineage once,
-// then calls encode_source_lineage_validated directly without re-validating lineage.
-public machine encode_package_key(
-    enc: @mutable BoundedEncoder,
-    key: EncPackageKey,
-    max_id: u64
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            mutable work: BoundedEncoder = encoder_snapshot(enc);
-            let rc: u64 = encode_package_key_inner(@mutable work, key, max_id);
-            encoder_finish_tx(enc, @work, rc)
-        }
-    }
-}
-
-machine validate_resolution(
-    outcome: EncResolution
-) -> u64 {
-    let target: u8 = outcome.tag;
-    transition (target == TAG_RES_GIT) {
-        true -> {
-            transition (outcome.git_hex_len != 40u64 && outcome.git_hex_len != 64u64) {
-                true -> ENC_ERR_IDENTITY_BOUNDS,
-                false -> ENC_OK
-            }
-        },
-        false -> {
-            transition (target == TAG_RES_WORKSPACE || target == TAG_RES_EXTERNAL_LOCAL || target == TAG_RES_BUNDLED) {
-                true -> ENC_OK,
-                false -> ENC_ERR_INVALID_TAG
-            }
-        }
-    }
-}
-
-machine encode_resolution_inner(
-    enc: @mutable BoundedEncoder,
-    outcome: EncResolution
-) -> u64 {
-    let vr: u64 = validate_resolution(outcome);
-    transition (vr != ENC_OK) {
-        true -> vr,
-        false -> {
-            let target: u8 = outcome.tag;
-            transition (target == TAG_RES_GIT) {
-                true -> {
-                    let r_tag: u64 = encoder_byte(enc, TAG_RES_GIT);
-                    transition (r_tag != ENC_OK) {
-                        true -> r_tag,
-                        false -> {
-                            let s0: u64 = encoder_scratch(enc, outcome.git_hex_len);
-                            transition (s0 != ENC_OK) {
-                                true -> s0,
-                                false -> {
-                                    let b0: u64 = encoder_bytes_bounded_inner(enc, outcome.git_hex_len, outcome.commit_fill, 64u64);
-                                    transition (b0 != ENC_OK) {
-                                        true -> b0,
-                                        false -> {
-                                            let s1: u64 = encoder_scratch(enc, outcome.git_hex_len);
-                                            transition (s1 != ENC_OK) {
-                                                true -> s1,
-                                                false -> {
-                                                    let b1: u64 = encoder_bytes_bounded_inner(enc, outcome.git_hex_len, outcome.tree_fill, 64u64);
-                                                    transition (b1 != ENC_OK) {
-                                                        true -> b1,
-                                                        false -> encoder_fixed_bytes(enc, @outcome.content[..])
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    let r_tag: u64 = encoder_byte(enc, target);
-                    transition (r_tag != ENC_OK) {
-                        true -> r_tag,
-                        false -> encoder_fixed_bytes(enc, @outcome.content[..])
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine encode_resolution(
-    enc: @mutable BoundedEncoder,
-    outcome: EncResolution
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            mutable work: BoundedEncoder = encoder_snapshot(enc);
-            let rc: u64 = encode_resolution_inner(@mutable work, outcome);
-            encoder_finish_tx(enc, @work, rc)
-        }
-    }
-}
-
-machine lineage_matches_resolution(
-    lineage_tag: u8,
-    resolution_tag: u8
-) -> bool8 {
+public machine resolution(
+    enc: @mutable Encoder,
+    pool: @[u8],
+    resolved: @|wire|::WireResolution
+) {
     match {
-        lineage_tag == TAG_LIN_GITHUB || lineage_tag == TAG_LIN_GITLAB || lineage_tag == TAG_LIN_GIT -> resolution_tag == TAG_RES_GIT,
-        lineage_tag == TAG_LIN_WORKSPACE -> resolution_tag == TAG_RES_WORKSPACE,
-        lineage_tag == TAG_LIN_EXTERNAL_LOCAL -> resolution_tag == TAG_RES_EXTERNAL_LOCAL,
-        lineage_tag == TAG_LIN_BUNDLED -> resolution_tag == TAG_RES_BUNDLED,
-        _ -> false
-    }
+        resolved.kind == |wire|::RES_GIT -> {
+            byte(enc, 0u8);
+            field(enc, pool, resolved.commit_hex);
+            field(enc, pool, resolved.tree_hex);
+        },
+        resolved.kind == |wire|::RES_WORKSPACE -> byte(enc, 1u8),
+        resolved.kind == |wire|::RES_EXTERNAL_LOCAL -> byte(enc, 2u8),
+        resolved.kind == |wire|::RES_BUNDLED -> byte(enc, 3u8),
+        _ -> { enc.failed = true; }
+    };
+    fixed(enc, @resolved.content[..]);
 }
 
-public machine encode_source_identity(
-    enc: @mutable BoundedEncoder,
-    source: EncSourceIdentity,
-    max_id: u64
-) -> u64 {
-    transition (enc.failed) {
-        true -> ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            let vr: u64 = validate_resolution(source.resolution);
-            transition (vr != ENC_OK) {
-                true -> vr,
-                false -> {
-                    transition (!lineage_matches_resolution(source.key.lineage.tag, source.resolution.tag)) {
-                        true -> ENC_ERR_INVALID_TAG,
-                        false -> {
-                            mutable work: BoundedEncoder = encoder_snapshot(enc);
-                            let rk: u64 = encode_package_key_inner(@mutable work, source.key, max_id);
-                            let rc: u64 = match rk != ENC_OK {
-                                true -> rk,
-                                false -> encode_resolution_inner(@mutable work, source.resolution)
-                            };
-                            encoder_finish_tx(enc, @work, rc)
-                        }
-                    }
-                }
-            }
-        }
-    }
+public machine identity(
+    enc: @mutable Encoder,
+    pool: @[u8],
+    source: @|wire|::WireResolvedSource
+) {
+    key(enc, pool, @source.key);
+    resolution(enc, pool, @source.resolution);
 }

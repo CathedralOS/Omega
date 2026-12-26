@@ -11,6 +11,10 @@
 // `policy_membership`.
 // Mirrors `source-rust/subsystems/package-manager/lockfile/{lockfile.rs,validation.rs,publication/transaction.rs}`.
 
+use {compiler_build_model}/native_bindings.omg as native;
+use {omega_record_storage}/reader.omg as reader;
+use {omega_record_storage}/limits.omg as limits;
+use {pm_subject_encoding}/subject_encoding.omg as subject;
 use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
@@ -840,6 +844,8 @@ public const HOST_LOCK_PROJ_ERR_DUPLICATE_ROLE: u64 = 14u64;
 public const HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH: u64 = 15u64;
 public const HOST_LOCK_PROJ_ERR_CAPACITY: u64 = 16u64;
 
+public const HOST_LOCK_PROJ_ERR_NATIVE_BINDING: u64 = 18u64;
+
 const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 
 public data HostLockProviderProjectionResult [copy] {
@@ -850,6 +856,7 @@ public data HostLockProviderProjectionResult [copy] {
     total_acceptance_rows: u64;
     root_binding_count: u64;
     total_native_bytes: u64;
+    native_binding_count: u64;
     decision_count: u64;
 }
 
@@ -860,6 +867,7 @@ data ProviderProjectionState [copy] {
     acc_rows: u64;
     root_bindings: u64;
     native_used: u64;
+    native_count: u64;
 }
 
 data ProviderStepOutcome [copy] {
@@ -886,6 +894,7 @@ machine provider_proj_err(
         total_acceptance_rows: 0u64,
         root_binding_count: 0u64,
         total_native_bytes: 0u64,
+        native_binding_count: 0u64,
         decision_count: 0u64
     }
 }
@@ -1087,37 +1096,35 @@ machine slice_lock_span(
     @tail[0u64..length]
 }
 
-machine record_root_product_occurrence(
-    comp_binding_count: u64,
-    comp_bindings_scratch: @[|cw|::CanonicalBindingRecord],
-    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
-    state: ProviderProjectionState,
-    next_products: u64,
-    next_acc_rows: u64,
-    next_native: u64
-) -> ProviderStepOutcome
-    requires comp_binding_count <= comp_bindings_scratch.length {
-    match state.has_root {
-        true -> provider_step_err(HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE, 0u64, state),
-        false ->
-            match comp_binding_count <= root_bindings_out.length {
-                false -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
-                true -> {
-                    copy_bindings_loop(root_bindings_out, comp_bindings_scratch, comp_binding_count, 0u64);
-                    ProviderStepOutcome {
-                        status: HOST_LOCK_PROJ_OK,
-                        detail_code: 0u64,
-                        state: ProviderProjectionState {
-                            has_root: true,
-                            product_count: next_products,
-                            build_count: state.build_count,
-                            acc_rows: next_acc_rows,
-                            root_bindings: comp_binding_count,
-                            native_used: next_native
-                        }
-                    }
-                }
-            }
+// One compilation owns a complete record frame, including its shared object
+// table. Append views into the retained native bytes only after verifying
+// the frame against this occurrence's package and checked target.
+machine recover_native_bindings(
+    bytes: @[u8],
+    frame_offset: u64,
+    supplier: @[u8; 32],
+    target_id: u64,
+    budget: @mutable |ct|::CompBudget,
+    slots: @mutable [|reader|::SharedSlot],
+    rows: @mutable [|native|::Binding]
+) -> |native|::Recovery {
+    let target: @[u8] = |lfw|::target_profile_identity_bytes(target_id);
+    let prefix: @[u8] = "omega.target-profile.v1:";
+    match {
+        bytes.length == 0u64 -> |native|::Recovery { status: |limits|::status_ok(0u64), binding_count: 0u64 },
+        target.length <= prefix.length -> |native|::Recovery { status: |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, 0u64), binding_count: 0u64 },
+        _ -> {
+            mutable bounds: |limits|::RecordLimits = |limits|::record_limits_default();
+            bounds.bytes = bytes.length;
+            bounds.allocation = budget.remaining_owned_bytes;
+            bounds.elements = budget.remaining_elements;
+            let result: |native|::Recovery = |native|::recover(
+                bytes, frame_offset, supplier, @target[prefix.length..], @mutable bounds, slots, rows
+            );
+            budget.remaining_owned_bytes = bounds.allocation;
+            budget.remaining_elements = bounds.elements;
+            result
+        }
     }
 }
 
@@ -1125,58 +1132,39 @@ machine record_product_occurrence(
     is_root: bool8,
     package_index: u64,
     acc_row_count: u64,
-    comp_binding_count: u64,
-    comp_native_bytes: u64,
+    compilation: |cw|::CompilationRecoveryResult,
+    native_count: u64,
     comp_bindings_scratch: @[|cw|::CanonicalBindingRecord],
     root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
     product_present_out: @mutable [bool8],
     state: ProviderProjectionState
 ) -> ProviderStepOutcome
     requires package_index < product_present_out.length
-    requires comp_binding_count <= comp_bindings_scratch.length
     requires state.product_count < U64_MAX_VALUE {
-    let already_present: bool8 = product_present_out[package_index];
-    match already_present {
-        true ->
+    match {
+        is_root && (state.has_root || product_present_out[package_index]) -> provider_step_err(HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE, 0u64, state),
+        product_present_out[package_index] -> provider_step_err(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
+        state.acc_rows > U64_MAX_VALUE - acc_row_count || state.native_used > U64_MAX_VALUE - compilation.native_byte_count
+            || state.native_count > U64_MAX_VALUE - native_count -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+        is_root && (compilation.binding_count > root_bindings_out.length || compilation.binding_count > comp_bindings_scratch.length) ->
+            provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+        _ -> {
+            mutable next: ProviderProjectionState = state;
+            product_present_out[package_index] = true;
+            next.product_count = state.product_count + 1u64;
+            next.acc_rows = state.acc_rows + acc_row_count;
+            next.native_used = state.native_used + compilation.native_byte_count;
+            next.native_count = state.native_count + native_count;
             match is_root {
-                true -> provider_step_err(HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE, 0u64, state),
-                false -> provider_step_err(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state)
-            },
-        false ->
-            match state.acc_rows <= U64_MAX_VALUE - acc_row_count && state.native_used <= U64_MAX_VALUE - comp_native_bytes {
-                false -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
                 true -> {
-                    product_present_out[package_index] = true;
-                    let next_products: u64 = state.product_count + 1u64;
-                    let next_acc_rows: u64 = state.acc_rows + acc_row_count;
-                    let next_native: u64 = state.native_used + comp_native_bytes;
-                    match is_root {
-                        false ->
-                            ProviderStepOutcome {
-                                status: HOST_LOCK_PROJ_OK,
-                                detail_code: 0u64,
-                                state: ProviderProjectionState {
-                                    has_root: state.has_root,
-                                    product_count: next_products,
-                                    build_count: state.build_count,
-                                    acc_rows: next_acc_rows,
-                                    root_bindings: state.root_bindings,
-                                    native_used: next_native
-                                }
-                            },
-                        true ->
-                            record_root_product_occurrence(
-                                comp_binding_count,
-                                comp_bindings_scratch,
-                                root_bindings_out,
-                                state,
-                                next_products,
-                                next_acc_rows,
-                                next_native
-                            )
-                    }
-                }
-            }
+                    copy_bindings_loop(root_bindings_out, comp_bindings_scratch, compilation.binding_count, 0u64);
+                    next.has_root = true;
+                    next.root_bindings = compilation.binding_count;
+                },
+                false -> {}
+            };
+            ProviderStepOutcome { status: HOST_LOCK_PROJ_OK, detail_code: 0u64, state: next }
+        }
     }
 }
 
@@ -1196,6 +1184,8 @@ machine project_one_product_occurrence(
     root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
     comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
     native_out: @mutable [u8],
+    native_rows: @mutable [|native|::Binding],
+    shared_slots: @mutable [|reader|::SharedSlot],
     product_present_out: @mutable [bool8],
     state: ProviderProjectionState
 ) -> ProviderStepOutcome
@@ -1235,21 +1225,25 @@ machine project_one_product_occurrence(
                                 comp_perms_out,
                                 @mutable native_out[state.native_used..native_cap]
                             );
-                            match comp_res.status != |ct|::COMP_OK {
-                                true -> provider_step_err(HOST_LOCK_PROJ_ERR_CHILD_COMPILATION, comp_res.status, state),
-                                false -> {
+                            match {
+                                comp_res.status != |ct|::COMP_OK -> provider_step_err(HOST_LOCK_PROJ_ERR_CHILD_COMPILATION, comp_res.status, state),
+                                state.native_count > native_rows.length || comp_res.native_byte_count > native_cap - state.native_used ->
+                                    provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+                                _ -> {
+                                    let frame: @[u8] = @native_out[state.native_used..state.native_used + comp_res.native_byte_count];
+                                    let bindings: |native|::Recovery = recover_native_bindings(
+                                        frame, state.native_used, @package_digests[occ.package_index], target_id,
+                                        comp_budget, shared_slots, @mutable native_rows[state.native_count..]
+                                    );
                                     let is_root: bool8 = package_keys_equal(source_pool, packages[occ.package_index].source.key, header.root.selected.key);
-                                    record_product_occurrence(
-                                        is_root,
-                                        occ.package_index,
-                                        acc_res.row_count,
-                                        comp_res.binding_count,
-                                        comp_res.native_byte_count,
-                                        @comp_bindings_scratch[..],
-                                        root_bindings_out,
-                                        product_present_out,
-                                        state
-                                    )
+                                    match bindings.status.code {
+                                        |limits|::REC_OK -> record_product_occurrence(
+                                            is_root, occ.package_index, acc_res.row_count, comp_res, bindings.binding_count,
+                                            @comp_bindings_scratch[..], root_bindings_out, product_present_out, state
+                                        ),
+                                        |limits|::REC_ERR_BUFFER_CAP -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+                                        _ -> provider_step_err(HOST_LOCK_PROJ_ERR_NATIVE_BINDING, bindings.status.code as u64, state)
+                                    }
                                 }
                             }
                         }
@@ -1278,6 +1272,8 @@ machine project_occurrences_loop(
     root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
     comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
     native_out: @mutable [u8],
+    native_rows: @mutable [|native|::Binding],
+    shared_slots: @mutable [|reader|::SharedSlot],
     product_present_out: @mutable [bool8],
     occ_index: u64,
     state: ProviderProjectionState
@@ -1318,6 +1314,8 @@ machine project_occurrences_loop(
                                 root_bindings_out,
                                 comp_perms_out,
                                 native_out,
+                                native_rows,
+                                shared_slots,
                                 product_present_out,
                                 occ_index + 1u64,
                                 ProviderProjectionState {
@@ -1326,7 +1324,8 @@ machine project_occurrences_loop(
                                     build_count: state.build_count + 1u64,
                                     acc_rows: state.acc_rows,
                                     root_bindings: state.root_bindings,
-                                    native_used: state.native_used
+                                    native_used: state.native_used,
+                                    native_count: state.native_count
                                 }
                             ),
                         occ.purpose == |lfw|::PURPOSE_PRODUCT -> {
@@ -1346,6 +1345,8 @@ machine project_occurrences_loop(
                                 root_bindings_out,
                                 comp_perms_out,
                                 native_out,
+                                native_rows,
+                                shared_slots,
                                 product_present_out,
                                 state
                             );
@@ -1373,6 +1374,8 @@ machine project_occurrences_loop(
                                                 root_bindings_out,
                                                 comp_perms_out,
                                                 native_out,
+                                                native_rows,
+                                                shared_slots,
                                                 product_present_out,
                                                 occ_index + 1u64,
                                                 step.state
@@ -1443,6 +1446,7 @@ machine finalize_host_target_projection(
                                                 total_acceptance_rows: state.acc_rows,
                                                 root_binding_count: state.root_bindings,
                                                 total_native_bytes: state.native_used,
+                                                native_binding_count: state.native_count,
                                                 decision_count: dec_res.decision_count
                                             }
                                     }
@@ -1685,6 +1689,8 @@ machine project_after_source_verified(
     root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
     comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
     native_out: @mutable [u8],
+    native_rows: @mutable [|native|::Binding],
+    shared_slots: @mutable [|reader|::SharedSlot],
     dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
     product_present_out: @mutable [bool8]
 ) -> HostLockProviderProjectionResult {
@@ -1705,7 +1711,8 @@ machine project_after_source_verified(
                 build_count: 0u64,
                 acc_rows: 0u64,
                 root_bindings: 0u64,
-                native_used: 0u64
+                native_used: 0u64,
+                native_count: 0u64
             };
             // Build and product occurrences share one execution profile. The
             // product's checked target is a separate coordinate for cross builds.
@@ -1727,6 +1734,8 @@ machine project_after_source_verified(
                 root_bindings_out,
                 comp_perms_out,
                 native_out,
+                native_rows,
+                shared_slots,
                 product_present_out,
                 target_record.occurrence_offset,
                 initial_state
@@ -1763,91 +1772,13 @@ machine project_after_source_verified(
 //   (with exact linear overflow check for tags >= 256);
 // - recovers the target's `decisions` section once per target.
 //
-// Callers may supply pre-derived `package_digests` indexed by `package_index`
-// or use `lockfile_project_host_target_providers_derived` to derive canonical
-// BLAKE3 `PackageKeyIdentity` digests directly from `omega-source-closure 8`.
+// Both the decision subject and the grant owners come from these exact
+// source rows. The caller supplies scratch space only.
 public machine lockfile_project_host_target_providers(
     lock_text: @[u8],
     target_record: @|lfw|::LockTargetWireRecord,
     occurrences: @[|lfw|::LockOccurrenceWireRecord],
     source_limits: |scw|::WireLimits,
-    expected_source_subject: @[u8; 32],
-    package_digests: @[[u8; 32]],
-    maximum_acceptance_rows: u64,
-    maximum_acceptance_owned: u64,
-    comp_budget: @mutable |ct|::CompBudget,
-    dec_limits: |hd|::PolicyLimits,
-    dec_maximum_owned: u64,
-    packages_out: @mutable [|scw|::WirePackageEntry],
-    authored_out: @mutable [|scw|::WireAuthoredUse],
-    services_out: @mutable [|scw|::WireSpan],
-    edges_out: @mutable [|scw|::WireEdgeEntry],
-    catalogs_out: @mutable [|scw|::WireCatalogDependency],
-    source_pool_out: @mutable [u8],
-    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
-    comp_bindings_scratch: @mutable [|cw|::CanonicalBindingRecord],
-    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
-    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
-    native_out: @mutable [u8],
-    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
-    product_present_out: @mutable [bool8]
-) -> HostLockProviderProjectionResult {
-    let occ_range_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
-    match occ_range_ok {
-        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
-        true -> {
-            let src_res: |lfw|::LockSourceCatalogVerifyResult = |lfw|::verify_recovered_target_source_with_catalog(
-                lock_text,
-                target_record,
-                source_limits,
-                packages_out,
-                authored_out,
-                services_out,
-                edges_out,
-                catalogs_out,
-                source_pool_out
-            );
-            match src_res.status != |lfw|::LOCK_WIRE_OK {
-                true -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, src_res.status),
-                false -> {
-                    let source_header: |scw|::WireSubjectHeader = src_res.header;
-                    project_after_source_verified(
-                        lock_text,
-                        target_record,
-                        occurrences,
-                        @source_header,
-                        @source_pool_out[0u64..src_res.pool_used],
-                        expected_source_subject,
-                        package_digests,
-                        maximum_acceptance_rows,
-                        maximum_acceptance_owned,
-                        comp_budget,
-                        dec_limits,
-                        dec_maximum_owned,
-                        @packages_out[..],
-                        acc_rows_out,
-                        comp_bindings_scratch,
-                        root_bindings_out,
-                        comp_perms_out,
-                        native_out,
-                        dec_rows_out,
-                        product_present_out
-                    )
-                }
-            }
-        }
-    }
-}
-
-// Same projection contract as `lockfile_project_host_target_providers`, deriving
-// every package's canonical 32-byte `PackageKeyIdentity` BLAKE3 digest directly
-// from the recovered `omega-source-closure 8` section into `digests_scratch`.
-public machine lockfile_project_host_target_providers_derived(
-    lock_text: @[u8],
-    target_record: @|lfw|::LockTargetWireRecord,
-    occurrences: @[|lfw|::LockOccurrenceWireRecord],
-    source_limits: |scw|::WireLimits,
-    expected_source_subject: @[u8; 32],
     digests_scratch: @mutable [[u8; 32]],
     maximum_acceptance_rows: u64,
     maximum_acceptance_owned: u64,
@@ -1865,6 +1796,8 @@ public machine lockfile_project_host_target_providers_derived(
     root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
     comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
     native_out: @mutable [u8],
+    native_rows: @mutable [|native|::Binding],
+    shared_slots: @mutable [|reader|::SharedSlot],
     dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
     product_present_out: @mutable [bool8]
 ) -> HostLockProviderProjectionResult {
@@ -1887,22 +1820,36 @@ public machine lockfile_project_host_target_providers_derived(
                 true -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, src_res.status),
                 false -> {
                     let source_header: |scw|::WireSubjectHeader = src_res.header;
+                    mutable fingerprint: [u8; 32];
+                    let bound: bool8 = src_res.catalog_count <= catalogs_out.length && |subject|::fingerprint(
+                        @source_pool_out[0u64..src_res.pool_used],
+                        @source_header,
+                        @packages_out[..],
+                        @authored_out[..],
+                        @services_out[..],
+                        @edges_out[..],
+                        @catalogs_out[0u64..src_res.catalog_count],
+                        source_limits.maximum_record_bytes,
+                        @mutable fingerprint
+                    );
                     let derive_status: u64 = lockfile_derive_package_digests(
                         @source_pool_out[0u64..src_res.pool_used],
                         @packages_out[..],
                         source_header.package_count,
                         digests_scratch
                     );
-                    match derive_status != HOST_LOCK_PROJ_OK || source_header.package_count > digests_scratch.length {
-                        true -> provider_proj_err(derive_status, 0u64),
-                        false ->
+                    match {
+                        !bound -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, |lfw|::LOCK_WIRE_ERR_CHILD_SOURCE),
+                        derive_status != HOST_LOCK_PROJ_OK -> provider_proj_err(derive_status, 0u64),
+                        source_header.package_count > digests_scratch.length -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, 0u64),
+                        _ ->
                             project_after_source_verified(
                                 lock_text,
                                 target_record,
                                 occurrences,
                                 @source_header,
                                 @source_pool_out[0u64..src_res.pool_used],
-                                expected_source_subject,
+                                @fingerprint,
                                 @digests_scratch[0u64..source_header.package_count],
                                 maximum_acceptance_rows,
                                 maximum_acceptance_owned,
@@ -1915,6 +1862,8 @@ public machine lockfile_project_host_target_providers_derived(
                                 root_bindings_out,
                                 comp_perms_out,
                                 native_out,
+                                native_rows,
+                                shared_slots,
                                 dec_rows_out,
                                 product_present_out
                             )

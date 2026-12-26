@@ -109,7 +109,7 @@ public machine rr_header_of(
     }
 }
 
-machine rr_header_write(
+public machine rr_header_write(
     reader: @mutable RecordReader,
     handle: RecordReaderHeader
 )

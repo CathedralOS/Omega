@@ -1,0 +1,205 @@
+// Each native binding record is a view of one compilation's decoded bytes.
+// Primitive reads and shared allocation accounting belong to record-storage.
+// Keep the first error so no prefix can become a successful installation.
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/limits.omg as limits;
+
+public data Cursor {
+    reader: |rr|::RecordReader;
+    status: |limits|::RecordStatus;
+}
+
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine accept(
+    cursor: @mutable Cursor,
+    status: |limits|::RecordStatus
+) {
+    transition cursor.status.code == |limits|::REC_OK {
+        true -> { cursor.status = status; },
+        false -> {}
+    }
+}
+
+public machine require_valid(
+    cursor: @mutable Cursor,
+    valid: bool8
+) {
+    transition !valid && cursor.status.code == |limits|::REC_OK {
+        true -> { cursor.status = |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, cursor.reader.position); },
+        false -> {}
+    }
+}
+
+public machine byte(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> u8 {
+    let read: |rr|::ReadU8Res = |rr|::rr_read_u8(@mutable cursor.reader, bytes);
+    accept(cursor, read.status);
+    read.value
+}
+
+public machine short(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> u16 {
+    let read: |rr|::ReadU16Res = |rr|::rr_read_u16(@mutable cursor.reader, bytes);
+    accept(cursor, read.status);
+    read.value
+}
+
+public machine word(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> u32 {
+    let read: |rr|::ReadU32Res = |rr|::rr_read_u32(@mutable cursor.reader, bytes);
+    accept(cursor, read.status);
+    read.value
+}
+
+public machine wide(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> u64 {
+    let read: |rr|::ReadU64Res = |rr|::rr_read_u64(@mutable cursor.reader, bytes);
+    accept(cursor, read.status);
+    read.value
+}
+
+public machine flag(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> bool8 {
+    let read: |rr|::ReadBoolRes = |rr|::rr_read_bool(@mutable cursor.reader, bytes);
+    accept(cursor, read.status);
+    read.value
+}
+
+public machine ordinal(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> u64 {
+    let read: |rr|::ReadU64Res = |rr|::rr_read_var_u64(@mutable cursor.reader, bytes);
+    accept(cursor, read.status);
+    read.value
+}
+
+public machine sequence(
+    cursor: @mutable Cursor,
+    bytes: @[u8],
+    element_size: u64
+) -> u64 {
+    let read: |rr|::ReadU64Res = |rr|::rr_sequence(@mutable cursor.reader, bytes, element_size);
+    accept(cursor, read.status);
+    read.value
+}
+
+public machine text(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> Span {
+    let read: |rr|::TakeResult = |rr|::rr_read_str(@mutable cursor.reader, bytes);
+    accept(cursor, read.status);
+    Span { start: read.start, end: read.end }
+}
+
+public machine blob(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> Span {
+    let count: u64 = sequence(cursor, bytes, 1u64);
+    let read: |rr|::TakeResult = |rr|::rr_take(@mutable cursor.reader, bytes, count);
+    accept(cursor, read.status);
+    Span { start: read.start, end: read.end }
+}
+
+public machine digest(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> Span {
+    let row: Span = blob(cursor, bytes);
+    require_valid(cursor, row.start <= row.end && row.end - row.start == 32u64);
+    row
+}
+
+machine nonzero(
+    bytes: @[u8],
+    index: u64
+) -> bool8
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    transition {
+        index == bytes.length -> false,
+        bytes[index] != 0u8 -> true,
+        _ -> nonzero(bytes, index + 1u64)
+    }
+}
+
+public machine package_identity(
+    cursor: @mutable Cursor,
+    bytes: @[u8]
+) -> Span {
+    let row: Span = digest(cursor, bytes);
+    require_valid(cursor, row.start <= row.end && row.end <= bytes.length && nonzero(@bytes[row.start..row.end], 0u64));
+    row
+}
+
+// Shared identity reservations must be contiguous. A missing slot for
+// the next legal identity is a scratch shortage, distinct from a bad ID.
+public machine shared(
+    cursor: @mutable Cursor,
+    slots: @mutable [|rr|::SharedSlot],
+    identity: u64,
+    type_tag: u64,
+    first: bool8,
+    value_size: u64
+) -> u64 {
+    mutable header: |rr|::RecordReaderHeader = |rr|::rr_header_of(@cursor.reader);
+    match first {
+        false -> {
+            let result: |rr|::ReadU64Res = |rr|::rr_shared_slice(@header, @slots[..], identity, type_tag);
+            accept(cursor, result.status);
+            result.value
+        },
+        true -> {
+            let status: |limits|::RecordStatus = match header.shared_count >= slots.length
+                && identity > 0u64 && identity - 1u64 == header.shared_count {
+                true -> |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, header.position),
+                false -> |rr|::rr_begin_shared_slice(@mutable header, slots, identity)
+            };
+            |rr|::rr_header_write(@mutable cursor.reader, header);
+            accept(cursor, status);
+            let allocation: |limits|::OptSize = |limits|::shared_allocation_bytes(value_size, 8u64);
+            require_valid(cursor, allocation.some);
+            let charge: |limits|::RecordStatus = |rr|::rr_allocate(@mutable cursor.reader, allocation.value);
+            accept(cursor, charge);
+            cursor.reader.position
+        }
+    }
+}
+
+public machine publish(
+    cursor: @mutable Cursor,
+    slots: @mutable [|rr|::SharedSlot],
+    identity: u64,
+    type_tag: u64,
+    offset: u64
+) {
+    transition cursor.status.code == |limits|::REC_OK {
+        true -> {
+            mutable header: |rr|::RecordReaderHeader = |rr|::rr_header_of(@cursor.reader);
+            // The shared table owns one reference in addition to the Arc
+            // allocation charged at definition. Back-references are free.
+            let status: |limits|::RecordStatus = |rr|::rr_finish_shared_slice(
+                @mutable header, slots, identity, type_tag, offset, 8u64
+            );
+            |rr|::rr_header_write(@mutable cursor.reader, header);
+            accept(cursor, status);
+        },
+        false -> {}
+    }
+}

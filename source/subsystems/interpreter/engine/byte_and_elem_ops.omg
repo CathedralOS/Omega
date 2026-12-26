@@ -62,13 +62,14 @@ machine exec_subslice_op(
                     transition requested_access != 0u8 && res_type_ok {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 72u8 }),
                         true -> {
-                            let sliced_bytes: |st|::PlaceLookupResult = |st|::subslice_byte_place_checked(
+                            mutable sliced_bytes: |st|::PlaceLookupResult = |st|::subslice_byte_place_checked(
                                 sa.binding,
                                 st_v.val.lo,
                                 en_v.val.lo,
                                 requested_access,
                                 pres_ty
                             );
+                            sliced_bytes.binding.owned_multiplicity = multiplicity;
                             match sliced_bytes.found && |st|::frame_set_place(vm, pres_id, sliced_bytes.binding) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 73u8 })
@@ -106,6 +107,7 @@ machine exec_subslice_op(
                                     let next_len: u64 = |elem_views|::element_view_len(sliced.view);
                                     mutable updated: |st|::PlaceBinding = sa.binding;
                                     let writable: bool8 = sliced.view.access == |elem_views|::ACCESS_MUTABLE_BORROW;
+                                    updated.owned_multiplicity = multiplicity;
                                     updated.access = match writable {
                                         true -> |tags|::ACCESS_MUTABLE_BORROW,
                                         false -> |tags|::ACCESS_SHARED_BORROW
@@ -216,6 +218,7 @@ machine exec_byte_sequence_concat(
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 176u8 }),
                         true -> {
                             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                                owned_multiplicity: 0,
                                 access: |tags|::ACCESS_OWNED,
                                 kind: |st|::PLACE_BYTES_ARENA,
                                 layout: |st|::plain_layout(),
@@ -395,6 +398,7 @@ machine exec_struct_byte_field_store(
                 true -> {
                     let field_path: |st|::PathKey = field.path;
                     let field_binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_BYTES_ARENA,
                         layout: |st|::plain_layout(),
@@ -998,6 +1002,7 @@ machine exec_establish_elem_view(
     vm: @mutable |st|::InterpreterState,
     has_pres: bool8,
     pres_id: u64,
+    multiplicity: u8,
     access: u8
 ) -> |eng|::OpOutcome {
     let dest_place: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
@@ -1021,7 +1026,8 @@ machine exec_establish_elem_view(
                 true -> base_kind,
                 false -> |st|::PLACE_ELEM_VIEW
             };
-            let whole: |st|::PlaceBinding = |paths|::whole_collection_view(stypes, vm, sa.binding, view_kind, elem_ty.value);
+            mutable whole: |st|::PlaceBinding = |paths|::whole_collection_view(stypes, vm, sa.binding, view_kind, elem_ty.value);
+            whole.owned_multiplicity = multiplicity;
             match rtag.value {
                 0u8 -> {
                     match |st|::frame_set_place(vm, pres_id, whole) {

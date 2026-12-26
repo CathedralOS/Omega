@@ -1,0 +1,83 @@
+use {system}/time/time_host.omg;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as err;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+
+// Each transfer borrows only the active buffer. Read on demand so prompts
+// appear before input blocks and no read consumes the next guest request.
+public machine finish(
+    event: |engine|::RunEvent,
+    artifact: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RunEvent
+    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost
+    blocks?
+    terminates? {
+    transition event {
+        |engine|::RunEvent::WaitTimer { milliseconds } -> {
+            blocks? |time_host|::TimeHost::sleep(milliseconds);
+            let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
+            blocks? finish(next, artifact, tables, catalog_bufs, vm)
+        },
+        |engine|::RunEvent::ReadStdin { length } -> {
+            // One scalar carrier is at most 128 bits.
+            mutable buffer: [u8; 16];
+            transition {
+                length == 0 || length > buffer.length || length != vm.pending_read.count -> |engine|::RunEvent::SynchronizationRefused,
+                _ -> {
+                    transition blocks? |console|::Console::read_stdin_bytes(@mutable buffer[..length]) {
+                        |fs|::IoResult::Error { kind as _ } -> |engine|::RunEvent::Unavailable,
+                        |fs|::IoResult::Ok { count } -> {
+                            transition count <= length {
+                                false -> |engine|::RunEvent::SynchronizationRefused,
+                                true -> {
+                                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, @buffer[..count], tables, catalog_bufs, vm);
+                                    blocks? finish(next, artifact, tables, catalog_bufs, vm)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        |engine|::RunEvent::WriteStdout { length } -> {
+            let next: |engine|::RunEvent = drain(length, true, artifact, tables, catalog_bufs, vm);
+            blocks? finish(next, artifact, tables, catalog_bufs, vm)
+        },
+        |engine|::RunEvent::WriteStderr { length } -> {
+            let next: |engine|::RunEvent = drain(length, false, artifact, tables, catalog_bufs, vm);
+            blocks? finish(next, artifact, tables, catalog_bufs, vm)
+        },
+        _ -> event
+    }
+}
+
+machine drain(
+    length: u64,
+    stdout: bool8,
+    artifact: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RunEvent
+    reaches |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory
+    terminates? {
+    let output: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, length);
+    transition length == vm.out_len && output.length == length {
+        false -> |engine|::RunEvent::SynchronizationRefused,
+        true -> {
+            match stdout {
+                true -> |console|::Console::write(output),
+                false -> |err|::ErrorConsole::write(output)
+            };
+            |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm)
+        }
+    }
+}

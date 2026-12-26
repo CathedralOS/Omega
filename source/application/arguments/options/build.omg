@@ -13,6 +13,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/filesystem" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/diagnostics" }));
     _ = builder.tests.group::<|compile_tests|::ProjectBuildAndCompileFlagsTests::run>();
     _ = builder.tests.group::<|validation_tests|::CliArgumentPoliciesTests::run>();

@@ -352,6 +352,7 @@ machine exec_op_payload(
             };
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let second: |st|::PlaceBinding = |st|::PlaceBinding {
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -370,6 +371,7 @@ machine exec_op_payload(
         94u8 -> {
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let right_value: |st|::PlaceBinding = |st|::PlaceBinding {
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -388,6 +390,7 @@ machine exec_op_payload(
         103u8 -> {
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let second_value: |st|::PlaceBinding = |st|::PlaceBinding {
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -412,6 +415,7 @@ machine exec_op_payload(
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let operand_b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -435,14 +439,14 @@ machine exec_op_payload(
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 50u8 }),
-                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, false, sres_id, sres_ty),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, false, site.scalar),
                 _ -> {
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, pl.binding.path);
                     let item_value: |vals|::ScalarVal = match cell.found {
                         true -> cell.val,
                         false -> |idx|::zero_scalar_for_type(sres_ty)
                     };
-                    match item_value.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, item_value) {
+                    match |struct_ops|::publish_read(vm, site.scalar, item_value) {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 51u8 })
                     }
@@ -454,19 +458,20 @@ machine exec_op_payload(
             mutable pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             transition {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
-                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, sres_id, sres_ty),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, site.scalar),
                 _ -> {
                     let pr: |paths|::PathRead = |paths|::eval_place_path(reader, semantic, stypes, vm, @mutable pl.binding);
                     transition pr.status == |codec|::CODEC_OK {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
                         true -> {
-                            let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
-                            let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, full_p);
+                            let path: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+                            let leaf: |st|::PathKey = |st|::primitive_cell_path(vm, pl.binding.root_id, path);
+                            let cell: |st|::ScalarLookupResult = |st|::cell_get_ref(vm, pl.binding.root_id, @leaf);
                             let current_value: |vals|::ScalarVal = match cell.found {
                                 true -> cell.val,
                                 false -> |idx|::zero_scalar_for_type(sres_ty)
                             };
-                            match current_value.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, current_value) {
+                            match |st|::path_is_valid(@leaf) && |struct_ops|::publish_read(vm, site.scalar, current_value) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 53u8 })
                             }
@@ -496,8 +501,8 @@ machine exec_op_payload(
         90u8 -> |struct_ops|::exec_projected_prim_store(reader, semantic, stypes, vm),
         116u8 -> |struct_ops|::exec_projected_prim_store(reader, semantic, stypes, vm),
         // 38: BooleanStructuralField, 47: ScalarStructuralField
-        38u8 -> |struct_ops|::exec_struct_field_read(reader, semantic, stypes, vm, has_sres, sres_id, sres_ty),
-        47u8 -> |struct_ops|::exec_struct_field_read(reader, semantic, stypes, vm, has_sres, sres_id, sres_ty),
+        38u8 -> |struct_ops|::exec_struct_field_read(reader, semantic, stypes, vm, site.scalar),
+        47u8 -> |struct_ops|::exec_struct_field_read(reader, semantic, stypes, vm, site.scalar),
         // 46, 75: StructuralScalarFieldStore
         46u8 -> |struct_ops|::exec_struct_field_store(reader, semantic, stypes, vm),
         75u8 -> |struct_ops|::exec_struct_field_store(reader, semantic, stypes, vm),
@@ -515,6 +520,7 @@ machine exec_op_payload(
                     let ok_case: bool8 = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
                     let ok_fields: bool8 = |struct_ops|::exec_scalar_case_fields_loop(reader, semantic, vm, rid, pres_ty, cid.value, fcnt.value as u64);
                     let right_2: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -565,6 +571,7 @@ machine exec_op_payload(
                         }
                     };
                     let right_3: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -619,6 +626,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_f: bool8 = |struct_ops|::exec_record_fields_loop(reader, semantic, stypes, vm, rid, pres_ty, 0, 0, fcnt.value as u64);
                     let right_4: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -645,6 +653,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_e: bool8 = |struct_ops|::exec_scalar_array_loop(reader, semantic, vm, rid, 0u64, ecnt.value as u64);
                     let right_5: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -669,7 +678,7 @@ machine exec_op_payload(
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 6u8 })
             },
         // 69, 111: EstablishReference (plain / with storage), 124: MoveStructuralValue, 146: UpgradeMutability
-        69u8 -> |struct_ops|::exec_rebind_struct_arg(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
+        69u8 -> |struct_ops|::exec_rebind_struct_arg(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         111u8 -> |struct_ops|::establish_stored_reference(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         124u8 -> |struct_ops|::exec_move_struct_value(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         146u8 ->
@@ -793,14 +802,14 @@ machine exec_op_payload(
         113u8 -> |elem_ops|::exec_subslice_op(reader, semantic, stypes, vm, false, has_pres, pres_id, pres_ty, multiplicity),
         114u8 -> |elem_ops|::exec_subslice_op(reader, semantic, stypes, vm, true, has_pres, pres_id, pres_ty, multiplicity),
         // 77: MoveStructuralField
-        77u8 -> |struct_ops|::exec_move_struct_field(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
+        77u8 -> |struct_ops|::exec_move_struct_field(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         // 78, 118, 157: StoreStructuralField
         78u8 -> |struct_ops|::exec_store_struct_field(reader, semantic, stypes, vm, has_sres || has_pres, false),
         118u8 -> |struct_ops|::exec_store_struct_field(reader, semantic, stypes, vm, has_sres || has_pres, true),
         157u8 -> |struct_ops|::exec_store_struct_field(reader, semantic, stypes, vm, has_sres || has_pres, true),
         // 79, 98: EstablishElementView / EstablishMutableElementView
-        79u8 -> |elem_ops|::exec_establish_elem_view(reader, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_SHARED_BORROW),
-        98u8 -> |elem_ops|::exec_establish_elem_view(reader, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_MUTABLE_BORROW),
+        79u8 -> |elem_ops|::exec_establish_elem_view(reader, semantic, stypes, vm, has_pres, pres_id, multiplicity, |tags|::ACCESS_SHARED_BORROW),
+        98u8 -> |elem_ops|::exec_establish_elem_view(reader, semantic, stypes, vm, has_pres, pres_id, multiplicity, |tags|::ACCESS_MUTABLE_BORROW),
         // 81, 92: ElementViewRead (whole element or projected scalar leaf)
         81u8 -> |elem_ops|::exec_elem_view_read(reader, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         92u8 -> |elem_ops|::exec_elem_view_read(reader, semantic, stypes, vm, true, has_sres, sres_id, sres_ty),
@@ -815,8 +824,8 @@ machine exec_op_payload(
         // 153: PackedFloatUnary (F16<->F32 & Hmin/Hmax via ieee_binary16)
         153u8 -> |scalar_ops|::exec_packed_float_unary(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 84, 85: StructuralLeafCopy / StructuralCaseLeafCopy
-        84u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, false, has_pres, pres_id, pres_ty),
-        85u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, true, has_pres, pres_id, pres_ty),
+        84u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, false, has_pres, pres_id, pres_ty, multiplicity),
+        85u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, true, has_pres, pres_id, pres_ty, multiplicity),
         // 112: ElementViewLength
         112u8 -> |elem_ops|::exec_collection_length(reader, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         // 93: AtomicAccess, 131: restricted AtomicAccess

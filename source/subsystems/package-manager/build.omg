@@ -90,7 +90,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source-acquisition/local/source-capture-filesystem-and-accounting" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review/source-patch-audit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project/staged-handoff-and-publication" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dependencies/subject-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dependencies/subject-requests-and-construction" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dependencies/subject-text-framing" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dependencies/subject-validation-and-pins" }));

@@ -6,6 +6,7 @@ use {interpreter_element_views}/representation_views.omg as representation;
 use {interpreter_memory_references}/views/capture.omg;
 use {interpreter_memory_references}/views/origin_backings.omg as orig;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/storage/establish_reference.omg as references;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -310,17 +311,24 @@ machine exec_move_struct_value(
         status != |codec|::CODEC_OK || !has_result || result == 0 || |st|::frame_get_place(vm, result).found -> invalid,
         multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR -> invalid,
         value.kind == |st|::PLACE_HOME && value.type_id != ty -> invalid,
-        source.path_length == 0 ->
-            match |st|::frame_release_place(vm, source.place) && |st|::frame_set_place(vm, result, value) {
-                true -> |eng|::cont_op(),
-                false -> invalid
-            },
+        source.path_length == 0 -> {
+            transition {
+                value.owned_multiplicity != 0 && value.owned_multiplicity != multiplicity -> invalid,
+                _ -> {
+                    value.owned_multiplicity = multiplicity;
+                    match |st|::frame_release_place(vm, source.place) && |st|::frame_set_place(vm, result, value) {
+                        true -> |eng|::cont_op(),
+                        false -> invalid
+                    }
+                }
+            }
+        },
         _ -> {
             let owner: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source.place);
             transition {
                 !owner.found || owner.binding.kind != |st|::PLACE_HOME || value.kind != |st|::PLACE_HOME -> invalid,
                 owner.binding.root_id != value.root_id || value.path.len <= owner.binding.path.len -> invalid,
-                _ -> move_selected(vm, value.root_id, value.path, result, ty)
+                _ -> move_selected(vm, value.root_id, value.path, result, ty, multiplicity)
             }
         }
     }
@@ -333,7 +341,8 @@ machine exec_move_struct_field(
     vm: @mutable |st|::InterpreterState,
     has_pres: bool8,
     pres_id: u64,
-    pres_ty: u64
+    pres_ty: u64,
+    multiplicity: u8
 ) -> |eng|::OpOutcome {
     let src_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
@@ -357,7 +366,7 @@ machine exec_move_struct_field(
                 true -> prefix_path,
                 false -> |st|::path_append(prefix_path, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, field_id.value))
             };
-            move_selected(vm, src_lookup.binding.root_id, source_path, pres_id, pres_ty)
+            move_selected(vm, src_lookup.binding.root_id, source_path, pres_id, pres_ty, multiplicity)
         }
     }
 }
@@ -367,7 +376,8 @@ machine move_selected(
     root: u64,
     path: |st|::PathKey,
     result: u64,
-    ty: u64
+    ty: u64,
+    multiplicity: u8
 ) -> |eng|::OpOutcome {
     let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 208 });
     transition {
@@ -399,6 +409,7 @@ machine move_selected(
                     };
                 }
             };
+            moved.owned_multiplicity = multiplicity;
             // Copy the complete payload first, including nested case and
             // descriptor rows. Only then vacate the selected subtree.
             transition {
@@ -423,10 +434,14 @@ machine construct_member(
     path: |st|::PathKey,
     target: u64
 ) -> bool8 {
-    let arg: |paths|::StructArgRead = |paths|::read_argument(reader, semantic, stypes, vm, |paths|::ArgumentPolicy { constructor: true,.. });
-    let value: |st|::PlaceBinding = arg.binding;
-    transition {
-        arg.status != |codec|::CODEC_OK -> false,
+    mutable source: |paths|::ArgumentSource;
+    mutable value: |st|::PlaceBinding = |st|::empty_place();
+    let status: u8 = |paths|::read_argument_into(
+        reader, semantic, stypes, vm, |paths|::ArgumentPolicy { constructor: true, .. }, @mutable source, @mutable value
+    );
+    let transfer: bool8 = source.path_length == 0 && |paths|::consumes_whole(@value);
+    let stored: bool8 = match {
+        status != |codec|::CODEC_OK -> false,
         value.kind == |st|::PLACE_HOME && value.access == |tags|::ACCESS_SHARED_BORROW -> {
             let referent: u64 = |paths|::shared_referent(stypes, target);
             transition {
@@ -438,14 +453,23 @@ machine construct_member(
                 }
             }
         },
-        value.kind == |st|::PLACE_ELEM_VIEW ->
-            value.access == |tags|::ACCESS_SHARED_BORROW && !value.layout.writable && |paths|::binding_matches_type(semantic, vm, stypes, @value, target)
-                && |st|::byte_field_set_ref(vm, root, @path, @value),
+        value.kind == |st|::PLACE_ELEM_VIEW -> {
+            // A shared view may be copied. A mutable view must be moved
+            // whole, with exactly the access of the original descriptor.
+            let allowed: bool8 = match value.access {
+                |tags|::ACCESS_SHARED_BORROW -> !value.layout.writable,
+                |tags|::ACCESS_MUTABLE_BORROW -> transfer,
+                _ -> false
+            };
+            allowed && |paths|::binding_matches_type(semantic, vm, stypes, @value, target)
+                && |st|::byte_field_set_ref(vm, root, @path, @value)
+        },
         value.kind == |st|::PLACE_HOME -> |st|::copy_payload(vm, value.root_id, value.path, root, path),
         value.kind == |st|::PLACE_BYTES_SEMANTIC || value.kind == |st|::PLACE_BYTES_ARENA ->
             |st|::copy_payload(vm, value.root_id, value.path, root, path) && |st|::byte_field_set_ref(vm, root, @path, @value),
         _ -> false
-    }
+    };
+    stored && (!transfer || |st|::frame_release_place(vm, source.place))
 }
 
 machine exec_struct_array_elements_loop(
@@ -498,6 +522,7 @@ machine exec_establish_struct_array(
                 total
             );
             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -543,13 +568,9 @@ machine exec_projected_prim_store(
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 80u8 }),
         true -> {
             let root_id: u64 = places[slot.index].binding.root_id;
-            let stored: bool8 = match places[slot.index].binding.path.len == 0u8 {
-                true -> |st|::cell_set_ref(vm, root_id, @pr.path, got.val),
-                false -> {
-                    let full_p: |st|::PathKey = |st|::path_concat_loop(places[slot.index].binding.path, pr.path, 0u64);
-                    |st|::cell_set_ref(vm, root_id, @full_p, got.val)
-                }
-            };
+            let path: |st|::PathKey = |st|::path_concat_loop(places[slot.index].binding.path, pr.path, 0u64);
+            let leaf: |st|::PathKey = |st|::primitive_cell_path(vm, root_id, path);
+            let stored: bool8 = |st|::path_is_valid(@leaf) && |st|::cell_set_ref(vm, root_id, @leaf, got.val);
             match stored {
                 true -> |eng|::cont_op(),
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 81u8 })
@@ -558,19 +579,28 @@ machine exec_projected_prim_store(
     }
 }
 
+// The cell carries its stored bits. The operation declares which
+// qualifications the loaded value has at this use.
+machine publish_read(
+    vm: @mutable |st|::InterpreterState,
+    result: |contracts|::ScalarDeclaration,
+    value: |vals|::ScalarVal
+) -> bool8 {
+    result.identity != 0 && value.tag != |vals|::VAL_UNIT
+        && |st|::frame_set_scalar(vm, result.identity, |vals|::with_qualifications(value, result.qualifications))
+}
+
 machine exec_struct_field_read(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool8,
-    sres_id: u64,
-    sres_ty: |places|::ScalarTypeWire
+    result: |contracts|::ScalarDeclaration
 ) -> |eng|::OpOutcome {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, pid.value);
     let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
-    let zero: |vals|::ScalarVal = |idx|::zero_scalar_for_type(sres_ty);
+    let zero: |vals|::ScalarVal = |idx|::zero_scalar_for_type(result.scalar_type);
     let has_place: bool8 = pid.status == |codec|::CODEC_OK && slot.found && slot.index < places.length && zero.tag != |vals|::VAL_UNIT;
     let pr: |paths|::PathRead = match has_place {
         true -> {
@@ -583,7 +613,7 @@ machine exec_struct_field_read(
                 type_id: 0u64
             }
     };
-    transition pr.status == |codec|::CODEC_OK && has_place && has_sres {
+    transition pr.status == |codec|::CODEC_OK && has_place && result.identity != 0 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 82u8 }),
         true -> {
             let root_id: u64 = places[slot.index].binding.root_id;
@@ -598,7 +628,7 @@ machine exec_struct_field_read(
                 true -> cell.val,
                 false -> zero
             };
-            match |paths|::same_scalar_type(zero, item_value) && |st|::frame_set_scalar(vm, sres_id, item_value) {
+            match |paths|::same_scalar_type(zero, item_value) && publish_read(vm, result, item_value) {
                 true -> |eng|::cont_op(),
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 83u8 })
             }
@@ -755,7 +785,7 @@ machine establish_stored_reference(
         !has_result || reader.offset == 0 || |references|::decode_establish_reference(@mutable cursor, semantic, @mutable operation) != |codec|::CODEC_OK ->
             invalid,
         !operation.has_storage -> invalid,
-        !operation.storage_view.has_scalar -> exec_rebind_struct_arg(reader, semantic, stypes, vm, has_result, result, reference),
+        !operation.storage_view.has_scalar -> exec_rebind_struct_arg(reader, semantic, stypes, vm, has_result, result, reference, multiplicity),
         _ -> {
             let source: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
             let offset: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operation.storage_view.byte_offset);
@@ -779,6 +809,7 @@ machine establish_stored_reference(
                             loan.kind = |st|::PLACE_SCALAR_REFERENCE;
                             loan.type_id = reference;
                             loan.layout = target;
+                            loan.owned_multiplicity = multiplicity;
                             match |st|::frame_set_place(vm, result, loan) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 87 })
@@ -798,8 +829,7 @@ machine read_scalar_reference(
     vm: @mutable |st|::InterpreterState,
     loan: |st|::PlaceBinding,
     projected: bool8,
-    result: u64,
-    ty: |places|::ScalarTypeWire
+    result: |contracts|::ScalarDeclaration
 ) -> |eng|::OpOutcome {
     // If the caller already selected the referent, the callee can read
     // the scalar directly. Otherwise demand one explicit dereference.
@@ -822,10 +852,10 @@ machine read_scalar_reference(
     let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52 });
     transition {
         count.status != |codec|::CODEC_OK || !valid -> invalid,
-        !cell.found || !same_layout(loan.layout, |idx|::scalar_layout(ty)) -> invalid,
+        !cell.found || !same_layout(loan.layout, |idx|::scalar_layout(result.scalar_type)) -> invalid,
         _ -> {
-            let viewed: |vals|::ArithResult = |vals|::scalar_rep_view(cell.val, ty);
-            match viewed.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, result, viewed.val) {
+            let viewed: |vals|::ArithResult = |vals|::scalar_rep_view(cell.val, result.scalar_type);
+            match viewed.status == |vals|::ARITH_OK && publish_read(vm, result, viewed.val) {
                 true -> |eng|::cont_op(),
                 false -> invalid
             }
@@ -840,14 +870,15 @@ machine exec_rebind_struct_arg(
     vm: @mutable |st|::InterpreterState,
     has_pres: bool8,
     pres_id: u64,
-    reference: u64
+    reference: u64,
+    multiplicity: u8
 ) -> |eng|::OpOutcome {
     let sa: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
     transition sa.status == |codec|::CODEC_OK && has_pres {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 86u8 }),
         true -> {
             mutable binding: |st|::PlaceBinding = sa.binding;
-            match |paths|::bind_reference_type(stypes, @mutable binding, reference) && |st|::frame_set_place_ref(vm, pres_id, @binding) {
+            match |paths|::bind_reference_type(stypes, @mutable binding, reference, multiplicity) && |st|::frame_set_place_ref(vm, pres_id, @binding) {
                 true -> |eng|::cont_op(),
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 87u8 })
             }
@@ -878,23 +909,11 @@ machine exec_store_struct_field(
         false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
     };
     let whole: bool8 = fid.value == 0 && pr.path.len == 0 && pl.binding.path.len == 0;
-    let destination: |st|::IndexLookupResult = match whole && pl.found && pl.binding.access == |tags|::ACCESS_OWNED {
-        true -> |idx|::find_structural_row_loop(stypes, pl.binding.type_id, 0),
-        false -> |st|::IndexLookupResult { .. }
-    };
-    let write_only: bool8 = destination.found && destination.index < stypes.length && stypes[destination.index].header.shape.shape_tag == |stype|::TAG_REFERENCE
-        && stypes[destination.index].target_access == |tags|::ACCESS_WRITE_ONLY_BORROW;
-    let sa: |paths|::StructArgRead = match {
-        has_result || fid.status != |codec|::CODEC_OK ->
-            |paths|::StructArgRead {
-                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                binding: |st|::empty_place()
-            },
-        write_only && destination.index < stypes.length -> move_write_only_descriptor(reader, semantic, vm, pid.value, stypes[destination.index].target_type),
-        // The store owns a whole value. A reference field can own a copy
-        // of a shared descriptor without owning the referenced storage.
-        _ ->
-            |paths|::read_argument(
+    mutable source: |paths|::ArgumentSource;
+    mutable value: |st|::PlaceBinding = |st|::empty_place();
+    let status: u8 = match !has_result && fid.status == |codec|::CODEC_OK {
+        true ->
+            |paths|::read_argument_into(
                 reader,
                 semantic,
                 stypes,
@@ -903,19 +922,19 @@ machine exec_store_struct_field(
                     required_access: |tags|::ACCESS_OWNED,
                     whole: true,
                     constructor: !whole
-                }
-            )
+                },
+                @mutable source,
+                @mutable value
+            ),
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
     };
-    transition sa.status == |codec|::CODEC_OK && pl.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
+    transition status == |codec|::CODEC_OK && pl.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 88u8 }),
         true -> {
-            let rebind_handle: bool8 = pr.path.len == 0u8 && fid.value == 0u64 && pl.binding.path.len == 0u8 && (|idx|::is_handle_type(
-                stypes,
-                pl.binding.type_id
-            ) || sa.binding.kind != |st|::PLACE_HOME);
+            let rebind_handle: bool8 = whole && (|idx|::is_handle_type(stypes, pl.binding.type_id) || value.kind != |st|::PLACE_HOME);
             match rebind_handle {
                 true ->
-                    match |st|::frame_set_place(vm, pid.value, sa.binding) {
+                    match store_descriptor(semantic, stypes, vm, pid.value, pl.binding, source.place, value) {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 89u8 })
                     },
@@ -929,9 +948,9 @@ machine exec_store_struct_field(
                     let complete: bool8 = (parent.len as u64) == depth && (fid.value == 0 || target.len > parent.len);
                     let stored: bool8 = match {
                         !complete -> false,
-                        sa.binding.access == |tags|::ACCESS_OWNED ->
-                            |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace),
-                        _ -> store_shared_field(vm, stypes, pl.binding.root_id, parent, pr.type_id, fid.value, sa.binding, replace)
+                        value.access == |tags|::ACCESS_OWNED ->
+                            |st|::store_payload(vm, value.root_id, value.path, pl.binding.root_id, target, replace),
+                        _ -> store_shared_field(vm, stypes, pl.binding.root_id, parent, pr.type_id, fid.value, value, replace)
                     };
                     match stored {
                         true -> |eng|::cont_op(),
@@ -943,29 +962,30 @@ machine exec_store_struct_field(
     }
 }
 
-// The local receives the write-only reference itself. Move the descriptor
-// and keep the same access on its backing storage.
-machine move_write_only_descriptor(
-    reader: @mutable |wire|::WireReader,
+// A whole local takes the descriptor itself. It does not acquire
+// ownership of the borrowed home. Only a copyable value can stay live
+// at the source after a successful transfer.
+machine store_descriptor(
     semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     destination: u64,
-    target: u64
-) -> |paths|::StructArgRead {
-    let source: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let access: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-    let value: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source.value);
-    let invalid: |paths|::StructArgRead = |paths|::StructArgRead {
-        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        binding: |st|::empty_place()
+    local: |st|::PlaceBinding,
+    source: u64,
+    value: |st|::PlaceBinding
+) -> bool8 {
+    // The binding and its membership evidence travel together. Releasing
+    // the source may move the destination slot. Rebinding clears that slot.
+    let carried: |st|::PlaceQualificationSpans = match vm.has_place_quals {
+        true -> |st|::frame_get_place_quals(vm, source),
+        false -> |st|::PlaceQualificationSpans { .. }
     };
     transition {
-        source.status != |codec|::CODEC_OK || access.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK -> invalid,
-        source.value == destination || count.value != 0 || access.value != |tags|::ACCESS_OWNED -> invalid,
-        !value.found || value.binding.kind != |st|::PLACE_HOME || value.binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW -> invalid,
-        target == 0 || target != value.binding.type_id || !|st|::frame_release_place(vm, source.value) -> invalid,
-        _ -> |paths|::StructArgRead { status: |codec|::CODEC_OK, binding: value.binding }
+        value.owned_multiplicity != 0 && (source == destination || local.access != |tags|::ACCESS_OWNED
+            || !|paths|::binding_matches_type(semantic, vm, stypes, @value, local.type_id)) -> false,
+        |paths|::consumes_whole(@value) && !|st|::frame_release_place(vm, source) -> false,
+        _ -> |st|::frame_set_place(vm, destination, value)
+            && (!vm.has_place_quals || |st|::frame_set_place_quals(vm, destination, carried))
     }
 }
 
@@ -1015,7 +1035,8 @@ machine exec_struct_leaf_copy(
     canonical: bool8,
     has_pres: bool8,
     pres_id: u64,
-    pres_ty: u64
+    pres_ty: u64,
+    multiplicity: u8
 ) -> |eng|::OpOutcome {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     mutable pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
@@ -1031,16 +1052,33 @@ machine exec_struct_leaf_copy(
     transition pr.status == |codec|::CODEC_OK && pl.found && has_pres {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 147u8 }),
         true -> {
-            let selected: |eng|::ViewProjection = |eng|::project_view(vm, stypes, pl.binding, pr.path);
+            // A reference and its referent can have the same storage
+            // path. Only an explicit dereference changes the selected type.
+            let whole_reference: bool8 = pl.binding.kind == |st|::PLACE_HOME && pr.path.len == 0
+                && pr.type_id == pl.binding.type_id && |paths|::shared_referent(stypes, pr.type_id) != 0;
+            let selected: |eng|::ViewProjection = match whole_reference {
+                true -> |eng|::ViewProjection::Descriptor { binding: pl.binding },
+                false -> |eng|::project_view(vm, stypes, pl.binding, pr.path)
+            };
             match selected {
                 |eng|::ViewProjection::Invalid -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 147u8 }),
                 |eng|::ViewProjection::Descriptor { binding } -> {
                     // A view carries its element type across aliases.
                     mutable view: |st|::PlaceBinding = binding;
+                    let expected: u64 = match view.kind == |st|::PLACE_HOME && !whole_reference {
+                        true -> |paths|::shared_referent(stypes, pres_ty),
+                        false -> pres_ty
+                    };
                     transition {
+                        view.kind == |st|::PLACE_HOME && (expected == 0 || view.type_id != expected || view.access != |tags|::ACCESS_SHARED_BORROW || view.layout.writable) ->
+                            |eng|::yield_op(|eng|::RunEvent::Malformed { code: 148u8 }),
                         view.kind == |st|::PLACE_BYTES_ARENA && view.access == |tags|::ACCESS_SHARED_BORROW && (view.type_id != pres_ty || !|paths|::permits_argument(pl.binding.access, |tags|::ACCESS_SHARED_BORROW)) ->
                             |eng|::yield_op(|eng|::RunEvent::Malformed { code: 148u8 }),
                         _ -> {
+                            match view.kind == |st|::PLACE_HOME {
+                                true -> { view.owned_multiplicity = multiplicity; },
+                                false -> {}
+                            };
                             match view.kind != |st|::PLACE_ELEM_VIEW {
                                 true -> {
                                     view.type_id = pres_ty;
@@ -1082,6 +1120,7 @@ machine exec_struct_leaf_copy(
                                 false -> pl.binding.len
                             };
                             let right: |st|::PlaceBinding = |st|::PlaceBinding {
+                                owned_multiplicity: 0,
                                 access: |tags|::ACCESS_OWNED,
                                 kind: |st|::PLACE_HOME,
                                 layout: |st|::plain_layout(),

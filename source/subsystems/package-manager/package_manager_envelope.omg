@@ -71,7 +71,6 @@ use {pm_review_evidence_rows_and_text}/review_evidence_rows_and_text.omg as pm_s
 use {pm_reviewed_host_packages}/reviewed_host_packages.omg as pm_sub_70;
 use {pm_source_patch_audit}/source_patch_audit.omg as pm_sub_71;
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as pm_sub_72;
-use {pm_subject_encoding}/framing_and_source.omg as pm_sub_73;
 use {pm_subject_requests_and_construction}/root_and_dependency_requests.omg as pm_sub_74;
 use {pm_subject_validation_and_pins}/git_pin_policy.omg as pm_sub_75;
 use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as pm_sub_76;
@@ -92,7 +91,6 @@ use {text_recovery_and_external_validation}/text_framing_scanner.omg as pm_sub_9
 use {pm_bundled_build_store}/bundled_store_and_prep.omg as pm_sub_91;
 use {package_manager_source_acquisition_local}/local.omg as pm_sub_92;
 use {pm_catalog_and_accepted}/catalog_validation.omg as pm_w_cat;
-use {pm_subject_encoding}/subject_selection_encoding.omg as pm_w_senc;
 use {pm_subject_requests_and_construction}/subject_construction_and_budget.omg as pm_w_scon;
 use {package_manager_subject_text_framing}/source_and_requests.omg as pm_w_sreq;
 use {pm_subject_validation_and_pins}/subject_validation.omg as pm_w_sval;
@@ -348,11 +346,11 @@ machine check_phase4_lockfile_and_policy(
         && lim68.maximum_bytes > 0u64 && |pm_sub_69|::is_valid_row_kind_tag(|pm_sub_69|::ROW_HEADER) && seen70.words[0u64] == 0u64 && |pm_sub_71|::source_line_count(@line71[..]) == 1u64
 }
 
-// Phase 5 (19 subpackages, pm_sub_72..pm_sub_90): handoff, subject encoding/pins, proposals, policy rows, recovery & boundary validation.
+// Validate handoffs, pins, proposals, policy rows, recovery and boundary inputs.
+// The lockfile reader now invokes subject encoding on recovered data.
 machine check_phase5_evidence_and_boundaries(
     spec: PackageManagerClosureSpec
 ) -> bool8 {
-    mutable enc73: |pm_sub_73|::BoundedEncoder = |pm_sub_73|::encoder_counting(128u64);
     let bud74: |pm_sub_74|::RecoveryBudget = |pm_sub_74|::budget_new(128u64);
     let accepted75: [u64; 1] = [1u64];
     let updates75: [u64; 1] = [1u64];
@@ -400,7 +398,7 @@ machine check_phase5_evidence_and_boundaries(
     };
     mutable child91_bad: |pm_sub_91|::BundledChildInfo = child91_ok;
     child91_bad.backing.has_network = true;
-    |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && |pm_sub_73|::encoder_check(@mutable enc73) == |pm_sub_73|::ENC_OK && bud74.maximum_bytes == 128u64
+    |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && bud74.maximum_bytes == 128u64
         && |pm_sub_75|::validate_git_pin_updates_in_slice(@accepted75[..], 1u64, @updates75[..], 1u64) == |pm_sub_75|::UPD_OK && !|pm_sub_76|::is_network_source(@empty_bytes[..])
         && |pm_sub_77|::is_current_schema_version(spec.policy_row_schema_version) && |pm_sub_78|::slice_cursor_finish(@empty_bytes[..], 0u64) == |pm_sub_78|::REC_OK
         && |pm_sub_79|::binary_search_u64_slice(@pool79[..], 0u64, 2u64, 20u64) && wb80.max_bytes == 128u64 && |pm_sub_81|::validate_carried_type_dependencies(
@@ -515,7 +513,7 @@ public machine verify_all_package_manager_submodules_wired(
     expected_ordinal: u16,
     enable_valid_walk: bool8
 ) -> bool8 {
-    // 1. catalog_validation: empty observation projection succeeds with 0 projected entries.
+    // catalog_validation: empty observation projection succeeds with 0 projected entries.
     let cat_obs: [|pm_w_cat|::ProjectedCatalogDependency; 0] = [];
     mutable cat_staging: [|pm_w_cat|::ProjectedCatalogDependency; 0] = [];
     mutable cat_out: [|pm_w_cat|::ProjectedCatalogDependency; 0] = [];
@@ -528,11 +526,7 @@ public machine verify_all_package_manager_submodules_wired(
     );
     let ok_cat: bool8 = cat_sum.status == 0u64 && cat_sum.projected_count == 0u64;
 
-    // 2. subject_selection_encoding: encode absent optional alias succeeds cleanly.
-    mutable senc: |pm_sub_73|::BoundedEncoder = |pm_sub_73|::encoder_new(64u64, 64u64);
-    let ok_senc: bool8 = |pm_w_senc|::encode_optional_alias(@mutable senc, false, 0u64, 0u8, 16u64) == 0u64;
-
-    // 3. subject_construction_and_budget: compiler_bounded_limits clamps oversized limits.
+    // subject_construction_and_budget: compiler_bounded_limits clamps oversized limits.
     let raw_lim: |pm_w_scon|::SubjectLimits = |pm_w_scon|::SubjectLimits {
         maximum_record_bytes: 999999999u64,
         maximum_packages: 999999999u64,
@@ -543,7 +537,7 @@ public machine verify_all_package_manager_submodules_wired(
     let clamped: |pm_w_scon|::SubjectLimits = |pm_w_scon|::compiler_bounded_limits(raw_lim);
     let ok_scon: bool8 = clamped.maximum_record_bytes > 0u64 && clamped.maximum_record_bytes < 999999999u64;
 
-    // 4. source_and_requests: write_resolution writes a bundled resolution record without error.
+    // source_and_requests: write_resolution writes a bundled resolution record without error.
     mutable w_state: |pm_sub_38|::WriterState = zero_value::<|pm_sub_38|::WriterState>();
     w_state.maximum = 160u64;
     w_state.budget_limit = 256u64;
@@ -552,7 +546,7 @@ public machine verify_all_package_manager_submodules_wired(
     |pm_w_sreq|::write_resolution(@mutable w_state, res_rec);
     let ok_sreq: bool8 = w_state.err == 0u64;
 
-    // 5. subject_validation & subject_walk: bundled selection kind check & 1-node CSR graph walk.
+    // subject_validation & subject_walk: bundled selection kind check & 1-node CSR graph walk.
     let sel_spec: |pm_w_sval|::SelectionKindSpec = zero_value::<|pm_w_sval|::SelectionKindSpec>();
     let ok_sval: bool8 = |pm_w_sval|::validate_dependency_selection_kind(sel_spec) == 0u64;
     let walk_ranges: [|pm_w_swlk|::PackageEdgeRange; 1] = [|pm_w_swlk|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }];
@@ -572,11 +566,11 @@ public machine verify_all_package_manager_submodules_wired(
         @mutable walk_stack[..]
     ) == 0u8;
 
-    // 6. facade/graph_subject_facade & source_acquisition_facade.
+    // facade/graph_subject_facade & source_acquisition_facade.
     let ok_gsf: bool8 = |pm_w_gsf|::source_closure_subject_magic().length > 0u64;
     let ok_saf: bool8 = |pm_w_saf|::git_sources_lane_name().length > 0u64;
 
-    // 7. lockfile/lockfile: publication step admission precondition check.
+    // lockfile/lockfile: publication step admission precondition check.
     let lock_res: |pm_w_lock|::LockfilePublishCheckResult = |pm_w_lock|::admit_lockfile_publication_step(
         false,
         true,
@@ -589,12 +583,12 @@ public machine verify_all_package_manager_submodules_wired(
     );
     let ok_lock: bool8 = lock_res.status == 0u64 && lock_res.has_next_step;
 
-    // 8. review/audit/snapshot: identical empty snapshot entries do not require standalone audit.
+    // review/audit/snapshot: identical empty snapshot entries do not require standalone audit.
     let empty_pool: [u8; 0] = [];
     let empty_snap: |pm_w_snap|::SnapshotEntry = zero_value::<|pm_w_snap|::SnapshotEntry>();
     let ok_snap: bool8 = !|pm_w_snap|::file_content_requires_standalone_audit(@empty_pool[..], true, empty_snap, @empty_pool[..], true, empty_snap);
 
-    // 9. review/candidate, review/compare, review/decision, review/evidence, review/inspect entrypoints.
+    // review/candidate, review/compare, review/decision, review/evidence, review/inspect entrypoints.
     let ok_cand: bool8 = |pm_w_cand|::cand_has_non_empty_accounting(1u64) && !|pm_w_cand|::cand_has_non_empty_accounting(0u64);
     let cmp_sum: |pm_w_cmp|::SharedUnionSummary = |pm_w_cmp|::rc_count_shared_pair(1u64, 2u64, 2u64, 3u64);
     let ok_cmp: bool8 = cmp_sum.shared_count == 1u64;
@@ -609,7 +603,7 @@ public machine verify_all_package_manager_submodules_wired(
     let sorted_keys: [u64; 2] = [10u64, 20u64];
     let ok_insp: bool8 = |pm_w_insp|::inspection_reviews_sorted_by_key(@sorted_keys[..], 2u64);
 
-    // 10. source-acquisition entrypoints, snapshot_metadata_and_custody, git_tree_projection, transaction_entrypoints.
+    // source-acquisition entrypoints, snapshot_metadata_and_custody, git_tree_projection, transaction_entrypoints.
     let ok_acq: bool8 = |pm_w_acq|::acq_validate_single_char_entry_path(97u8, 1u64) == 0u64;
     let id64: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
     mutable meta_wire: [u8; 92];
@@ -623,6 +617,6 @@ public machine verify_all_package_manager_submodules_wired(
     ];
     let ok_tx: bool8 = |pm_w_tx|::tx_is_network_source(@https_src[..]);
 
-    ok_cat && ok_senc && ok_scon && ok_sreq && ok_sval && ok_swlk && ok_gsf && ok_saf && ok_lock && ok_snap && ok_cand && ok_cmp && ok_dec && ok_perm
+    ok_cat && ok_scon && ok_sreq && ok_sval && ok_swlk && ok_gsf && ok_saf && ok_lock && ok_snap && ok_cand && ok_cmp && ok_dec && ok_perm
         && ok_ev && ok_elp && ok_insp && ok_acq && ok_smc && ok_gtp && ok_tx
 }

@@ -19,8 +19,13 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/execution/block-bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/storage-allocation" }));
     let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|vmem|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/build/model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi-to-code/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi-to-code/targets/runtime-abi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/native_bindings" }));
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
     // Register the Psi packages used by execution directly. The aggregate package also schedules unrelated analyses.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/semantics/work" }));

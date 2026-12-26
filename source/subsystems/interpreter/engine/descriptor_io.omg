@@ -1,0 +1,332 @@
+// Descriptor calls share the interpreter's pending output and input buffers.
+// Scalar buffers are borrowed guest cells. The native scalar codec defines
+// their byte order, extent, sign extension and admissible bit patterns.
+use engine.omg as eng;
+use boundaries.omg as bounds;
+use memory/storage.omg as st;
+use instructions/values.omg as vals;
+use {interpreter_host_numerics}/scalar_codec_and_native_word.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+
+machine carrier(
+    value: |vals|::ScalarVal
+) -> |codec|::ScalarCarrierSpec {
+    let kind: u8 = match value.tag {
+        |vals|::VAL_BOOL -> |codec|::CODEC_SCALAR_BOOL,
+        |vals|::VAL_FLOAT32 -> |codec|::CODEC_SCALAR_F32,
+        |vals|::VAL_FLOAT64 -> |codec|::CODEC_SCALAR_F64,
+        _ -> |codec|::CODEC_SCALAR_INT
+    };
+    let closed: bool8 = value.tag == |vals|::VAL_BOOL || value.tag == |vals|::VAL_FLOAT32 || value.tag == |vals|::VAL_FLOAT64
+        || (value.tag == |vals|::VAL_INT && (value.sign == |places|::INT_WIRE_SIGNED || value.sign == |places|::INT_WIRE_UNSIGNED));
+    |codec|::ScalarCarrierSpec {
+        kind: kind,
+        bit_width: value.width_bits,
+        is_signed: value.sign == |places|::INT_WIRE_SIGNED,
+        is_closed: closed && value.qualifications == 0,
+        ..
+    }
+}
+
+machine stage_output(
+    vm: @mutable |st|::InterpreterState,
+    bytes: @[u8]
+) -> bool8 {
+    transition {
+        bytes.length == 0 -> {
+            vm.out_len = 0;
+            true
+        },
+        !|st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, bytes.length) -> false,
+        _ -> {
+            transition @mutable vm.out_buf.inner {
+                |st|::OptionalBufferInner::Empty -> false,
+                |st|::OptionalBufferInner::Live { buffer } -> {
+                    let out: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable buffer);
+                    transition bytes.length <= out.length {
+                        false -> false,
+                        true -> {
+                            |st|::copy_slice_to_out(bytes, out, 0, 0);
+                            vm.out_len = bytes.length;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine replace_prefix(
+    vm: @mutable |st|::InterpreterState,
+    place: |st|::PlaceBinding,
+    value: |vals|::ScalarVal,
+    spec: |codec|::ScalarCarrierSpec,
+    storage: @mutable [u8],
+    count: u64
+) -> bool8 {
+    let input: @[u8] = |st|::opt_as_slice::<u8>(@vm.stdin_buf);
+    let start: u64 = vm.stdin_pos;
+    transition {
+        start > vm.stdin_len || vm.stdin_len > input.length || count > input.length - start || count > storage.length -> false,
+        count == 0 -> true,
+        !|dyn|::copy_bytes_range(input, storage, start, 0, count) -> false,
+        _ -> {
+            let decoded: |codec|::CodecDecodeResult = |codec|::decode_scalar_bytes(storage, spec, spec);
+            mutable next: |vals|::ScalarVal = value;
+            next.lo = match value.tag {
+                |vals|::VAL_BOOL -> match decoded.value.bool_value { true -> 1u64, false -> 0u64 },
+                |vals|::VAL_FLOAT32 -> decoded.value.float32_bits as u64,
+                |vals|::VAL_FLOAT64 -> decoded.value.float64_bits,
+                _ -> decoded.value.int_low
+            };
+            next.hi = decoded.value.int_high;
+            transition decoded.ok && |st|::cell_set(vm, place.root_id, place.path, next) {
+                false -> false,
+                true -> {
+                    vm.stdin_pos = start + count;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine counted_transfer(
+    vm: @mutable |st|::InterpreterState,
+    place: |st|::PlaceBinding,
+    requested: |vals|::ScalarVal,
+    input: bool8,
+    live: bool8,
+    fd: u64,
+    has_result: bool8,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = malformed();
+    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, place.root_id, place.path);
+    transition {
+        place.kind != |st|::PLACE_HOME || place.root_id == 0 || !cell.found -> invalid,
+        place.access != |tags|::ACCESS_MUTABLE_BORROW && (input || place.access != |tags|::ACCESS_SHARED_BORROW) -> invalid,
+        requested.tag != |vals|::VAL_INT || requested.sign != |places|::INT_WIRE_UNSIGNED || requested.width_bits != 64 || requested.hi != 0 -> invalid,
+        _ -> {
+            let spec: |codec|::ScalarCarrierSpec = carrier(cell.val);
+            let value: |codec|::CodecScalarValue = |codec|::CodecScalarValue {
+                kind: spec.kind,
+                int_is_signed: spec.is_signed,
+                int_low: cell.val.lo,
+                int_high: cell.val.hi,
+                bool_value: cell.val.lo != 0,
+                float32_bits: (cell.val.lo & 0xffffffffu64) as u32,
+                float64_bits: cell.val.lo
+            };
+            mutable bytes: [u8; 16];
+            let encoded: |codec|::CodecEncodeResult = |codec|::encode_scalar_bytes(value, spec, spec, @mutable bytes[..]);
+            let count: u64 = requested.lo;
+            let extent: u64 = encoded.byte_extent;
+            transition {
+                !encoded.ok || count > extent || extent > bytes.length -> invalid,
+                input && live && count != 0 -> {
+                    vm.pending_read = |st|::DescriptorRead {
+                        count: count,
+                        destination: place,
+                        has_result: has_result,
+                        result_id: result_id,
+                        result_type: result_type
+                    };
+                    |eng|::yield_op(|eng|::RunEvent::ReadStdin { length: count })
+                },
+                input -> {
+                    let available: u64 = vm.stdin_len -| vm.stdin_pos;
+                    let taken: u64 = match count < available { true -> count, false -> available };
+                    transition publish_count(vm, has_result, result_id, result_type, taken)
+                            && replace_prefix(vm, place, cell.val, spec, @mutable bytes[..extent], taken) {
+                        true -> |eng|::cont_op(),
+                        false -> invalid
+                    }
+                },
+                !stage_output(vm, @bytes[..count]) -> invalid,
+                _ -> publish_output(vm, fd, has_result, result_id, result_type)
+            }
+        }
+    }
+}
+
+// Complete a validated read exactly once. A short transfer (including
+// EOF) is observable to the guest and must not consume the following read.
+public machine supply_input(
+    vm: @mutable |st|::InterpreterState,
+    bytes: @[u8]
+) -> bool8 {
+    let request: |st|::DescriptorRead = vm.pending_read;
+    vm.pending_read.count = 0;
+    transition {
+        request.count == 0 || bytes.length > request.count -> false,
+        !|st|::set_stdin_bytes(vm, bytes) -> false,
+        _ -> counted_transfer(
+            vm, request.destination, |vals|::u64_val(request.count), true, false, 0,
+            request.has_result, request.result_id, request.result_type
+        ).kind == 0
+    }
+}
+
+machine malformed() -> |eng|::OpOutcome {
+    |eng|::yield_op(|eng|::RunEvent::Malformed { code: 102u8 })
+}
+
+machine publish_output(
+    vm: @mutable |st|::InterpreterState,
+    fd: u64,
+    has_result: bool8,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire
+) -> |eng|::OpOutcome {
+    let length: u64 = vm.out_len;
+    transition {
+        fd != 1 && fd != 2 -> malformed(),
+        !publish_count(vm, has_result, result_id, result_type, length) || !|st|::record_stream_output(vm, fd as i64, length) -> malformed(),
+        fd == 1 -> |eng|::yield_op(|eng|::RunEvent::WriteStdout { length: length }),
+        _ -> |eng|::yield_op(|eng|::RunEvent::WriteStderr { length: length })
+    }
+}
+
+machine execute(
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    kind: u8,
+    scalar_count: u64,
+    structural_count: u64,
+    has_result: bool8,
+    result_id: u64,
+    result_type: |places|::ScalarTypeWire
+) -> |eng|::OpOutcome {
+    let input: bool8 = kind == |bounds|::HOST_BOUNDARY_POSIX_READ_FD;
+    let slice: bool8 = kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD;
+    let args: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+    let buffers: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+    transition {
+        structural_count != 1 || buffers.length == 0 || scalar_count == 0 || scalar_count > args.length -> malformed(),
+        input && scalar_count != 2 -> malformed(),
+        scalar_count != 1 && !(scalar_count == 2 && !slice) && !(scalar_count == 3 && slice) -> malformed(),
+        _ -> {
+            let place: |st|::PlaceBinding = buffers[0];
+            let descriptor: |vals|::ScalarVal = args[0];
+            let fd: u64 = descriptor.lo;
+            transition {
+                descriptor.tag != |vals|::VAL_INT || descriptor.hi != 0 || |vals|::is_negative_val(descriptor) -> malformed(),
+                scalar_count == 2 && (descriptor.sign != |places|::INT_WIRE_SIGNED || descriptor.width_bits != 32) -> malformed(),
+                (input && fd != 0) || (!input && fd != 1 && fd != 2) -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                scalar_count == 2 && args.length >= 2 -> {
+                    let count: |vals|::ScalarVal = args[1];
+                    let live: bool8 = vm.live_stdin;
+                    counted_transfer(vm, place, count, input, live, fd, has_result, result_id, result_type)
+                },
+                !|st|::stage_place_bytes_to_out(semantic, vm, place, false) -> malformed(),
+                _ -> {
+                    let staged: u64 = vm.out_len;
+                    transition prepare_posix_write_slice(vm, staged, slice, scalar_count) {
+                        false -> {
+                            vm.out_len = 0;
+                            malformed()
+                        },
+                        true -> publish_output(vm, fd, has_result, result_id, result_type)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_out_buf_slice_left(
+    buffer: @mutable [u8],
+    source_offset: u64,
+    byte_count: u64,
+    cursor: u64
+)
+    requires cursor <= byte_count && source_offset <= buffer.length && byte_count <= buffer.length - source_offset
+    terminates by byte_count - cursor {
+    transition cursor >= byte_count {
+        true -> {},
+        false -> {
+            buffer[cursor] = buffer[source_offset + cursor];
+            copy_out_buf_slice_left(buffer, source_offset, byte_count, cursor + 1u64)
+        }
+    }
+}
+
+machine prepare_posix_write_slice(
+    vm: @mutable |st|::InterpreterState,
+    staged_len: u64,
+    is_slice_op: bool8,
+    scalar_count: u64
+) -> bool8 {
+    transition is_slice_op && scalar_count == 3u64 {
+        false -> true,
+        true -> {
+            let tmp_sc_after: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+            transition tmp_sc_after.length >= 3u64 {
+                false -> false,
+                true -> {
+                    let off_val: |vals|::ScalarVal = tmp_sc_after[1u64];
+                    let len_val: |vals|::ScalarVal = tmp_sc_after[2u64];
+                    let range_int_ok: bool8 = off_val.tag == |vals|::VAL_INT && off_val.hi == 0u64 && !|vals|::is_negative_val(off_val) && len_val.tag == |vals|::VAL_INT
+                        && len_val.hi == 0u64 && !|vals|::is_negative_val(len_val);
+                    let off: u64 = off_val.lo;
+                    let sub_len: u64 = len_val.lo;
+                    transition @mutable vm.out_buf.inner {
+                        |st|::OptionalBufferInner::Empty ->
+                            match range_int_ok && staged_len == 0u64 && off == 0u64 && sub_len == 0u64 {
+                                true -> {
+                                    vm.out_len = 0u64;
+                                    true
+                                },
+                                false -> false
+                            },
+                        |st|::OptionalBufferInner::Live { buffer } -> {
+                            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable buffer);
+                            transition range_int_ok && off <= staged_len && sub_len <= staged_len - off && staged_len <= out_mut.length && off <= out_mut.length
+                                    && sub_len <= out_mut.length - off {
+                                false -> false,
+                                true -> {
+                                    match off > 0u64 {
+                                        true -> copy_out_buf_slice_left(out_mut, off, sub_len, 0u64),
+                                        false -> {}
+                                    };
+                                    vm.out_len = sub_len;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_count(
+    vm: @mutable |st|::InterpreterState,
+    has_sres: bool8,
+    sres_id: u64,
+    sres_ty: |places|::ScalarTypeWire,
+    write_len: u64
+) -> bool8 {
+    transition has_sres {
+        false -> true,
+        true -> {
+            transition sres_ty.tag == |places|::SCALAR_INTEGER && |vals|::is_supported_int_carrier(sres_ty.sub_tag, sres_ty.width_bits) {
+                false -> false,
+                true -> {
+                    let count_val: |vals|::ScalarVal = |vals|::int_val_from_type(sres_ty, write_len, 0u64);
+                    count_val.tag == |vals|::VAL_INT && |vals|::int_fits_in(|vals|::u64_val(write_len), sres_ty.sub_tag, sres_ty.width_bits) && |st|::frame_set_scalar(
+                        vm,
+                        sres_id,
+                        count_val
+                    )
+                }
+            }
+        }
+    }
+}

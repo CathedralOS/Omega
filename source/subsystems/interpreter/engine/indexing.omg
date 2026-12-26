@@ -359,7 +359,8 @@ machine read_block_fast_params(
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                     };
                     let q2_empty: bool8 = q2_st == |codec|::CODEC_OK && (r.offset -| q2_start) == 4u64;
-                    match q2_empty {
+                    // The compact jump cannot consume an owned argument.
+                    match q2_empty && (sp_acc.value != |tags|::ACCESS_OWNED || sp_mult.value == |tags|::MULTIPLICITY_UNRESTRICTED) {
                         false -> slow,
                         true ->
                             BlockFastParams {
@@ -870,6 +871,64 @@ machine scalar_constant(
     }
 }
 
+// Compact projections cover a single field or index, optionally after
+// Referent. Let the wire decoder consume the complete segment, including
+// the bounds obligation between a runtime index and a stored value.
+machine decode_projection(
+    semantic: @[u8],
+    site: @|operations|::Operation,
+    store: bool8
+) -> |st|::FastOp {
+    let none: |st|::FastOp = |st|::FastOp { kind: |st|::FAST_OP_NONE, .. };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
+    let place: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+    let first: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+    transition {
+        place.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK || first.status != |codec|::CODEC_OK -> none,
+        count.value != 1 && (count.value != 2 || first.value != |places|::SEG_REFERENT) -> none,
+        _ -> {
+            let tag: |wire|::ReadU8Result = match count.value == 1 {
+                true -> first,
+                false -> |wire|::read_u8(@mutable reader, semantic)
+            };
+            let part: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(@mutable reader, semantic, tag.value);
+            let field: bool8 = tag.value == |places|::SEG_FIELD;
+            let fixed: bool8 = tag.value == |places|::SEG_FIXED_INDEX;
+            let key: u64 = match field { true -> part.value.field_index as u64, false -> part.value.u64_a };
+            transition {
+                tag.status != |codec|::CODEC_OK || part.status != |codec|::CODEC_OK -> none,
+                !field && !fixed && tag.value != |places|::SEG_RUNTIME_INDEX -> none,
+                store -> {
+                    let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+                    match value.status == |codec|::CODEC_OK && reader.offset == site.payload_end {
+                        false -> none,
+                        true -> |st|::FastOp {
+                            kind: match field { true -> |st|::FAST_OP_PROJ_SCALAR_WRITE, false -> |st|::FAST_OP_ARRAY_ELEM_WRITE },
+                            op_tag: site.tag, site_id: site.identity,
+                            aux_a: match fixed { true -> 1u8, false -> 0u8 },
+                            a: place.value, b: key, c: value.value, ..
+                        }
+                    }
+                },
+                _ -> {
+                    let zero: |vals|::ScalarVal = zero_scalar_for_type(site.scalar.scalar_type);
+                    match zero.tag != |vals|::VAL_UNIT && reader.offset == site.payload_end {
+                        false -> none,
+                        true -> |st|::FastOp {
+                            kind: match field { true -> |st|::FAST_OP_PROJ_SCALAR_READ, false -> |st|::FAST_OP_ARRAY_ELEM_READ },
+                            op_tag: site.tag, site_id: site.identity,
+                            aux_a: match fixed { true -> 1u8, false -> 0u8 },
+                            aux_c: zero.tag, aux_d: zero.sign, aux_u16: zero.width_bits,
+                            a: site.scalar.identity, b: place.value, c: key, ..
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine decode_fast_op(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
@@ -882,6 +941,8 @@ machine decode_fast_op(
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
     transition {
         site.qualification_start != 0 -> none,
+        // Compact field loads have no slot for the result qualifications.
+        site.scalar.qualifications != 0 && (tag == 38 || tag == 47 || tag == 89) -> none,
         tag == 1u8 && sres_id != 0u64 && |vals|::is_supported_scalar_type(sres_ty) -> {
             let st_r: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
             transition st_r.status == |codec|::CODEC_OK && (st_r.value == 1u8 || st_r.value == 2u8) {
@@ -1033,141 +1094,8 @@ machine decode_fast_op(
                     }
             }
         },
-        tag == 89u8 && sres_id != 0u64 -> {
-            let zero: |vals|::ScalarVal = zero_scalar_for_type(sres_ty);
-            let pid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
-            let scnt: |wire|::ReadU32Result = match pid.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u32(@mutable r, semantic),
-                false -> |wire|::ReadU32Result { status: pid.status, value: 0u32 }
-            };
-            let s0: |wire|::ReadU8Result = match scnt.status == |codec|::CODEC_OK && (scnt.value == 1u32 || scnt.value == 2u32) {
-                true -> |wire|::read_u8(@mutable r, semantic),
-                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
-            };
-            let s_seg: |wire|::ReadU8Result = match {
-                s0.status != |codec|::CODEC_OK -> s0,
-                scnt.value == 1u32 -> s0,
-                s0.value == |places|::SEG_REFERENT -> |wire|::read_u8(@mutable r, semantic),
-                _ -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
-            };
-            transition {
-                zero.tag == |vals|::VAL_UNIT || s_seg.status != |codec|::CODEC_OK -> none,
-                s_seg.value == |places|::SEG_FIELD -> {
-                    let fidx_r: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
-                    match fidx_r.status == |codec|::CODEC_OK && r.offset <= site.payload_end {
-                        false -> none,
-                        true ->
-                            |st|::FastOp {
-                                kind: |st|::FAST_OP_PROJ_SCALAR_READ,
-                                op_tag: tag,
-                                aux_c: zero.tag,
-                                aux_d: zero.sign,
-                                aux_u16: zero.width_bits,
-                                site_id: site.identity,
-                                a: sres_id,
-                                b: pid.value,
-                                c: fidx_r.value as u64,
-                                ..
-                            }
-                    }
-                },
-                s_seg.value == 6u8 || s_seg.value == 2u8 -> {
-                    let idx_r: |wire|::ReadU64Result = match s_seg.value == 6u8 {
-                        true -> |wire|::read_id(@mutable r, semantic),
-                        false -> |wire|::read_u64(@mutable r, semantic)
-                    };
-                    match idx_r.status == |codec|::CODEC_OK && r.offset <= site.payload_end {
-                        false -> none,
-                        true ->
-                            |st|::FastOp {
-                                kind: |st|::FAST_OP_ARRAY_ELEM_READ,
-                                op_tag: tag,
-                                aux_a: match s_seg.value == 2u8 {
-                                    true -> 1u8,
-                                    false -> 0u8
-                                },
-                                aux_c: zero.tag,
-                                aux_d: zero.sign,
-                                aux_u16: zero.width_bits,
-                                site_id: site.identity,
-                                a: sres_id,
-                                b: pid.value,
-                                c: idx_r.value,
-                                ..
-                            }
-                    }
-                },
-                _ -> none
-            }
-        },
-        tag == 90u8 && sres_id == 0u64 && site.place == 0u64 -> {
-            let pid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
-            let scnt: |wire|::ReadU32Result = match pid.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u32(@mutable r, semantic),
-                false -> |wire|::ReadU32Result { status: pid.status, value: 0u32 }
-            };
-            let s0: |wire|::ReadU8Result = match scnt.status == |codec|::CODEC_OK && (scnt.value == 1u32 || scnt.value == 2u32) {
-                true -> |wire|::read_u8(@mutable r, semantic),
-                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
-            };
-            let s_seg: |wire|::ReadU8Result = match {
-                s0.status != |codec|::CODEC_OK -> s0,
-                scnt.value == 1u32 -> s0,
-                s0.value == |places|::SEG_REFERENT -> |wire|::read_u8(@mutable r, semantic),
-                _ -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
-            };
-            transition {
-                s_seg.status != |codec|::CODEC_OK -> none,
-                s_seg.value == 6u8 || s_seg.value == 2u8 -> {
-                    let idx_r: |wire|::ReadU64Result = match s_seg.value == 6u8 {
-                        true -> |wire|::read_id(@mutable r, semantic),
-                        false -> |wire|::read_u64(@mutable r, semantic)
-                    };
-                    let vid: |wire|::ReadU64Result = match idx_r.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(@mutable r, semantic),
-                        false -> |wire|::ReadU64Result { status: idx_r.status, value: 0u64 }
-                    };
-                    match vid.status == |codec|::CODEC_OK && r.offset <= site.payload_end {
-                        false -> none,
-                        true ->
-                            |st|::FastOp {
-                                kind: |st|::FAST_OP_ARRAY_ELEM_WRITE,
-                                op_tag: tag,
-                                aux_a: match s_seg.value == 2u8 {
-                                    true -> 1u8,
-                                    false -> 0u8
-                                },
-                                site_id: site.identity,
-                                a: pid.value,
-                                b: idx_r.value,
-                                c: vid.value,
-                                ..
-                            }
-                    }
-                },
-                s_seg.value == |places|::SEG_FIELD -> {
-                    let fidx_r: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
-                    let vid: |wire|::ReadU64Result = match fidx_r.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(@mutable r, semantic),
-                        false -> |wire|::ReadU64Result { status: fidx_r.status, value: 0u64 }
-                    };
-                    match vid.status == |codec|::CODEC_OK && r.offset <= site.payload_end {
-                        false -> none,
-                        true ->
-                            |st|::FastOp {
-                                kind: |st|::FAST_OP_PROJ_SCALAR_WRITE,
-                                op_tag: tag,
-                                site_id: site.identity,
-                                a: pid.value,
-                                b: fidx_r.value as u64,
-                                c: vid.value,
-                                ..
-                            }
-                    }
-                },
-                _ -> none
-            }
-        },
+        tag == 89u8 && sres_id != 0u64 -> decode_projection(semantic, site, false),
+        tag == 90u8 && sres_id == 0u64 && site.place == 0u64 -> decode_projection(semantic, site, true),
         tag == 46u8 || tag == 75u8 -> {
             let pid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let pkind: u8 = match pid.status == |codec|::CODEC_OK {
@@ -1224,7 +1152,8 @@ machine decode_fast_op(
                     }
             }
         },
-        (tag == 69u8 || tag == 124u8) && site.place != 0u64 -> {
+        // MoveStructuralValue must vacate its source, even for an empty path.
+        tag == 69u8 && site.place != 0u64 -> {
             let arg: SimpleStructArg = read_simple_struct_arg(@mutable r, semantic);
             match arg.ok && (arg.access & 128u8) == 0u8 && r.offset <= site.payload_end {
                 false -> none,
@@ -1232,14 +1161,12 @@ machine decode_fast_op(
                     |st|::FastOp {
                         kind: |st|::FAST_OP_REBIND_SIMPLE,
                         op_tag: tag,
+                        aux_b: site.multiplicity,
                         aux_a: arg.access,
                         site_id: site.identity,
                         a: site.place,
                         b: arg.place_id,
-                        c: match tag == 69u8 {
-                            true -> site.structural_type,
-                            false -> 0
-                        },
+                        c: site.structural_type,
                         ..
                     }
             }
@@ -3175,8 +3102,9 @@ machine index_one_structural_type(
                             transition slot < shapes_mut.length {
                                 false -> |eng|::INIT_ERR_CAPACITY,
                                 true -> {
-                                    shapes_mut[slot].shared_bytes = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
-                                        && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && is_shared_bytes(view.value);
+                                    shapes_mut[slot].plain_byte_view = view.offset == row.payload_end && !row.header.shape.declares_requires
+                                            && !row.header.owns_linear_claim && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup
+                                            && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW;
                                     shapes_mut[slot].readable_byte_home = view.offset == row.payload_end && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW
                                         && (view.value.access == |sfield|::TAG_ACCESS_NONE || view.value.access == |sfield|::TAG_ACCESS_SHARED_BORROW);
                                     shapes_mut[slot].is_bounded_owned_bytes = view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED;
@@ -3419,7 +3347,7 @@ machine establish_empty_view(
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0);
     let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     transition {
-        !row.found || row.index >= shapes_ro.length || !shapes_ro[row.index].shared_bytes -> ZeroStep::Invalid,
+        !row.found || row.index >= shapes_ro.length || !|st|::shared_bytes(@shapes_ro[row.index]) -> ZeroStep::Invalid,
         parent.len as u64 >= |st|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
         _ -> {
             let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, identity as u64);

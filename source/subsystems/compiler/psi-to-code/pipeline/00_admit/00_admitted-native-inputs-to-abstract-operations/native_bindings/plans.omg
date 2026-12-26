@@ -1,184 +1,141 @@
-// 1:1 Omega port of:
-// - source-rust/.../00_admitted-native-inputs-to-abstract-operations/src/native_bindings/plans.rs
-//
-// Normalizes a completed Build native-binding supply into its locator receipt.
-// Checks requirement/service contract match, evaluation validity, target-specific
-// locator applicability (even for non-selected authored targets), and retains
-// the authored target on the normalized receipt.
+// Join the saved callable to a reviewed target installation. The lock reader
+// checks each supplier, occurrence and Build receipt once. Keep the row index
+// so consumers see that same evidence alongside the normalized locator.
+use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_build_model}/native_bindings/fields.omg as fields;
+use {backend_target}/target_profile.omg as profile;
+use {backend_target}/image/foreign_locator.omg as fl;
+use {wire}/hashes/digest_encoder.omg as digest;
 
-public const TARGET_UNKNOWN: u8 = 0u8;
-public const TARGET_LINUX_X86_64: u8 = 1u8;
-public const TARGET_LINUX_ARM64: u8 = 2u8;
-public const TARGET_MACOS_ARM64: u8 = 3u8;
-public const TARGET_MACOS_X86_64: u8 = 4u8;
-public const TARGET_WINDOWS_X86_64: u8 = 5u8;
-public const TARGET_WINDOWS_ARM64: u8 = 6u8;
-public const TARGET_WASM32_WASI: u8 = 7u8;
-public const TARGET_LINUX_RISCV64: u8 = 8u8;
-
-public const LOCATOR_FUNCTION_FIELD: u8 = 1u8;
-public const LOCATOR_IMPORT: u8 = 2u8;
-public const LOCATOR_SYSCALL: u8 = 3u8;
-
-public const BINDING_OK: u64 = 0u64;
-public const BINDING_ERR_DIFFERENT_REQUIREMENT: u64 = 1u64;
-public const BINDING_ERR_DIFFERENT_SERVICE_CONTRACT: u64 = 2u64;
-public const BINDING_ERR_INVALID_EVALUATION: u64 = 3u64;
-public const BINDING_ERR_UNKNOWN_TARGET: u64 = 4u64;
-public const BINDING_ERR_SYSCALL_TARGET_INAPPLICABLE: u64 = 5u64;
-public const BINDING_ERR_SYSCALL_NUMBER_OVERFLOW: u64 = 6u64;
-public const BINDING_ERR_INVALID_IMPORT_LOCATOR: u64 = 7u64;
-public const BINDING_ERR_INVALID_SELECTOR: u64 = 8u64;
-public const BINDING_ERR_UNKNOWN_LOCATOR_KIND: u64 = 9u64;
-public const BINDING_ERR_INVALID_RECEIPT_EVIDENCE: u64 = 10u64;
-
-public const RECEIPT_SCHEMA_VERSION: u8 = 2u8;
-public const MAX_U32_AS_U64: u64 = 4294967295u64;
-
-public data NativeBindingSupplySummary [copy] {
-    requirement_identity_hash: u64;
-    service_declaration_hi: u64;
-    service_declaration_lo: u64;
-    target_profile: u8;
-    locator_kind: u8;
-    syscall_number: u64;
-    import_locator_valid: bool8;
-    function_field_selector_valid: bool8;
-    evaluation_valid: bool8;
-    has_supplier_package: bool8;
-    has_author_identity: bool8;
-    usage_valid: bool8;
-    source_occurrence_digest: u64;
-    program_fingerprint: u64;
-    observation_digest: u64;
-}
-
-public data NormalizedBindingPlan [copy] {
-    status: u64;
-    authored_target: u8;
-    locator_kind: u8;
-    syscall_number_u32: u32;
-    receipt_schema_version: u8;
-    has_build_origin: bool8;
-}
+public const TARGET_LINUX_X86_64: u8 = |profile|::PROFILE_LINUX_X64;
+public const TARGET_MACOS_ARM64: u8 = |profile|::PROFILE_MACOS_ARM64;
 
 public machine is_known_target_profile(
-    target_profile: u8
+    target: u8
 ) -> bool8 {
-    target_profile >= TARGET_LINUX_X86_64 && target_profile <= TARGET_LINUX_RISCV64
+    |profile|::profile_is_valid(target)
 }
 
 public machine target_supports_linux_syscall(
-    target_profile: u8
+    target: u8
 ) -> bool8 {
-    target_profile == TARGET_LINUX_X86_64 || target_profile == TARGET_LINUX_ARM64 || target_profile == TARGET_LINUX_RISCV64
+    target == |profile|::PROFILE_LINUX_X64 || target == |profile|::PROFILE_LINUX_ARM64 || target == |profile|::PROFILE_LINUX_RISCV64
 }
 
-machine rejected_plan(
-    status: u64
-) -> NormalizedBindingPlan {
-    NormalizedBindingPlan {
-        status: status,
-        authored_target: TARGET_UNKNOWN,
-        locator_kind: 0u8,
-        syscall_number_u32: 0u32,
-        receipt_schema_version: 0u8,
-        has_build_origin: false
+public data Resolution [copy] {
+    case Missing;
+    case Invalid;
+    case Ambiguous;
+    case Syscall(index: u64, number: u32);
+    case Import(index: u64, locator: |fl|::NormalizedForeignLocator);
+    case FunctionField(index: u64);
+}
+
+machine field(
+    bytes: @[u8],
+    span: |fields|::Span
+) -> @[u8] {
+    match span.start < span.end && span.end <= bytes.length {
+        true -> @bytes[span.start..span.end],
+        false -> @bytes[..0u64]
     }
 }
 
-// 1:1 port of `normalize_native_binding` + `evaluate`.
-public machine normalize_native_binding_plan(
-    supply: NativeBindingSupplySummary,
-    expected_requirement_hash: u64,
-    expected_service_hi: u64,
-    expected_service_lo: u64
-) -> NormalizedBindingPlan {
-    match expected_requirement_hash == 0u64 || supply.requirement_identity_hash != expected_requirement_hash {
-        true -> rejected_plan(BINDING_ERR_DIFFERENT_REQUIREMENT),
-        false ->
-            match (expected_service_hi == 0u64 && expected_service_lo == 0u64) || supply.service_declaration_hi != expected_service_hi || supply.service_declaration_lo != expected_service_lo {
-                true -> rejected_plan(BINDING_ERR_DIFFERENT_SERVICE_CONTRACT),
-                false ->
-                    match !supply.evaluation_valid {
-                        true -> rejected_plan(BINDING_ERR_INVALID_EVALUATION),
-                        false ->
-                            match !is_known_target_profile(supply.target_profile) {
-                                true -> rejected_plan(BINDING_ERR_UNKNOWN_TARGET),
-                                false -> evaluate_binding(supply)
+machine imported(
+    index: u64,
+    locator: |fl|::NormalizedForeignLocator
+) -> Resolution {
+    match locator.error == |fl|::FOREIGN_LOC_OK {
+        true -> Resolution::Import { index: index, locator: locator },
+        false -> Resolution::Invalid
+    }
+}
+
+public machine normalize(
+    index: u64,
+    target: u8,
+    bytes: @[u8],
+    locator: |native|::Locator
+) -> Resolution {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    match locator {
+        |native|::Locator::Invalid -> Resolution::Invalid,
+        |native|::Locator::Syscall { number } ->
+            match target_supports_linux_syscall(target) && number <= 4294967295u64 {
+                true -> Resolution::Syscall { index: index, number: number as u32 },
+                false -> Resolution::Invalid
+            },
+        |native|::Locator::FunctionField { table, field as member } ->
+            match field(bytes, table).length != 0 && field(bytes, member).length != 0 {
+                true -> Resolution::FunctionField { index: index },
+                false -> Resolution::Invalid
+            },
+        |native|::Locator::PeByName { library, symbol } ->
+            imported(index, |fl|::normalize_pe_by_name(@mutable encoder, target, field(bytes, library), field(bytes, symbol))),
+        |native|::Locator::PeByOrdinal { library, ordinal } ->
+            imported(index, |fl|::normalize_pe_by_ordinal(@mutable encoder, target, field(bytes, library), ordinal)),
+        |native|::Locator::ElfVersioned { object, symbol, version } ->
+            imported(index, |fl|::normalize_elf_versioned(@mutable encoder, target, field(bytes, object), field(bytes, symbol), field(bytes, version))),
+        |native|::Locator::MachODylibSymbol { install_name, symbol } ->
+            imported(index, |fl|::normalize_macho_dylib_symbol(@mutable encoder, target, field(bytes, install_name), field(bytes, symbol))),
+        |native|::Locator::WasmImport { module_name, symbol } ->
+            imported(index, |fl|::normalize_wasm_import(@mutable encoder, target, field(bytes, module_name), field(bytes, symbol)))
+    }
+}
+
+public machine resolve(
+    requirement: @[u8],
+    service: @[u8],
+    target: u8,
+    storage: @[u8],
+    rows: @[|native|::Binding]
+) -> Resolution {
+    let zero: [u8; 32] = zero_value::<[u8; 32]>();
+    transition {
+        requirement.length == 0 || service.length != 32 || |profile|::bytes_eq(service, @zero[..]) -> Resolution::Invalid,
+        !is_known_target_profile(target) -> Resolution::Invalid,
+        _ -> select(requirement, service, target, storage, rows, 0, Resolution::Missing)
+    }
+}
+
+machine select(
+    requirement: @[u8],
+    service: @[u8],
+    target: u8,
+    storage: @[u8],
+    rows: @[|native|::Binding],
+    index: u64,
+    selected: Resolution
+) -> Resolution
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
+        false -> selected,
+        true -> {
+            let row: |native|::Binding = rows[index];
+            let start: u64 = row.frame_offset;
+            let size: u64 = row.frame_length;
+            transition start <= storage.length && size <= storage.length - start {
+                false -> Resolution::Invalid,
+                true -> {
+                    let bytes: @[u8] = @storage[start..start + size];
+                    let name: @[u8] = field(bytes, row.requirement);
+                    transition {
+                        name.length == 0 -> Resolution::Invalid,
+                        !|profile|::bytes_eq(name, requirement) -> select(requirement, service, target, storage, rows, index + 1, selected),
+                        !|profile|::bytes_eq(field(bytes, row.service), service) -> Resolution::Invalid,
+                        !|profile|::bytes_eq(field(bytes, row.target), |profile|::profile_target_name(target)) -> Resolution::Invalid,
+                        !(selected in Resolution::Missing) -> Resolution::Ambiguous,
+                        _ -> {
+                            let result: Resolution = normalize(index, target, bytes, row.locator);
+                            match result {
+                                Resolution::Invalid -> Resolution::Invalid,
+                                _ -> select(requirement, service, target, storage, rows, index + 1, result)
                             }
+                        }
                     }
-            }
-    }
-
-    machine evaluate_binding(
-        supply: NativeBindingSupplySummary
-    ) -> NormalizedBindingPlan {
-        let receipt_evidence_ok: bool8 = supply.has_supplier_package && supply.has_author_identity && supply.usage_valid && supply.source_occurrence_digest != 0u64
-            && supply.program_fingerprint != 0u64 && supply.observation_digest != 0u64;
-        match supply.locator_kind == LOCATOR_FUNCTION_FIELD {
-            true ->
-                match !supply.function_field_selector_valid {
-                    true -> rejected_plan(BINDING_ERR_INVALID_SELECTOR),
-                    false ->
-                        match !receipt_evidence_ok {
-                            true -> rejected_plan(BINDING_ERR_INVALID_RECEIPT_EVIDENCE),
-                            false ->
-                                NormalizedBindingPlan {
-                                    status: BINDING_OK,
-                                    authored_target: supply.target_profile,
-                                    locator_kind: LOCATOR_FUNCTION_FIELD,
-                                    syscall_number_u32: 0u32,
-                                    receipt_schema_version: RECEIPT_SCHEMA_VERSION,
-                                    has_build_origin: true
-                                }
-                        }
-                },
-            false ->
-                match supply.locator_kind == LOCATOR_IMPORT {
-                    true ->
-                        match !supply.import_locator_valid {
-                            true -> rejected_plan(BINDING_ERR_INVALID_IMPORT_LOCATOR),
-                            false ->
-                                match !receipt_evidence_ok {
-                                    true -> rejected_plan(BINDING_ERR_INVALID_RECEIPT_EVIDENCE),
-                                    false ->
-                                        NormalizedBindingPlan {
-                                            status: BINDING_OK,
-                                            authored_target: supply.target_profile,
-                                            locator_kind: LOCATOR_IMPORT,
-                                            syscall_number_u32: 0u32,
-                                            receipt_schema_version: RECEIPT_SCHEMA_VERSION,
-                                            has_build_origin: true
-                                        }
-                                }
-                        },
-                    false ->
-                        match supply.locator_kind == LOCATOR_SYSCALL {
-                            false -> rejected_plan(BINDING_ERR_UNKNOWN_LOCATOR_KIND),
-                            true ->
-                                match !target_supports_linux_syscall(supply.target_profile) {
-                                    true -> rejected_plan(BINDING_ERR_SYSCALL_TARGET_INAPPLICABLE),
-                                    false ->
-                                        match supply.syscall_number > MAX_U32_AS_U64 {
-                                            true -> rejected_plan(BINDING_ERR_SYSCALL_NUMBER_OVERFLOW),
-                                            false ->
-                                                match !receipt_evidence_ok {
-                                                    true -> rejected_plan(BINDING_ERR_INVALID_RECEIPT_EVIDENCE),
-                                                    false ->
-                                                        NormalizedBindingPlan {
-                                                            status: BINDING_OK,
-                                                            authored_target: supply.target_profile,
-                                                            locator_kind: LOCATOR_SYSCALL,
-                                                            syscall_number_u32: supply.syscall_number as u32,
-                                                            receipt_schema_version: RECEIPT_SCHEMA_VERSION,
-                                                            has_build_origin: true
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
                 }
+            }
         }
     }
 }

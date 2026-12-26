@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use arguments/directory_inputs.omg as directories;
 use arguments/cursor.omg;
 use arguments/build_inputs.omg as capture;
 use {omega_package_manager}/driver/planning/command_plan.omg as planning;
@@ -179,7 +181,7 @@ machine parse_packages_audit_loop(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |vm|::OsPageMemory
     terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
     transition next {
@@ -214,12 +216,13 @@ machine parse_packages_audit_loop(
                                     parse_packages_audit_loop(args, output, scratch, state, names, inputs)
                                 }
                             },
-                        |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
+                        |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") -> {
+                            let writable: bool8 = |tokens|::bytes_equal(token, "--build-directories-readwrite");
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as dir_len } ->
-                                    match dir_len <= scratch.length && |policies|::validate_directory_mapping(@scratch[0u64..dir_len], false).status == |policies|::DIR_MAP_OK {
+                                    match dir_len <= scratch.length && |directories|::retain(@mutable args.build_directories, @scratch[..dir_len], writable) {
                                         true -> {
-                                            state.build_dir_mapping_count = state.build_dir_mapping_count +| 1u64;
+                                            state.build_dir_mapping_count = args.build_directories.header.count;
                                             parse_packages_audit_loop(args, output, scratch, state, names, inputs)
                                         },
                                         false -> |request|::Invocation::PackagesAuditUsage {
@@ -228,7 +231,8 @@ machine parse_packages_audit_loop(
                                     },
                                 |argv|::ArgumentRead::End -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingValue },
                                 _ -> |request|::Invocation::ReadError
-                            },
+                            }
+                        },
                         |tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") -> {
                             let is_optional: bool8 = |tokens|::bytes_equal(token, "--optional-build-input");
                             match |cursor|::next_value(args, scratch) {
@@ -375,7 +379,7 @@ machine parse_packages_audit(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |vm|::OsPageMemory
     terminates? {
     mutable scratch: [u8; 4096];
     mutable state: PackagesAuditParseState = PackagesAuditParseState {
@@ -468,7 +472,7 @@ machine parse_packages_command_loop(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |vm|::OsPageMemory
     terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
     transition next {
@@ -519,19 +523,21 @@ machine parse_packages_command_loop(
                                     parse_packages_command_loop(args, output, scratch, state, names, inputs)
                                 }
                             },
-                        |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
+                        |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") -> {
+                            let writable: bool8 = |tokens|::bytes_equal(token, "--build-directories-readwrite");
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as dir_len } ->
-                                    match dir_len <= scratch.length && |policies|::validate_directory_mapping(@scratch[0u64..dir_len], false).status == |policies|::DIR_MAP_OK {
+                                    match dir_len <= scratch.length && |directories|::retain(@mutable args.build_directories, @scratch[..dir_len], writable) {
                                         true -> {
-                                            state.build_dir_mapping_count = state.build_dir_mapping_count +| 1u64;
+                                            state.build_dir_mapping_count = args.build_directories.header.count;
                                             parse_packages_command_loop(args, output, scratch, state, names, inputs)
                                         },
                                         false -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::InvalidDirectoryMapping)
                                     },
                                 |argv|::ArgumentRead::End -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::MissingValue),
                                 _ -> |request|::Invocation::ReadError
-                            },
+                            }
+                        },
                         |tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") -> {
                             let is_optional: bool8 = |tokens|::bytes_equal(token, "--optional-build-input");
                             match |cursor|::next_value(args, scratch) {
@@ -713,7 +719,7 @@ machine parse_packages_command(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |vm|::OsPageMemory
     terminates? {
     mutable scratch: [u8; 4096];
     mutable state: PackagesCommandParseState = PackagesCommandParseState {
@@ -769,7 +775,7 @@ public machine packages_command(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |vm|::OsPageMemory
     terminates? {
     let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition action {

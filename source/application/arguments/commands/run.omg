@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use arguments/directory_inputs.omg as directories;
 use arguments/cursor.omg;
 use arguments/build_inputs.omg as capture;
 use {cli_options}/build_section.omg as section;
@@ -93,7 +95,7 @@ machine parse_run_loop(
     inputs: @mutable |capture|::Inventory,
     state: @mutable RunParseState
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |vm|::OsPageMemory
     terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
     transition next {
@@ -213,26 +215,21 @@ machine parse_run_loop(
                                 token,
                                 "--build-directories-readwrite"
                             );
+                            let writable: bool8 = |tokens|::bytes_equal(token, "--build-directories-readwrite") || |tokens|::bytes_equal(token, "--run-directories-readwrite");
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                    transition val_len <= scratch.length {
-                                        false -> |request|::Invocation::ReadError,
+                                    transition val_len <= scratch.length && |policies|::option_value_admissible(@scratch[..val_len]) {
+                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
                                         true -> {
-                                            let check: |policies|::DirectoryMappingCheck = |policies|::validate_directory_mapping(
-                                                @scratch[0u64..val_len],
-                                                false
-                                            );
-                                            match |policies|::option_value_admissible(@scratch[0u64..val_len]) && check.status == |policies|::DIR_MAP_OK {
+                                            let accepted: bool8 = match is_build_dir {
+                                                true -> |directories|::retain(@mutable args.build_directories, @scratch[..val_len], writable),
+                                                false -> |directories|::retain(@mutable args.product_directories, @scratch[..val_len], writable)
+                                            };
+                                            transition accepted {
                                                 false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
                                                 true -> {
-                                                    match is_build_dir {
-                                                        true -> {
-                                                            state.options.build_dir_mapping_count = state.options.build_dir_mapping_count +| 1u64;
-                                                        },
-                                                        false -> {
-                                                            state.options.run_dir_mapping_count = state.options.run_dir_mapping_count +| 1u64;
-                                                        }
-                                                    };
+                                                    state.options.build_dir_mapping_count = args.build_directories.header.count;
+                                                    state.options.run_dir_mapping_count = args.product_directories.header.count;
                                                     parse_run_loop(args, output, scratch, inputs, state)
                                                 }
                                             }
@@ -407,7 +404,7 @@ public machine parse_run(
     output: @mutable [u8],
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |vm|::OsPageMemory
     terminates? {
     mutable scratch: [u8; 4096];
     mutable state: RunParseState = RunParseState {

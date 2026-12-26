@@ -39,6 +39,7 @@ public const FIELD_NAME_PEAK_RSS_BYTES: u64 = 18u64;
 public const DISPLAY_OTHER: u64 = 0u64;
 public const DISPLAY_LAUNCH_PROGRAM: u64 = 1u64;
 public const DISPLAY_LAUNCH_CAPTURED: u64 = 2u64;
+public const DISPLAY_LAUNCH_CAPTURED_WITH_ENV: u64 = 3u64;
 
 public const PARAM_SCALAR: u64 = 0u64;
 public const PARAM_STRUCTURAL: u64 = 1u64;
@@ -46,6 +47,7 @@ public const PARAM_STRUCTURAL: u64 = 1u64;
 public const HOSTED_NONE: u64 = 0u64;
 public const HOSTED_LAUNCH_PROGRAM: u64 = 1u64;
 public const HOSTED_LAUNCH_CAPTURED: u64 = 2u64;
+public const HOSTED_LAUNCH_CAPTURED_WITH_ENV: u64 = 3u64;
 
 public const CONS_OK: u64 = 0u64;
 public const CONS_ERR_PARAM_COUNT: u64 = 1u64;
@@ -92,8 +94,6 @@ public data BoundaryLauncherRow [copy] {
     has_extra_effects_or_routes: bool8;
     has_exact_program_launch_service: bool8;
     display_kind: u64;
-    scalar_param_count: u64;
-    scalar_param0: u64;
     has_structural_result: bool8;
     result_type: u64;
     result_unrestricted_plain: bool8;
@@ -204,14 +204,15 @@ machine find_type_loop(
     }
 }
 
-public machine is_byte_view(
+machine byte_view_permits(
     types: @[LauncherTypeRow],
-    id: u64
+    id: u64,
+    access: u64
 ) -> bool8 {
     let hit: LookupU64 = find_type_loop(types, id, 0u64);
     match hit.found && hit.value < types.length {
         false -> false,
-        true -> types[hit.value].shape == SHAPE_BORROWED_BYTE_VIEW
+        true -> types[hit.value].shape == SHAPE_BORROWED_BYTE_VIEW && (types[hit.value].access == ACCESS_NONE || types[hit.value].access == access)
     }
 }
 
@@ -224,7 +225,11 @@ public machine is_byte_view_slice(
         false -> false,
         true -> {
             let decl: LauncherTypeRow = types[hit.value];
-            decl.shape == SHAPE_ELEMENT_VIEW && (decl.access == ACCESS_NONE || decl.access == ACCESS_SHARED) && is_byte_view(types, decl.element_type)
+            decl.shape == SHAPE_ELEMENT_VIEW && (decl.access == ACCESS_NONE || decl.access == ACCESS_SHARED) && byte_view_permits(
+                types,
+                decl.element_type,
+                ACCESS_SHARED
+            )
         }
     }
 }
@@ -755,99 +760,96 @@ public machine match_captured_run_result(
     }
 }
 
-machine valid_common_params(
+machine bytes_param(
     types: @[LauncherTypeRow],
-    first_param: StructuralParamRow,
-    second_param: StructuralParamRow
+    param: StructuralParamRow,
+    access: u64
 ) -> bool8 {
-    first_param.access == ACCESS_SHARED && first_param.is_unrestricted && !first_param.has_qualifications && is_byte_view(types, first_param.structural_type)
-        && second_param.access == ACCESS_SHARED && second_param.is_unrestricted && !second_param.has_qualifications && is_byte_view_slice(
-        types,
-        second_param.structural_type
-    )
+    param.is_unrestricted && !param.has_qualifications && param.access == access && byte_view_permits(types, param.structural_type, access)
 }
 
-machine valid_mutable_buf(
+machine list_param(
     types: @[LauncherTypeRow],
-    buffer: StructuralParamRow
+    param: StructuralParamRow
 ) -> bool8 {
-    buffer.access == ACCESS_MUTABLE && buffer.is_unrestricted && !buffer.has_qualifications && is_byte_view(types, buffer.structural_type)
+    param.is_unrestricted && !param.has_qualifications && param.access == ACCESS_SHARED && is_byte_view_slice(types, param.structural_type)
 }
 
-// 1:1 port of `hosted_program_launcher` with cheap-first rejection before service check.
+// The declaration interleaves structural inputs, scalar controls and
+// optional output buffers. Check the exact order before reading either list.
 public machine hosted_program_launcher(
     types: @[LauncherTypeRow],
     cases: @[SumCaseRow],
     fields: @[FieldRow],
     boundary: BoundaryLauncherRow,
-    param_order: @[u64],
-    structural_params: @[StructuralParamRow]
+    order: @[u64],
+    scalars: @[u64],
+    params: @[StructuralParamRow]
 ) -> HostedLauncherResult {
-    let none_res: HostedLauncherResult = HostedLauncherResult {
+    let none: HostedLauncherResult = HostedLauncherResult {
         kind: HOSTED_NONE,
         run_shape: empty_run_result(),
         captured_shape: empty_captured_result()
     };
-    let header_ok: bool8 = boundary.is_callable_trait_normal && boundary.is_provider_execution && !boundary.has_extra_effects_or_routes && boundary.scalar_param_count == 1u64
-        && boundary.scalar_param0 == SCALAR_U64 && boundary.has_structural_result && boundary.result_unrestricted_plain;
-    match header_ok {
-        false -> none_res,
-        true ->
-            match boundary.display_kind == DISPLAY_LAUNCH_PROGRAM {
-                true -> {
-                    let order_ok: bool8 = param_order.length == 3u64 && param_order[0u64] == PARAM_STRUCTURAL && param_order[1u64] == PARAM_STRUCTURAL
-                        && param_order[2u64] == PARAM_SCALAR && structural_params.length == 2u64 && boundary.has_exact_program_launch_service;
-                    match order_ok {
-                        false -> none_res,
-                        true ->
-                            match valid_common_params(types, structural_params[0u64], structural_params[1u64]) {
-                                false -> none_res,
-                                true -> {
-                                    let shape: RunResultShape = match_run_result(types, cases, fields, boundary.result_type);
-                                    match shape.found {
-                                        false -> none_res,
-                                        true -> HostedLauncherResult {
-                                                kind: HOSTED_LAUNCH_PROGRAM,
-                                                run_shape: shape,
-                                                captured_shape: empty_captured_result()
-                                            }
-                                    }
-                                }
-                            }
-                    }
-                },
-                false ->
-                    match boundary.display_kind == DISPLAY_LAUNCH_CAPTURED {
-                        false -> none_res,
-                        true -> {
-                            let order_ok: bool8 = param_order.length == 5u64 && param_order[0u64] == PARAM_STRUCTURAL && param_order[1u64] == PARAM_STRUCTURAL
-                                && param_order[2u64] == PARAM_SCALAR && param_order[3u64] == PARAM_STRUCTURAL && param_order[4u64] == PARAM_STRUCTURAL
-                                && structural_params.length == 4u64 && boundary.has_exact_program_launch_service;
-                            match order_ok {
-                                false -> none_res,
-                                true ->
-                                    match valid_common_params(types, structural_params[0u64], structural_params[1u64]) && valid_mutable_buf(
-                                            types,
-                                            structural_params[2u64]
-                                        ) && valid_mutable_buf(types, structural_params[3u64]) {
-                                        false -> none_res,
-                                        true -> {
-                                            let shape: CapturedRunResultShape = match_captured_run_result(types, cases, fields, boundary.result_type);
-                                            match shape.found {
-                                                false -> none_res,
-                                                true ->
-                                                    HostedLauncherResult {
-                                                        kind: HOSTED_LAUNCH_CAPTURED,
-                                                        run_shape: empty_run_result(),
-                                                        captured_shape: shape
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
+    let program: bool8 = boundary.display_kind == DISPLAY_LAUNCH_PROGRAM;
+    let env: bool8 = boundary.display_kind == DISPLAY_LAUNCH_CAPTURED_WITH_ENV;
+    let output: u64 = match env {
+        true -> 4u64,
+        false -> 2u64
+    };
+    transition {
+        !boundary.is_callable_trait_normal || !boundary.is_provider_execution || boundary.has_extra_effects_or_routes -> none,
+        !boundary.has_exact_program_launch_service || !boundary.has_structural_result || !boundary.result_unrestricted_plain -> none,
+        !program && !env && boundary.display_kind != DISPLAY_LAUNCH_CAPTURED -> none,
+        !valid_order(order, scalars, program, env) -> none,
+        params.length < 2 || !bytes_param(types, params[0], ACCESS_SHARED) || !list_param(types, params[1]) -> none,
+        program && params.length != 2 -> none,
+        program -> {
+            let shape: RunResultShape = match_run_result(types, cases, fields, boundary.result_type);
+            match shape.found {
+                true -> HostedLauncherResult {
+                        kind: HOSTED_LAUNCH_PROGRAM,
+                        run_shape: shape,
+                        captured_shape: empty_captured_result()
+                    },
+                false -> none
             }
+        },
+        params.length != output + 2 -> none,
+        env && (params.length < 4 || !list_param(types, params[2]) || !bytes_param(types, params[3], ACCESS_SHARED)) -> none,
+        !bytes_param(types, params[output], ACCESS_MUTABLE) || !bytes_param(types, params[output + 1], ACCESS_MUTABLE) -> none,
+        _ -> {
+            let shape: CapturedRunResultShape = match_captured_run_result(types, cases, fields, boundary.result_type);
+            let kind: u64 = match env {
+                true -> HOSTED_LAUNCH_CAPTURED_WITH_ENV,
+                false -> HOSTED_LAUNCH_CAPTURED
+            };
+            match shape.found {
+                true -> HostedLauncherResult {
+                        kind: kind,
+                        run_shape: empty_run_result(),
+                        captured_shape: shape
+                    },
+                false -> none
+            }
+        }
+    }
+}
+
+machine valid_order(
+    order: @[u64],
+    scalars: @[u64],
+    program: bool8,
+    env: bool8
+) -> bool8 {
+    transition {
+        order.length < 3 || order[0] != PARAM_STRUCTURAL || order[1] != PARAM_STRUCTURAL -> false,
+        env ->
+            order.length == 8 && order[2] == PARAM_STRUCTURAL && order[3] == PARAM_STRUCTURAL && order[4] == PARAM_SCALAR && order[5] == PARAM_SCALAR
+                && order[6] == PARAM_STRUCTURAL && order[7] == PARAM_STRUCTURAL && scalars.length == 2 && scalars[0] == SCALAR_BOOL && scalars[1] == SCALAR_U64,
+        scalars.length != 1 || scalars[0] != SCALAR_U64 || order[2] != PARAM_SCALAR -> false,
+        program -> order.length == 3,
+        _ -> order.length == 5 && order[3] == PARAM_STRUCTURAL && order[4] == PARAM_STRUCTURAL
     }
 }
 

@@ -109,7 +109,7 @@ public machine valid_components(
     }
 }
 
-machine is_canonical_guest_path(
+public machine is_canonical_guest_path(
     path: @[u8],
     reject_colon: bool8
 ) -> bool8

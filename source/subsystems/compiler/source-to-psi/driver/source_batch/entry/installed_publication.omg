@@ -4,7 +4,8 @@ use driver/source_batch/entry/entry_candidates.omg as candidates;
 use driver/source_batch/entry/entry_projection.omg as projection;
 use driver/source_batch/entry/entry_plan.omg as plans;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
-use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {compiler_build_model}/native_bindings.omg as build_bindings;
+use {compiler_build_model}/native_bindings/fields.omg as fields;
 
 public data Workspace = |frontend|::CanonicalPsiartWorkspace;
 public data Candidates = |candidates|::Workspace;
@@ -64,29 +65,37 @@ public machine native_import(
     transition {
         index >= workspace.published_native_binding_count || index >= workspace.published_native_bindings.length -> NativeImport::Invalid,
         _ -> {
-            let row: |publisher|::PublishedNativeBinding = workspace.published_native_bindings[index];
+            let row: |build_bindings|::Published = workspace.published_native_bindings[index];
             transition {
                 row.boundary_id == 0 || row.parameter_count > 8 -> NativeImport::Invalid,
-                row.binding_kind == |lowered|::NATIVE_BINDING_INTRINSIC -> NativeImport::Intrinsic,
-                row.binding_kind == |lowered|::NATIVE_BINDING_SYSCALL ->
-                    NativeImport::Syscall {
-                        boundary: row.boundary_id,
-                        count: row.parameter_count,
-                        kinds: row.parameter_kinds,
-                        number: row.syscall_number
-                    },
-                row.binding_kind == |lowered|::NATIVE_BINDING_DLL_IMPORT ->
-                    NativeImport::Library {
-                        boundary: row.boundary_id,
-                        count: row.parameter_count,
-                        kinds: row.parameter_kinds,
-                        library_start: row.object_start as u64,
-                        library_length: row.object_len as u64,
-                        symbol_start: row.symbol_start as u64,
-                        symbol_length: row.symbol_len as u64
-                    },
-                _ -> NativeImport::Invalid
+                _ -> match row.provider {
+                    |build_bindings|::Provider::Intrinsic -> NativeImport::Intrinsic,
+                    |build_bindings|::Provider::Native { locator } ->
+                        match locator {
+                            |build_bindings|::Locator::Syscall { number } ->
+                                NativeImport::Syscall { boundary: row.boundary_id, count: row.parameter_count, kinds: row.parameter_kinds, number: number },
+                            |build_bindings|::Locator::PeByName { library, symbol } -> named_import(row, library, symbol),
+                            |build_bindings|::Locator::MachODylibSymbol { install_name, symbol } -> named_import(row, install_name, symbol),
+                            _ -> NativeImport::Invalid
+                        }
+                }
             }
+        }
+    }
+
+    machine named_import(
+        row: |build_bindings|::Published,
+        library: |fields|::Span,
+        symbol: |fields|::Span
+    ) -> NativeImport {
+        NativeImport::Library {
+            boundary: row.boundary_id,
+            count: row.parameter_count,
+            kinds: row.parameter_kinds,
+            library_start: library.start,
+            library_length: library.end -| library.start,
+            symbol_start: symbol.start,
+            symbol_length: symbol.end -| symbol.start
         }
     }
 }

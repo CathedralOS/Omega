@@ -1,3 +1,7 @@
+use {omega_record_storage}/limits.omg as limits;
+use {compiler_build_model}/native_bindings.omg as native;
+use {omega_record_storage}/reader.omg as reader;
+use {pm_subject_encoding}/subject_encoding.omg as subject;
 use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
@@ -3054,11 +3058,138 @@ public machine test_select_host_lock_target_and_refusals()
     require_true(bad_ver.status == |lf|::HOST_LOCK_PROJ_ERR_WIRE && bad_ver.detail_code == |lfw|::LOCK_WIRE_ERR_UNSUPPORTED_VERSION);
 }
 
+// Record v1 fixture with two materializations sharing the same BER3
+// evaluation. The first 335 bytes alone form a single-binding frame when
+// the count is one. Rust's record reader accepts both representations.
+machine native_frame(
+    supplier: @[u8; 32],
+    shared: bool8
+) -> [u8; 475] {
+    mutable bytes: [u8; 475] = zero_value::<[u8; 475]>();
+    bytes[0u64] = 1u8;
+    bytes[1u64] = 4u8;
+    copy_into_pool_loop(@mutable bytes[..], 2u64, "call", 0u64);
+    bytes[6u64] = 32u8;
+    bytes[39u64] = 12u8;
+    copy_into_pool_loop(@mutable bytes[..], 40u64, "linux_x86_64", 0u64);
+    bytes[52u64] = 1u8;
+    bytes[53u64] = 1u8;
+    bytes[61u64] = 4u8;
+    copy_into_pool_loop(@mutable bytes[..], 62u64, "make", 0u64);
+    bytes[66u64] = 32u8;
+    copy_into_pool_loop(@mutable bytes[..], 67u64, @supplier[..], 0u64);
+    bytes[99u64] = 32u8;
+    // Define receipt 1 with a current, unsponsored measurement.
+    bytes[132u64] = 1u8;
+    bytes[140u64] = 1u8;
+    bytes[141u64] = 32u8;
+    copy_into_pool_loop(@mutable bytes[..], 174u64, "BER3", 0u64);
+    bytes[179u64] = 1u8;
+    bytes[183u64] = 1u8;
+    bytes[187u64] = 8u8;
+    bytes[191u64] = 1u8;
+    bytes[195u64] = 1u8;
+    bytes[292u64] = 32u8;
+    // Definition 2 is the empty set of dependency preparations.
+    bytes[325u64] = 2u8;
+    bytes[333u64] = 1u8;
+    match shared {
+        true -> {
+            bytes[0u64] = 2u8;
+            let prefix: [u8; 475] = bytes;
+            copy_into_pool_loop(@mutable bytes[..], 335u64, @prefix[1u64..132u64], 0u64);
+            bytes[466u64] = 1u8;
+        },
+        false -> {}
+    };
+    bytes
+}
+
+machine check_frame(
+    bytes: @[u8],
+    supplier: @[u8; 32],
+    target: @[u8],
+    allocation: u64,
+    elements: u64
+) -> u8
+    crashes? Trap {
+    mutable rows: [|native|::Binding; 2];
+    mutable slots: [|reader|::SharedSlot; 2];
+    mutable budget: |limits|::RecordLimits = |limits|::record_limits_default();
+    budget.allocation = allocation;
+    budget.elements = elements;
+    let result: |native|::Recovery = |native|::recover(bytes, 11u64, supplier, target, @mutable budget, @mutable slots[..], @mutable rows[..]);
+    match result.status.code == |limits|::REC_OK {
+        true -> {
+            require_true(result.binding_count == 2u64 && rows[0u64].frame_offset == 11u64 && rows[1u64].frame_length == bytes.length);
+            require_true(rows[0u64].evaluation_offset == 141u64 && rows[1u64].evaluation_offset == 141u64);
+            require_true(budget.allocation == 0u64 && budget.elements == 0u64);
+        },
+        false -> {
+            require_true(result.binding_count == 0u64 && budget.allocation == allocation && budget.elements == elements);
+        }
+    };
+    result.status.code
+}
+
+public machine test_native_receipt_shared_identity_and_record_budget()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap {
+    mutable supplier: [u8; 32] = zero_value::<[u8; 32]>();
+    supplier[0u64] = 9u8;
+    let bytes: [u8; 475] = native_frame(@supplier, true);
+    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_OK);
+    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1159u64, 300u64) == |limits|::REC_ERR_ALLOC_LIMIT);
+    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 299u64) == |limits|::REC_ERR_ELEM_LIMIT);
+    require_true(check_frame(@bytes[..], @supplier, "linux_arm64", 1160u64, 300u64) == |limits|::REC_ERR_INVALID_TAG);
+    supplier[0u64] = 8u8;
+    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_INVALID_TAG);
+}
+
+public machine test_native_receipt_depth_and_shared_capacity()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap {
+    mutable supplier: [u8; 32] = zero_value::<[u8; 32]>();
+    supplier[0u64] = 9u8;
+    let bytes: [u8; 475] = native_frame(@supplier, true);
+    mutable rows: [|native|::Binding; 2];
+    mutable slots: [|reader|::SharedSlot; 2];
+    mutable budget: |limits|::RecordLimits = |limits|::record_limits_default();
+    budget.depth = 6u64;
+    let shallow: |native|::Recovery = |native|::recover(@bytes[..], 0u64, @supplier, "linux_x86_64", @mutable budget, @mutable slots[..], @mutable rows[..]);
+    require_true(shallow.status.code == |limits|::REC_ERR_DEPTH_LIMIT && shallow.binding_count == 0u64);
+    budget.depth = 7u64;
+    let short: |native|::Recovery = |native|::recover(@bytes[..], 0u64, @supplier, "linux_x86_64", @mutable budget, @mutable slots[..1u64], @mutable rows[..]);
+    require_true(short.status.code == |limits|::REC_ERR_BUFFER_CAP && short.binding_count == 0u64);
+    let exact: |native|::Recovery = |native|::recover(@bytes[..], 0u64, @supplier, "linux_x86_64", @mutable budget, @mutable slots[..], @mutable rows[..]);
+    require_true(exact.status.code == |limits|::REC_OK && exact.binding_count == 2u64);
+}
+
+public machine test_native_receipt_refuses_wrong_type_usage_and_trailing_data()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap {
+    mutable supplier: [u8; 32] = zero_value::<[u8; 32]>();
+    supplier[0u64] = 9u8;
+    mutable bytes: [u8; 475] = native_frame(@supplier, true);
+    bytes[466u64] = 2u8;
+    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_SHARED_MISSING);
+    bytes[466u64] = 3u8;
+    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_SHARED_MISSING);
+    bytes[466u64] = 1u8;
+    bytes[195u64] = 0u8;
+    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_INVALID_TAG);
+    bytes[195u64] = 1u8;
+    bytes[0u64] = 1u8;
+    require_true(check_frame(@bytes[..], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_TRAILING);
+    bytes[0u64] = 0u8;
+    require_true(check_frame(@bytes[..1u64], @supplier, "linux_x86_64", 1160u64, 300u64) == |limits|::REC_ERR_INVALID_TAG);
+}
+
 machine run_provider_projection_fixture(
     root_role: u64,
     include_root_product: bool8,
     duplicate_root_product: bool8,
-    binding_owner: [u8; 32],
+    foreign_owner: bool8,
     second_binding_role: u64,
     binding_count: u64
 ) -> |lf|::HostLockProviderProjectionResult
@@ -3069,8 +3200,9 @@ machine run_provider_projection_fixture(
     app_pkg_id[0u64] = 0x10u8;
     mutable dep_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
     dep_pkg_id[0u64] = 0x20u8;
-    mutable src_subject: [u8; 32] = zero_value::<[u8; 32]>();
-    src_subject[0u64] = 0x30u8;
+    mutable workspace_id: [u8; 32] = zero_value::<[u8; 32]>();
+    workspace_id[0u64] = 0x30u8;
+    mutable src_subject: [u8; 32];
     mutable cmp_digest: [u8; 32] = zero_value::<[u8; 32]>();
     cmp_digest[0u64] = 0x40u8;
     mutable schema_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -3084,7 +3216,7 @@ machine run_provider_projection_fixture(
     let empty_span: |scw|::WireSpan = |scw|::empty_span();
     let app_lineage: |scw|::WireLineage = |scw|::WireLineage {
         kind: |scw|::LINEAGE_WORKSPACE,
-        digest: src_subject,
+        digest: workspace_id,
         field_a: empty_span,
         field_b: empty_span,
         field_c: empty_span,
@@ -3094,8 +3226,8 @@ machine run_provider_projection_fixture(
     let dep_lineage: |scw|::WireLineage = |scw|::WireLineage {
         kind: |scw|::LINEAGE_BUNDLED,
         digest: zero_digest,
-        field_a: dep_span,
-        field_b: empty_span,
+        field_a: empty_span,
+        field_b: dep_span,
         field_c: empty_span,
         has_port: false,
         port: 0u16
@@ -3118,6 +3250,11 @@ machine run_provider_projection_fixture(
             content: dep_pkg_id
         }
     };
+    require_true(|lf|::lockfile_derive_package_key_identity(src_text_pool, @app_src.key, @mutable app_pkg_id));
+    require_true(|lf|::lockfile_derive_package_key_identity(src_text_pool, @dep_src.key, @mutable dep_pkg_id));
+    mutable foreign_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
+    foreign_pkg_id[0u64] = 0x99u8;
+    let binding_owner: [u8; 32] = match foreign_owner { true -> foreign_pkg_id, false -> dep_pkg_id };
     let dep_req: |scw|::WireDepRequest = |scw|::WireDepRequest {
         kind: |scw|::DEP_REQ_BUNDLED,
         field_a: dep_span,
@@ -3169,6 +3306,10 @@ machine run_provider_projection_fixture(
         service_count: 0u64,
         edge_count: 1u64
     };
+    let no_catalogs: [|scw|::WireCatalogDependency; 0] = [];
+    require_true(|subject|::fingerprint(
+        src_text_pool, @scw_hdr, @scw_pkgs[..], @scw_auth[..], @scw_svcs[..], @scw_edges[..], @no_catalogs[..], 4096u64, @mutable src_subject
+    ));
     mutable src_buf: [u8; 2048] = zero_value::<[u8; 2048]>();
     let src_enc: |scw|::SourceClosureEncodeResult = |lf|::lockfile_encode_source_closure_v8(
         @scw_hdr,
@@ -3200,7 +3341,7 @@ machine run_provider_projection_fixture(
     );
     require_true(acc_enc.status == |lab|::TEXT_OK && acc_enc.written > 0u64 && acc_enc.written <= 512u64);
 
-    // Encode root Product compilation section with 1 or 2 bindings + 1 native byte.
+    // Encode root Product compilation section with semantic grants and one native record.
     let comp_pool: @[u8] = "std::Console";
     mutable root_bindings_in: [|cw|::CanonicalBindingRecord; 2] = zero_value::<[|cw|::CanonicalBindingRecord; 2]>();
     root_bindings_in[0u64] = |cw|::CanonicalBindingRecord {
@@ -3226,8 +3367,8 @@ machine run_provider_projection_fixture(
         perm_count: 0u64
     };
     let empty_perms: [|cw|::CanonicalPermissionRecord; 0] = [];
-    let root_native: [u8; 2] = [0xabu8, 0xcdu8];
-    mutable root_comp_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let root_native: [u8; 475] = native_frame(@app_pkg_id, false);
+    mutable root_comp_buf: [u8; 1536] = zero_value::<[u8; 1536]>();
     let root_comp_enc: |cw|::CompilationEncodeResult = |lf|::lockfile_encode_compilation_section(
         @compiler_id,
         @app_pkg_id,
@@ -3238,16 +3379,16 @@ machine run_provider_projection_fixture(
         binding_count,
         @empty_perms[..],
         comp_pool,
-        @root_native[..],
+        @root_native[..335u64],
         |cw|::MAXIMUM_POLICY_TEXT_BYTES,
         @mutable root_comp_buf[..]
     );
-    require_true(root_comp_enc.status == |ct|::COMP_OK && root_comp_enc.written > 0u64 && root_comp_enc.written <= 1024u64);
+    require_true(root_comp_enc.status == |ct|::COMP_OK && root_comp_enc.written > 0u64 && root_comp_enc.written <= 1536u64);
 
-    // Encode dep Product compilation section with 1 native byte and 0 semantic bindings.
+    // Encode dep Product compilation section with 1 native binding and 0 semantic bindings.
     let empty_bindings: [|cw|::CanonicalBindingRecord; 0] = [];
-    let dep_native: [u8; 1] = [0xefu8];
-    mutable dep_comp_buf: [u8; 512] = zero_value::<[u8; 512]>();
+    let dep_native: [u8; 475] = native_frame(@dep_pkg_id, false);
+    mutable dep_comp_buf: [u8; 1536] = zero_value::<[u8; 1536]>();
     let dep_comp_enc: |cw|::CompilationEncodeResult = |lf|::lockfile_encode_compilation_section(
         @compiler_id,
         @dep_pkg_id,
@@ -3258,11 +3399,11 @@ machine run_provider_projection_fixture(
         0u64,
         @empty_perms[..],
         "",
-        @dep_native[..],
+        @dep_native[..335u64],
         |cw|::MAXIMUM_POLICY_TEXT_BYTES,
         @mutable dep_comp_buf[..]
     );
-    require_true(dep_comp_enc.status == |ct|::COMP_OK && dep_comp_enc.written > 0u64 && dep_comp_enc.written <= 512u64);
+    require_true(dep_comp_enc.status == |ct|::COMP_OK && dep_comp_enc.written > 0u64 && dep_comp_enc.written <= 1536u64);
 
     // Encode decisions section (1 decision).
     mutable dec_rows_in: [|dtc|::CanonicalDecisionRecord; 1] = zero_value::<[|dtc|::CanonicalDecisionRecord; 1]>();
@@ -3287,7 +3428,7 @@ machine run_provider_projection_fixture(
     require_true(dec_enc.status == |hd|::DEC_OK && dec_enc.written > 0u64 && dec_enc.written <= 512u64);
 
     // Pack sections into pool.
-    mutable pool: [u8; 6144] = zero_value::<[u8; 6144]>();
+    mutable pool: [u8; 8192] = zero_value::<[u8; 8192]>();
     let src_off: u64 = 0u64;
     copy_into_pool_loop(@mutable pool[..], src_off, @src_buf[0u64..src_enc.written], 0u64);
     let acc_off: u64 = src_off + src_enc.written;
@@ -3397,8 +3538,8 @@ machine run_provider_projection_fixture(
         maximum_identity_bytes: 256u64,
         maximum_request_bytes: 256u64
     };
-    let digests: [[u8; 32]; 2] = [app_pkg_id, dep_pkg_id];
-    mutable comp_budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 16384u64, remaining_elements: 128u64 };
+    mutable digests: [[u8; 32]; 2];
+    mutable comp_budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 16384u64, remaining_elements: 1024u64 };
     mutable out_pkgs: [|scw|::WirePackageEntry; 4] = zero_value::<[|scw|::WirePackageEntry; 4]>();
     mutable out_auth: [|scw|::WireAuthoredUse; 4] = zero_value::<[|scw|::WireAuthoredUse; 4]>();
     mutable out_svcs: [|scw|::WireSpan; 4] = zero_value::<[|scw|::WireSpan; 4]>();
@@ -3409,7 +3550,9 @@ machine run_provider_projection_fixture(
     mutable scratch_bind: [|cw|::CanonicalBindingRecord; 4] = zero_value::<[|cw|::CanonicalBindingRecord; 4]>();
     mutable root_bind: [|cw|::CanonicalBindingRecord; 4] = zero_value::<[|cw|::CanonicalBindingRecord; 4]>();
     mutable out_perms: [|cw|::CanonicalPermissionRecord; 4] = zero_value::<[|cw|::CanonicalPermissionRecord; 4]>();
-    mutable out_native: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable native_rows: [|native|::Binding; 2];
+    mutable slots: [|reader|::SharedSlot; 4];
+    mutable out_native: [u8; 670];
     mutable out_decs: [|dtc|::CanonicalDecisionRecord; 4] = zero_value::<[|dtc|::CanonicalDecisionRecord; 4]>();
     mutable product_present: [bool8; 4] = zero_value::<[bool8; 4]>();
 
@@ -3418,8 +3561,7 @@ machine run_provider_projection_fixture(
         @rec_targets[0u64],
         @rec_occs[0u64..lock_rec.occurrence_count],
         scw_limits,
-        @src_subject,
-        @digests[..],
+        @mutable digests[..],
         16u64,
         4096u64,
         @mutable comp_budget,
@@ -3436,6 +3578,8 @@ machine run_provider_projection_fixture(
         @mutable root_bind[..],
         @mutable out_perms[..],
         @mutable out_native[..],
+        @mutable native_rows[..],
+        @mutable slots[..],
         @mutable out_decs[..],
         @mutable product_present[..]
     )
@@ -3444,32 +3588,27 @@ machine run_provider_projection_fixture(
 public machine test_project_host_target_providers_and_refusals()
     satisfies LockfilePrimitivesTests::run
     crashes? Trap {
-    mutable dep_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
-    dep_pkg_id[0u64] = 0x20u8;
-    mutable foreign_pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
-    foreign_pkg_id[0u64] = 0x99u8;
-
     // Positive: ROLE_APPLICATION root with root + dep Product occurrences, 1 skipped Build occurrence,
     // 1 root binding referencing dep owner, 1 decision.
     let ok_res: |lf|::HostLockProviderProjectionResult = run_provider_projection_fixture(
         |scw|::ROLE_APPLICATION,
         true,
         false,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
     require_true(ok_res.status == |lf|::HOST_LOCK_PROJ_OK);
     require_true(ok_res.product_occurrence_count == 2u64 && ok_res.skipped_build_occurrence_count == 1u64);
     require_true(ok_res.total_acceptance_rows == 2u64 && ok_res.root_binding_count == 1u64);
-    require_true(ok_res.total_native_bytes == 3u64 && ok_res.decision_count == 1u64);
+    require_true(ok_res.total_native_bytes == 670u64 && ok_res.native_binding_count == 2u64 && ok_res.decision_count == 1u64);
 
     // Negative: ROLE_PACKAGE root refused.
     let bad_role: |lf|::HostLockProviderProjectionResult = run_provider_projection_fixture(
         |scw|::ROLE_PACKAGE,
         true,
         false,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3480,7 +3619,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_APPLICATION,
         false,
         false,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3491,7 +3630,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_APPLICATION,
         true,
         true,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3502,7 +3641,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_APPLICATION,
         true,
         false,
-        foreign_pkg_id,
+        true,
         |cw|::ROLE_TIME_HOST_SERVICE,
         1u64
     );
@@ -3513,7 +3652,7 @@ public machine test_project_host_target_providers_and_refusals()
         |scw|::ROLE_APPLICATION,
         true,
         false,
-        dep_pkg_id,
+        false,
         |cw|::ROLE_CONSOLE_IO,
         2u64
     );
@@ -3725,16 +3864,18 @@ public machine test_derive_package_key_identity_matches_rust_vectors()
     require_true(!|lf|::lockfile_derive_package_key_identity(pool, @oob_name, @mutable bad_out));
 }
 
-machine run_derived_provider_fixture(
+machine run_provider_profile_fixture(
     use_derived_owner: bool8,
+    wrong_subject: bool8,
     execution: u64,
     dependency_execution: u64
 ) -> |lf|::HostLockProviderProjectionResult
     crashes? Trap {
     mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
     compiler_id[0u64] = 0x09u8;
-    mutable src_subject: [u8; 32] = zero_value::<[u8; 32]>();
-    src_subject[0u64] = 0x11u8;
+    mutable workspace_id: [u8; 32] = zero_value::<[u8; 32]>();
+    workspace_id[0u64] = 0x11u8;
+    mutable src_subject: [u8; 32];
     mutable cmp_digest: [u8; 32] = zero_value::<[u8; 32]>();
     cmp_digest[0u64] = 0x33u8;
     mutable schema_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -3751,7 +3892,7 @@ machine run_derived_provider_fixture(
     let empty_span: |scw|::WireSpan = |scw|::empty_span();
     let app_lineage: |scw|::WireLineage = |scw|::WireLineage {
         kind: |scw|::LINEAGE_WORKSPACE,
-        digest: src_subject,
+        digest: workspace_id,
         field_a: empty_span,
         field_b: empty_span,
         field_c: empty_span,
@@ -3835,6 +3976,14 @@ machine run_derived_provider_fixture(
         service_count: 0u64,
         edge_count: 0u64
     };
+    let no_catalogs: [|scw|::WireCatalogDependency; 0] = [];
+    require_true(|subject|::fingerprint(
+        src_text_pool, @scw_hdr, @scw_pkgs[..], @scw_auth[..], @scw_svcs[..], @scw_edges[..], @no_catalogs[..], 4096u64, @mutable src_subject
+    ));
+    match wrong_subject {
+        true -> { src_subject[0u64] = src_subject[0u64] ^ 1u8; },
+        false -> {}
+    };
     mutable src_buf: [u8; 3072] = zero_value::<[u8; 3072]>();
     let src_enc: |scw|::SourceClosureEncodeResult = |lf|::lockfile_encode_source_closure_v8(
         @scw_hdr,
@@ -3884,8 +4033,8 @@ machine run_derived_provider_fixture(
     };
     let empty_perms: [|cw|::CanonicalPermissionRecord; 0] = [];
     let empty_bindings: [|cw|::CanonicalBindingRecord; 0] = [];
-    let root_native: [u8; 2] = [0xabu8, 0xcdu8];
-    let dep_native: [u8; 1] = [0xefu8];
+    let root_native: [u8; 0] = [];
+    let dep_native: [u8; 0] = [];
     mutable root_comp_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
     let root_comp_enc: |cw|::CompilationEncodeResult = |lf|::lockfile_encode_compilation_section(
         @compiler_id,
@@ -4021,16 +4170,17 @@ machine run_derived_provider_fixture(
     mutable scratch_bind: [|cw|::CanonicalBindingRecord; 4] = zero_value::<[|cw|::CanonicalBindingRecord; 4]>();
     mutable root_bind: [|cw|::CanonicalBindingRecord; 4] = zero_value::<[|cw|::CanonicalBindingRecord; 4]>();
     mutable out_perms: [|cw|::CanonicalPermissionRecord; 4] = zero_value::<[|cw|::CanonicalPermissionRecord; 4]>();
+    mutable native_rows: [|native|::Binding; 2];
+    mutable slots: [|reader|::SharedSlot; 4];
     mutable out_native: [u8; 32] = zero_value::<[u8; 32]>();
     mutable out_decs: [|dtc|::CanonicalDecisionRecord; 4] = zero_value::<[|dtc|::CanonicalDecisionRecord; 4]>();
     mutable product_present: [bool8; 4] = zero_value::<[bool8; 4]>();
 
-    let result: |lf|::HostLockProviderProjectionResult = |lf|::lockfile_project_host_target_providers_derived(
+    let result: |lf|::HostLockProviderProjectionResult = |lf|::lockfile_project_host_target_providers(
         @lock_buf[0u64..lock_enc.written],
         @rec_targets[0u64],
         @rec_occs[0u64..lock_rec.occurrence_count],
         scw_limits,
-        @src_subject,
         @mutable digests_scratch[..],
         16u64,
         4096u64,
@@ -4048,6 +4198,8 @@ machine run_derived_provider_fixture(
         @mutable root_bind[..],
         @mutable out_perms[..],
         @mutable out_native[..],
+        @mutable native_rows[..],
+        @mutable slots[..],
         @mutable out_decs[..],
         @mutable product_present[..]
     );
@@ -4058,18 +4210,21 @@ machine run_derived_provider_fixture(
     result
 }
 
-public machine test_project_host_target_providers_derived_end_to_end()
+public machine test_project_host_target_providers_checks_source_and_execution()
     satisfies LockfilePrimitivesTests::run
     crashes? Trap {
-    let ok_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
+    let ok_res: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(true, false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
     require_true(ok_res.status == |lf|::HOST_LOCK_PROJ_OK);
     require_true(ok_res.product_occurrence_count == 2u64 && ok_res.root_binding_count == 1u64 && ok_res.decision_count == 1u64);
 
-    let mixed: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_NONE);
+    let unrelated: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(true, true, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
+    require_true(unrelated.status == |lf|::HOST_LOCK_PROJ_ERR_CHILD_DECISIONS);
+
+    let mixed: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(true, false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_NONE);
     require_true(mixed.status == |lf|::HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH);
-    let stale: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(true, |lfw|::TARGET_LINUX_X86_64, |lfw|::TARGET_LINUX_X86_64);
+    let stale: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(true, false, |lfw|::TARGET_LINUX_X86_64, |lfw|::TARGET_LINUX_X86_64);
     require_true(stale.status == |lf|::HOST_LOCK_PROJ_ERR_CHILD_COMPILATION);
 
-    let foreign_res: |lf|::HostLockProviderProjectionResult = run_derived_provider_fixture(false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
+    let foreign_res: |lf|::HostLockProviderProjectionResult = run_provider_profile_fixture(false, false, |lfw|::TARGET_LINUX_ARM64, |lfw|::TARGET_LINUX_ARM64);
     require_true(foreign_res.status == |lf|::HOST_LOCK_PROJ_ERR_FOREIGN_GRANT_PACKAGE);
 }

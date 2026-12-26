@@ -319,6 +319,7 @@ public machine read_boundary_callable(
     bytes: @[u8],
     row: @mutable |cat_root|::BoundaryMachineRow
 ) -> |execution|::ReadResult {
+    row.service_declaration_start = reader.offset;
     let digest_status: u8 = |ac_wire|::skip_fixed_bytes(reader, bytes, 32u64);
     let source_status: u8 = match digest_status == |codec|::CODEC_OK {
         true -> read_boundary_source(reader, bytes, row),
@@ -390,6 +391,7 @@ machine read_boundary_source(
         false -> |contracts|::declaration_status(decoded.status),
         true -> {
             row.declaration_target = |declarations|::declaration_target(@decoded.declaration);
+            row.declaration_callable = decoded.declaration.callable;
             row.declaration_suspends = decoded.declaration.published_may_suspend;
             row.declaration_blocks = decoded.declaration.published_may_block;
             reader.offset = decoded.next_offset;

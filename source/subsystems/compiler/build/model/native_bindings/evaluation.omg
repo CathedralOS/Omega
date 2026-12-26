@@ -1,0 +1,170 @@
+// Decode the BER3 evaluation shared by materializations. A reference can
+// name only a completed receipt of the same type in this compilation.
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/limits.omg as limits;
+use native_bindings/fields.omg as f;
+use contracts.omg as c;
+
+const BER3: u32 = 0x33524542u32;
+const EVALUATION: u64 = 1u64;
+const PREPARATIONS: u64 = 2u64;
+
+// Record allocation charges for the 64-bit Build model. These are memory
+// costs of the owning representation, independent of serialized widths.
+const EVALUATION_BYTES: u64 = 312u64;
+const PREPARATIONS_BYTES: u64 = 24u64;
+const PREPARATION_BYTES: u64 = 144u64;
+
+machine read_usage(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8]
+) {
+    mutable usage: |c|::BuildEvaluationUsage;
+    let measurement: u8 = |f|::byte(cursor, bytes);
+    |f|::require_valid(cursor, measurement == 0u8);
+    usage.measurement.work_schedule = |f|::word(cursor, bytes);
+    usage.measurement.storage_schedule = |f|::word(cursor, bytes);
+    usage.usage_schema_version = |f|::word(cursor, bytes);
+    usage.step_schedule_marker = |f|::word(cursor, bytes);
+    usage.invocation_work_budget = |f|::wide(cursor, bytes);
+    usage.has_sponsor_schema_version = |f|::flag(cursor, bytes);
+    usage.sponsor_schema_version = match usage.has_sponsor_schema_version {
+        true -> |f|::word(cursor, bytes),
+        false -> 0u32
+    };
+    usage.has_session_work_budget = |f|::flag(cursor, bytes);
+    usage.session_work_budget = match usage.has_session_work_budget {
+        true -> |f|::wide(cursor, bytes),
+        false -> 0u64
+    };
+    usage.has_session_build_log_byte_ceiling = |f|::flag(cursor, bytes);
+    usage.session_build_log_byte_ceiling = match usage.has_session_build_log_byte_ceiling {
+        true -> |f|::wide(cursor, bytes),
+        false -> 0u64
+    };
+    usage.has_session_filesystem_attempt_ceiling = |f|::flag(cursor, bytes);
+    usage.session_filesystem_attempt_ceiling = match usage.has_session_filesystem_attempt_ceiling {
+        true -> |f|::wide(cursor, bytes),
+        false -> 0u64
+    };
+    usage.has_session_live_filesystem_handle_ceiling = |f|::flag(cursor, bytes);
+    usage.session_live_filesystem_handle_ceiling = match usage.has_session_live_filesystem_handle_ceiling {
+        true -> |f|::wide(cursor, bytes),
+        false -> 0u64
+    };
+    usage.has_session_live_storage_cell_ceiling = |f|::flag(cursor, bytes);
+    usage.session_live_storage_cell_ceiling = match usage.has_session_live_storage_cell_ceiling {
+        true -> |f|::wide(cursor, bytes),
+        false -> 0u64
+    };
+    usage.has_session_live_payload_byte_ceiling = |f|::flag(cursor, bytes);
+    usage.session_live_payload_byte_ceiling = match usage.has_session_live_payload_byte_ceiling {
+        true -> |f|::wide(cursor, bytes),
+        false -> 0u64
+    };
+    usage.has_session_result_storage_cell_ceiling = |f|::flag(cursor, bytes);
+    usage.session_result_storage_cell_ceiling = match usage.has_session_result_storage_cell_ceiling {
+        true -> |f|::wide(cursor, bytes),
+        false -> 0u64
+    };
+    usage.has_session_result_payload_byte_ceiling = |f|::flag(cursor, bytes);
+    usage.session_result_payload_byte_ceiling = match usage.has_session_result_payload_byte_ceiling {
+        true -> |f|::wide(cursor, bytes),
+        false -> 0u64
+    };
+    usage.session_peak_live_filesystem_handles = |f|::wide(cursor, bytes);
+    usage.session_peak_live_storage_cells = |f|::wide(cursor, bytes);
+    usage.session_peak_live_payload_bytes = |f|::wide(cursor, bytes);
+    usage.work_units = |f|::wide(cursor, bytes);
+    usage.build_log_bytes = |f|::wide(cursor, bytes);
+    usage.filesystem_operation_attempts = |f|::wide(cursor, bytes);
+    usage.peak_live_storage_cells = |f|::wide(cursor, bytes);
+    usage.peak_live_payload_bytes = |f|::wide(cursor, bytes);
+    usage.result_storage_cells = |f|::wide(cursor, bytes);
+    usage.result_payload_bytes = |f|::wide(cursor, bytes);
+    |f|::require_valid(cursor, |c|::usage_validate(@usage) == |c|::USAGE_OK);
+}
+
+machine optional_digest(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8]
+) {
+    transition |f|::flag(cursor, bytes) {
+        true -> { _ = |f|::digest(cursor, bytes); },
+        false -> {}
+    }
+}
+
+machine preparations_loop(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8],
+    left: u64
+)
+    terminates by left {
+    transition left > 0u64 && cursor.status.code == |limits|::REC_OK {
+        false -> {},
+        true -> {
+            let purpose: u8 = |f|::byte(cursor, bytes);
+            |f|::require_valid(cursor, purpose <= 1u8);
+            _ = |f|::ordinal(cursor, bytes);
+            _ = |f|::package_identity(cursor, bytes);
+            _ = |f|::digest(cursor, bytes);
+            optional_digest(cursor, bytes);
+            optional_digest(cursor, bytes);
+            preparations_loop(cursor, bytes, left - 1u64)
+        }
+    }
+}
+
+machine preparations(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8],
+    slots: @mutable [|rr|::SharedSlot]
+) {
+    let identity: u64 = |f|::wide(cursor, bytes);
+    let first: bool8 = |f|::flag(cursor, bytes);
+    let offset: u64 = |f|::shared(cursor, slots, identity, PREPARATIONS, first, PREPARATIONS_BYTES);
+    transition first && cursor.status.code == |limits|::REC_OK {
+        true -> {
+            let count: u64 = |f|::sequence(cursor, bytes, PREPARATION_BYTES);
+            // The schema is flat here, but its owning Record path includes
+            // Vec, binding, Arc, evaluation, Arc, preparations, Vec. Each
+            // nonempty list additionally enters a preparation and its scope.
+            let depth: u64 = match count == 0u64 { true -> 7u64, false -> 9u64 };
+            match cursor.reader.remaining_depth < depth {
+                true -> {
+                    let position: u64 = cursor.reader.position;
+                    |f|::accept(cursor, |limits|::status_err(|limits|::REC_ERR_DEPTH_LIMIT, position));
+                },
+                false -> preparations_loop(cursor, bytes, count)
+            };
+            |f|::publish(cursor, slots, identity, PREPARATIONS, offset);
+        },
+        false -> {}
+    }
+}
+
+public machine evaluation(
+    cursor: @mutable |f|::Cursor,
+    bytes: @[u8],
+    slots: @mutable [|rr|::SharedSlot]
+) -> u64 {
+    let identity: u64 = |f|::wide(cursor, bytes);
+    let first: bool8 = |f|::flag(cursor, bytes);
+    let offset: u64 = |f|::shared(cursor, slots, identity, EVALUATION, first, EVALUATION_BYTES);
+    match first && cursor.status.code == |limits|::REC_OK {
+        false -> {},
+        true -> {
+            // VocabularyMarker is a unit record. The semantic fingerprint
+            // is the first stored field of the Terminal Psi identity.
+            _ = |f|::digest(cursor, bytes);
+            let tag: u32 = |f|::word(cursor, bytes);
+            |f|::require_valid(cursor, tag == BER3);
+            read_usage(cursor, bytes);
+            _ = |f|::digest(cursor, bytes);
+            preparations(cursor, bytes, slots);
+            |f|::publish(cursor, slots, identity, EVALUATION, offset);
+        }
+    };
+    offset
+}

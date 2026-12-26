@@ -235,7 +235,7 @@ machine establish_literal(
             };
             let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
             transition {
-                ty == 0 || !row.found || row.index >= shapes_ro.length || !shapes_ro[row.index].shared_bytes ->
+                ty == 0 || !row.found || row.index >= shapes_ro.length || !|st|::shared_bytes(@shapes_ro[row.index]) ->
                     |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
                 existing_slot.found -> {
                     let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
@@ -645,50 +645,29 @@ machine decode_once_outcome_case(
         true -> |wire|::read_u32(reader, semantic),
         false -> |wire|::ReadU32Result { status: name_s, value: 0u32 }
     };
-    transition field_count.status == |codec|::CODEC_OK {
-        false -> invalid,
-        true ->
-            match expect_field {
-                false ->
-                    match field_count.value == 0u32 {
-                        true -> AtomicOnceCaseSpec {
-                                ok: true,
-                                case_id: case_id.value,
-                                field_identity: 0u32,
-                                has_field: false
-                            },
-                        false -> invalid
-                    },
+    transition {
+        field_count.status != |codec|::CODEC_OK -> invalid,
+        !expect_field && field_count.value == 0u32 ->
+            AtomicOnceCaseSpec { ok: true, case_id: case_id.value, field_identity: 0u32, has_field: false },
+        !expect_field || field_count.value != 1u32 -> invalid,
+        _ -> {
+            mutable field: |sfield|::FieldDeclaration;
+            let status: u8 = |sfield|::decode_field(semantic, reader.offset, @mutable field);
+            transition status == |codec|::CODEC_OK && field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT {
+                false -> invalid,
                 true -> {
-                    transition field_count.value == 1u32 {
-                        false -> invalid,
-                        true -> {
-                            mutable field: |sfield|::FieldDeclaration;
-                            let status: u8 = |sfield|::decode_field(semantic, reader.offset, @mutable field);
-                            transition status == |codec|::CODEC_OK && field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT {
-                                false -> invalid,
-                                true -> {
-                                    reader.offset = field.end;
-                                    match field.field_type {
-                                        |sfield|::FieldType::Scalar { value as field_ty } ->
-                                            match scalar_types_equal(field_ty, cell_ty) {
-                                                true ->
-                                                    AtomicOnceCaseSpec {
-                                                        ok: true,
-                                                        case_id: case_id.value,
-                                                        field_identity: field.header.identity,
-                                                        has_field: true
-                                                    },
-                                                false -> invalid
-                                            },
-                                        _ -> invalid
-                                    }
-                                }
-                            }
-                        }
+                    reader.offset = field.end;
+                    match field.field_type {
+                        |sfield|::FieldType::Scalar { value as field_ty } ->
+                            match scalar_types_equal(field_ty, cell_ty) {
+                                true -> AtomicOnceCaseSpec { ok: true, case_id: case_id.value, field_identity: field.header.identity, has_field: true },
+                                false -> invalid
+                            },
+                        _ -> invalid
                     }
                 }
             }
+        }
     }
 }
 
@@ -1147,6 +1126,7 @@ machine exec_atomic_access_op(
                                 true -> |st|::cell_set(vm, result_root, |st|::single_seg_path(|st|::SEG_KIND_CASE_FIELD, payload_ident as u64), payload_val)
                             };
                             let result_binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                                owned_multiplicity: 0,
                                 access: |tags|::ACCESS_OWNED,
                                 kind: |st|::PLACE_HOME,
                                 layout: |st|::plain_layout(),
@@ -1253,6 +1233,7 @@ machine exec_packed_float_unary(
                         4u64
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -1281,6 +1262,7 @@ machine exec_packed_float_unary(
                         4u64
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -1309,6 +1291,7 @@ machine exec_packed_float_unary(
                         8u64
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -1337,6 +1320,7 @@ machine exec_packed_float_unary(
                         8u64
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -1376,6 +1360,7 @@ machine exec_packed_float_unary(
                     let reduced: u32 = |f16|::ieee_min_num_f32_bits(|f16|::ieee_min_num_f32_bits(l0, l1), |f16|::ieee_min_num_f32_bits(l2, l3));
                     let dst_root: u64 = |st|::fresh_root_id(vm);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -1416,6 +1401,7 @@ machine exec_packed_float_unary(
                     let reduced: u32 = |f16|::ieee_max_num_f32_bits(|f16|::ieee_max_num_f32_bits(l0, l1), |f16|::ieee_max_num_f32_bits(l2, l3));
                     let dst_root: u64 = |st|::fresh_root_id(vm);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -1553,6 +1539,7 @@ machine exec_c_numeric_boundary(
                                     let q_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.quotient, |places|::INT_WIRE_SIGNED, 64u16);
                                     let r_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.remainder, |places|::INT_WIRE_SIGNED, 64u16);
                                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                                        owned_multiplicity: 0,
                                         access: |tags|::ACCESS_OWNED,
                                         kind: |st|::PLACE_HOME,
                                         layout: |st|::plain_layout(),

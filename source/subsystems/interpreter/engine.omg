@@ -1,18 +1,25 @@
+use engine/argument_memberships.omg as domains;
+use {compiler_build_model}/native_bindings.omg as native;
+use descriptor_bindings.omg as hosted;
 use numeric_boundaries.omg as numeric;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 // Interpreter execution engine entry point (`engine`).
 //
 // Directory map (`engine/`):
 // - `engine/indexing.omg`: module indexing, structural type layout tables, catalog_bufs, and zero-value establishment
+// - `engine/argument_memberships.omg`: domain requirements on selected structural arguments
 // - `engine/paths_and_views.omg`: structural path evaluation, argument projection, and view layouts
 // - `engine/scalar_and_atomic_ops.omg`: scalar arithmetic, literals, floats, atomics, and numeric boundaries
 // - `engine/byte_and_elem_ops.omg`: byte-sequence ops, structural byte-field ops, and element views
 // - `engine/structural_ops.omg`: record/case/array construction, field moves/stores, and leaf copies
 // - `engine/calls_and_control.omg`: request staging, provider calls, successor edges, and case arms
+// - `engine/descriptor_io.omg`: descriptor input and output through borrowed storage
 // - `engine/op_dispatch.omg`: operation payload dispatch across execution rooms
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/calls_and_control.omg as ctl;
 use engine/fast_loop.omg;
+use engine/descriptor_io.omg as descriptor;
+use engine/timer_wait.omg;
 use engine/indexing.omg as idx;
 use engine/op_dispatch.omg as op_disp;
 use engine/owned_provider_boundary.omg as owned_prov;
@@ -69,6 +76,8 @@ public data RunEvent [copy] {
     case NoTargetEntry;
     case ManifestMismatch;
     case SynchronizationRefused;
+    case WaitTimer(milliseconds: u32);
+    case ReadStdin(length: u64);
     case WriteStdout(length: u64);
     case WriteStderr(length: u64);
     case CompleteUnit;
@@ -150,65 +159,6 @@ machine private_fs_boundary_op(
 // ============================================================================
 // Wire helpers
 // ============================================================================
-
-machine bytes_span_equal_loop(
-    semantic: @[u8],
-    left_start: u64,
-    right_start: u64,
-    byte_length: u64,
-    cursor: u64
-) -> bool8
-    requires left_start <= semantic.length && byte_length <= semantic.length - left_start
-    requires right_start <= semantic.length && byte_length <= semantic.length - right_start
-    requires cursor <= byte_length
-    terminates by byte_length - cursor {
-    transition cursor >= byte_length {
-        true -> true,
-        false ->
-            match semantic[left_start + cursor] == semantic[right_start + cursor] {
-                false -> false,
-                true -> bytes_span_equal_loop(semantic, left_start, right_start, byte_length, cursor + 1u64)
-            }
-    }
-}
-
-machine carried_qual_span_covers(
-    semantic: @[u8],
-    required_start: u64,
-    required_end: u64,
-    carried_start: u64,
-    carried_end: u64
-) -> bool8 {
-    transition required_start > required_end || required_end > semantic.length {
-        true -> false,
-        false -> {
-            let req_len: u64 = required_end - required_start;
-            transition req_len == 4u64 {
-                // `skip_counted_ids` and `skip_path_qualifications_pub` advance by exactly
-                // 4 bytes if and only if the u32 count is 0, so zero required qualifications
-                // are covered without re-reading the wire buffer.
-                true -> true,
-                false -> {
-                    mutable req_reader: |wire|::WireReader = |wire|::WireReader { offset: required_start };
-                    let req_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable req_reader, semantic);
-                    transition {
-                        req_count.status != |codec|::CODEC_OK -> false,
-                        req_count.value == 0u32 -> true,
-                        carried_start >= carried_end || carried_end > semantic.length -> false,
-                        _ -> {
-                            let carried_len: u64 = carried_end - carried_start;
-                            transition req_len == carried_len && required_start <= semantic.length && req_len <= semantic.length - required_start
-                                    && carried_start <= semantic.length && req_len <= semantic.length - carried_start {
-                                false -> false,
-                                true -> bytes_span_equal_loop(semantic, required_start, carried_start, req_len, 0u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 machine bind_value_decl_params_loop(
     reader: @mutable |wire|::WireReader,
@@ -305,7 +255,6 @@ machine bind_struct_param_rows_loop(
                     }
                 }
             };
-            let carried: |st|::PlaceQualificationSpans = input.carried;
             transition s2 == |codec|::CODEC_OK && index < tmp_pl.length {
                 false -> false,
                 true -> {
@@ -316,24 +265,27 @@ machine bind_struct_param_rows_loop(
                     let memberships: bool8 = match input.cast_destination != 0 {
                         true -> !call && input.cast_destination == place_id.value,
                         false ->
-                            carried_qual_span_covers(semantic, qual_start, qual_end, carried.qual_start, carried.qual_end) && carried_qual_span_covers(
-                                semantic,
-                                proj_start,
-                                proj_end,
-                                carried.proj_qual_start,
-                                carried.proj_qual_end
-                            )
+                            |domains|::covers(semantic, input, qual_start, qual_end, false)
+                                && |domains|::covers(semantic, input, proj_start, proj_end, true)
                     };
-                    let add_ok: bool8 = carried_qual_span_covers(semantic, add_start, add_end, carried.proj_qual_start, carried.proj_qual_end);
+                    let add_ok: bool8 = |domains|::covers(semantic, input, add_start, add_end, true);
                     let fresh_param_id: bool8 = !call || !|st|::frame_get_place_slot(vm, place_id.value).found;
-                    let arg_binding: |st|::PlaceBinding = tmp_pl[index];
-                    let matches: bool8 = (position.value as u64) == index && arg_binding.access == accumulator.value && |paths|::binding_matches_type(
+                    mutable arg_binding: |st|::PlaceBinding = tmp_pl[index];
+                    let access_ok: bool8 = match arg_binding.owned_multiplicity != 0 {
+                        true -> accumulator.value == |tags|::ACCESS_OWNED && arg_binding.owned_multiplicity == mult.value,
+                        false -> arg_binding.access == accumulator.value
+                    };
+                    let matches: bool8 = (position.value as u64) == index && access_ok && |paths|::binding_matches_type(
                         semantic,
                         vm,
                         stypes,
                         @arg_binding,
                         ty_id.value
                     ) && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK && memberships && add_ok && fresh_param_id;
+                    match accumulator.value == |tags|::ACCESS_OWNED {
+                        true -> { arg_binding.owned_multiplicity = mult.value; },
+                        false -> {}
+                    };
                     let bound: bool8 = match !matches {
                         true -> false,
                         false ->
@@ -971,6 +923,7 @@ machine launch_entry(
                 false -> 1
             };
             let home: |st|::PlaceBinding = |st|::PlaceBinding {
+                owned_multiplicity: 0,
                 access: match owned {
                     true -> |tags|::ACCESS_OWNED,
                     false -> |tags|::ACCESS_MUTABLE_BORROW
@@ -1052,6 +1005,10 @@ machine begin_launch(
     vm: @mutable |st|::InterpreterState
 ) {
     |st|::retire_process(vm);
+    vm.remaining_wait_ms = |timer_wait|::CONTAINED_WAIT_MS;
+    // Boundary IDs are local to the admitted artifact.
+    vm.host_adapter_count = 0;
+    |st|::opt_clear::<|st|::HostAdapterSlot>(@mutable vm.host_adapters);
     retire_entry(vm);
 }
 
@@ -1059,6 +1016,8 @@ machine retire_entry(
     vm: @mutable |st|::InterpreterState
 ) {
     vm.waiting.call.available = false;
+    vm.waiting.process_stream = false;
+    vm.pending_read.count = 0;
     vm.prepared_record.machine_id = 0;
     vm.entry_result = |st|::EntryResult::Absent;
 }
@@ -1688,156 +1647,6 @@ machine validate_boundary_outcome(
     }
 }
 
-machine copy_out_buf_slice_left(
-    buffer: @mutable [u8],
-    source_offset: u64,
-    byte_count: u64,
-    cursor: u64
-)
-    requires cursor <= byte_count && source_offset <= buffer.length && byte_count <= buffer.length - source_offset
-    terminates by byte_count - cursor {
-    transition cursor >= byte_count {
-        true -> {},
-        false -> {
-            buffer[cursor] = buffer[source_offset + cursor];
-            copy_out_buf_slice_left(buffer, source_offset, byte_count, cursor + 1u64)
-        }
-    }
-}
-
-machine prepare_posix_write_slice(
-    vm: @mutable |st|::InterpreterState,
-    staged_len: u64,
-    is_slice_op: bool8,
-    scalar_count: u64
-) -> bool8 {
-    transition is_slice_op && scalar_count == 3u64 {
-        false -> true,
-        true -> {
-            let tmp_sc_after: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
-            transition tmp_sc_after.length >= 3u64 {
-                false -> false,
-                true -> {
-                    let off_val: |vals|::ScalarVal = tmp_sc_after[1u64];
-                    let len_val: |vals|::ScalarVal = tmp_sc_after[2u64];
-                    let range_int_ok: bool8 = off_val.tag == |vals|::VAL_INT && off_val.hi == 0u64 && !|vals|::is_negative_val(off_val) && len_val.tag == |vals|::VAL_INT
-                        && len_val.hi == 0u64 && !|vals|::is_negative_val(len_val);
-                    let off: u64 = off_val.lo;
-                    let sub_len: u64 = len_val.lo;
-                    transition @mutable vm.out_buf.inner {
-                        |st|::OptionalBufferInner::Empty ->
-                            match range_int_ok && staged_len == 0u64 && off == 0u64 && sub_len == 0u64 {
-                                true -> {
-                                    vm.out_len = 0u64;
-                                    true
-                                },
-                                false -> false
-                            },
-                        |st|::OptionalBufferInner::Live { buffer } -> {
-                            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable buffer);
-                            transition range_int_ok && off <= staged_len && sub_len <= staged_len - off && staged_len <= out_mut.length && off <= out_mut.length
-                                    && sub_len <= out_mut.length - off {
-                                false -> false,
-                                true -> {
-                                    match off > 0u64 {
-                                        true -> copy_out_buf_slice_left(out_mut, off, sub_len, 0u64),
-                                        false -> {}
-                                    };
-                                    vm.out_len = sub_len;
-                                    true
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine publish_posix_write_count(
-    vm: @mutable |st|::InterpreterState,
-    has_sres: bool8,
-    sres_id: u64,
-    sres_ty: |places|::ScalarTypeWire,
-    write_len: u64
-) -> bool8 {
-    transition has_sres {
-        false -> true,
-        true -> {
-            transition sres_ty.tag == |places|::SCALAR_INTEGER && |vals|::is_supported_int_carrier(sres_ty.sub_tag, sres_ty.width_bits) {
-                false -> false,
-                true -> {
-                    let count_val: |vals|::ScalarVal = |vals|::int_val_from_type(sres_ty, write_len, 0u64);
-                    count_val.tag == |vals|::VAL_INT && |vals|::int_fits_in(|vals|::u64_val(write_len), sres_ty.sub_tag, sres_ty.width_bits) && |st|::frame_set_scalar(
-                        vm,
-                        sres_id,
-                        count_val
-                    )
-                }
-            }
-        }
-    }
-}
-
-machine exec_posix_write_fd(
-    semantic: @[u8],
-    vm: @mutable |st|::InterpreterState,
-    is_slice_op: bool8,
-    scalar_count: u64,
-    structural_count: u64,
-    has_sres: bool8,
-    sres_id: u64,
-    sres_ty: |places|::ScalarTypeWire
-) -> OpOutcome {
-    let arity_ok: bool8 = structural_count == 1u64 && ((scalar_count == 1u64) || (is_slice_op && scalar_count == 3u64));
-    let tmp_pl_ro: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-    let tmp_sc_ro: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
-    transition arity_ok && tmp_pl_ro.length >= 1u64 && tmp_sc_ro.length >= scalar_count {
-        false -> yield_op(RunEvent::Malformed { code: 102u8 }),
-        true -> {
-            let fd_val: |vals|::ScalarVal = tmp_sc_ro[0u64];
-            let fd_int_ok: bool8 = fd_val.tag == |vals|::VAL_INT && fd_val.hi == 0u64 && !|vals|::is_negative_val(fd_val);
-            transition fd_int_ok {
-                false -> yield_op(RunEvent::Malformed { code: 102u8 }),
-                true -> {
-                    let fd: u64 = fd_val.lo;
-                    transition fd == 1u64 || fd == 2u64 {
-                        false -> yield_op(RunEvent::Unavailable),
-                        true -> {
-                            let place_arg: |st|::PlaceBinding = tmp_pl_ro[0u64];
-                            transition |st|::stage_place_bytes_to_out(semantic, vm, place_arg, false) {
-                                false -> yield_op(RunEvent::Malformed { code: 102u8 }),
-                                true -> {
-                                    let staged_len: u64 = vm.out_len;
-                                    transition prepare_posix_write_slice(vm, staged_len, is_slice_op, scalar_count) {
-                                        false -> {
-                                            vm.out_len = 0u64;
-                                            yield_op(RunEvent::Malformed { code: 102u8 })
-                                        },
-                                        true -> {
-                                            let write_len: u64 = vm.out_len;
-                                            let result_ok: bool8 = publish_posix_write_count(vm, has_sres, sres_id, sres_ty, write_len);
-                                            transition result_ok && |st|::record_stream_output(vm, fd as i64, write_len) {
-                                                false -> yield_op(RunEvent::Malformed { code: 102u8 }),
-                                                true ->
-                                                    match fd == 1u64 {
-                                                        true -> yield_op(RunEvent::WriteStdout { length: write_len }),
-                                                        false -> yield_op(RunEvent::WriteStderr { length: write_len })
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // Exact BoundaryCall dispatch:
 // 1. Installed checked provider machine (`vm.provider_machines`), if present.
 // 2. Host-installed boundary adapter slot (`vm.host_adapter_*`), keyed strictly
@@ -2019,11 +1828,14 @@ machine exec_boundary_call_op(
                                                 }
                                             }
                                         },
-                                        host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD || host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD ->
-                                            exec_posix_write_fd(
+                                        host_kind == |bounds|::HOST_BOUNDARY_TIMER_WAIT ->
+                                            |timer_wait|::execute(vm, counts.scalars, counts.structural, has_sres || has_pres),
+                                        host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD || host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD
+                                                || host_kind == |bounds|::HOST_BOUNDARY_POSIX_READ_FD ->
+                                            |descriptor|::execute(
                                                 semantic,
                                                 vm,
-                                                host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD,
+                                                host_kind,
                                                 counts.scalars,
                                                 counts.structural,
                                                 has_sres,
@@ -3396,6 +3208,11 @@ public machine verify_trusted_manifest(
 // Require the entry and fingerprint returned by that publication. Saved files
 // must always select their target from the artifact's own contract table.
 public machine execute_compilation(
+    linux_cli: bool8,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    native_bytes: @[u8],
+    published: @[|native|::Published],
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
@@ -3409,8 +3226,7 @@ public machine execute_compilation(
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
-    mutable input: EntryInput = EntryInput { isolated_process: true, .. };
-    mutable empty: [|views|::FieldSpan; 1];
+    mutable input: EntryInput = EntryInput { isolated_process: true, linux_cli: linux_cli, .. };
     let calls: [|requests|::Site; 0] = [];
     first_event(execute_bound(
         artifact,
@@ -3424,9 +3240,11 @@ public machine execute_compilation(
         tables,
         catalog_bufs,
         @mutable input,
-        @empty[..0],
-        "",
+        spans,
+        bytes,
         @calls[..],
+        native_bytes,
+        published,
         vm
     ))
 }
@@ -3453,6 +3271,7 @@ public machine execute_compilation_capturing(
     mutable input: EntryInput = EntryInput { .. };
     mutable empty: [|views|::FieldSpan; 1];
     let calls: [|requests|::Site; 0] = [];
+    let no_bindings: [|native|::Published; 0] = [];
     let launch: BoundStart = execute_bound(
         artifact,
         fingerprint,
@@ -3468,6 +3287,8 @@ public machine execute_compilation_capturing(
         @empty[..0],
         "",
         @calls[..],
+        "",
+        @no_bindings[..],
         vm
     );
     transition launch {
@@ -3580,53 +3401,6 @@ machine capture_stream_loop(
             }
         },
         _ -> next
-    }
-}
-
-// The source launcher has already selected a Linux CliEntry. The guest
-// arguments exclude the executable name and occupy one packed byte buffer.
-// An empty argument list still supplies the shared structural parameter.
-public machine execute_linux_cli_compilation(
-    artifact: @[u8],
-    fingerprint: [u8; 32],
-    bound_entry: u64,
-    target: @[u8],
-    spans: @[|views|::FieldSpan],
-    bytes: @[u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |mi|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState
-) -> RunEvent
-    terminates? {
-    begin_launch(vm);
-    let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
-    transition |views|::view_bytes_equal(target, name, "linux_arm64") || |views|::view_bytes_equal(target, name, "linux_x86_64") {
-        false -> RunEvent::NoTargetEntry,
-        true -> {
-            mutable input: EntryInput = EntryInput { isolated_process: true, linux_cli: true, .. };
-            let calls: [|requests|::Site; 0] = [];
-            first_event(execute_bound(
-                artifact,
-                fingerprint,
-                bound_entry,
-                target,
-                work_budget,
-                identities,
-                declaration_scratch,
-                metadata,
-                tables,
-                catalog_bufs,
-                @mutable input,
-                spans,
-                bytes,
-                @calls[..],
-                vm
-            ))
-        }
     }
 }
 
@@ -3815,6 +3589,7 @@ public machine execute_record_function(
                 ..
             };
             let calls: [|requests|::Site; 0] = [];
+            let no_bindings: [|native|::Published; 0] = [];
             first_event(execute_bound(
                 artifact,
                 fingerprint,
@@ -3830,6 +3605,8 @@ public machine execute_record_function(
                 spans,
                 bytes,
                 @calls[..],
+                "",
+                @no_bindings[..],
                 vm
             ))
         }
@@ -4040,6 +3817,7 @@ public machine start_record_with_requests(
 ) -> RecordStart
     terminates? {
     mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
+    let no_bindings: [|native|::Published; 0] = [];
     begin_launch(vm);
     let event: RunEvent = match receiver_type_id == 0 {
         true -> RunEvent::NoTargetEntry,
@@ -4059,6 +3837,8 @@ public machine start_record_with_requests(
                 spans,
                 bytes,
                 calls,
+                "",
+                @no_bindings[..],
                 vm
             ))
     };
@@ -4364,23 +4144,31 @@ machine execute_bound(
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     calls: @[|requests|::Site],
+    native_bytes: @[u8],
+    published: @[|native|::Published],
     vm: @mutable |st|::InterpreterState
 ) -> BoundStart
     terminates? {
     begin_launch(vm);
     vm.contained = false;
-    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
-        BoundEntry::Refused { event } -> BoundStart::Refused { event: event },
-        BoundEntry::Selected { summary } -> {
-            let start: u64 = summary.sections.semantic_start;
-            let length: u64 = summary.sections.semantic_len;
-            transition {
-                start > artifact.length || length > artifact.length - start -> BoundStart::Refused { event: RunEvent::InvalidArtifact },
-                input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 ->
-                    BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
-                    BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                _ -> execute_selected(@artifact[start..start + length], @summary, tables, catalog_bufs, target, work_budget, input, spans, bytes, calls, vm)
+    let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
+    transition input.linux_cli && !|views|::view_bytes_equal(target, name, "linux_arm64") && !|views|::view_bytes_equal(target, name, "linux_x86_64") {
+        true -> BoundStart::Refused { event: RunEvent::NoTargetEntry },
+        false -> match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
+            BoundEntry::Refused { event } -> BoundStart::Refused { event: event },
+            BoundEntry::Selected { summary } -> {
+                let start: u64 = summary.sections.semantic_start;
+                let length: u64 = summary.sections.semantic_len;
+                transition {
+                    start > artifact.length || length > artifact.length - start -> BoundStart::Refused { event: RunEvent::InvalidArtifact },
+                    input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 ->
+                        BoundStart::Refused { event: RunEvent::NoTargetEntry },
+                    calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
+                        BoundStart::Refused { event: RunEvent::NoTargetEntry },
+                    !|hosted|::install_published(@artifact[start..start + length], @summary.counts, catalog_bufs, target, native_bytes, published, vm) ->
+                        BoundStart::Refused { event: RunEvent::SynchronizationRefused },
+                    _ -> execute_selected(@artifact[start..start + length], @summary, tables, catalog_bufs, target, work_budget, input, spans, bytes, calls, vm)
+                }
             }
         }
     }
@@ -4488,7 +4276,9 @@ machine execute_selected(
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
         init_status == INIT_ERR_UNAVAILABLE -> RunEvent::Unavailable,
         init_status != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-        needs_providers && (!|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !install_provider_machines_into_opt(semantic, target, selected, tables, catalog_bufs, @mutable vm.provider_machines)) ->
+        needs_providers && (!|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count)
+                || !install_provider_machines_into_opt(semantic, target, selected, tables, catalog_bufs, @mutable vm.provider_machines)
+                || (calls.length == 0 && !|providers|::confirm_calls(semantic, @selected.counts, catalog_bufs, vm))) ->
             RunEvent::SynchronizationRefused,
         _ -> {
             match needs_providers {
@@ -4505,7 +4295,8 @@ machine execute_selected(
                 true -> RunEvent::SynchronizationRefused,
                 false -> step_until_event(semantic, selected, tables, catalog_bufs, vm, calls, @mutable input.pending)
             };
-            match input.pending.available {
+            vm.waiting.process_stream = input.isolated_process && calls.length == 0 && stream_event(event);
+            match input.pending.available || vm.waiting.process_stream {
                 true -> {
                     vm.waiting.summary = $selected;
                 },
@@ -4515,6 +4306,41 @@ machine execute_selected(
         }
     };
     BoundStart::Started { summary: $selected, first: first, can_exit: review.can_exit }
+}
+
+machine stream_event(event: RunEvent) -> bool8 {
+    event in RunEvent::WaitTimer || event in RunEvent::ReadStdin || event in RunEvent::WriteStdout || event in RunEvent::WriteStderr
+}
+
+// Keep the same artifact, catalog and activation alive across transfers.
+// No instruction is replayed or charged again when the host answers the request.
+public machine resume_stream(
+    artifact: @[u8],
+    input: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates? {
+    let ready: bool8 = vm.waiting.process_stream;
+    vm.waiting.process_stream = false;
+    let summary: |mi|::ModuleSummary = vm.waiting.summary;
+    let start: u64 = summary.sections.semantic_start;
+    let length: u64 = summary.sections.semantic_len;
+    transition {
+        !ready || vm.waiting.call.available -> RunEvent::SynchronizationRefused,
+        start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
+        vm.pending_read.count == 0 && input.length != 0 -> RunEvent::SynchronizationRefused,
+        vm.pending_read.count != 0 && !|descriptor|::supply_input(vm, input) -> RunEvent::SynchronizationRefused,
+        _ -> {
+            vm.out_len = 0;
+            let calls: [|requests|::Site; 0] = [];
+            mutable pending: |requests|::Pending;
+            let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, catalog_bufs, vm, @calls[..], @mutable pending);
+            vm.waiting.process_stream = stream_event(next);
+            next
+        }
+    }
 }
 
 // Only the admitted launch and the corresponding one-shot reply resume the loop.
@@ -4602,6 +4428,8 @@ public machine execute_artifact(
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |st|::CatalogBuffers,
+    reviewed_bytes: @[u8],
+    supplies: @[|native|::Binding],
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
@@ -4638,9 +4466,10 @@ public machine execute_artifact(
                                 target,
                                 true
                             );
-                            transition contract.entry == 0u64 {
-                                true -> RunEvent::NoTargetEntry,
-                                false -> {
+                            transition {
+                                contract.entry == 0u64 -> RunEvent::NoTargetEntry,
+                                !|hosted|::install(semantic, names, @summary.counts, catalog_bufs, target, reviewed_bytes, supplies, vm) -> RunEvent::SynchronizationRefused,
+                                _ -> {
                                     mutable selected: |mi|::ModuleSummary = summary;
                                     selected.entry = |prefix|::CallableEntry::Machine { id: contract.entry };
                                     mutable input: EntryInput = saved_entry_input(semantic, names, contract.schema_application, cli_schema);

@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_build_model" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/record-storage" }));
     _ = builder.tests.group::<|bmtest|::BuildModelTests::run, |bmtest|::with_build_model_bufs>();
 }

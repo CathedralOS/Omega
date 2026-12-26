@@ -205,6 +205,10 @@ public data ReborrowRestoredCallUseRow [copy] {
 }
 
 public data BoundaryMachineRow [copy] {
+    // The callable names this exact overload. Its enclosing service digest
+    // occupies 32 bytes of the semantic section when has_declaration is set.
+    declaration_callable: u32;
+    service_declaration_start: u64;
     declaration_target: u32;
     declaration_suspends: bool8;
     declaration_blocks: bool8;
@@ -787,6 +791,8 @@ public machine read_boundary_machine_row(
         has_previous_id && boundary_id.value <= previous_boundary_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
         _ -> {
             row.declaration_target = 0;
+            row.declaration_callable = 0;
+            row.service_declaration_start = 0;
             row.declaration_suspends = false;
             row.declaration_blocks = false;
             let has_declaration: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);

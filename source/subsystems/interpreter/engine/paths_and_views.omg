@@ -128,7 +128,8 @@ machine eval_path_segments_loop(
                                         true -> cur_type,
                                         false -> |idx|::lookup_elem_target_type(stypes, cur_type)
                                     };
-                                    let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, index.val.lo);
+                                    let base: |st|::PathKey = indexed_base(vm, origin, accumulator, next_ty);
+                                    let next_p: |st|::PathKey = |st|::path_append(base, |st|::SEG_KIND_INDEX, index.val.lo);
                                     eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, origin, remaining - 1u64)
                                 }
                             }
@@ -197,6 +198,32 @@ machine eval_structural_path(
     mutable origin: |st|::PlaceBinding = |st|::empty_place();
     origin.type_id = start_type;
     eval_place_path(reader, semantic, stypes, vm, @mutable origin)
+}
+
+// Index a stored slice from its backing home. Leave the index relative
+// until indexed_path checks the window, just like a top-level slice.
+machine indexed_base(
+    vm: @|st|::InterpreterState,
+    origin: @mutable |st|::PlaceBinding,
+    prefix: |st|::PathKey,
+    element: u64
+) -> |st|::PathKey {
+    transition {
+        prefix.len == 0 || origin.kind != |st|::PLACE_HOME || vm.byte_field_count == 0 -> prefix,
+        _ -> {
+            let path: |st|::PathKey = |st|::path_concat_loop(origin.path, prefix, 0);
+            let field: |st|::PlaceLookupResult = |st|::byte_field_get(vm, origin.root_id, path);
+            transition {
+                !|st|::path_is_valid(@path) -> |st|::invalid_path(),
+                !field.found || field.binding.kind != |st|::PLACE_ELEM_VIEW -> prefix,
+                element == 0 || field.binding.type_id != element || field.binding.root_id == 0 -> |st|::invalid_path(),
+                _ -> {
+                    $origin = field.binding;
+                    |st|::empty_path()
+                }
+            }
+        }
+    }
 }
 
 machine follow_shared_loan(
@@ -465,11 +492,16 @@ machine binding_matches_type(
             transition {
                 !row.found || row.index >= stypes.length -> false,
                 // Fixed byte arrays retain their scalar cells. The byte
-                // descriptor has an implicit u8 element and shared access.
+                // descriptor has an implicit u8 element. With no carrier
+                // mode, the parameter's access is the sole loan constraint.
+                // The caller checks it independently against the actual loan.
                 stypes[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE -> {
                     let element: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, vm, binding.type_id);
                     let shapes_ro: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
-                    row.index < shapes_ro.length && shapes_ro[row.index].shared_bytes && binding.access == |tags|::ACCESS_SHARED_BORROW && element.tag == |places|::SCALAR_INTEGER
+                    row.index < shapes_ro.length && shapes_ro[row.index].plain_byte_view
+                        && (shapes_ro[row.index].byte_carrier_access == 0 || shapes_ro[row.index].byte_carrier_access == binding.access)
+                        && (binding.access == |tags|::ACCESS_SHARED_BORROW || binding.access == |tags|::ACCESS_MUTABLE_BORROW)
+                        && element.tag == |places|::SCALAR_INTEGER
                         && element.sub_tag == |places|::INT_WIRE_UNSIGNED && element.element_bytes == 1u8
                 },
                 _ ->
@@ -487,23 +519,32 @@ machine is_shared_byte_view_type(
 ) -> bool8 {
     let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, type_id, 0u64);
     let shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
-    row.found && row.index < shapes.length && shapes[row.index].shared_bytes
+    row.found && row.index < shapes.length && |st|::shared_bytes(@shapes[row.index])
 }
 
-// A shared reference is a value with its own type. Retain the borrowed
-// home and path, including its read-only access, when binding that value.
+// The result owns a reference. Its access is still the loan on the
+// referenced home, including when the reference itself is moved.
 machine bind_reference_type(
     stypes: @[|structural|::StructuralRow],
     binding: @mutable |st|::PlaceBinding,
-    reference: u64
+    reference: u64,
+    multiplicity: u8
 ) -> bool8 {
     transition {
-        reference == 0 || binding.kind != |st|::PLACE_HOME || binding.access != |tags|::ACCESS_SHARED_BORROW -> true,
-        binding.type_id == 0 || shared_referent(stypes, reference) != binding.type_id -> false,
+        reference == 0 -> true,
+        binding.kind != |st|::PLACE_HOME -> true,
         _ -> {
-            binding.type_id = reference;
-            binding.layout.writable = false;
-            true
+            let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, reference, 0);
+            transition {
+                !row.found || row.index >= stypes.length || stypes[row.index].header.shape.shape_tag != |stype|::TAG_REFERENCE -> false,
+                binding.type_id == 0 || stypes[row.index].target_type != binding.type_id || stypes[row.index].target_access != binding.access -> false,
+                _ -> {
+                    binding.type_id = reference;
+                    binding.owned_multiplicity = multiplicity;
+                    binding.layout.writable = binding.layout.writable && binding.access != |tags|::ACCESS_SHARED_BORROW;
+                    true
+                }
+            }
         }
     }
 }
@@ -531,12 +572,13 @@ machine permits_argument(
 }
 
 data ArgumentSource [copy] {
+    path_start: u64;
     place: u64;
     path_length: u64;
 }
 
-// Zero leaves the access choice to the caller. Only a constructor can
-// take ownership of a copied descriptor without owning its referent.
+// Zero leaves the access choice to the caller. A constructor may
+// also copy a shared descriptor from a borrowed field.
 data ArgumentPolicy [copy] {
     required_access: u8;
     whole: bool8;
@@ -614,14 +656,18 @@ machine read_argument_into(
             $result = places[slot.index].binding;
             let direct: bool8 = permits_argument(result.access, request.value);
             let copy_descriptor: bool8 = policy.constructor && request.value == |tags|::ACCESS_OWNED;
+            source.path_start = reader.offset;
             let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
             source.place = pid.value;
             source.path_length = count.value as u64;
             transition {
-                !direct && !(copy_descriptor && result.access == |tags|::ACCESS_SHARED_BORROW) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 count.status != |codec|::CODEC_OK -> count.status,
                 // A Referent can vanish during projection. Check the wire length first.
                 source.path_length > |st|::MAX_PATH_DEPTH || (policy.whole && count.value != 0) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                // The empty operand path selects the descriptor. Its captured
+                // path into the backing home can itself be nonempty.
+                count.value == 0 && request.value == |tags|::ACCESS_OWNED && result.owned_multiplicity != 0 -> |codec|::CODEC_OK,
+                !direct && !(copy_descriptor && result.access == |tags|::ACCESS_SHARED_BORROW) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 direct && count.value == 0 && (result.kind != |st|::PLACE_HOME || result.path.len == 0) -> bind_argument(result, request.value),
                 _ -> {
                     let start_type: u64 = result.type_id;
@@ -702,10 +748,17 @@ machine project_argument(
     }
 }
 
+machine consumes_whole(
+    value: @|st|::PlaceBinding
+) -> bool8 {
+    value.owned_multiplicity == |tags|::MULTIPLICITY_AFFINE || value.owned_multiplicity == |tags|::MULTIPLICITY_LINEAR
+}
+
 machine bind_argument(
     result: @mutable |st|::PlaceBinding,
     access: u8
 ) -> u8 {
+    result.owned_multiplicity = 0;
     result.access = access;
     result.layout.writable = result.layout.writable && access != |tags|::ACCESS_SHARED_BORROW;
     |codec|::CODEC_OK
@@ -786,11 +839,15 @@ machine eval_arguments(
                             true -> |arrivals|::Arrival { ok: true, destination: 0 },
                             false -> |arrivals|::arrival(changes, machine_id, edge_id, index, source.place, source.path_length)
                         };
-                        let carried: |st|::PlaceQualificationSpans = match has_quals && source.place != 0u64 && source.path_length == 0 {
+                        let carried: |st|::PlaceQualificationSpans = match has_quals && source.place != 0u64 {
                             true -> |st|::frame_get_place_quals(vm, source.place),
                             false -> |st|::PlaceQualificationSpans { .. }
                         };
-                        let input: |st|::ArgumentQualifications = |st|::ArgumentQualifications { carried: carried, cast_destination: change.destination };
+                        let input: |st|::ArgumentQualifications = |st|::ArgumentQualifications {
+                            carried: carried,
+                            selection_start: match source.path_length == 0 { true -> 0, false -> source.path_start },
+                            cast_destination: change.destination
+                        };
                         let saved: bool8 = match has_quals {
                             true -> |st|::opt_set_at::<|st|::ArgumentQualifications>(@mutable vm.tmp_place_quals, index, input),
                             false -> change.destination == 0
@@ -802,7 +859,14 @@ machine eval_arguments(
                             ) {
                             false -> false,
                             true -> {
-                                eval_structural_arguments_step(reader, semantic, stypes, vm, changes, machine_id, edge_id, has_quals, index + 1u64, total)
+                                // A successor reuses this frame. Relinquish the
+                                // transferred name after saving the binding and
+                                // evidence, before any destination is rebound.
+                                let consume: bool8 = edge_id != 0 && source.path_length == 0 && consumes_whole(@arg_binding);
+                                match !consume || |st|::frame_release_place(vm, source.place) {
+                                    false -> false,
+                                    true -> eval_structural_arguments_step(reader, semantic, stypes, vm, changes, machine_id, edge_id, has_quals, index + 1u64, total)
+                                }
                             }
                         }
                     }
@@ -958,7 +1022,7 @@ machine byte_leaf(
 ) -> PathRead {
     let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
     let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, ty, 8);
-    let slot: u64 = declared_field_slot(vm, owner, 0, leaf);
+    let slot: u64 = declared_field_slot(vm, owner, |st|::parent_case_id_ref(@prefix), leaf);
     let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
     transition {
         owner == 0 || slot >= vm.field_map_count || slot >= meta_ro.length || (prefix.len as u64) >= |st|::MAX_PATH_DEPTH -> invalid,
