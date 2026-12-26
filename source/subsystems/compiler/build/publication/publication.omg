@@ -3,6 +3,7 @@
 // Directory map:
 // - `publication.omg`      — publication index formatting, shared-component agreement, companion collisions, and package facade
 // - `alpha.omg`            — Alpha tape staging checks
+// - `compile_report.omg`   — compile/build report line formatters (exit admission, float-realization, sync projection, publications)
 // - `components_wasm.omg`  — Wasm component publication helpers
 // - `macos_bundle.omg`     — Apple `.app` bundle layout, `Info.plist` XML formatting, and identifier checks
 // - `output.omg`           — product output kind mapping

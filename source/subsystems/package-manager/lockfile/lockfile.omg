@@ -27,6 +27,7 @@ use roster/occurrence_roster.omg as oros;
 use roster/policy_membership.omg as pm;
 use wire/hex_and_canonical.omg as hc;
 use wire/lockfile_wire.omg as lfw;
+use {omega}/language/core/cryptography/blake3.omg;
 
 public const LOCK_ADMIT_OK: u64 = 0u64;
 public const LOCK_ERR_TARGETS: u64 = 1u64;
@@ -1449,6 +1450,299 @@ machine finalize_host_target_projection(
     }
 }
 
+public const HOST_LOCK_PROJ_ERR_INVALID_PACKAGE_KEY: u64 = 17u64;
+
+machine hash_optional_span(
+    hasher: @mutable |blake3|::Hasher,
+    pool: @[u8],
+    span: |scw|::WireSpan
+) -> bool8 {
+    match span.length == 0u64 {
+        true -> {
+            |blake3|::update_byte(hasher, 0u8);
+            true
+        },
+        false -> {
+            |blake3|::update_byte(hasher, 1u8);
+            |blake3|::update_field_span_checked(hasher, pool, span.offset, span.length)
+        }
+    }
+}
+
+machine count_decimal_digits(
+    value: u64,
+    digits: u64
+) -> u64
+    requires digits >= 1u64 && digits <= 20u64
+    ensures result >= 1u64 && result <= 20u64
+    terminates by value {
+    match value >= 10u64 && digits < 20u64 {
+        true -> count_decimal_digits(value / 10u64, digits + 1u64),
+        false -> digits
+    }
+}
+
+machine write_decimal_rev(
+    output: @mutable [u8],
+    write_index: u64,
+    value: u64
+)
+    requires write_index < output.length
+    terminates by value {
+    output[write_index] = 48u8 + ((value % 10u64) as u8);
+    match value >= 10u64 && write_index > 0u64 {
+        true -> write_decimal_rev(output, write_index - 1u64, value / 10u64),
+        false -> {}
+    }
+}
+
+machine hash_optional_port(
+    hasher: @mutable |blake3|::Hasher,
+    has_port: bool8,
+    port: u16
+) {
+    match has_port {
+        false -> |blake3|::update_byte(hasher, 0u8),
+        true -> {
+            let port_value: u64 = port as u64;
+            let digit_count: u64 = count_decimal_digits(port_value, 1u64);
+            mutable digits_buf: [u8; 20] = zero_value::<[u8; 20]>();
+            write_decimal_rev(@mutable digits_buf[..], digit_count - 1u64, port_value);
+            |blake3|::update_byte(hasher, 1u8);
+            |blake3|::update_field(hasher, @digits_buf[0u64..digit_count]);
+        }
+    }
+}
+
+machine hash_wire_git_lineage(
+    hasher: @mutable |blake3|::Hasher,
+    pool: @[u8],
+    lineage: @|scw|::WireLineage,
+    transport_tag: @[u8]
+) -> bool8 {
+    match lineage.kind == |scw|::LINEAGE_GIT_SCP && lineage.has_port {
+        true -> false,
+        false -> {
+            |blake3|::update_field(hasher, "git");
+            |blake3|::update_field(hasher, transport_tag);
+            match hash_optional_span(hasher, pool, lineage.field_a) {
+                false -> false,
+                true ->
+                    match |blake3|::update_field_span_checked(hasher, pool, lineage.field_b.offset, lineage.field_b.length) {
+                        false -> false,
+                        true -> {
+                            hash_optional_port(hasher, lineage.has_port, lineage.port);
+                            |blake3|::update_field_span_checked(hasher, pool, lineage.field_c.offset, lineage.field_c.length)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine hash_wire_digest_lineage(
+    hasher: @mutable |blake3|::Hasher,
+    pool: @[u8],
+    tag: @[u8],
+    lineage: @|scw|::WireLineage
+) -> bool8 {
+    |blake3|::update_field(hasher, tag);
+    |blake3|::update_field(hasher, @lineage.digest[..]);
+    |blake3|::update_field_span_checked(hasher, pool, lineage.field_b.offset, lineage.field_b.length)
+}
+
+machine hash_wire_lineage(
+    hasher: @mutable |blake3|::Hasher,
+    pool: @[u8],
+    lineage: @|scw|::WireLineage
+) -> bool8 {
+    match lineage.kind {
+        |scw|::LINEAGE_GITHUB -> {
+            |blake3|::update_field(hasher, "github");
+            |blake3|::update_field_span_checked(hasher, pool, lineage.field_a.offset, lineage.field_a.length) && |blake3|::update_field_span_checked(
+                hasher,
+                pool,
+                lineage.field_b.offset,
+                lineage.field_b.length
+            )
+        },
+        |scw|::LINEAGE_GITLAB -> {
+            |blake3|::update_field(hasher, "gitlab");
+            |blake3|::update_field_span_checked(hasher, pool, lineage.field_a.offset, lineage.field_a.length)
+        },
+        |scw|::LINEAGE_GIT_HTTPS -> hash_wire_git_lineage(hasher, pool, lineage, "https"),
+        |scw|::LINEAGE_GIT_SSH -> hash_wire_git_lineage(hasher, pool, lineage, "ssh-url"),
+        |scw|::LINEAGE_GIT_SCP -> hash_wire_git_lineage(hasher, pool, lineage, "scp-like"),
+        |scw|::LINEAGE_BUNDLED -> hash_wire_digest_lineage(hasher, pool, "bundled", lineage),
+        |scw|::LINEAGE_WORKSPACE -> hash_wire_digest_lineage(hasher, pool, "workspace", lineage),
+        |scw|::LINEAGE_EXTERNAL_LOCAL -> hash_wire_digest_lineage(hasher, pool, "external-local", lineage),
+        _ -> false
+    }
+}
+
+machine digest_is_nonzero_loop(
+    digest: @[u8; 32],
+    byte_index: u64
+) -> bool8
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index {
+    match byte_index == 32u64 {
+        true -> false,
+        false ->
+            match digest[byte_index] != 0u8 {
+                true -> true,
+                false -> digest_is_nonzero_loop(digest, byte_index + 1u64)
+            }
+    }
+}
+
+// Derives the canonical domain-separated BLAKE3 `PackageKeyIdentity` for one
+// recovered `omega-source-closure 8` package key, mirroring
+// `source-rust/subsystems/package-manager/dependencies/declarations/identity.rs::PackageKey::new`
+// and `source-acquisition/identity/git.rs::SourceLineage::hash_canonical`.
+// Fails closed on out-of-bounds spans, unknown lineage tags, `scp` with a port,
+// or an all-zero digest.
+public machine lockfile_derive_package_key_identity(
+    pool: @[u8],
+    key: @|scw|::WirePackageKey,
+    digest_out: @mutable [u8; 32]
+) -> bool8 {
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    |blake3|::update_field(@mutable hasher, "omega-package-key-identity-v1");
+    match |blake3|::update_field_span_checked(@mutable hasher, pool, key.name.offset, key.name.length) {
+        false -> false,
+        true ->
+            match hash_wire_lineage(@mutable hasher, pool, @key.lineage) {
+                false -> false,
+                true -> {
+                    let derived: [u8; 32] = |blake3|::finalize(@hasher);
+                    match digest_is_nonzero_loop(@derived, 0u64) {
+                        false -> false,
+                        true -> {
+                            $digest_out = derived;
+                            true
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine derive_package_digests_loop(
+    pool: @[u8],
+    packages: @[|scw|::WirePackageEntry],
+    package_count: u64,
+    digests_out: @mutable [[u8; 32]],
+    package_index: u64
+) -> u64
+    requires package_count <= packages.length && package_count <= digests_out.length && package_index <= package_count
+    terminates by package_count - package_index {
+    match package_index == package_count {
+        true -> HOST_LOCK_PROJ_OK,
+        false ->
+            match lockfile_derive_package_key_identity(pool, @packages[package_index].source.key, @mutable digests_out[package_index]) {
+                false -> HOST_LOCK_PROJ_ERR_INVALID_PACKAGE_KEY,
+                true -> derive_package_digests_loop(pool, packages, package_count, digests_out, package_index + 1u64)
+            }
+    }
+}
+
+// Derives canonical 32-byte `PackageKeyIdentity` digests for the first
+// `package_count` recovered `omega-source-closure 8` package entries.
+public machine lockfile_derive_package_digests(
+    pool: @[u8],
+    packages: @[|scw|::WirePackageEntry],
+    package_count: u64,
+    digests_out: @mutable [[u8; 32]]
+) -> u64 {
+    match package_count <= packages.length && package_count <= digests_out.length {
+        false -> HOST_LOCK_PROJ_ERR_CAPACITY,
+        true -> derive_package_digests_loop(pool, packages, package_count, digests_out, 0u64)
+    }
+}
+
+machine project_after_source_verified(
+    lock_text: @[u8],
+    target_record: @|lfw|::LockTargetWireRecord,
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    source_header: @|scw|::WireSubjectHeader,
+    source_pool: @[u8],
+    expected_source_subject: @[u8; 32],
+    package_digests: @[[u8; 32]],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    packages: @[|scw|::WirePackageEntry],
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_scratch: @mutable [|cw|::CanonicalBindingRecord],
+    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
+    product_present_out: @mutable [bool8]
+) -> HostLockProviderProjectionResult {
+    let valid_root_role: bool8 = source_header.root.role == |scw|::ROLE_APPLICATION || source_header.root.role == |scw|::ROLE_SHARED_LIBRARY;
+    let pkg_count: u64 = source_header.package_count;
+    let occ_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
+    match {
+        !occ_ok -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
+        !valid_root_role -> provider_proj_err(HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE, source_header.root.role),
+        pkg_count != package_digests.length || pkg_count > packages.length || pkg_count > product_present_out.length ->
+            provider_proj_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
+        _ -> {
+            clear_bool_slice_loop(product_present_out, pkg_count, 0u64);
+            let initial_state: ProviderProjectionState = ProviderProjectionState {
+                has_root: false,
+                product_count: 0u64,
+                build_count: 0u64,
+                acc_rows: 0u64,
+                root_bindings: 0u64,
+                native_used: 0u64
+            };
+            let step: ProviderStepOutcome = project_occurrences_loop(
+                lock_text,
+                target_record.target_id,
+                occurrences,
+                target_record.occurrence_offset + target_record.occurrence_count,
+                source_header,
+                packages,
+                source_pool,
+                package_digests,
+                maximum_acceptance_rows,
+                maximum_acceptance_owned,
+                comp_budget,
+                acc_rows_out,
+                comp_bindings_scratch,
+                root_bindings_out,
+                comp_perms_out,
+                native_out,
+                product_present_out,
+                target_record.occurrence_offset,
+                initial_state
+            );
+            match step.status != HOST_LOCK_PROJ_OK {
+                true -> provider_proj_err(step.status, step.detail_code),
+                false ->
+                    finalize_host_target_projection(
+                        lock_text,
+                        target_record,
+                        expected_source_subject,
+                        package_digests,
+                        @product_present_out[..],
+                        pkg_count,
+                        dec_limits,
+                        dec_maximum_owned,
+                        @root_bindings_out[..],
+                        dec_rows_out,
+                        step.state
+                    )
+            }
+        }
+    }
+}
+
 // Projects one recovered `omega_lock 4` target's `source`, `acceptance`,
 // `compilation`, and `decisions` sections into caller-owned provider buffers,
 // mirroring `reviewed_host_packages.rs::providers`:
@@ -1460,9 +1754,9 @@ machine finalize_host_target_projection(
 //   (with exact linear overflow check for tags >= 256);
 // - recovers the target's `decisions` section once per target.
 //
-// `package_digests` must be indexed by `package_index` with length equal to
-// `header.package_count` until 32-byte package-key digest derivation is wired
-// directly from `omega-source-closure 8`.
+// Callers may supply pre-derived `package_digests` indexed by `package_index`
+// or use `lockfile_project_host_target_providers_derived` to derive canonical
+// BLAKE3 `PackageKeyIdentity` digests directly from `omega-source-closure 8`.
 public machine lockfile_project_host_target_providers(
     lock_text: @[u8],
     target_record: @|lfw|::LockTargetWireRecord,
@@ -1508,64 +1802,113 @@ public machine lockfile_project_host_target_providers(
                 true -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, src_res.status),
                 false -> {
                     let source_header: |scw|::WireSubjectHeader = src_res.header;
-                    let valid_root_role: bool8 = source_header.root.role == |scw|::ROLE_APPLICATION || source_header.root.role == |scw|::ROLE_SHARED_LIBRARY;
-                    match valid_root_role {
-                        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE, source_header.root.role),
-                        true -> {
-                            let pkg_count: u64 = source_header.package_count;
-                            match pkg_count == package_digests.length && pkg_count <= packages_out.length && pkg_count <= product_present_out.length {
-                                false -> provider_proj_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
-                                true -> {
-                                    clear_bool_slice_loop(product_present_out, pkg_count, 0u64);
-                                    let initial_state: ProviderProjectionState = ProviderProjectionState {
-                                        has_root: false,
-                                        product_count: 0u64,
-                                        build_count: 0u64,
-                                        acc_rows: 0u64,
-                                        root_bindings: 0u64,
-                                        native_used: 0u64
-                                    };
-                                    let step: ProviderStepOutcome = project_occurrences_loop(
-                                        lock_text,
-                                        target_record.target_id,
-                                        occurrences,
-                                        target_record.occurrence_offset + target_record.occurrence_count,
-                                        @source_header,
-                                        @packages_out[..],
-                                        @source_pool_out[0u64..src_res.pool_used],
-                                        package_digests,
-                                        maximum_acceptance_rows,
-                                        maximum_acceptance_owned,
-                                        comp_budget,
-                                        acc_rows_out,
-                                        comp_bindings_scratch,
-                                        root_bindings_out,
-                                        comp_perms_out,
-                                        native_out,
-                                        product_present_out,
-                                        target_record.occurrence_offset,
-                                        initial_state
-                                    );
-                                    match step.status != HOST_LOCK_PROJ_OK {
-                                        true -> provider_proj_err(step.status, step.detail_code),
-                                        false ->
-                                            finalize_host_target_projection(
-                                                lock_text,
-                                                target_record,
-                                                expected_source_subject,
-                                                package_digests,
-                                                @product_present_out[..],
-                                                pkg_count,
-                                                dec_limits,
-                                                dec_maximum_owned,
-                                                @root_bindings_out[..],
-                                                dec_rows_out,
-                                                step.state
-                                            )
-                                    }
-                                }
-                            }
-                        }
+                    project_after_source_verified(
+                        lock_text,
+                        target_record,
+                        occurrences,
+                        @source_header,
+                        @source_pool_out[0u64..src_res.pool_used],
+                        expected_source_subject,
+                        package_digests,
+                        maximum_acceptance_rows,
+                        maximum_acceptance_owned,
+                        comp_budget,
+                        dec_limits,
+                        dec_maximum_owned,
+                        @packages_out[..],
+                        acc_rows_out,
+                        comp_bindings_scratch,
+                        root_bindings_out,
+                        comp_perms_out,
+                        native_out,
+                        dec_rows_out,
+                        product_present_out
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Same projection contract as `lockfile_project_host_target_providers`, deriving
+// every package's canonical 32-byte `PackageKeyIdentity` BLAKE3 digest directly
+// from the recovered `omega-source-closure 8` section into `digests_scratch`.
+public machine lockfile_project_host_target_providers_derived(
+    lock_text: @[u8],
+    target_record: @|lfw|::LockTargetWireRecord,
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    source_limits: |scw|::WireLimits,
+    expected_source_subject: @[u8; 32],
+    digests_scratch: @mutable [[u8; 32]],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    packages_out: @mutable [|scw|::WirePackageEntry],
+    authored_out: @mutable [|scw|::WireAuthoredUse],
+    services_out: @mutable [|scw|::WireSpan],
+    edges_out: @mutable [|scw|::WireEdgeEntry],
+    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    source_pool_out: @mutable [u8],
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_scratch: @mutable [|cw|::CanonicalBindingRecord],
+    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
+    product_present_out: @mutable [bool8]
+) -> HostLockProviderProjectionResult {
+    let occ_range_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
+    match occ_range_ok {
+        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
+        true -> {
+            let src_res: |lfw|::LockSourceCatalogVerifyResult = |lfw|::verify_recovered_target_source_with_catalog(
+                lock_text,
+                target_record,
+                source_limits,
+                packages_out,
+                authored_out,
+                services_out,
+                edges_out,
+                catalogs_out,
+                source_pool_out
+            );
+            match src_res.status != |lfw|::LOCK_WIRE_OK {
+                true -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, src_res.status),
+                false -> {
+                    let source_header: |scw|::WireSubjectHeader = src_res.header;
+                    let derive_status: u64 = lockfile_derive_package_digests(
+                        @source_pool_out[0u64..src_res.pool_used],
+                        @packages_out[..],
+                        source_header.package_count,
+                        digests_scratch
+                    );
+                    match derive_status != HOST_LOCK_PROJ_OK || source_header.package_count > digests_scratch.length {
+                        true -> provider_proj_err(derive_status, 0u64),
+                        false ->
+                            project_after_source_verified(
+                                lock_text,
+                                target_record,
+                                occurrences,
+                                @source_header,
+                                @source_pool_out[0u64..src_res.pool_used],
+                                expected_source_subject,
+                                @digests_scratch[0u64..source_header.package_count],
+                                maximum_acceptance_rows,
+                                maximum_acceptance_owned,
+                                comp_budget,
+                                dec_limits,
+                                dec_maximum_owned,
+                                @packages_out[..],
+                                acc_rows_out,
+                                comp_bindings_scratch,
+                                root_bindings_out,
+                                comp_perms_out,
+                                native_out,
+                                dec_rows_out,
+                                product_present_out
+                            )
                     }
                 }
             }
