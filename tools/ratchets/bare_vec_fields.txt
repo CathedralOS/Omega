@@ -922,7 +922,7 @@
 10 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/judgments.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/typing.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs
-4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/analysis/analysis.rs
+2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/analysis/analysis.rs
 6 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/case_flow.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/result.rs
 10 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/values.rs

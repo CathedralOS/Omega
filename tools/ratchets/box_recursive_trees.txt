@@ -88,7 +88,6 @@
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/unit_tests/level_worklists.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/access/access_view_plans.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/analysis/analysis.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/case_flow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/engine.rs

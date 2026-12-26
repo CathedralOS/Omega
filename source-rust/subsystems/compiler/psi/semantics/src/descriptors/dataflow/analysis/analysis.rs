@@ -41,19 +41,9 @@ mod storage_queries;
 // In-progress compute states remain outside this prepared query owner.
 // Storage resolutions are not kept here: nearly every resolution asks a new
 // cut and location, so a kept answer would cost more than it saves.
-const ANALYSIS_MACHINE_TABLE_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
-
-#[inline]
-fn machine_id_hash(identity: MachineId) -> u64 {
-    use std::hash::BuildHasher;
-    arena::BuildIndexHasher.hash_one(identity.get())
-}
-
 #[derive(Default)]
 struct StorageQueries {
-    machines: Vec<MachineStorageQueries>, // Dense storage indexed by row position; order is insertion order.
-    slots: Option<Box<[u32]>>, // Lazily allocated power-of-two open-addressed index once `machines.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT`; `EMPTY_SLOT` marks empty.
+    machines: arena::FlatFnvMap<u64, MachineStorageQueries>,
 }
 
 type IncomingSources = Option<Vec<DescriptorSourceOrigin>>;
@@ -66,97 +56,29 @@ struct StorageQuery {
 }
 
 struct MachineStorageQueries {
-    identity: MachineId,
     positions: Vec<(DescriptorPosition, StorageQuery)>,
     incoming: Option<Option<IncomingTopology>>,
 }
 
 impl StorageQueries {
-    fn find_machine_position(&self, identity: MachineId) -> Option<usize> {
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_position = (machine_id_hash(identity) as usize) & mask;
-            loop {
-                let entry_slot = slots[slot_position];
-                if entry_slot == EMPTY_SLOT {
-                    return None;
-                }
-                let row_position = entry_slot as usize;
-                if self.machines[row_position].identity == identity {
-                    return Some(row_position);
-                }
-                slot_position = (slot_position + 1) & mask;
-            }
-        } else {
-            self.machines
-                .iter()
-                .position(|row| row.identity == identity)
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
-        let mask = slot_count - 1;
-        for (row_position, row) in self.machines.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(row_position).expect("storage queries table exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "storage queries table exceeded u32 limit"
-            );
-            let mut slot_position = (machine_id_hash(row.identity) as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_slot;
-        }
-        self.slots = Some(slots);
-    }
-
-    fn index_new_machine(&mut self, row_position: usize) {
-        if let Some(slots) = &mut self.slots {
-            if self.machines.len() * 2 >= slots.len() {
-                let next_slot_count = slots.len() * 2;
-                self.rebuild_slots(next_slot_count);
-                return;
-            }
-            let entry_slot =
-                u32::try_from(row_position).expect("storage queries table exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "storage queries table exceeded u32 limit"
-            );
-            let mask = slots.len() - 1;
-            let mut slot_position =
-                (machine_id_hash(self.machines[row_position].identity) as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_slot;
-        } else if self.machines.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT {
-            let initial_slot_count = (self.machines.len() * 2).next_power_of_two().max(64);
-            self.rebuild_slots(initial_slot_count);
-        }
-    }
-
     fn machine(&mut self, machine: &DescriptorMachine) -> &mut MachineStorageQueries {
-        let row_position = if let Some(existing) = self.find_machine_position(machine.id) {
-            existing
-        } else {
-            let next_position = self.machines.len();
-            self.machines.push(MachineStorageQueries {
-                identity: machine.id,
-                incoming: None,
-                positions: machine
-                    .flow
-                    .keys()
-                    .map(|position| (*position, StorageQuery::default()))
-                    .collect(),
-            });
-            self.index_new_machine(next_position);
-            next_position
-        };
-        &mut self.machines[row_position]
+        let key = machine.id.get();
+        if !self.machines.contains_key(key) {
+            self.machines.insert(
+                key,
+                MachineStorageQueries {
+                    incoming: None,
+                    positions: machine
+                        .flow
+                        .keys()
+                        .map(|position| (*position, StorageQuery::default()))
+                        .collect(),
+                },
+            );
+        }
+        self.machines
+            .get_mut(key)
+            .expect("inserted machine queries")
     }
 
     fn incoming_at(
@@ -194,86 +116,15 @@ pub enum LocalReturnBacking {
 
 #[derive(Default)]
 pub(super) struct PreparedFlowTable {
-    rows: Vec<(
-        MachineId,
-        std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
-    )>, // Dense `(machine, prepared_flow)` rows; scanned linearly while <= `ANALYSIS_MACHINE_TABLE_INLINE_LIMIT`.
-    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `rows`; `EMPTY_SLOT` marks empty, rehashed at >= 50% load.
+    rows: arena::FlatFnvMap<u64, std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>,
 }
 
 impl PreparedFlowTable {
-    fn find_row_position(&self, identity: MachineId) -> Option<usize> {
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_position = (machine_id_hash(identity) as usize) & mask;
-            loop {
-                let entry_slot = slots[slot_position];
-                if entry_slot == EMPTY_SLOT {
-                    return None;
-                }
-                let row_position = entry_slot as usize;
-                if self.rows[row_position].0 == identity {
-                    return Some(row_position);
-                }
-                slot_position = (slot_position + 1) & mask;
-            }
-        } else {
-            self.rows
-                .iter()
-                .position(|(candidate, _)| *candidate == identity)
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
-        let mask = slot_count - 1;
-        for (row_position, (candidate, _)) in self.rows.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(row_position).expect("prepared flow table exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "prepared flow table exceeded u32 limit"
-            );
-            let mut slot_position = (machine_id_hash(*candidate) as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_slot;
-        }
-        self.slots = Some(slots);
-    }
-
-    fn index_new_row(&mut self, row_position: usize) {
-        if let Some(slots) = &mut self.slots {
-            if self.rows.len() * 2 >= slots.len() {
-                let next_slot_count = slots.len() * 2;
-                self.rebuild_slots(next_slot_count);
-                return;
-            }
-            let entry_slot =
-                u32::try_from(row_position).expect("prepared flow table exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "prepared flow table exceeded u32 limit"
-            );
-            let mask = slots.len() - 1;
-            let mut slot_position = (machine_id_hash(self.rows[row_position].0) as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = entry_slot;
-        } else if self.rows.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT {
-            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
-            self.rebuild_slots(initial_slot_count);
-        }
-    }
-
     pub(super) fn get(
         &self,
         identity: MachineId,
     ) -> Option<&std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>> {
-        let row_position = self.find_row_position(identity)?;
-        Some(&self.rows[row_position].1)
+        self.rows.get(identity.get())
     }
 
     pub(super) fn install(
@@ -281,18 +132,15 @@ impl PreparedFlowTable {
         identity: MachineId,
         flow: std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     ) {
-        if let Some(row_position) = self.find_row_position(identity) {
-            self.rows[row_position].1 = flow;
-            return;
-        }
-        let row_position = self.rows.len();
-        self.rows.push((identity, flow));
-        self.index_new_row(row_position);
+        self.rows.insert(identity.get(), flow);
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
     }
 
     pub(super) fn clear(&mut self) {
         self.rows.clear();
-        self.slots = None;
     }
 }
 
@@ -300,56 +148,18 @@ type ResultCallEntry = (PlaceId, Option<(DescriptorPosition, usize)>);
 
 #[derive(Default)]
 struct ResultCallIndexTable {
-    rows: Vec<(MachineId, Box<[ResultCallEntry]>)>,
-    slots: Option<Box<[u32]>>,
+    rows: arena::FlatFnvMap<u64, std::sync::Arc<[ResultCallEntry]>>,
 }
 
 impl ResultCallIndexTable {
-    fn find_row_position(&self, identity: MachineId) -> Option<usize> {
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
-            let mut slot_position = (machine_id_hash(identity) as usize) & mask;
-            loop {
-                let entry_slot = slots[slot_position];
-                if entry_slot == EMPTY_SLOT {
-                    return None;
-                }
-                let row_position = entry_slot as usize;
-                if self.rows[row_position].0 == identity {
-                    return Some(row_position);
-                }
-                slot_position = (slot_position + 1) & mask;
-            }
-        } else {
-            self.rows
-                .iter()
-                .position(|(candidate, _)| *candidate == identity)
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
-        let mask = slot_count - 1;
-        for (row_position, (identity, _)) in self.rows.iter().enumerate() {
-            let mut slot_position = (machine_id_hash(*identity) as usize) & mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & mask;
-            }
-            slots[slot_position] = u32::try_from(row_position)
-                .ok()
-                .filter(|&slot| slot != EMPTY_SLOT)
-                .expect("result call index exceeded u32 limit");
-        }
-        self.slots = Some(slots);
-    }
-
     pub(super) fn get_or_build(
         &mut self,
         identity: MachineId,
         machine: &DescriptorMachine,
     ) -> &[ResultCallEntry] {
-        if let Some(row_position) = self.find_row_position(identity) {
-            return &self.rows[row_position].1;
+        let key = identity.get();
+        if self.rows.contains_key(key) {
+            return self.rows.get(key).expect("present result call index");
         }
         let mut raw: Vec<(PlaceId, DescriptorPosition, usize)> = Vec::new();
         for (position, maybe_calls) in machine.calls.iter() {
@@ -377,28 +187,8 @@ impl ResultCallIndexTable {
                 entries.push((place, Some((position, call_index))));
             }
         }
-        let row_position = self.rows.len();
-        self.rows.push((identity, entries.into_boxed_slice()));
-        if let Some(slots) = &mut self.slots {
-            if self.rows.len() * 2 >= slots.len() {
-                let next_count = slots.len() * 2;
-                self.rebuild_slots(next_count);
-            } else {
-                let mask = slots.len() - 1;
-                let mut slot_position = (machine_id_hash(identity) as usize) & mask;
-                while slots[slot_position] != EMPTY_SLOT {
-                    slot_position = (slot_position + 1) & mask;
-                }
-                slots[slot_position] = u32::try_from(row_position)
-                    .ok()
-                    .filter(|&slot| slot != EMPTY_SLOT)
-                    .expect("result call index exceeded u32 limit");
-            }
-        } else if self.rows.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT {
-            let initial_count = (self.rows.len() * 2).next_power_of_two().max(64);
-            self.rebuild_slots(initial_count);
-        }
-        &self.rows[row_position].1
+        self.rows.insert(key, std::sync::Arc::from(entries));
+        self.rows.get(key).expect("inserted result call index")
     }
 }
 
@@ -960,7 +750,7 @@ impl<'a> DescriptorAnalysis<'a> {
 
     /// Number of per-machine prepared flows currently retained on this handle.
     pub(crate) fn prepared_flow_count(&self) -> usize {
-        self.flows.rows.len()
+        self.flows.len()
     }
 
     /// Drop per-machine prepared flows retained on this analysis handle.
@@ -992,7 +782,7 @@ mod prepared_flow_table_tests {
             let flow = std::sync::Arc::new(FlatIdMap::new());
             table.install(machine, flow);
         }
-        assert!(table.slots.is_some());
+        assert_eq!(table.len(), 32);
         for raw_id in 1u64..=32u64 {
             let machine = MachineId::new(raw_id).unwrap();
             assert!(table.get(machine).is_some());
@@ -1001,13 +791,14 @@ mod prepared_flow_table_tests {
         let replacement = std::sync::Arc::new(FlatIdMap::new());
         let replacement_ptr = std::sync::Arc::as_ptr(&replacement);
         table.install(target, replacement);
+        assert_eq!(table.len(), 32);
         assert_eq!(
             table.get(target).map(std::sync::Arc::as_ptr),
             Some(replacement_ptr)
         );
         assert!(table.get(MachineId::new(99).unwrap()).is_none());
         table.clear();
-        assert!(table.slots.is_none());
+        assert_eq!(table.len(), 0);
         assert!(table.get(target).is_none());
     }
 }
