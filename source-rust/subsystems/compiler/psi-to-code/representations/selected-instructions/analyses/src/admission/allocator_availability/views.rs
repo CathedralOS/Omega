@@ -21,7 +21,7 @@ pub(crate) struct ViewSet {
     pub(crate) views: Arc<[RegisterViewId]>,
     pub(crate) extra_writes: bool,
     overflow_units: Vec<RegisterUnitId>,
-    pub(crate) masks: Option<Box<[(RegisterMask, RegisterMask)]>>,
+    pub(crate) masks: Option<Arc<[(RegisterMask, RegisterMask)]>>,
     unit_mask: RegisterMask,
 }
 

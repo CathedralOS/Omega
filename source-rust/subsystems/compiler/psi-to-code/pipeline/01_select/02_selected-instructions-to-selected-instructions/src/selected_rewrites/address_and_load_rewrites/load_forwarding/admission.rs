@@ -76,7 +76,7 @@ pub(crate) fn admit<'source>(
     load_index: usize,
     environment: &'source ValidatedTargetRegisterEnvironment,
     work: &mut ForwardingWork,
-    cached_index: &mut Option<Box<ForwardingIndex>>,
+    cached_index: &mut Option<std::sync::Arc<ForwardingIndex>>,
 ) -> Result<Admission<'source>, StoredLoadForwardingError> {
     work.scan(1)?;
     let (plan, function) = crate::selected_rewrites::rewrites::plan_function(
@@ -108,7 +108,7 @@ pub(crate) fn admit<'source>(
     }
     let index = match cached_index {
         Some(index) => index,
-        None => cached_index.insert(Box::new(ForwardingIndex::build(
+        None => cached_index.insert(std::sync::Arc::new(ForwardingIndex::build(
             function,
             plan.contracts.inlined_callees(),
             plan.contracts.specialized_clones(),

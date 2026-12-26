@@ -1237,9 +1237,8 @@ enum ClassNodes {
         len: u8,
         items: [ENodeId; INLINE_CLASS_NODE_CAPACITY],
     },
-    /// Boxed to keep `ClassNodes` at 24 bytes (same as `Vec<ENodeId>`).
-    #[allow(clippy::box_collection)]
-    Spill(Box<Vec<ENodeId>>),
+    /// Out-of-line pointer keeps `ClassNodes` at 24 bytes (same as `Vec<ENodeId>`).
+    Spill(std::sync::Arc<Vec<ENodeId>>),
 }
 
 impl Default for ClassNodes {
@@ -1289,10 +1288,10 @@ impl ClassNodes {
                     let mut spilled = Vec::with_capacity(INLINE_CLASS_NODE_CAPACITY * 2);
                     spilled.extend_from_slice(&items[..current_len]);
                     spilled.push(node_id);
-                    *self = Self::Spill(Box::new(spilled));
+                    *self = Self::Spill(std::sync::Arc::new(spilled));
                 }
             }
-            Self::Spill(nodes) => nodes.push(node_id),
+            Self::Spill(nodes) => std::sync::Arc::make_mut(nodes).push(node_id),
         }
     }
 
@@ -1313,10 +1312,10 @@ impl ClassNodes {
                         Vec::with_capacity(total_len.max(INLINE_CLASS_NODE_CAPACITY * 2));
                     spilled.extend_from_slice(&items[..current_len]);
                     spilled.extend_from_slice(extra);
-                    *self = Self::Spill(Box::new(spilled));
+                    *self = Self::Spill(std::sync::Arc::new(spilled));
                 }
             }
-            Self::Spill(nodes) => nodes.extend_from_slice(extra),
+            Self::Spill(nodes) => std::sync::Arc::make_mut(nodes).extend_from_slice(extra),
         }
     }
 
@@ -1324,7 +1323,7 @@ impl ClassNodes {
     fn set(&mut self, slot_index: usize, node_id: ENodeId) {
         match self {
             Self::Inline { items, .. } => items[slot_index] = node_id,
-            Self::Spill(nodes) => nodes[slot_index] = node_id,
+            Self::Spill(nodes) => std::sync::Arc::make_mut(nodes)[slot_index] = node_id,
         }
     }
 
@@ -1332,7 +1331,7 @@ impl ClassNodes {
     fn truncate(&mut self, new_len: usize) {
         match self {
             Self::Inline { len, .. } => *len = new_len as u8,
-            Self::Spill(nodes) => nodes.truncate(new_len),
+            Self::Spill(nodes) => std::sync::Arc::make_mut(nodes).truncate(new_len),
         }
     }
 }

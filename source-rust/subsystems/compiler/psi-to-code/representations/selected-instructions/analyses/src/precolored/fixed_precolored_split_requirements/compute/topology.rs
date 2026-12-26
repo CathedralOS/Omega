@@ -20,7 +20,7 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 struct AdmittedBlockSet {
     inline_words: [u64; 4], // Inline bitset for block IDs `< ADMITTED_INLINE_BITS`.
     overflow_entries: Vec<SelectedBlockId>, // High block IDs `>= ADMITTED_INLINE_BITS`.
-    overflow_slots: Option<Box<[u32]>>, // Open-addressed hash table over `overflow_entries`, allocated past `ADMITTED_OVERFLOW_INLINE_LIMIT`.
+    overflow_slots: Option<std::sync::Arc<[u32]>>, // Open-addressed hash table over `overflow_entries`, allocated past `ADMITTED_OVERFLOW_INLINE_LIMIT`.
 }
 
 impl AdmittedBlockSet {
@@ -74,7 +74,7 @@ impl AdmittedBlockSet {
         let slot_count = (self.overflow_entries.len() * 2)
             .next_power_of_two()
             .max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, &entry_block) in self.overflow_entries.iter().enumerate() {
             let entry_slot =
@@ -89,7 +89,7 @@ impl AdmittedBlockSet {
             }
             slots[slot_position] = entry_slot;
         }
-        self.overflow_slots = Some(slots);
+        self.overflow_slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_overflow_slot(&mut self, entry_index: usize) {
@@ -100,7 +100,11 @@ impl AdmittedBlockSet {
             "admitted block set exceeded u32 index limit"
         );
         let block_hash = hash_block_id(self.overflow_entries[entry_index]);
-        let Some(slots) = self.overflow_slots.as_deref_mut() else {
+        let Some(slots) = self
+            .overflow_slots
+            .as_mut()
+            .and_then(std::sync::Arc::get_mut)
+        else {
             return;
         };
         let slot_mask = slots.len() - 1;

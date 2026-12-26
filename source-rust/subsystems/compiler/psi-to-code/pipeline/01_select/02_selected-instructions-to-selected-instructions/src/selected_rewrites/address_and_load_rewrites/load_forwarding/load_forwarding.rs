@@ -27,7 +27,7 @@ pub(crate) fn forward_selected_stored_load(
     position: usize,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
-    index: &mut Option<Box<ForwardingIndex>>,
+    index: &mut Option<std::sync::Arc<ForwardingIndex>>,
 ) -> (
     Result<ValidatedStoredLoadForwarding, StoredLoadForwardingError>,
     u64,
