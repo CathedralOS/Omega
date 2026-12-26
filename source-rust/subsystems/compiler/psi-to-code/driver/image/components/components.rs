@@ -180,7 +180,7 @@ pub(crate) struct Emission<'request> {
     pub exclusion_receipts: Vec<Arc<native_behavior_exclusions::BehaviorExclusionReceipt>>, // Parallel with `products`; checked for diamond reuse.
     pub originals: Vec<(
         [u8; 32],
-        Box<published_object_verification::RetainedPhysicalInputs>,
+        Arc<published_object_verification::RetainedPhysicalInputs>,
     )>, // Keyed by slot commitment; populated only when `retain_stage_inputs` is true.
     pub(crate) slot_index: Vec<([u8; 32], usize)>, // Sorted `(slot_commitment, first_product_idx)` for collision checks.
 }
@@ -196,7 +196,7 @@ impl Emission<'_> {
         &mut self,
         product: &Arc<native_artifact::NativeComponentProduct>,
         receipt: &Arc<native_behavior_exclusions::BehaviorExclusionReceipt>,
-        originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
+        originals: Option<Arc<published_object_verification::RetainedPhysicalInputs>>,
     ) -> Result<(), Vec<Diagnostic>> {
         let slot = *product.locator().slot_commitment();
         let insert_position = match slot_index_lookup(&self.slot_index, &slot) {

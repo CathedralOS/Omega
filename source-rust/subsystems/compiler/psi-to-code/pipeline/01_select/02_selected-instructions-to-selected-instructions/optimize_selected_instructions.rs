@@ -73,7 +73,7 @@ use selected_instructions::SelectedProgram;
 /// The allocation handoff and, on explicit request, the inputs for independent replay.
 pub struct OptimizedSelection {
     pub program: selected_body::SelectedBody,
-    pub replay: Option<Box<RetainedSelection>>, // Populated only when `body.retains_stage_inputs()` is true.
+    pub replay: Option<std::sync::Arc<RetainedSelection>>, // Populated only when `body.retains_stage_inputs()` is true.
     /// Runtime feature probes that survive optimization inside loops. Populated only on the
     /// same explicit request as `replay` (`body.retains_stage_inputs()`); empty otherwise.
     pub loop_feature_probe_diagnostics: Vec<LoopFeatureProbeDiagnostic>,
@@ -192,7 +192,7 @@ pub fn optimize_selected_instructions_strict(
             Vec::new()
         };
         let replay = retained.map(|(initial_plan, after_simd, post_baseline_plan)| {
-            Box::new(RetainedSelection {
+            std::sync::Arc::new(RetainedSelection {
                 selected: initial_plan,
                 after_simd,
                 after_addressing: post_baseline_plan,
