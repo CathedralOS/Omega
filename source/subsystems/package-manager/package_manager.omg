@@ -23,7 +23,6 @@ use driver/staged_entry.omg as sentry;
 use driver/transactions/publication_lifecycle.omg as plife;
 use driver/transactions/publication_recovery.omg as precov;
 use driver/transactions/transaction_driver.omg as txdrv;
-use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_lockfile_primitives}/lockfile.omg as lock_core;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct_pm;
 use {pm_lockfile_compilation_text}/compilation_wire.omg as cw_pm;
@@ -154,24 +153,12 @@ public machine pm_local_valid_source_relative_path(
     |local_acq|::local_valid_source_relative_path(path)
 }
 
-public machine pm_evaluate_cache_custody_policy_with_scratch(
+public machine pm_evaluate_cache_custody_policy(
     child_entry_name: @[u8],
     policy_input: @|cpol|::CacheCustodyPolicyInput,
-    lru_entries: @[|artifact_store|::LruEntry],
-    lru_entry_count: u64,
-    cache_max_bytes: u64,
-    lru_candidates_scratch: @mutable [|artifact_store|::LruCandidate],
-    lru_evicted_flags_out: @mutable [bool8]
+    cache_max_bytes: u64
 ) -> |cpol|::CacheCustodyPolicySummary {
-    |cpol|::evaluate_cache_custody_policy_with_scratch(
-        child_entry_name,
-        policy_input,
-        lru_entries,
-        lru_entry_count,
-        cache_max_bytes,
-        lru_candidates_scratch,
-        lru_evicted_flags_out
-    )
+    |cpol|::evaluate_cache_custody_policy(child_entry_name, policy_input, cache_max_bytes)
 }
 
 public machine pm_evaluate_host_and_build_audit_policy_with_scratch(

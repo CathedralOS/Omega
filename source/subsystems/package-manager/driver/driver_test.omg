@@ -18,7 +18,6 @@ use driver/staged_entry.omg as staged;
 use driver/transactions/transaction_driver.omg as tx_driver;
 use driver/review/upgrade_compare.omg;
 use package_manager.omg as pm_ep;
-use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_locks;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct_dt;
@@ -1284,126 +1283,36 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         has_storage_override: true,
         override_absolute: true,
         has_storage_fallback: true,
-        fallback_absolute: true,
-        artifact_exists: true,
-        artifact_is_symlink: false,
-        artifact_is_regular_file: true,
-        artifact_declared_bytes: 512u64,
-        artifact_read_bytes: 512u64,
-        artifact_max_bytes: 4096u64
+        fallback_absolute: true
     };
-    mutable lru_entries: [|artifact_store|::LruEntry; 8];
-    lru_entries[0u64] = |artifact_store|::LruEntry {
-        mtime_secs: 100u64,
-        name_id: 1u64,
-        byte_len: 600u64,
-        is_stage: false,
-        is_symlink: false,
-        is_regular_file: true,
-        is_protected: false
-    };
-    lru_entries[1u64] = |artifact_store|::LruEntry {
-        mtime_secs: 200u64,
-        name_id: 2u64,
-        byte_len: 600u64,
-        is_stage: false,
-        is_symlink: false,
-        is_regular_file: true,
-        is_protected: true
-    };
-    mutable lru_candidates_scratch: [|artifact_store|::LruCandidate; 8];
-    mutable lru_evicted_flags_out: [bool8; 8];
-    let good_cache: |cache_policy|::CacheCustodyPolicySummary = |cache_policy|::evaluate_cache_custody_policy_with_scratch(
-        "source-v2-abcd",
-        @cache_input,
-        @lru_entries[..],
-        2u64,
-        1000u64,
-        @mutable lru_candidates_scratch[..],
-        @mutable lru_evicted_flags_out[..]
-    );
+    let good_cache: |cache_policy|::CacheCustodyPolicySummary = |cache_policy|::evaluate_cache_custody_policy("source-v2-abcd", @cache_input, 1000u64);
     require_condition(good_cache.status == |cache_policy|::CACHE_POLICY_OK);
     require_condition(good_cache.skipped_chmod_fast_path);
-    require_condition(good_cache.high_water_bytes == 750u64);
-    require_condition(good_cache.eviction_count == 1u64 && good_cache.evicted_bytes == 600u64);
 
     // Negative twin 1: relative storage override rejected.
     mutable bad_storage_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_storage_input.override_absolute = false;
-    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
-        "source-v2-abcd",
-        @bad_storage_input,
-        @lru_entries[..],
-        2u64,
-        1000u64,
-        @mutable lru_candidates_scratch[..],
-        @mutable lru_evicted_flags_out[..]
-    ).status == |cache_policy|::CACHE_POLICY_STORAGE_BASE_REJECTED);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy("source-v2-abcd", @bad_storage_input, 1000u64).status == |cache_policy|::CACHE_POLICY_STORAGE_BASE_REJECTED);
 
     // Negative twin 2: path-escaping cache child name rejected.
-    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
-        "../escape",
-        @cache_input,
-        @lru_entries[..],
-        2u64,
-        1000u64,
-        @mutable lru_candidates_scratch[..],
-        @mutable lru_evicted_flags_out[..]
-    ).status == |cache_policy|::CACHE_POLICY_INVALID_CHILD_NAME);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy("../escape", @cache_input, 1000u64).status == |cache_policy|::CACHE_POLICY_INVALID_CHILD_NAME);
 
     // Negative twin 3: world-writable ancestor without sticky bit rejected.
     mutable bad_ancestor_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_ancestor_input.ancestor_mode = 511u64;
-    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
-        "source-v2-abcd",
-        @bad_ancestor_input,
-        @lru_entries[..],
-        2u64,
-        1000u64,
-        @mutable lru_candidates_scratch[..],
-        @mutable lru_evicted_flags_out[..]
-    ).status == |cache_policy|::CACHE_POLICY_ANCESTOR_UNSAFE);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy("source-v2-abcd", @bad_ancestor_input, 1000u64).status == |cache_policy|::CACHE_POLICY_ANCESTOR_UNSAFE);
 
     // Negative twin 4: extended ACL containing ALLOW rejected.
     mutable bad_acl_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_acl_input.has_extended_acl = true;
     bad_acl_input.acl_tags = allow_acl;
     bad_acl_input.acl_tag_count = 1u64;
-    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
-        "source-v2-abcd",
-        @bad_acl_input,
-        @lru_entries[..],
-        2u64,
-        1000u64,
-        @mutable lru_candidates_scratch[..],
-        @mutable lru_evicted_flags_out[..]
-    ).status == |cache_policy|::CACHE_POLICY_ACL_UNSAFE);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy("source-v2-abcd", @bad_acl_input, 1000u64).status == |cache_policy|::CACHE_POLICY_ACL_UNSAFE);
 
     // Negative twin 5: lockfile inode drift rejected.
     mutable bad_lock_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_lock_input.lock_path_identity = mismatched_identity;
-    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
-        "source-v2-abcd",
-        @bad_lock_input,
-        @lru_entries[..],
-        2u64,
-        1000u64,
-        @mutable lru_candidates_scratch[..],
-        @mutable lru_evicted_flags_out[..]
-    ).status == |cache_policy|::CACHE_POLICY_LOCK_IDENTITY_UNSAFE);
-
-    // Negative twin 6: oversized artifact metadata rejected.
-    mutable bad_artifact_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
-    bad_artifact_input.artifact_declared_bytes = 8192u64;
-    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
-        "source-v2-abcd",
-        @bad_artifact_input,
-        @lru_entries[..],
-        2u64,
-        1000u64,
-        @mutable lru_candidates_scratch[..],
-        @mutable lru_evicted_flags_out[..]
-    ).status == |cache_policy|::CACHE_POLICY_READ_METADATA_REJECTED);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy("source-v2-abcd", @bad_lock_input, 1000u64).status == |cache_policy|::CACHE_POLICY_LOCK_IDENTITY_UNSAFE);
 
     // 2. Reviewed host package & restricted build grants audit policy positive + negative twins.
     let expected_pin_hex: @[u8] = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -3090,30 +2999,6 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     require_condition(|review_render|::bytes_eq(@footer_buf[0u64..foot_out.written], "\nPublished build.omg and omega.lock for 1 packages across 2 targets."));
 }
 
-machine fill_12_lru_entries(
-    entries: @mutable [|artifact_store|::LruEntry],
-    entry_cursor: u64,
-    entry_count: u64
-)
-    requires entry_count == 12u64 && entries.length >= 12u64 && entry_cursor <= entry_count
-    terminates by entry_count - entry_cursor {
-    transition (entry_cursor < entry_count) {
-        false -> {},
-        true -> {
-            entries[entry_cursor] = |artifact_store|::LruEntry {
-                mtime_secs: 100u64 + entry_cursor * 10u64,
-                name_id: entry_cursor + 1u64,
-                byte_len: 1000u64,
-                is_stage: false,
-                is_symlink: false,
-                is_regular_file: true,
-                is_protected: entry_cursor == 0u64
-            };
-            fill_12_lru_entries(entries, entry_cursor + 1u64, entry_count)
-        }
-    }
-}
-
 machine fill_20_product_occurrences(
     occurrences: @mutable [|host_packages|::ReviewedOccurrenceRow],
     occ_cursor: u64,
@@ -3203,7 +3088,7 @@ machine fill_12_review_rows(
 public machine test_driver_policy_and_publication_unbounded_with_scratch()
     satisfies PackageManagerDriverTests::run
     crashes? Trap {
-    // 1. evaluate_cache_custody_policy_with_scratch handles 12 LRU entries (past legacy 8-entry cap).
+    // 1. pm_evaluate_cache_custody_policy admits valid source-acquisition custody inputs.
     let valid_identity: |cache_locks|::FileIdentity = |cache_locks|::FileIdentity { volume: 7u64, inode: 42u64, valid: true };
     mutable clean_acl: [u64; 8];
     let cache_input: |cache_policy|::CacheCustodyPolicyInput = |cache_policy|::CacheCustodyPolicyInput {
@@ -3232,43 +3117,10 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
         has_storage_override: true,
         override_absolute: true,
         has_storage_fallback: true,
-        fallback_absolute: true,
-        artifact_exists: true,
-        artifact_is_symlink: false,
-        artifact_is_regular_file: true,
-        artifact_declared_bytes: 512u64,
-        artifact_read_bytes: 512u64,
-        artifact_max_bytes: 4096u64
+        fallback_absolute: true
     };
-    mutable lru_entries: [|artifact_store|::LruEntry; 12];
-    mutable lru_candidates: [|artifact_store|::LruCandidate; 12];
-    mutable lru_evicted: [bool8; 12];
-    fill_12_lru_entries(@mutable lru_entries[..], 0u64, 12u64);
-    // Total 12,000 bytes > 10,000 max -> target 7,500 (3/4) -> evicts 5 oldest unprotected (indices 1..5).
-    let cache_ok: |cache_policy|::CacheCustodyPolicySummary = |pm_ep|::pm_evaluate_cache_custody_policy_with_scratch(
-        "source-v2-abcd",
-        @cache_input,
-        @lru_entries[..],
-        12u64,
-        10000u64,
-        @mutable lru_candidates[..],
-        @mutable lru_evicted[..]
-    );
+    let cache_ok: |cache_policy|::CacheCustodyPolicySummary = |pm_ep|::pm_evaluate_cache_custody_policy("source-v2-abcd", @cache_input, 10000u64);
     require_condition(cache_ok.status == |cache_policy|::CACHE_POLICY_OK);
-    require_condition(cache_ok.eviction_count == 5u64 && cache_ok.evicted_bytes == 5000u64);
-    require_condition(!lru_evicted[0u64] && lru_evicted[1u64] && lru_evicted[5u64] && !lru_evicted[6u64]);
-
-    // Undersized candidate scratch fails closed with CACHE_POLICY_EVICTION_PLAN_INVALID.
-    let cache_short: |cache_policy|::CacheCustodyPolicySummary = |pm_ep|::pm_evaluate_cache_custody_policy_with_scratch(
-        "source-v2-abcd",
-        @cache_input,
-        @lru_entries[..],
-        12u64,
-        10000u64,
-        @mutable lru_candidates[0u64..11u64],
-        @mutable lru_evicted[..]
-    );
-    require_condition(cache_short.status == |cache_policy|::CACHE_POLICY_EVICTION_PLAN_INVALID);
 
     // 2. evaluate_host_and_build_audit_policy_with_scratch handles 20 product packages and 10 build sections
     //    (exceeding legacy 16-package and 8-deployment caps).
