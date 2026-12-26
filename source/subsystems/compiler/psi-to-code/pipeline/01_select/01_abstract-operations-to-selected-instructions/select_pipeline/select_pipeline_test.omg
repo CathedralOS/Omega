@@ -3653,6 +3653,10 @@ public machine test_select_full_parameter_carriers(
     bufs.abstract_program.scalar_types.count = 64u64;
     bufs.ab_functions[0].signature.scalar_params = |abstract_ir|::scalar_type_span(0u32, 64u32);
     fill(@mutable bufs.ab_types[..64], 0);
+    // Include both float widths among the stack arguments.
+    bufs.ab_types[60] = |abstract_ir|::SCALAR_TYPE_F32;
+    bufs.ab_types[61] = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ab_types[62] = |abstract_ir|::SCALAR_TYPE_BOOL;
     bufs.ab_types[63] = |abstract_ir|::SCALAR_TYPE_I16;
     bufs.ab_functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_I16;
     bufs.ab_terminators[0].value_id = 64;
