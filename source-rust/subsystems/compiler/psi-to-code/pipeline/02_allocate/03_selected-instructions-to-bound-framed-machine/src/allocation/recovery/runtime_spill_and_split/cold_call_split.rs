@@ -181,7 +181,7 @@ impl Default for ColdCallRegSlot {
     }
 }
 
-/// Reusable per-function state for `try_split_cold_call_register_with_state`.
+/// Reusable per-function state for [`ColdCallSplitState::plan_split`].
 ///
 /// `cold_blocks` depends only on CFG edges and dominance (invariant across the
 /// entire function recovery loop). The round state (`call_sites`, `pressure`,
@@ -205,7 +205,26 @@ pub(crate) struct ColdCallSplitState {
     block_call_indices: Vec<usize>,
 }
 
+pub(crate) struct ColdCallSplitInputs<'a, 'env> {
+    pub(crate) function_index: usize,
+    pub(crate) ranges: &'a Arc<FunctionLiveRanges>,
+    pub(crate) same_home: &'a SameHomeComponents,
+    pub(crate) environment: &'env ValidatedTargetRegisterEnvironment,
+    pub(crate) dominance: &'a BlockDominance,
+}
+
 impl ColdCallSplitState {
+    /// Plan one split without mutating `source` so callers can batch disjoint
+    /// cold-call splits in a single rewrite pass per round.
+    pub(crate) fn plan_split<'env>(
+        &mut self,
+        source: &impl ValidatedSelectedAnalysis,
+        inputs: &ColdCallSplitInputs<'_, 'env>,
+        candidates: impl FnOnce() -> Vec<VirtualRegisterId>,
+    ) -> Option<PlannedColdCallSplit<'env>> {
+        plan_cold_call_split(self, source, inputs, candidates)
+    }
+
     pub(crate) fn clear_for_next_function(&mut self) {
         self.cold_blocks = None;
         self.has_cold_blocks = false;
@@ -871,32 +890,47 @@ pub(crate) fn try_split_cold_call_register(
     dominance: &BlockDominance,
 ) -> Option<(VirtualRegisterId, SelectedProgram)> {
     let mut state = ColdCallSplitState::default();
-    try_split_cold_call_register_with_state(
+    let ranges_arc = Arc::new(ranges.clone());
+    let planned = state.plan_split(
         source,
-        function_index,
-        &Arc::new(ranges.clone()),
+        &ColdCallSplitInputs {
+            function_index,
+            ranges: &ranges_arc,
+            same_home,
+            environment,
+            dominance,
+        },
         candidates,
+    )?;
+    let candidate = planned.candidate;
+    let transformed = apply_cold_call_splits_batch(
+        source.selected_plan().clone(),
+        function_index,
+        vec![planned],
+    )?;
+    Some((
+        candidate,
+        SelectedProgram {
+            plan: Arc::new(transformed),
+            optimization_unit: source.optimization_unit_identity(),
+            work_schedule: source.work_schedule_identity(),
+        },
+    ))
+}
+
+fn plan_cold_call_split<'env>(
+    state: &mut ColdCallSplitState,
+    source: &impl ValidatedSelectedAnalysis,
+    inputs: &ColdCallSplitInputs<'_, 'env>,
+    candidates: impl FnOnce() -> Vec<VirtualRegisterId>,
+) -> Option<PlannedColdCallSplit<'env>> {
+    let ColdCallSplitInputs {
+        function_index,
+        ranges: ranges_arc,
         same_home,
         environment,
         dominance,
-        &mut state,
-    )
-}
-
-/// Stateful variant of `try_split_cold_call_register` that plans one split
-/// without mutating `source` so callers can batch disjoint cold-call splits
-/// in a single rewrite pass per round.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn plan_cold_call_split_with_state<'env>(
-    source: &impl ValidatedSelectedAnalysis,
-    function_index: usize,
-    ranges_arc: &Arc<FunctionLiveRanges>,
-    candidates: impl FnOnce() -> Vec<VirtualRegisterId>,
-    same_home: &SameHomeComponents,
-    environment: &'env ValidatedTargetRegisterEnvironment,
-    dominance: &BlockDominance,
-    state: &mut ColdCallSplitState,
-) -> Option<PlannedColdCallSplit<'env>> {
+    } = *inputs;
     let plan = source.selected_plan();
     let func_arc = plan.functions.shared_at(function_index)?;
     let func = func_arc.as_ref();
@@ -1440,44 +1474,6 @@ pub(crate) fn apply_cold_call_splits_batch(
         },
     )?;
     Some(plan)
-}
-
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn try_split_cold_call_register_with_state(
-    source: &impl ValidatedSelectedAnalysis,
-    function_index: usize,
-    ranges_arc: &Arc<FunctionLiveRanges>,
-    candidates: impl FnOnce() -> Vec<VirtualRegisterId>,
-    same_home: &SameHomeComponents,
-    environment: &ValidatedTargetRegisterEnvironment,
-    dominance: &BlockDominance,
-    state: &mut ColdCallSplitState,
-) -> Option<(VirtualRegisterId, SelectedProgram)> {
-    let planned = plan_cold_call_split_with_state(
-        source,
-        function_index,
-        ranges_arc,
-        candidates,
-        same_home,
-        environment,
-        dominance,
-        state,
-    )?;
-    let candidate = planned.candidate;
-    let transformed = apply_cold_call_splits_batch(
-        source.selected_plan().clone(),
-        function_index,
-        vec![planned],
-    )?;
-    Some((
-        candidate,
-        SelectedProgram {
-            plan: Arc::new(transformed),
-            optimization_unit: source.optimization_unit_identity(),
-            work_schedule: source.work_schedule_identity(),
-        },
-    ))
 }
 
 #[cfg(test)]

@@ -1069,15 +1069,16 @@ fn recover_single_function_pass(
                 candidates
             };
             let step_dom = step_dominance(&mut dominance, &selected, pressured)?;
-            crate::allocation::runtime_spill_and_split::cold_call_split::plan_cold_call_split_with_state(
+            cold_split_state.plan_split(
                 &selected,
-                pressured,
-                func_ranges,
+                &crate::allocation::runtime_spill_and_split::cold_call_split::ColdCallSplitInputs {
+                    function_index: pressured,
+                    ranges: func_ranges,
+                    same_home: &batch_index.components,
+                    environment,
+                    dominance: step_dom,
+                },
                 cold_candidates,
-                &batch_index.components,
-                environment,
-                step_dom,
-                cold_split_state,
             )
         } else {
             None
