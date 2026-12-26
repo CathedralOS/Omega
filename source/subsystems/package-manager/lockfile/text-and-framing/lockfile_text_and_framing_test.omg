@@ -309,7 +309,7 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
         @mutable wire_buf[..]
     );
     assert_true(enc_empty.status == |lab|::TEXT_OK);
-    let expected_empty: @[u8] = "acceptance_schema 81\nrows 0\nend_acceptance\n";
+    let expected_empty: @[u8] = "acceptance_schema 82\nrows 0\nend_acceptance\n";
     assert_true(slices_equal(@wire_buf[0u64..enc_empty.written], expected_empty));
 
     mutable rows_out: [|aw|::CanonicalAcceptanceRow; 4] = zero_value::<[|aw|::CanonicalAcceptanceRow; 4]>();
@@ -332,7 +332,7 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
         @mutable wire_buf[..]
     );
     assert_true(enc_one.status == |lab|::TEXT_OK);
-    let expected_one: @[u8] = "acceptance_schema 81\nrows 1\nrow terminal_permission\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
+    let expected_one: @[u8] = "acceptance_schema 82\nrows 1\nrow terminal_permission\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
     assert_true(slices_equal(@wire_buf[0u64..enc_one.written], expected_one));
 
     let rec_one: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(expected_one, 4u64, 4096u64, @mutable rows_out[..]);
@@ -378,20 +378,21 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
     assert_true(rec_three.status == |lab|::TEXT_OK && rec_three.row_count == 3u64);
     assert_true(rows_out[0u64].kind == |aw|::ROW_KIND_CALLABLE && rows_out[1u64].kind == |aw|::ROW_KIND_TERMINAL_PERMISSION && rows_out[2u64].kind == |aw|::ROW_KIND_DOMAIN_ISSUANCE);
 
-    // Negative twin 1: Superseded schema versions (4, 5, 8) refuse with ERR_UNSUPPORTED_VERSION.
+    // Negative twin 1: Superseded schema versions (4, 8, 81) refuse with ERR_UNSUPPORTED_VERSION.
     assert_true(|aw|::recover_acceptance_section("acceptance_schema 4\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
     assert_true(|aw|::recover_acceptance_section("acceptance_schema 8\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
+    assert_true(|aw|::recover_acceptance_section("acceptance_schema 81\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
 
-    // Negative twin 2: Retired `assumed_binding_contract` row kind refuses even with schema 81.
-    let retired_wire: @[u8] = "acceptance_schema 81\nrows 1\nrow assumed_binding_contract\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
+    // Negative twin 2: Retired `assumed_binding_contract` row kind refuses even with schema 82.
+    let retired_wire: @[u8] = "acceptance_schema 82\nrows 1\nrow assumed_binding_contract\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
     assert_true(|aw|::recover_acceptance_section(retired_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
 
     // Negative twin 3: Meaning without trailing LF refuses on recover and encode.
-    let no_lf_wire: @[u8] = "acceptance_schema 81\nrows 1\nrow callable\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 1\nxend_acceptance\n";
+    let no_lf_wire: @[u8] = "acceptance_schema 82\nrows 1\nrow callable\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 1\nxend_acceptance\n";
     assert_true(|aw|::recover_acceptance_section(no_lf_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
 
     // Negative twin 4: Unordered rows refuse with ERR_INVALID_FRAMING.
-    let unordered_wire: @[u8] = "acceptance_schema 81\nrows 2\nrow domain_issuance\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nrow callable\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
+    let unordered_wire: @[u8] = "acceptance_schema 82\nrows 2\nrow domain_issuance\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nrow callable\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
     assert_true(|aw|::recover_acceptance_section(unordered_wire, 4u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
 
     // Negative twin 5: Row count limit and owned-bytes limit refuse cleanly.
@@ -399,7 +400,7 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
     assert_true(|aw|::recover_acceptance_section(expected_one, 4u64, 100u64, @mutable rows_out[..]).status == |lab|::ERR_ALLOC_LIMIT);
 
     // Negative twin 6: Trailing bytes after end_acceptance\n refuse with ERR_INVALID_FRAMING.
-    assert_true(|aw|::recover_acceptance_section("acceptance_schema 81\nrows 0\nend_acceptance\nextra\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|aw|::recover_acceptance_section("acceptance_schema 82\nrows 0\nend_acceptance\nextra\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
 }
 
 public machine test_unified_text_and_framing_entrypoints()

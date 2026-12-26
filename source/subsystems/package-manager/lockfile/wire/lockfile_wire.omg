@@ -232,6 +232,15 @@ public machine parse_target_profile_identity(
     }
 }
 
+public machine execution_profile_bytes(
+    profile: u64
+) -> @[u8] {
+    match profile == TARGET_NONE {
+        true -> "none",
+        false -> target_profile_identity_bytes(profile)
+    }
+}
+
 public machine purpose_name_bytes(
     purpose: u64
 ) -> @[u8] {
@@ -475,10 +484,7 @@ machine encode_occurrences_loop(
             transition !valid_occ {
                 true -> WriteCursor { ok: false, pos: cursor.pos },
                 false -> {
-                    let exec_bytes: @[u8] = match occ.execution_target_id == TARGET_NONE {
-                        true -> "none",
-                        false -> target_profile_identity_bytes(occ.execution_target_id)
-                    };
+                    let exec_bytes: @[u8] = execution_profile_bytes(occ.execution_target_id);
                     let c1: WriteCursor = append_slice(output, cursor, "occurrence ", max_bytes);
                     let c2: WriteCursor = append_u64_decimal(output, c1, occ.package_index, max_bytes);
                     let c3: WriteCursor = append_slice(output, c2, " ", max_bytes);
@@ -642,10 +648,7 @@ machine measure_one_occurrence_budget(
         bad_spans -> LockEncodePlan { status: LOCK_WIRE_ERR_INVALID_FRAMING, remaining: 0u64 },
         acc_len > MAXIMUM_POLICY_TEXT_BYTES || comp_len > MAXIMUM_POLICY_TEXT_BYTES -> LockEncodePlan { status: LOCK_WIRE_ERR_BYTE_LIMIT, remaining: 0u64 },
         _ -> {
-            let exec_len: u64 = match occ.execution_target_id == TARGET_NONE {
-                true -> 4u64,
-                false -> target_profile_identity_bytes(occ.execution_target_id).length
-            };
+            let exec_len: u64 = execution_profile_bytes(occ.execution_target_id).length;
             // "occurrence " (11) + digits(pkg) + " " (1) + purpose + " " (1) + exec + " " (1) + checked + "\n" (1)
             let pkg_digits: u64 = count_decimal_digits_loop(occ.package_index, 1u64);
             let purpose_len: u64 = purpose_name_bytes(occ.purpose).length;
@@ -1708,10 +1711,7 @@ public machine verify_recovered_target_and_occurrence_sections(
                     },
                 false -> {
                     let comp_slice: @[u8] = slice_span(lock_text, comp_off, comp_len);
-                    let exec_bytes: @[u8] = match occurrence_record.execution_target_id == TARGET_NONE {
-                        true -> "none",
-                        false -> target_profile_identity_bytes(occurrence_record.execution_target_id)
-                    };
+                    let exec_bytes: @[u8] = execution_profile_bytes(occurrence_record.execution_target_id);
                     let comp_res: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
                         comp_slice,
                         expected_package,
