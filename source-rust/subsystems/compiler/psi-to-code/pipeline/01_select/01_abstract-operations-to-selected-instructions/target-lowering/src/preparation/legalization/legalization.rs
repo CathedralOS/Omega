@@ -40,33 +40,43 @@ pub struct PreparationEvidence<'input> {
     pub accepted_obligation_facts: &'input [optimization_unit::AcceptedObligationFact],
 }
 
-/// The interrupt installations still present after lowering, in the order
-/// the plan records them.
-fn surviving_installations(
-    target: &TargetOperationPlan,
-) -> Vec<(
-    semantic_vocabulary::MachineId,
-    semantic_vocabulary::OperationId,
-)> {
-    let scan_function = |function: &target_operations::TargetFunction| -> Vec<_> {
-        function
-            .graph
-            .operations()
-            .filter_map(|operation| {
-                operation
-                    .installation_operation()
-                    .map(|operation| (function.machine, operation))
-            })
-            .collect()
-    };
-    let mut operations: Vec<_> = target.functions.iter().flat_map(scan_function).collect();
-    if operations.len() > 1 {
-        if !operations.is_sorted() {
-            operations.sort_unstable();
+/// These are the only facts from instruction rows that plan sealing needs.
+/// Collect them before projection consumes each function's control graph.
+struct OperationUses {
+    installations: arena::NormalizedIdentitySet<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )>,
+    workers: arena::IdSet<semantic_vocabulary::MachineId>,
+}
+
+impl OperationUses {
+    fn collect(target: &TargetOperationPlan) -> Self {
+        use target_vocabulary::FixedActivationAction as Action;
+        let mut installations = Vec::new();
+        let mut workers = arena::IdSet::default();
+        for function in &target.functions {
+            for operation in function.graph.operations() {
+                if let Some(id) = operation.installation_operation() {
+                    installations.push((function.machine, id));
+                }
+                if let target_operations::TargetUnitOperation::NormalizedForeignCall {
+                    binding, ..
+                } = operation
+                    && let Some(fixed) = binding.fixed_activation()
+                    && let Action::Prepare { worker, .. }
+                    | Action::Step { worker, .. }
+                    | Action::StepSplit { worker, .. } = fixed.action
+                {
+                    workers.insert(worker);
+                }
+            }
         }
-        operations.dedup();
+        Self {
+            installations: arena::NormalizedIdentitySet::from_normalized_identities(installations),
+            workers,
+        }
     }
-    operations
 }
 
 /// Prepare external entry conversions while the accepted referent types are
@@ -115,31 +125,10 @@ fn entry_scalar_codecs(
 /// Adopt each function's closed target calling contract in machine order.
 /// Two functions with one machine refuse the program.
 fn function_abis(
+    workers: &arena::IdSet<semantic_vocabulary::MachineId>,
     target: &TargetOperationPlan,
     types: &crate::preparation::native_geometry::ModuleTypes,
 ) -> Result<std::sync::Arc<[legalized_operations::LegalizedFunctionAbi]>, LegalizationError> {
-    use target_vocabulary::FixedActivationAction as Action;
-    let mut workers = arena::IdSet::default();
-    let collect_workers = |function: &target_operations::TargetFunction| {
-        let mut local = Vec::new();
-        for operation in function.graph.operations() {
-            if let target_operations::TargetUnitOperation::NormalizedForeignCall { binding, .. } =
-                operation
-                && let Some(fixed) = binding.fixed_activation()
-                && let Action::Prepare { worker, .. }
-                | Action::Step { worker, .. }
-                | Action::StepSplit { worker, .. } = fixed.action
-            {
-                local.push(worker);
-            }
-        }
-        local
-    };
-    for function in &target.functions {
-        for worker in collect_workers(function) {
-            workers.insert(worker);
-        }
-    }
     let build_abi = |function: &target_operations::TargetFunction| -> Result<
         legalized_operations::LegalizedFunctionAbi,
         LegalizationError,
@@ -371,8 +360,6 @@ pub(crate) fn seal_execution_plan_taking(
             .for_target(target, evidence, selection, budget_per_pass)
             .map_err(|cause| LegalizationError::CallablePublication { cause })?,
     );
-    let installation_operations = surviving_installations(target);
-    let function_abis = function_abis(target, types)?;
     let plan = LegalizedOperationPlan {
         execution,
         psi: target.psi,
@@ -383,8 +370,8 @@ pub(crate) fn seal_execution_plan_taking(
         entry: target.entry,
         scalar_functions: rosters.scalar_functions,
         invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
-        installation_operations,
-        function_abis,
+        installation_operations: rosters.uses.installations.as_slice().to_vec(),
+        function_abis: function_abis(&rosters.uses.workers, target, types)?,
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
         publication: target.publication.clone(),
         proved_value_ranges: std::mem::take(&mut target.proved_value_ranges),
@@ -418,8 +405,8 @@ pub(crate) fn seal_execution_plan(
         entry: target.entry,
         scalar_functions: rosters.scalar_functions,
         invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
-        installation_operations: surviving_installations(target),
-        function_abis: function_abis(target, types)?,
+        installation_operations: rosters.uses.installations.as_slice().to_vec(),
+        function_abis: function_abis(&rosters.uses.workers, target, types)?,
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
         publication: target.publication.clone(),
         proved_value_ranges: target.proved_value_ranges.clone(),
@@ -601,7 +588,8 @@ pub fn verify_execution_plan(
     {
         return Err(mismatch(None, "the plan header differs from its sources"));
     }
-    if plan.installation_operations != surviving_installations(target) {
+    let uses = OperationUses::collect(target);
+    if plan.installation_operations.as_slice() != uses.installations.as_slice() {
         return Err(mismatch(
             None,
             "the surviving installations differ from the target's",
@@ -629,7 +617,7 @@ pub fn verify_execution_plan(
             "proved value ranges differ from the target's",
         ));
     }
-    if plan.function_abis != function_abis(target, &closed_types)? {
+    if plan.function_abis != function_abis(&uses.workers, target, &closed_types)? {
         return Err(mismatch(None, "function ABI rows differ from the target's"));
     }
     crate::preparation::installed_interrupts::validate_target(

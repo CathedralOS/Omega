@@ -259,7 +259,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
         target_context: None,
         module: &module,
     };
-    crate::preparation::legalization::prepare_execution_plan(
+    let retained = crate::preparation::legalization::prepare_execution_plan(
         &target,
         evidence,
         origins,
@@ -271,6 +271,38 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
         false,
     )
     .unwrap();
+    // The consuming route must seal the same plan, even though it discards
+    // the original blocks before preparing the ABI rows.
+    let helpers =
+        provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
+            target.psi,
+            &module,
+            &interrupts,
+        );
+    let mut consumed = target.clone();
+    let rosters = crate::preparation::prepare_function_rosters_taking(
+        &mut consumed,
+        evidence,
+        origins,
+        &interrupts,
+        &helpers,
+        fixture_types(),
+        false,
+    )
+    .unwrap();
+    assert!(consumed.functions[0].graph.blocks.is_empty());
+    let prepared = crate::preparation::seal_execution_plan_taking(
+        &mut consumed,
+        evidence,
+        rosters,
+        &callable_invocations,
+        fixture_types(),
+        optimization_core::OptimizationSelections::default().identity(),
+        crate::test_support::standalone_budget(),
+    )
+    .unwrap();
+    assert_eq!(retained, prepared);
+
     // The selector-free helper has a representable operand. Only separately
     // admitted installation authority may authorize it, not that geometry.
     target.functions[0].graph.blocks[0].operations[0].kind = TargetUnitOperation::StaticInterrupt {
