@@ -169,7 +169,7 @@ pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target
 pub(crate) struct CleanupScratch {
     shared_indexes: Option<SharedCleanupIndexes>,
     reusable_cfg: Option<CfgDominators>,
-    cfg_scratch: dominators_and_mutability::CfgDomScratch,
+    cfg_scratch: CfgDomScratch,
     view_places: Vec<PlaceId>,
     borrowed_descriptor_types: Vec<semantic_vocabulary::StructuralTypeId>,
     foreign_call_ops: Vec<semantic_vocabulary::OperationId>,
@@ -181,8 +181,7 @@ pub(crate) struct CleanupScratch {
         crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedRangesScratch,
     desc_settlement_rows: Vec<(selected_instructions::SelectedBlockId, usize)>,
     available_words: Vec<(DescriptorWordKey, VirtualRegisterId)>,
-    dom_pool: Vec<(DescriptorWordKey, VirtualRegisterId)>,
-    pure_cse: pure_cse::PureCseScratch,
+    pure_cse: PureCseScratch,
 }
 
 impl CleanupScratch {
@@ -396,15 +395,13 @@ fn cleanup_inner(
             }
         }
 
-        let substitutions = &mut scratch.pure_cse.work.substitutions;
-        substitutions.clear();
+        let vregs = &mut scratch.pure_cse.work.vregs;
+        vregs.clear();
         let mut any_substituted = false;
-        let visited = &mut scratch.pure_cse.block_flags;
-        visited.clear();
-        visited.resize(function.blocks.len(), 0);
+        let blocks = &mut scratch.pure_cse.work.blocks;
+        blocks.clear();
+        blocks.resize(function.blocks.len(), PureCseBlockSlot::default());
         let available_words = &mut scratch.available_words;
-        let dom_pool = &mut scratch.dom_pool;
-        dom_pool.clear();
         if let Some(entry_idx) = cfg.entry_idx {
             available_words.clear();
             reuse_in_dom_tree(
@@ -419,14 +416,14 @@ fn cleanup_inner(
                 foreign_call_ops,
                 is_hoisted_vreg,
                 available_words,
-                dom_pool,
-                visited,
-                substitutions,
+                0,
+                blocks,
+                vregs,
                 &mut any_substituted,
             );
         }
-        for (block_idx, &was_visited) in visited.iter().enumerate() {
-            if was_visited != 0 {
+        for (block_idx, slot) in blocks.iter().enumerate() {
+            if slot.flags != 0 {
                 continue;
             }
             available_words.clear();
@@ -441,13 +438,14 @@ fn cleanup_inner(
                 foreign_call_ops,
                 is_hoisted_vreg,
                 available_words,
-                substitutions,
+                0,
+                vregs,
                 &mut any_substituted,
             );
         }
 
         if any_substituted {
-            apply_substitutions(function, substitutions);
+            apply_vreg_slot_substitutions(function, vregs);
             indexes.usage.rebuild(function);
         }
 
@@ -457,8 +455,10 @@ fn cleanup_inner(
         let has_settlements = !function.boundary_settlements.is_empty();
         let deleted = &mut scratch.pure_cse.work.deleted;
         deleted.clear();
-        let merged_term_prov = &mut scratch.pure_cse.work.merged_term_prov;
-        merged_term_prov.clear();
+        let blocks = &mut scratch.pure_cse.work.blocks;
+        for slot in blocks.iter_mut() {
+            slot.merged_term_prov = None;
+        }
         let mut any_deleted = false;
 
         if has_settlements {
@@ -558,11 +558,10 @@ fn cleanup_inner(
                             .max()
                             .unwrap_or(0);
                         deleted.resize(max_inst_id, false);
-                        merged_term_prov.resize(function.blocks.len(), None);
                     }
                     if needs_prov_merge
                         && !try_stage_merged_provenance(
-                            &mut merged_term_prov[block_idx],
+                            &mut blocks[block_idx].merged_term_prov,
                             &terminator_instruction(&block.terminator).provenance,
                             inst,
                         )
@@ -581,7 +580,7 @@ fn cleanup_inner(
         }
 
         if any_deleted {
-            flush_merged_terminator_provenance(function, merged_term_prov);
+            flush_merged_terminator_provenance_slots(function, blocks);
             remove_deleted_instructions(function, deleted);
             index_pool.store_reusable(indexes);
             any_changed = true;
@@ -751,9 +750,13 @@ struct CfgDominators {
     entry_has_preds: bool,
     has_any_loop: bool,
     blocks: Vec<CfgBlockInfo>,
-    pred_targets: Vec<u32>,
-    succ_targets: Vec<u32>,
-    dom_child_targets: Vec<u32>,
+    targets: Vec<u32>,
+}
+
+#[derive(Default)]
+pub(super) struct CfgDomScratch {
+    pub(super) words: Vec<u32>,
+    pub(super) seen_succ_epoch: u32,
 }
 
 struct DescriptorMutability {
@@ -972,15 +975,15 @@ fn fill_borrowed_view_places(
 }
 
 pub(super) struct InstructionAccessIndex {
-    offsets: Vec<u32>,
-    access_indices: Vec<u32>,
+    data: Vec<u32>,
+    offsets_len: u32,
 }
 
 impl InstructionAccessIndex {
     fn new(function: &SelectedFunction) -> Self {
         let mut index = Self {
-            offsets: Vec::new(),
-            access_indices: Vec::new(),
+            data: Vec::new(),
+            offsets_len: 0,
         };
         index.rebuild(function);
         index
@@ -988,8 +991,8 @@ impl InstructionAccessIndex {
 
     fn rebuild(&mut self, function: &SelectedFunction) {
         if function.memory_accesses.is_empty() {
-            self.offsets.clear();
-            self.access_indices.clear();
+            self.data.clear();
+            self.offsets_len = 0;
             return;
         }
         assert!(
@@ -1002,37 +1005,39 @@ impl InstructionAccessIndex {
             .map(|a| a.instruction.0 as usize + 1)
             .max()
             .unwrap_or(0);
-        // Count into offsets[1..=max_id], prefix-sum in place, scatter with
-        // offsets[0..max_id] as write cursors, then shift right by one.
-        self.offsets.clear();
-        self.offsets.resize(max_id + 1, 0);
+        let offsets_len = max_id + 1;
+        // Count into data[1..=max_id], prefix-sum in place, scatter into
+        // data[offsets_len..] using data[0..max_id] as write cursors, then shift offsets right.
+        self.data.clear();
+        self.data.resize(offsets_len, 0);
         for access in &function.memory_accesses {
-            self.offsets[access.instruction.0 as usize + 1] += 1;
+            self.data[access.instruction.0 as usize + 1] += 1;
         }
         for i in 0..max_id {
-            self.offsets[i + 1] += self.offsets[i];
+            self.data[i + 1] += self.data[i];
         }
-        let total = self.offsets[max_id] as usize;
-        self.access_indices.clear();
-        self.access_indices.resize(total, 0);
+        let total = self.data[max_id] as usize;
+        self.data.resize(offsets_len + total, 0);
         for (access_idx, access) in function.memory_accesses.iter().enumerate() {
             let idx = access.instruction.0 as usize;
-            let pos = self.offsets[idx] as usize;
-            self.access_indices[pos] = access_idx as u32;
-            self.offsets[idx] = (pos + 1) as u32;
+            let pos = self.data[idx] as usize;
+            self.data[offsets_len + pos] = access_idx as u32;
+            self.data[idx] = (pos + 1) as u32;
         }
-        self.offsets.copy_within(0..max_id, 1);
-        self.offsets[0] = 0;
+        self.data.copy_within(0..max_id, 1);
+        self.data[0] = 0;
+        self.offsets_len = offsets_len as u32;
     }
 
     fn of(&self, id: SelectedInstructionId) -> &[u32] {
+        let offsets_len = self.offsets_len as usize;
         let idx = id.0 as usize;
-        if idx + 1 >= self.offsets.len() {
+        if idx + 1 >= offsets_len {
             return &[];
         }
-        let start = self.offsets[idx] as usize;
-        let end = self.offsets[idx + 1] as usize;
-        &self.access_indices[start..end]
+        let start = offsets_len + self.data[idx] as usize;
+        let end = offsets_len + self.data[idx + 1] as usize;
+        &self.data[start..end]
     }
 }
 
@@ -1660,12 +1665,30 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
     !kind.may_write_memory()
 }
 
+fn retain_available_words_from(
+    available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
+    active_start: usize,
+    mut keep: impl FnMut(&(DescriptorWordKey, VirtualRegisterId)) -> bool,
+) {
+    let mut write = active_start;
+    for read in active_start..available_words.len() {
+        if keep(&available_words[read]) {
+            if write != read {
+                available_words[write] = available_words[read];
+            }
+            write += 1;
+        }
+    }
+    available_words.truncate(write);
+}
+
 fn invalidate_available_for_instruction(
     inst: &SelectedInstruction,
     all_accesses: &[SelectedMemoryAccess],
     indices: &[u32],
     mutability: &DescriptorMutability,
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
+    active_start: usize,
 ) {
     // Evict any available value whose register is redefined.
     for op in &inst.operands {
@@ -1673,23 +1696,29 @@ fn invalidate_available_for_instruction(
             op.access,
             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
         ) {
-            available_words.retain(|&(_, reg)| reg != op.virtual_register);
+            retain_available_words_from(available_words, active_start, |&(_, reg)| {
+                reg != op.virtual_register
+            });
         }
     }
-    if available_words.is_empty() || is_non_writing_instruction(inst.kind) {
+    if available_words.len() == active_start || is_non_writing_instruction(inst.kind) {
         return;
     }
     if is_internal_omega_call(inst.kind) {
         // Internal Omega calls cannot mutate a caller-owned borrowed view
         // descriptor parameter (`slot_opt == None`), though we still evict
         // local descriptor slots (`slot_opt == Some(_)`).
-        available_words.retain(|&((place, slot_opt, _), _)| {
-            slot_opt.is_none() && mutability.is_function_immutable(place, None)
-        });
+        retain_available_words_from(
+            available_words,
+            active_start,
+            |&((place, slot_opt, _), _)| {
+                slot_opt.is_none() && mutability.is_function_immutable(place, None)
+            },
+        );
         return;
     }
     if !is_plain_store_with_explicit_writes(inst.kind, all_accesses, indices) {
-        available_words.clear();
+        available_words.truncate(active_start);
         return;
     }
     // Plain stores with explicit memory accesses can only overwrite an
@@ -1714,12 +1743,20 @@ fn invalidate_available_for_instruction(
             | SelectedMemoryAccessRole::AddressLocal { .. }
             | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
             SelectedMemoryAccessRole::WritePlace => {
-                available_words.retain(|&((place, _, _), _)| {
-                    place != access.place && !mutability.aliases_place(access.place, place)
-                });
+                retain_available_words_from(
+                    available_words,
+                    active_start,
+                    |&((place, _, _), _)| {
+                        place != access.place && !mutability.aliases_place(access.place, place)
+                    },
+                );
             }
             SelectedMemoryAccessRole::WriteLocal { slot } => {
-                available_words.retain(|&((_, slot_opt, _), _)| slot_opt != Some(slot));
+                retain_available_words_from(
+                    available_words,
+                    active_start,
+                    |&((_, slot_opt, _), _)| slot_opt != Some(slot),
+                );
             }
             SelectedMemoryAccessRole::ReadReturnedView { .. }
             | SelectedMemoryAccessRole::WriteByteSpan { .. }
@@ -1729,7 +1766,7 @@ fn invalidate_available_for_instruction(
             | SelectedMemoryAccessRole::ReadBackingSpan
             | SelectedMemoryAccessRole::WriteBackingSpan
             | SelectedMemoryAccessRole::ReadLocal { .. } => {
-                available_words.clear();
+                available_words.truncate(active_start);
                 return;
             }
         }
@@ -1740,8 +1777,23 @@ fn apply_substitutions(
     function: &mut SelectedFunction,
     substitutions: &[Option<VirtualRegisterId>],
 ) {
+    apply_substitutions_by(function, |reg| {
+        substitutions.get(reg.0 as usize).copied().flatten()
+    });
+}
+
+fn apply_vreg_slot_substitutions(function: &mut SelectedFunction, vregs: &[PureCseVregSlot]) {
+    apply_substitutions_by(function, |reg| {
+        vregs.get(reg.0 as usize).and_then(|slot| slot.substitution)
+    });
+}
+
+fn apply_substitutions_by(
+    function: &mut SelectedFunction,
+    lookup: impl Fn(VirtualRegisterId) -> Option<VirtualRegisterId>,
+) {
     let subst = |reg: &mut VirtualRegisterId| {
-        if let Some(replacement) = substitutions.get(reg.0 as usize).copied().flatten() {
+        if let Some(replacement) = lookup(*reg) {
             *reg = replacement;
         }
     };
@@ -1996,6 +2048,18 @@ fn flush_merged_terminator_provenance(
     }
 }
 
+fn flush_merged_terminator_provenance_slots(
+    function: &mut SelectedFunction,
+    blocks: &mut [PureCseBlockSlot],
+) {
+    for (block_idx, slot) in blocks.iter_mut().enumerate() {
+        if let Some(prov) = slot.merged_term_prov.take() {
+            terminator_instruction_mut(&mut function.blocks[block_idx].terminator).provenance =
+                prov;
+        }
+    }
+}
+
 // Scoped map from `PureExpr` to its earliest dominating `VirtualRegisterId`.
 // Stays inline/linear up to 16 active entries (zero hash-table allocation),
 // promotes to an open-addressed table past 16, and supports O(1) call-barrier
@@ -2006,6 +2070,53 @@ struct ScopedPureExprMap {
     active_start: usize, // First index in `entries` visible in the current call-free segment.
     slots: Vec<u32>, // Open-addressed hash table into `entries` (empty while inline; `u32::MAX` = empty slot).
     active_unique_count: usize, // Distinct keys currently indexed in `slots`; drives the 70% load-factor rehash.
+}
+
+#[derive(Clone, Default)]
+struct PureCseBlockSlot {
+    flags: u8,
+    reach_mark: u32,
+    reach_stack_entry: u32,
+    merged_term_prov: Option<SelectedInstructionProvenance>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct PureCseVregSlot {
+    substitution: Option<VirtualRegisterId>,
+    imm64_stamp: u32,
+    imm64_bits: u64,
+}
+
+struct PureCseWorkScratch {
+    blocks: Vec<PureCseBlockSlot>,
+    vregs: Vec<PureCseVregSlot>,
+    deleted: Vec<bool>,
+    reach_epoch: u32,
+    local_exprs: ScopedPureExprMap,
+    imm64_epoch: u32,
+    extended_fp_consts: [VirtualRegisterId; 3],
+    extended_fp_consts_len: u8,
+}
+
+impl Default for PureCseWorkScratch {
+    fn default() -> Self {
+        Self {
+            blocks: Vec::new(),
+            vregs: Vec::new(),
+            deleted: Vec::new(),
+            reach_epoch: 0,
+            local_exprs: ScopedPureExprMap::default(),
+            imm64_epoch: 0,
+            extended_fp_consts: [VirtualRegisterId(0); 3],
+            extended_fp_consts_len: 0,
+        }
+    }
+}
+
+#[derive(Default)]
+struct PureCseScratch {
+    dom_exprs: ScopedPureExprMap,
+    work: PureCseWorkScratch,
 }
 
 struct CseContext<'a> {
@@ -2021,15 +2132,13 @@ struct CseContext<'a> {
 
     cfg: &'a CfgDominators,
 
-    block_flags: &'a mut [u8],
-
     any_block_has_call: bool,
 
     max_cross_call_fp_consts: usize,
 
     any_reused: &'a mut bool,
 
-    work: &'a mut pure_cse::PureCseWorkScratch,
+    work: &'a mut PureCseWorkScratch,
 }
 
 mod dominators_and_mutability;
