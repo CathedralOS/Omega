@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Entrypoint for `source/application/arguments`.
 // Start after the program name. Command parsers share the same cursor and output buffers.
 //
@@ -37,15 +38,15 @@ machine parse_version(
 }
 
 public machine parse(
+    args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
     terminates? {
-    mutable args: |cursor|::Arguments = |cursor|::Arguments { index: 1, verbose: false };
-    let first: |argv|::ArgumentRead = |cursor|::next_argument(@mutable args, output, false);
+    let first: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition first {
         |argv|::ArgumentRead::End -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingRoot },
         |argv|::ArgumentRead::Ok { length } -> {
@@ -54,19 +55,19 @@ public machine parse(
                 true -> {
                     let token: @[u8] = @output[0..length];
                     transition {
-                        |tokens|::bytes_equal(token, "build") -> blocks? |build_args|::parse_build(false, @mutable args, output, names, inputs),
+                        |tokens|::bytes_equal(token, "build") -> blocks? |build_args|::parse_build(false, args, output, names, inputs),
                         // Package commands retain build inputs and source revisions in the
                         // command's existing Inventory buffers.
-                        |tokens|::bytes_equal(token, "packages") -> |packages|::packages_command(@mutable args, output, names, inputs),
-                        |tokens|::bytes_equal(token, "source") -> |source|::source_command(@mutable args, output),
-                        |tokens|::bytes_equal(token, "psi") -> |inspect|::psi_command(@mutable args, output),
-                        |tokens|::bytes_equal(token, "run") -> |run|::parse_run(@mutable args, output, inputs),
+                        |tokens|::bytes_equal(token, "packages") -> |packages|::packages_command(args, output, names, inputs),
+                        |tokens|::bytes_equal(token, "source") -> |source|::source_command(args, output),
+                        |tokens|::bytes_equal(token, "psi") -> |inspect|::psi_command(args, output),
+                        |tokens|::bytes_equal(token, "run") -> |run|::parse_run(args, output, inputs),
                         |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::Help,
-                        |tokens|::bytes_equal(token, "--version") -> parse_version(@mutable args, output),
+                        |tokens|::bytes_equal(token, "--version") -> parse_version(args, output),
                         // Let the bare compile parser own flag recognition and file paths.
                         args.index > 0 -> {
                             args.index = args.index - 1;
-                            blocks? |build_args|::parse_build(true, @mutable args, output, names, inputs)
+                            blocks? |build_args|::parse_build(true, args, output, names, inputs)
                         },
                         _ -> |request|::Invocation::ReadError
                     }

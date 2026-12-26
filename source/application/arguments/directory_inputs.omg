@@ -1,0 +1,133 @@
+// A scope acquires storage only on its first explicit mapping. Build
+// and Product scopes have independent guest namespaces and lifetimes.
+use {cli_options}/directories.omg as directories;
+use {platform_custody}/directories/directory_mappings.omg as mounts;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data Scope {
+    windows: bool8;
+    header: |mounts|::DirectoryMappingsHeader;
+    storage: Storage;
+}
+
+public data Storage {
+    case Empty;
+    case Mapped(
+        entries: |db|::DynamicBuffer<|mounts|::MountEntry>,
+        names: |db|::DynamicBuffer<u8>
+    );
+}
+
+public machine release(
+    scope: Scope
+)
+    reaches |vm|::OsPageMemory {
+    let { windows as _, header as _, storage } = move scope;
+    release_storage(move storage);
+}
+
+machine release_storage(
+    storage: Storage
+)
+    reaches |vm|::OsPageMemory {
+    transition move storage {
+        Storage::Empty -> {},
+        Storage::Mapped { entries, names } -> {
+            |db|::release::<u8>(move names);
+            |db|::release::<|mounts|::MountEntry>(move entries);
+        }
+    }
+}
+
+public machine empty(
+    windows: bool8
+) -> Scope {
+    Scope { windows: windows, header: |mounts|::mappings_empty_header(), storage: Storage::Empty }
+}
+
+machine allocate(
+    scope: @mutable Scope,
+    bytes: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<|mounts|::MountEntry>(1) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer as entries } -> {
+            transition |db|::allocate::<u8>(bytes) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|mounts|::MountEntry>(move entries);
+                    false
+                },
+                |db|::CreateOutcome::Ok { buffer as names } -> {
+                    let windows: bool8 = scope.windows;
+                    let old: Scope = move $scope;
+                    $scope = Scope {
+                        windows: windows,
+                        header: |mounts|::mappings_empty_header(),
+                        storage: Storage::Mapped { entries: move entries, names: move names }
+                    };
+                    release(move old);
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine retain(
+    scope: @mutable Scope,
+    mapping: @[u8],
+    writable: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let ready: bool8 = match scope.header.count == 0 {
+        true -> allocate(scope, mapping.length),
+        false -> true
+    };
+    transition ready {
+        false -> false,
+        true -> append(@mutable scope.header, @mutable scope.storage, mapping, writable, scope.windows)
+    }
+}
+
+machine append(
+    header: @mutable |mounts|::DirectoryMappingsHeader,
+    storage: @mutable Storage,
+    mapping: @[u8],
+    writable: bool8,
+    windows: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition storage {
+        Storage::Empty -> false,
+        Storage::Mapped { entries, names } -> insert(header, @mutable entries, @mutable names, mapping, writable, windows)
+    }
+}
+
+machine insert(
+    header: @mutable |mounts|::DirectoryMappingsHeader,
+    entries: @mutable |db|::DynamicBuffer<|mounts|::MountEntry>,
+    names: @mutable |db|::DynamicBuffer<u8>,
+    mapping: @[u8],
+    writable: bool8,
+    windows: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let size: u64 = header.pool_used;
+    let used: u64 = header.count;
+    transition {
+        used == 18446744073709551615 || mapping.length > 18446744073709551615 - size -> false,
+        !|db|::ensure_len_zeroed_in_place::<|mounts|::MountEntry>(entries, used + 1) -> false,
+        !|db|::ensure_len_zeroed_in_place::<u8>(names, size + mapping.length) -> false,
+        _ ->
+            |directories|::insert(
+                header,
+                |db|::as_mut_slice::<|mounts|::MountEntry>(entries),
+                |db|::as_mut_slice::<u8>(names),
+                mapping,
+                writable,
+                windows
+            ) == |mounts|::MAP_OK
+    }
+}
