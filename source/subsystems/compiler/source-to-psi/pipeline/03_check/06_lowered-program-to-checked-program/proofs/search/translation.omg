@@ -158,7 +158,7 @@ machine scan(
         false -> changed,
         true -> {
             let row: Cell = rows[index];
-            let active: bool8 = row.level != 0u64 && relation(row.node.kind);
+            let active: bool8 = !row.pruned && row.level != 0u64 && relation(row.node.kind);
             let forward: bool8 = active && relax(rows, row.node.left, row.node.right, row.node.kind == |tables|::PROP_LESS_THAN);
             let reverse: bool8 = active && row.node.kind == |tables|::PROP_EQUAL && relax(rows, row.node.right, row.node.left, false);
             scan(rows, index + 1u64, changed || forward || reverse)

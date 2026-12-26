@@ -36,7 +36,7 @@ public machine initialize(
         !valid(rows, remaining - 1u64) -> false,
         _ -> {
             let row: |graph|::Cell = rows[remaining - 1u64];
-            rows[remaining - 1u64].level = match row.premise || row.node.kind == |tables|::PROP_TRUTH {
+            rows[remaining - 1u64].level = match !row.pruned && (row.premise || row.node.kind == |tables|::PROP_TRUTH) {
                 true -> 1u64,
                 false -> 0u64
             };
@@ -52,7 +52,8 @@ machine modular_offset(
     node: |graph|::Node
 ) -> bool8 {
     let left: u64 = node.left.subject as u64;
-    transition left < rows.length && rows[left].node.width > 0u32 && rows[left].node.width <= 64u32 {
+    let right: u64 = node.right.subject as u64;
+    transition left < rows.length && right < rows.length && rows[left].node.width > 0u32 && rows[left].node.width <= 64u32 && rows[left].node.width == rows[right].node.width {
         false -> false,
         true -> {
             let width: u64 = rows[left].node.width as u64;
@@ -76,7 +77,7 @@ public machine assume(
     level: u64
 ) -> bool8 {
     let slot: u64 = prop as u64;
-    transition slot < rows.length && rows[slot].level == 0u64 {
+    transition slot < rows.length && !rows[slot].pruned && rows[slot].level == 0u64 {
         false -> false,
         true -> {
             rows[slot].level = level;
@@ -112,7 +113,7 @@ machine step(
             let proved: bool8 = match {
                 node.kind == |tables|::PROP_CONJUNCTION -> rows[left].level != 0u64 && rows[right].level != 0u64,
                 node.kind == |tables|::PROP_DISJUNCTION -> rows[left].level != 0u64 || rows[right].level != 0u64,
-                node.kind == |tables|::PROP_IMPLICATION -> rows[right].level != 0u64,
+                node.kind == |tables|::PROP_IMPLICATION -> rows[left].node.kind == |tables|::PROP_FALSEHOOD || rows[right].level != 0u64,
                 node.kind == |tables|::PROP_EQUAL -> |transport|::value_equality_transport(rows, node),
                 node.kind == |graph|::MODULAR_EQUAL -> modular_offset(rows, node),
                 node.kind == |tables|::PROP_LESS_THAN || node.kind == |tables|::PROP_LESS_OR_EQUAL ->
