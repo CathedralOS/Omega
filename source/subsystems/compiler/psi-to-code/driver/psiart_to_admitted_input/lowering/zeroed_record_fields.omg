@@ -116,13 +116,9 @@ public machine reset_for_machine(
         true -> prev_registers,
         false -> zext.length
     };
-    let min_ha: u64 = match homes_buf.length <= arrays_buf.length {
-        true -> homes_buf.length,
-        false -> arrays_buf.length
-    };
-    let place_limit: u64 = match prev_places <= min_ha {
+    let place_limit: u64 = match prev_places <= homes_buf.length {
         true -> prev_places,
-        false -> min_ha
+        false -> homes_buf.length
     };
     let fields_len: u64 = match locals.layout.field_count <= fields_buf.length {
         true -> locals.layout.field_count,

@@ -3674,15 +3674,7 @@ public machine cover_matching_unit(
         |dyn|::CreateOutcome::Ok { buffer as ma_ok } -> {
             mutable ma_buf: |dyn|::DynamicBuffer<bool8> = move ma_ok;
             let s_ma: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable ma_buf);
-            let outcome: MatchingResult = match s_ma.length != 1024u64 {
-                true -> MatchingResult {
-                        valid: false,
-                        has_core: false,
-                        cover_size: 0u64,
-                        matching_edges: 0u64
-                    },
-                false -> cover_matching_unit_with_bufs(vertex_count, edge_count, unit_weight, ws, s_ma)
-            };
+            let outcome: MatchingResult = cover_matching_unit_with_bufs(vertex_count, edge_count, unit_weight, ws, s_ma);
             |dyn|::release::<bool8>(move ma_buf);
             outcome
         }

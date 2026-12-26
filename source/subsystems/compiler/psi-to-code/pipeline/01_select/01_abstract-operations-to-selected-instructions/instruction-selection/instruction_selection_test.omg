@@ -45,7 +45,6 @@ use {transport_forwarding_and_contraction}/transport_forwarding_and_contraction.
 use {view_descriptor_loads}/hoist/float_constant_hoist.omg as is_vdl;
 use {wide_integer_arithmetic_and_shifts}/wide_integer_arithmetic_and_shifts.omg as is_wia;
 use {wide_integer_storage_and_abi}/wide_integer_storage_and_abi.omg as is_wis;
-use {structural_storage_and_activation}/activation/activation_and_local_storage_lowering.omg as ssa_als;
 use {structural_storage_and_activation}/lowering/entry_block_views_and_dispatch.omg as ssa_ebv;
 use {structural_storage_and_activation}/lowering/primitive_locals_lowering.omg as ssa_pl;
 use passes/block_order_and_shared_params.omg as bosp;

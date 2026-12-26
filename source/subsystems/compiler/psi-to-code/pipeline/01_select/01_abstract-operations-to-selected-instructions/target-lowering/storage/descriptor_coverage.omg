@@ -417,34 +417,22 @@ machine process_groups_loop(
         true -> {
             let head: PrefixRepetitionRow = rows[index];
             let next_idx: u64 = find_group_end(rows, byte_length, index, index + 1u64);
-            transition byte_length - next_idx < byte_length - index {
-                false -> CoverageResult { ok: false, count: out_written },
-                true ->
-                    match head.rep_length == 0u64 {
-                        true -> process_groups_loop(rows, byte_length, next_idx, scratch, out, out_written),
-                        _ -> {
-                            let collected: CoverageResult = collect_group_intervals(rows, next_idx, index, scratch, 0u64);
-                            match collected.ok {
-                                true -> {
-                                    let merged_group: u64 = merge_byte_intervals(scratch, collected.count);
-                                    let emitted: CoverageResult = emit_expanded_group(
-                                        scratch,
-                                        merged_group,
-                                        head.byte_stride,
-                                        head.rep_length,
-                                        0u64,
-                                        out,
-                                        out_written
-                                    );
-                                    match emitted.ok {
-                                        true -> process_groups_loop(rows, byte_length, next_idx, scratch, out, emitted.count),
-                                        _ -> emitted
-                                    }
-                                },
-                                _ -> CoverageResult { ok: false, count: out_written }
+            match head.rep_length == 0u64 {
+                true -> process_groups_loop(rows, byte_length, next_idx, scratch, out, out_written),
+                _ -> {
+                    let collected: CoverageResult = collect_group_intervals(rows, next_idx, index, scratch, 0u64);
+                    match collected.ok {
+                        true -> {
+                            let merged_group: u64 = merge_byte_intervals(scratch, collected.count);
+                            let emitted: CoverageResult = emit_expanded_group(scratch, merged_group, head.byte_stride, head.rep_length, 0u64, out, out_written);
+                            match emitted.ok {
+                                true -> process_groups_loop(rows, byte_length, next_idx, scratch, out, emitted.count),
+                                _ -> emitted
                             }
-                        }
+                        },
+                        _ -> CoverageResult { ok: false, count: out_written }
                     }
+                }
             }
         },
         _ -> CoverageResult { ok: true, count: out_written }

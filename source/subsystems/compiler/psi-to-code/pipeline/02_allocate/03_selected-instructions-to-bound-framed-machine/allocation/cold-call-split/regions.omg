@@ -456,7 +456,7 @@ public machine build_region_forest(
                 };
                 reg_idx[index] = REGION_NONE;
                 owner[index] = REGION_NONE;
-                init_blocks(cnt, peak_arr, pend, inc, pred_cnt, hdrs, enc, out_arr, bnd, reg_idx, owner, index + 1u64);
+                init_blocks(cnt, peak_arr, pend, inc, pred_cnt, hdrs, enc, out_arr, bnd, reg_idx, owner, index + 1u64)
             }
         }
     }
@@ -1077,7 +1077,7 @@ public machine plan_region_word_splits(
         transition index < len {
             true -> {
                 buf[index] = false;
-                clear_bool_slice(buf, len, index + 1u64);
+                clear_bool_slice(buf, len, index + 1u64)
             },
             false -> {}
         }
@@ -1093,7 +1093,7 @@ public machine plan_region_word_splits(
         transition index < len {
             true -> {
                 buf[index] = 0u64;
-                clear_u64_slice(buf, len, index + 1u64);
+                clear_u64_slice(buf, len, index + 1u64)
             },
             false -> {}
         }
@@ -1109,7 +1109,7 @@ public machine plan_region_word_splits(
         transition index < len {
             true -> {
                 buf[index] = 4294967295u32;
-                fill_u32_none(buf, len, index + 1u64);
+                fill_u32_none(buf, len, index + 1u64)
             },
             false -> {}
         }
@@ -1333,7 +1333,7 @@ public machine plan_region_word_splits(
                     },
                     false -> {}
                 };
-                clear_fragments_liveness(bcnt, frag_list, scan + 1u64, end_idx, lin, lout);
+                clear_fragments_liveness(bcnt, frag_list, scan + 1u64, end_idx, lin, lout)
             }
         }
     }
@@ -1356,7 +1356,7 @@ public machine plan_region_word_splits(
                     },
                     false -> {}
                 };
-                propagate_touched_up(rcnt, regs, tch, index + 1u64);
+                propagate_touched_up(rcnt, regs, tch, index + 1u64)
             }
         }
     }
@@ -1478,30 +1478,26 @@ public machine plan_region_word_splits(
                                 }
                             }
                         };
-                        transition step.ok {
-                            false -> step,
-                            true ->
-                                sweep_regions_desc(
-                                    bcnt,
-                                    rcnt,
-                                    regs,
-                                    setl,
-                                    cand,
-                                    tch,
-                                    lin,
-                                    lout,
-                                    svd,
-                                    lsv,
-                                    inh,
-                                    s_ent,
-                                    r_ext,
-                                    edits,
-                                    ord,
-                                    step.first_register,
-                                    step.edit_count,
-                                    step.saved_region_count
-                                )
-                        }
+                        sweep_regions_desc(
+                            bcnt,
+                            rcnt,
+                            regs,
+                            setl,
+                            cand,
+                            tch,
+                            lin,
+                            lout,
+                            svd,
+                            lsv,
+                            inh,
+                            s_ent,
+                            r_ext,
+                            edits,
+                            ord,
+                            step.first_register,
+                            step.edit_count,
+                            step.saved_region_count
+                        )
                     }
                 }
             }

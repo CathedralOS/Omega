@@ -5386,27 +5386,23 @@ machine rewrite_functions_return_branches(
                             }
                         }
                     };
-                    transition ok {
-                        false -> false,
-                        true ->
-                            rewrite_functions_return_branches(
-                                program,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
-                                si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits,
-                                index + 1,
-                                limit,
-                                succ_spans,
-                                succ_targets,
-                                fw_reach,
-                                fw_work,
-                                fw_threaded
-                            )
-                    }
+                    rewrite_functions_return_branches(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        index + 1,
+                        limit,
+                        succ_spans,
+                        succ_targets,
+                        fw_reach,
+                        fw_work,
+                        fw_threaded
+                    )
                 }
             }
         }

@@ -779,39 +779,6 @@ machine find_unique_block_step(
     }
 }
 
-machine find_unique_struct_decl_step(
-    decls: @[StructuralDeclSpec],
-    decl_count: u64,
-    decl_index: u64,
-    target_type_id: u64,
-    found_count: u64,
-    found_index: u64
-) -> UniqueSearchResult
-    requires decl_count <= decls.length
-    requires decl_index <= decl_count
-    requires found_count == 0u64 || found_index < decl_count
-    ensures result.status != ERR_OK || result.index < decl_count
-    terminates by decl_count - decl_index {
-    match decl_index < decl_count {
-        true -> {
-            let decl: StructuralDeclSpec = decls[decl_index];
-            match decl.type_id == target_type_id {
-                true ->
-                    match found_count == 0u64 {
-                        true -> find_unique_struct_decl_step(decls, decl_count, decl_index + 1u64, target_type_id, 1u64, decl_index),
-                        false -> UniqueSearchResult { status: ERR_READ_DECL_CUSTODY, index: 0u64 }
-                    },
-                false -> find_unique_struct_decl_step(decls, decl_count, decl_index + 1u64, target_type_id, found_count, found_index)
-            }
-        },
-        false ->
-            match found_count == 1u64 {
-                true -> UniqueSearchResult { status: ERR_OK, index: found_index },
-                false -> UniqueSearchResult { status: ERR_READ_DECL_CUSTODY, index: 0u64 }
-            }
-    }
-}
-
 machine last_slice_eq(
     data: @[u64],
     start: u64,

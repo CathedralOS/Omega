@@ -315,7 +315,8 @@ machine extend_except(
     excluded: @[u64],
     excl_base: u64,
     word_count: u64,
-    index: u64
+    index: u64,
+    changed: bool8
 ) -> bool8
     requires word_count <= destination.length
         && src_base <= source.length
@@ -325,13 +326,12 @@ machine extend_except(
         && index <= word_count
     terminates by word_count - index {
     transition index < word_count {
-        false -> false,
+        false -> changed,
         true -> {
             let previous: u64 = destination[index];
             let updated: u64 = previous | (source[src_base + index] & (excluded[excl_base + index] ^ 18446744073709551615u64));
             destination[index] = updated;
-            let rest_changed: bool8 = extend_except(destination, source, src_base, excluded, excl_base, word_count, index + 1u64);
-            (updated != previous) || rest_changed
+            extend_except(destination, source, src_base, excluded, excl_base, word_count, index + 1u64, changed || (updated != previous))
         }
     }
 }
@@ -1052,7 +1052,7 @@ public machine dag_compute_block_exits(
                                 && param_base <= edge_params_slab.length && word_count <= edge_params_slab.length - param_base {
                             false -> false,
                             true -> {
-                                _ = extend_except(live_out, incoming_slab, target_base, edge_params_slab, param_base, word_count, 0u64);
+                                _ = extend_except(live_out, incoming_slab, target_base, edge_params_slab, param_base, word_count, 0u64, false);
                                 merge_edge_live(blocks_len, edges, edge_start, edge_count, offset + 1u64, incoming_slab, edge_params_slab, word_count, live_out)
                             }
                         }
@@ -1118,8 +1118,8 @@ public machine dag_compute_block_exits(
                             false -> 2u8,
                             true -> {
                                 copy_slab_slice(scratch_entry, 0u64, used_slab, block_base, word_count, 0u64);
-                                _ = extend_except(scratch_entry, @scratch_live[..], 0u64, killed_slab, block_base, word_count, 0u64);
-                                _ = extend_except(scratch_live, exit_uses_slab, block_base, scratch_zero, 0u64, word_count, 0u64);
+                                _ = extend_except(scratch_entry, @scratch_live[..], 0u64, killed_slab, block_base, word_count, 0u64, false);
+                                _ = extend_except(scratch_live, exit_uses_slab, block_base, scratch_zero, 0u64, word_count, 0u64, false);
                                 copy_slab_slice(outgoing_slab, block_base, @scratch_live[..], 0u64, word_count, 0u64);
                                 let block_changed: bool8 = !bitset_slab_equal(@incoming_slab[..], block_base, @scratch_entry[..], word_count, 0u64);
                                 copy_slab_slice(incoming_slab, block_base, @scratch_entry[..], 0u64, word_count, 0u64);
