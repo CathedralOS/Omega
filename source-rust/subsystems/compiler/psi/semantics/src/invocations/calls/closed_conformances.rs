@@ -1499,7 +1499,7 @@ pub fn static_application_order_key<'a>(
 struct SeenTargetCallables {
     machines_low: [u64; 4],   // Inline 256-bit set for `MachineId < 256`.
     boundaries_low: [u64; 4], // Inline 256-bit set for `BoundaryMachineId < 256`.
-    overflow_slots: Option<Box<[Option<TargetMachineCallable>]>>, // Power-of-two open-addressed table for IDs `>= 256`; grows at > 75% load.
+    overflow_slots: Option<std::sync::Arc<[Option<TargetMachineCallable>]>>, // Power-of-two open-addressed table for IDs `>= 256`; grows at > 75% load.
     overflow_occupied: usize, // Number of `Some` entries in `overflow_slots`.
 }
 
@@ -1525,7 +1525,7 @@ impl SeenTargetCallables {
             .as_ref()
             .map_or(Self::INITIAL_OVERFLOW_SLOTS, |slots| slots.len() * 2);
         let mask = next_slots - 1;
-        let mut next_table = vec![None; next_slots].into_boxed_slice();
+        let mut next_table = vec![None; next_slots];
         if let Some(previous) = &self.overflow_slots {
             for &entry in previous.iter() {
                 let Some(callable) = entry else {
@@ -1538,7 +1538,7 @@ impl SeenTargetCallables {
                 next_table[slot_index] = Some(callable);
             }
         }
-        self.overflow_slots = Some(next_table);
+        self.overflow_slots = Some(std::sync::Arc::from(next_table));
     }
 
     #[inline]
@@ -1561,10 +1561,12 @@ impl SeenTargetCallables {
         if (self.overflow_occupied + 1) * 4 > current_slots * 3 {
             self.grow_overflow();
         }
-        let slots = self
-            .overflow_slots
-            .as_mut()
-            .expect("overflow slots initialized");
+        let slots = std::sync::Arc::get_mut(
+            self.overflow_slots
+                .as_mut()
+                .expect("overflow slots initialized"),
+        )
+        .expect("SeenTargetCallables overflow_slots uniquely owned");
         let mask = slots.len() - 1;
         let mut slot_index = Self::mix_callable(callable) & mask;
         loop {

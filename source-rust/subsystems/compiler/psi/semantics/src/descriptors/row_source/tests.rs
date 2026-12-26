@@ -378,7 +378,7 @@ fn candidate_answer(
                 .map(|(machine, candidates)| (machine, format!("{candidates:?}")))
                 .collect()
         })
-        .map_err(|error| (error.machine, error.operation, error.detail.into()))
+        .map_err(|error| (error.machine, error.operation, error.detail.to_string()))
 }
 
 #[test]

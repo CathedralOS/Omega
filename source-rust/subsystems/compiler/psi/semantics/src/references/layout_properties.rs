@@ -26,7 +26,7 @@ pub struct StructuralLayoutProperties {
     /// Raw slot words parallel to `module.types.structural_types`:
     /// lower bits hold [`LayoutPropertyFlags`], bit 31 tracks missing-child
     /// declaration errors during validity computation.
-    entries: Box<[u32]>,
+    entries: std::sync::Arc<[u32]>,
 }
 
 impl StructuralLayoutProperties {
@@ -37,7 +37,7 @@ impl StructuralLayoutProperties {
         let count = declarations.len();
         if count == 0 {
             return Self {
-                entries: Box::new([]),
+                entries: std::sync::Arc::from([]),
             };
         }
 
@@ -92,7 +92,7 @@ impl StructuralLayoutProperties {
         }
 
         Self {
-            entries: builder.entries.into_boxed_slice(),
+            entries: std::sync::Arc::from(builder.entries),
         }
     }
 

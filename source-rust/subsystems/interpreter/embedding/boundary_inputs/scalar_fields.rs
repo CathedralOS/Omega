@@ -710,7 +710,7 @@ mod tests {
             field: field_id,
             value: TerminalScalarValue::WideInteger {
                 scalar_type: wide_type,
-                value: Box::new(bignum::BigInt::from(-1_i64)),
+                value: std::sync::Arc::new(bignum::BigInt::from(-1_i64)),
             },
         };
         assert!(matches!(
@@ -734,7 +734,7 @@ mod tests {
             field: field_id,
             value: TerminalScalarValue::WideInteger {
                 scalar_type: wide_type,
-                value: Box::new(bignum::BigInt::from(7_u64)),
+                value: std::sync::Arc::new(bignum::BigInt::from(7_u64)),
             },
         };
         let bound = bind(
