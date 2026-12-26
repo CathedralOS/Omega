@@ -1664,39 +1664,34 @@ public machine read_pe_function_frames_into(
             true -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_X64),
             false -> {
                 let row_count: u64 = (dir_size / 12u32) as u64;
-                transition row_count <= 357913941u64 {
-                    false -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_X64),
-                    true -> {
-                        let res: PeReadFramesResult = walk_x64_rows(
-                            img,
-                            secs,
-                            sec_count,
-                            dir_rva,
-                            row_count,
-                            0u64,
-                            0u32,
-                            false,
-                            0u32,
-                            0u32,
-                            0u32,
-                            frames,
-                            0u64,
-                            saved,
-                            0u64,
-                            child_x64
-                        );
-                        transition res.status != PE_UW_OK {
-                            true -> res,
-                            false -> {
-                                transition res.frame_count <= frames.length {
-                                    false -> pe_err(PE_UW_ERR_BUFFER_TOO_SMALL, PE_MACHINE_X64),
-                                    true -> {
-                                        let dup_found: bool8 = check_all_frame_dups(frames, res.frame_count, saved, 0u64);
-                                        transition dup_found {
-                                            true -> pe_err(PE_UW_ERR_DUPLICATE_REG, PE_MACHINE_X64),
-                                            false -> res
-                                        }
-                                    }
+                let res: PeReadFramesResult = walk_x64_rows(
+                    img,
+                    secs,
+                    sec_count,
+                    dir_rva,
+                    row_count,
+                    0u64,
+                    0u32,
+                    false,
+                    0u32,
+                    0u32,
+                    0u32,
+                    frames,
+                    0u64,
+                    saved,
+                    0u64,
+                    child_x64
+                );
+                transition res.status != PE_UW_OK {
+                    true -> res,
+                    false -> {
+                        transition res.frame_count <= frames.length {
+                            false -> pe_err(PE_UW_ERR_BUFFER_TOO_SMALL, PE_MACHINE_X64),
+                            true -> {
+                                let dup_found: bool8 = check_all_frame_dups(frames, res.frame_count, saved, 0u64);
+                                transition dup_found {
+                                    true -> pe_err(PE_UW_ERR_DUPLICATE_REG, PE_MACHINE_X64),
+                                    false -> res
                                 }
                             }
                         }
@@ -2102,10 +2097,7 @@ public machine read_pe_function_frames_into(
             true -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_ARM64),
             false -> {
                 let row_count: u64 = (dir_size / 8u32) as u64;
-                transition row_count <= 536870911u64 {
-                    false -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_ARM64),
-                    true -> walk_arm64_rows(img, secs, sec_count, dir_rva, row_count, 0u64, false, 0u32, 0u32, frames, 0u64, saved, 0u64, epis, 0u64, epi_tmp)
-                }
+                walk_arm64_rows(img, secs, sec_count, dir_rva, row_count, 0u64, false, 0u32, 0u32, frames, 0u64, saved, 0u64, epis, 0u64, epi_tmp)
             }
         }
     }

@@ -46,14 +46,6 @@ public machine symbols_sidecar_filename(
     "omega-symbols.tsv"
 }
 
-machine span_is_valid(
-    pool_length: u64,
-    span: TextSpan
-) -> bool8
-    reaches none {
-    span.len <= pool_length && span.start <= pool_length - span.len
-}
-
 machine row_less_than(
     left: SymbolMapRow,
     right: SymbolMapRow

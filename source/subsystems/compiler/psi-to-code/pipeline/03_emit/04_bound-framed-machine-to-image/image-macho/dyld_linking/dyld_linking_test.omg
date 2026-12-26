@@ -72,7 +72,7 @@ machine init_lib_pool(
             pool[base + 2u64] = (0x41u8 + (index as u8)); // 'A' + index
             pool[base + 3u64] = 0x00u8;
             spans[index] = |mimp|::TextSpan { start: base, len: 3u64 };
-            init_lib_pool(pool, spans, index + 1u64);
+            init_lib_pool(pool, spans, index + 1u64)
         }
     }
 }
@@ -119,7 +119,7 @@ machine copy_bytes(
         true -> {},
         false -> {
             dst[dst_off + cursor] = src[cursor];
-            copy_bytes(dst, dst_off, src, count, cursor + 1u64);
+            copy_bytes(dst, dst_off, src, count, cursor + 1u64)
         }
     }
 }
