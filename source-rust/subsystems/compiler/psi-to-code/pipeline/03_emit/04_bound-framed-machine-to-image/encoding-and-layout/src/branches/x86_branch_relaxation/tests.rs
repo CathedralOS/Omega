@@ -425,16 +425,18 @@ fn jump_across_branch_function(fallthrough_arm_bytes: usize) -> ResolvedSelected
                     alternative: jump_alternative,
                     offset: 0,
                     bytes: (jump.bytes().to_vec()).into(),
-                    branch: Some(Box::new(machine_code::ResolvedBranchEvidence::Jump(
-                        machine_code::ResolvedJumpEvidence {
-                            source_block: jump_block,
-                            target_edge: Some(EdgeId::new(3).unwrap()),
-                            target_block: taken,
-                            target_offset: taken_offset,
-                            byte_displacement: jump_displacement,
-                            decoded_effects: jump.footprint().encoded.clone().into(),
-                        },
-                    ))),
+                    branch: Some(std::sync::Arc::new(
+                        machine_code::ResolvedBranchEvidence::Jump(
+                            machine_code::ResolvedJumpEvidence {
+                                source_block: jump_block,
+                                target_edge: Some(EdgeId::new(3).unwrap()),
+                                target_block: taken,
+                                target_offset: taken_offset,
+                                byte_displacement: jump_displacement,
+                                decoded_effects: jump.footprint().encoded.clone().into(),
+                            },
+                        ),
+                    )),
                     internal_machine_fixup: None,
                     normalized_foreign_call_fixup: None,
                     image_address_fixup: None,
@@ -470,7 +472,8 @@ fn conditional_branch_mut(
 ) -> &mut machine_code::ResolvedConditionalBranchEvidence {
     let Some(branch) = function.blocks[block_index].instructions[instruction_index]
         .branch
-        .as_deref_mut()
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
     else {
         panic!("the fixture row must carry branch evidence")
     };
@@ -530,21 +533,23 @@ fn near_conditional_block(
             alternative,
             offset,
             bytes: (near.bytes().to_vec()).into(),
-            branch: Some(Box::new(machine_code::ResolvedBranchEvidence::Conditional(
-                machine_code::ResolvedConditionalBranchEvidence {
-                    predicate,
-                    source_block,
-                    when_taken_edge: Some(EdgeId::new(taken.2).unwrap()),
-                    when_taken_block: taken.0,
-                    when_taken_offset: taken.1,
-                    when_fallthrough_edge: Some(EdgeId::new(fallthrough.2).unwrap()),
-                    when_fallthrough_block: fallthrough.0,
-                    when_fallthrough_offset: fallthrough.1,
-                    byte_displacement: displacement,
-                    decoded_register_reads: std::sync::Arc::from([]),
-                    decoded_effects: near.footprint().encoded.clone().into(),
-                },
-            ))),
+            branch: Some(std::sync::Arc::new(
+                machine_code::ResolvedBranchEvidence::Conditional(
+                    machine_code::ResolvedConditionalBranchEvidence {
+                        predicate,
+                        source_block,
+                        when_taken_edge: Some(EdgeId::new(taken.2).unwrap()),
+                        when_taken_block: taken.0,
+                        when_taken_offset: taken.1,
+                        when_fallthrough_edge: Some(EdgeId::new(fallthrough.2).unwrap()),
+                        when_fallthrough_block: fallthrough.0,
+                        when_fallthrough_offset: fallthrough.1,
+                        byte_displacement: displacement,
+                        decoded_register_reads: std::sync::Arc::from([]),
+                        decoded_effects: near.footprint().encoded.clone().into(),
+                    },
+                ),
+            )),
             internal_machine_fixup: None,
             normalized_foreign_call_fixup: None,
             image_address_fixup: None,
@@ -1134,7 +1139,7 @@ fn retained_relaxation_record_rejects_changed_roots_trace_and_layout() {
     reject(|out| {
         let row = &mut out.functions[0].blocks[0].instructions[0];
         let Some(machine_code::ResolvedBranchEvidence::Conditional(branch)) =
-            row.branch.as_deref_mut()
+            row.branch.as_mut().map(std::sync::Arc::make_mut)
         else {
             panic!("expected a conditional")
         };
@@ -1251,7 +1256,7 @@ fn threading_fixture(has_move: bool, cycle: bool) -> machine_code::ResolvedMachi
     intermediate.block = relay;
     let outgoing = &mut intermediate.instructions[0];
     outgoing.instruction = SelectedInstructionId(17);
-    let Some(Jump(edge)) = outgoing.branch.as_deref_mut() else {
+    let Some(Jump(edge)) = outgoing.branch.as_mut().map(std::sync::Arc::make_mut) else {
         unreachable!()
     };
     edge.source_block = relay;
@@ -1264,7 +1269,11 @@ fn threading_fixture(has_move: bool, cycle: bool) -> machine_code::ResolvedMachi
             return_row(SelectedInstructionId(18), 0, vec![0x89, 0xd8]),
         );
     }
-    let Some(Jump(entry)) = f.blocks[0].instructions[0].branch.as_deref_mut() else {
+    let Some(Jump(entry)) = f.blocks[0].instructions[0]
+        .branch
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    else {
         unreachable!()
     };
     entry.target_block = relay;
@@ -1366,7 +1375,11 @@ fn jump_threading_preserves_blocks_with_a_move_and_branches_entering_cycles() {
 fn elision_preserves_the_edge_and_reflows_only_a_jump_to_the_next_block() {
     use machine_code::ResolvedBranchEvidence::Jump;
     let mut function = jump_across_branch_function(3);
-    let Some(Jump(jump)) = function.blocks[0].instructions[0].branch.as_deref_mut() else {
+    let Some(Jump(jump)) = function.blocks[0].instructions[0]
+        .branch
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+    else {
         unreachable!()
     };
     jump.target_block = SelectedBlockId(1);
@@ -1415,7 +1428,7 @@ fn branch_relaxation_and_reflow_agree_for_sparse_sorted_and_unsorted_block_ids()
     for block in &mut sparse_sorted.blocks {
         block.block = remap_block(block.block);
         for row in &mut block.instructions {
-            if let Some(branch) = row.branch.as_deref_mut() {
+            if let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) {
                 match branch {
                     machine_code::ResolvedBranchEvidence::Jump(jump) => {
                         jump.source_block = remap_block(jump.source_block);
@@ -1443,7 +1456,7 @@ fn branch_relaxation_and_reflow_agree_for_sparse_sorted_and_unsorted_block_ids()
     for block in &mut unsorted.blocks {
         block.block = invert_block(block.block);
         for row in &mut block.instructions {
-            if let Some(branch) = row.branch.as_deref_mut() {
+            if let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) {
                 match branch {
                     machine_code::ResolvedBranchEvidence::Jump(jump) => {
                         jump.source_block = invert_block(jump.source_block);
@@ -1473,7 +1486,7 @@ fn jump_threading_handles_sparse_sorted_blocks_and_missing_target_errors() {
     for block in &mut before.functions[0].blocks {
         block.block = remap_block(block.block);
         for row in &mut block.instructions {
-            if let Some(branch) = row.branch.as_deref_mut() {
+            if let Some(branch) = row.branch.as_mut().map(std::sync::Arc::make_mut) {
                 match branch {
                     machine_code::ResolvedBranchEvidence::Jump(jump) => {
                         jump.source_block = remap_block(jump.source_block);
@@ -1507,7 +1520,8 @@ fn jump_threading_handles_sparse_sorted_blocks_and_missing_target_errors() {
     let Some(machine_code::ResolvedBranchEvidence::Jump(jump)) = broken.functions[0].blocks[0]
         .instructions[0]
         .branch
-        .as_deref_mut()
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
     else {
         unreachable!()
     };

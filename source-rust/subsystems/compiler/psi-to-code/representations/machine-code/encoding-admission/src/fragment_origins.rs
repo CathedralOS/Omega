@@ -434,7 +434,7 @@ fn control_provenance(
             }
         }
         SelectedTerminator::Jump { successor, .. } => FunctionFragmentControlProvenance::Jump {
-            successor: Box::new(successor_provenance(successor)?),
+            successor: std::sync::Arc::new(successor_provenance(successor)?),
         },
         SelectedTerminator::ConditionalBranch {
             instruction: branch,
@@ -448,8 +448,8 @@ fn control_provenance(
             } else {
                 FunctionFragmentConditionalBranchPredicate::NonZeroV1
             },
-            when_taken: Box::new(successor_provenance(when_nonzero)?),
-            when_fallthrough: Box::new(successor_provenance(when_zero)?),
+            when_taken: std::sync::Arc::new(successor_provenance(when_nonzero)?),
+            when_fallthrough: std::sync::Arc::new(successor_provenance(when_zero)?),
         },
         SelectedTerminator::ConditionalBranchZero {
             instruction: branch,
@@ -463,8 +463,8 @@ fn control_provenance(
             } else {
                 FunctionFragmentConditionalBranchPredicate::ZeroV1
             },
-            when_taken: Box::new(successor_provenance(when_zero)?),
-            when_fallthrough: Box::new(successor_provenance(when_nonzero)?),
+            when_taken: std::sync::Arc::new(successor_provenance(when_zero)?),
+            when_fallthrough: std::sync::Arc::new(successor_provenance(when_nonzero)?),
         },
         SelectedTerminator::ConditionalBranchU64LessThan {
             when_less,
@@ -472,8 +472,8 @@ fn control_provenance(
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::U64LessThanV1,
-            when_taken: Box::new(successor_provenance(when_less)?),
-            when_fallthrough: Box::new(successor_provenance(when_not_less)?),
+            when_taken: std::sync::Arc::new(successor_provenance(when_less)?),
+            when_fallthrough: std::sync::Arc::new(successor_provenance(when_not_less)?),
         },
         SelectedTerminator::ConditionalBranchI64LessThan {
             when_less,
@@ -481,8 +481,8 @@ fn control_provenance(
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::I64LessThanV1,
-            when_taken: Box::new(successor_provenance(when_less)?),
-            when_fallthrough: Box::new(successor_provenance(when_not_less)?),
+            when_taken: std::sync::Arc::new(successor_provenance(when_less)?),
+            when_fallthrough: std::sync::Arc::new(successor_provenance(when_not_less)?),
         },
         SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
             when_not_less,
@@ -490,8 +490,8 @@ fn control_provenance(
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1,
-            when_taken: Box::new(successor_provenance(when_not_less)?),
-            when_fallthrough: Box::new(successor_provenance(when_less)?),
+            when_taken: std::sync::Arc::new(successor_provenance(when_not_less)?),
+            when_fallthrough: std::sync::Arc::new(successor_provenance(when_less)?),
         },
         SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
             when_not_less,
@@ -499,8 +499,8 @@ fn control_provenance(
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1,
-            when_taken: Box::new(successor_provenance(when_not_less)?),
-            when_fallthrough: Box::new(successor_provenance(when_less)?),
+            when_taken: std::sync::Arc::new(successor_provenance(when_not_less)?),
+            when_fallthrough: std::sync::Arc::new(successor_provenance(when_less)?),
         },
         SelectedTerminator::ConditionalBranchU64LessOrEqual {
             when_less_or_equal,
@@ -508,8 +508,8 @@ fn control_provenance(
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::U64LessOrEqualV1,
-            when_taken: Box::new(successor_provenance(when_less_or_equal)?),
-            when_fallthrough: Box::new(successor_provenance(when_greater)?),
+            when_taken: std::sync::Arc::new(successor_provenance(when_less_or_equal)?),
+            when_fallthrough: std::sync::Arc::new(successor_provenance(when_greater)?),
         },
         SelectedTerminator::ConditionalBranchU64GreaterThan {
             when_greater,
@@ -517,8 +517,8 @@ fn control_provenance(
             ..
         } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterThanV1,
-            when_taken: Box::new(successor_provenance(when_greater)?),
-            when_fallthrough: Box::new(successor_provenance(when_less_or_equal)?),
+            when_taken: std::sync::Arc::new(successor_provenance(when_greater)?),
+            when_fallthrough: std::sync::Arc::new(successor_provenance(when_less_or_equal)?),
         },
         SelectedTerminator::HostedExitProcess {
             completion_edge, ..

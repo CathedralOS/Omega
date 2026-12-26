@@ -312,7 +312,7 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> b
         if let Some(Branch::Conditional(condition)) = blocks[source]
             .instructions
             .last_mut()
-            .and_then(|row| row.branch.as_deref_mut())
+            .and_then(|row| row.branch.as_mut().map(std::sync::Arc::make_mut))
         {
             condition.when_taken_block = destination;
         }
@@ -456,7 +456,7 @@ pub(in crate::post_alloc_opt) fn rotate_loop_tests(
         backedge.when_fallthrough_edge = jump.target_edge;
         backedge.when_taken_block = first_body_block;
         backedge.when_fallthrough_block = exit.block;
-        latch.branch = Some(Box::new(Branch::Conditional(backedge)));
+        latch.branch = Some(std::sync::Arc::new(Branch::Conditional(backedge)));
         latch.alternative = template.alternative;
         latch.bytes.copy_from_slice(&template.bytes);
         backedges.push((latch.instruction, forms));
@@ -555,7 +555,7 @@ mod tests {
                     variant: 0,
                 };
             }
-            branch_row.branch = Some(Box::new(Branch::Conditional(Conditional {
+            branch_row.branch = Some(std::sync::Arc::new(Branch::Conditional(Conditional {
                 predicate: Predicate::ZeroV1,
                 source_block: SelectedBlockId(id),
                 when_taken_edge: EdgeId::new(1),

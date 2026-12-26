@@ -232,7 +232,7 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
     let fallthrough = EdgeId::new(4).unwrap();
     source.sites.push((SemanticCodeSite::Edge(fallthrough), 2));
     let successor = |edge, block| {
-        Box::new(FunctionFragmentSuccessorProvenance {
+        std::sync::Arc::new(FunctionFragmentSuccessorProvenance {
             role: SelectedSuccessorRole::Semantic,
             psi_edge: Some(edge),
             block: SelectedBlockId(block),
@@ -248,8 +248,8 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
         when_taken: successor(taken, 1),
         when_fallthrough: successor(fallthrough, 2),
     };
-    branch.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
-        FunctionFragmentConditionalBranchEvidence {
+    branch.branch = Some(std::sync::Arc::new(
+        FunctionFragmentBranchEvidence::Conditional(FunctionFragmentConditionalBranchEvidence {
             predicate,
             source_block: SelectedBlockId(0),
             when_taken_edge: Some(taken),
@@ -266,8 +266,8 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
                     Vec::new(),
                 ),
             ),
-        },
-    )));
+        }),
+    ));
     let mut rows = produce(&fragment, &source).unwrap();
     validate(&fragment, &source, &rows).unwrap();
     let expected = [(taken, 7, 1), (fallthrough, 8, 0)];
@@ -337,13 +337,13 @@ fn bridge_continuation_does_not_attribute_the_semantic_edge_twice() {
     jump.instruction = SelectedInstructionId(4);
     jump.offset = 8;
     jump.control = Control::Jump {
-        successor: Box::new(successor.clone()),
+        successor: std::sync::Arc::new(successor.clone()),
     };
     fragment.blocks[0].instructions.push(jump.clone());
     jump.instruction = SelectedInstructionId(5);
     jump.offset = 9;
     jump.control = Control::Jump {
-        successor: Box::new(machine_code::FunctionFragmentSuccessorProvenance {
+        successor: std::sync::Arc::new(machine_code::FunctionFragmentSuccessorProvenance {
             role: SelectedSuccessorRole::EdgeTransferContinuation,
             block: SelectedBlockId(2),
             ..successor
@@ -447,7 +447,7 @@ fn internal_jump_attributes_its_operation_not_a_fabricated_edge() {
         work: Vec::new(),
     };
     fragment.blocks[0].instructions[0].control = Control::Jump {
-        successor: Box::new(successor.clone()),
+        successor: std::sync::Arc::new(successor.clone()),
     };
     let actual = produce(&fragment, &source).unwrap();
     assert_eq!(actual, expected);
@@ -465,7 +465,7 @@ fn internal_jump_attributes_its_operation_not_a_fabricated_edge() {
         },
     ] {
         fragment.blocks[0].instructions[0].control = Control::Jump {
-            successor: Box::new(forged),
+            successor: std::sync::Arc::new(forged),
         };
         assert!(produce(&fragment, &source).is_err());
         assert!(validate(&fragment, &source, &actual).is_err());

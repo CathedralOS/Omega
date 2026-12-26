@@ -521,7 +521,7 @@ fn emit_function_from_selected(
                                     .checked_add(u64::from(field))
                                     .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
                             };
-                            Some(Box::new(FunctionFragmentInternalMachineFixup {
+                            Some(std::sync::Arc::new(FunctionFragmentInternalMachineFixup {
                                 kind: fixup.kind,
                                 state:
                                     FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
@@ -585,20 +585,22 @@ fn emit_function_from_selected(
                                         })
                                     })
                                     .collect::<Result<Vec<_>, ResolvedFragmentEmissionError>>()?;
-                                Some(Box::new(FunctionFragmentNormalizedForeignCallFixup {
-                                    kind: fixup.kind,
-                                    state: fragment_call_state(fixup.state),
-                                    boundary,
-                                    ordinal,
-                                    opcode_function_offset: translate(fixup.opcode_row_offset)?,
-                                    patch_function_offset: translate(fixup.patch_row_offset)?,
-                                    reference_function_offset: translate(
-                                        fixup.reference_row_offset,
-                                    )?,
-                                    patch_byte_width: fixup.patch_byte_width,
-                                    addend: fixup.addend,
-                                    callbacks,
-                                }))
+                                Some(std::sync::Arc::new(
+                                    FunctionFragmentNormalizedForeignCallFixup {
+                                        kind: fixup.kind,
+                                        state: fragment_call_state(fixup.state),
+                                        boundary,
+                                        ordinal,
+                                        opcode_function_offset: translate(fixup.opcode_row_offset)?,
+                                        patch_function_offset: translate(fixup.patch_row_offset)?,
+                                        reference_function_offset: translate(
+                                            fixup.reference_row_offset,
+                                        )?,
+                                        patch_byte_width: fixup.patch_byte_width,
+                                        addend: fixup.addend,
+                                        callbacks,
+                                    },
+                                ))
                             }
                             _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
                         }
@@ -608,13 +610,15 @@ fn emit_function_from_selected(
                         (Some(fixup), Some(reference))
                             if fixup.reference == reference && row.branch.is_none() =>
                         {
-                            Some(Box::new(machine_code::FunctionFragmentImageAddressFixup {
-                                reference,
-                                fields: fixup
-                                    .fields
-                                    .shifted(offset)
-                                    .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)?,
-                            }))
+                            Some(std::sync::Arc::new(
+                                machine_code::FunctionFragmentImageAddressFixup {
+                                    reference,
+                                    fields: fixup
+                                        .fields
+                                        .shifted(offset)
+                                        .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)?,
+                                },
+                            ))
                         }
                         _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
                     };
@@ -838,9 +842,9 @@ fn emit_instruction(
         offset,
         bytes: row.bytes.clone(),
         branch: row.branch.clone(),
-        internal_machine_fixup: internal_machine_fixup.map(Box::new),
-        normalized_foreign_call_fixup: normalized_foreign_call_fixup.map(Box::new),
-        image_address_fixup: image_address_fixup.map(Box::new),
+        internal_machine_fixup: internal_machine_fixup.map(std::sync::Arc::new),
+        normalized_foreign_call_fixup: normalized_foreign_call_fixup.map(std::sync::Arc::new),
+        image_address_fixup: image_address_fixup.map(std::sync::Arc::new),
         provenance: instruction.provenance_clone(),
         control,
     })

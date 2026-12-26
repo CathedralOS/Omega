@@ -805,7 +805,7 @@ mod tests {
                 alternative: short_key,
                 offset: 0,
                 bytes: (short.bytes().to_vec()).into(),
-                branch: Some(Box::new(ResolvedBranchEvidence::Conditional(
+                branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
                     ResolvedConditionalBranchEvidence {
                         predicate,
                         source_block: block.id,
@@ -854,7 +854,8 @@ mod tests {
                 "branch displacement is decoded independently"
             );
             let mut changed = row.clone();
-            let Some(ResolvedBranchEvidence::Conditional(branch)) = changed.branch.as_deref_mut()
+            let Some(ResolvedBranchEvidence::Conditional(branch)) =
+                changed.branch.as_mut().map(std::sync::Arc::make_mut)
             else {
                 unreachable!()
             };

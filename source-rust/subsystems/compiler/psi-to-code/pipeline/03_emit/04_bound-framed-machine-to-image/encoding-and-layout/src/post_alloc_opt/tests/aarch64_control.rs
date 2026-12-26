@@ -110,7 +110,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
             let row = instructions.last_mut().unwrap();
             row.alternative = alternative;
             let footprint = encoding.footprint();
-            row.branch = Some(Box::new(if let Some(predicate) = predicate {
+            row.branch = Some(std::sync::Arc::new(if let Some(predicate) = predicate {
                 Branch::Conditional(Conditional {
                     predicate,
                     source_block,

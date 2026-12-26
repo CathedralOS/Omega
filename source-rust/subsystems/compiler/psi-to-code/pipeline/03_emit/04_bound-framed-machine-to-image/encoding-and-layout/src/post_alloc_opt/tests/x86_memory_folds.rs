@@ -195,7 +195,7 @@ fn folds_stop_at_target_block_entries() {
             super::FunctionFragmentControlProvenance::None,
         );
         jump.alternative.family = selected_instructions::MachineAlternativeFamily::Jump;
-        jump.branch = Some(Box::new(
+        jump.branch = Some(std::sync::Arc::new(
             machine_code::FunctionFragmentBranchEvidence::Jump(
                 machine_code::ResolvedJumpEvidence {
                     source_block: super::SelectedBlockId(1),

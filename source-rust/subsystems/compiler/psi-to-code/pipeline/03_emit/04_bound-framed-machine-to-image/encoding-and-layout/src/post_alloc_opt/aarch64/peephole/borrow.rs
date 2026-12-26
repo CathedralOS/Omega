@@ -928,7 +928,7 @@ mod tests {
             let mut next_inst = 0u32;
             let mut row = |bytes: Vec<u8>, branch: Option<Branch>, control: Control| {
                 let mut r = make_row(next_inst, 0, bytes, control);
-                r.branch = branch.map(Box::new);
+                r.branch = branch.map(std::sync::Arc::new);
                 next_inst += 1;
                 r
             };
