@@ -1,8 +1,0 @@
-use arithmetic_bitwise_prefix_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "bounded_arithmetic_bitwise_prefix" };
-    _ = builder.tests.group::<|tests|::BoundedArithmeticBitwisePrefixTests::run>();
-}
