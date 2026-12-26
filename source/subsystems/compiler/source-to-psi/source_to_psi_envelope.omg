@@ -1580,25 +1580,26 @@ machine direct_application(
     terminates by roots.count - index {
     transition {
         index == roots.count -> supported_helpers(workspace, 0) && supported_statements(roots, workspace, 0),
-        index >= roots.items.length -> false,
+        index >= roots.items.length || index > 4294967295u64 -> false,
         _ -> {
+            let declaration_index: u32 = index as u32;
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let supported: bool8 = match root {
                 |parser|::Root::Data { item } ->
-                    callable_alias(workspace, index as u32, item) || |lower_batch|::direct_storage(
+                    callable_alias(workspace, declaration_index, item) || |lower_batch|::direct_storage(
                         roots,
-                        index as u32,
+                        declaration_index,
                         item,
                         @workspace.resolved,
                         @workspace.typed,
                         @workspace.lowered
-                    ) || direct_case_storage(index as u32, item, @workspace.resolved, @workspace.lowered),
-                |parser|::Root::Domain { declaration } -> supported_domain(workspace, index as u32, declaration),
-                |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
+                    ) || direct_case_storage(declaration_index, item, @workspace.resolved, @workspace.lowered),
+                |parser|::Root::Domain { declaration } -> supported_domain(workspace, declaration_index, declaration),
+                |parser|::Root::Constant { .. } -> supported_constant(workspace, declaration_index),
                 |parser|::Root::Use { index as ordinal } -> selected_import(roots, @workspace.resolved, ordinal),
                 |parser|::Root::Trait { .. } -> true,
-                |parser|::Root::Conformance { declaration } -> supported_conformance(roots, workspace, index as u32, declaration),
-                |parser|::Root::Machine { declaration } -> supported_root_machine(roots, workspace, declaration, index as u32, entry_name, entries),
+                |parser|::Root::Conformance { declaration } -> supported_conformance(roots, workspace, declaration_index, declaration),
+                |parser|::Root::Machine { declaration } -> supported_root_machine(roots, workspace, declaration, declaration_index, entry_name, entries),
                 _ -> false
             };
             transition supported {

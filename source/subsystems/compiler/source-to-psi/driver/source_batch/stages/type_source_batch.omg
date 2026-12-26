@@ -133,6 +133,7 @@ public machine collect_file_root_syms(
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
         terminates by limit - slot {
         transition {
+            slot == limit -> {},
             limit >= 4u64 && slot <= limit - 4u64 -> {
                 match |rside|::symbol_parent_get(resolved, slot) == |rside|::ROOT_SYMBOL {
                     true -> {
@@ -184,7 +185,7 @@ public machine collect_file_root_syms(
                 };
                 fill_loop(resolved, slot + 4u64, limit, out_syms)
             },
-            slot < limit -> {
+            _ -> {
                 match |rside|::symbol_parent_get(resolved, slot) == |rside|::ROOT_SYMBOL {
                     true -> {
                         let decl_idx: u64 = |rside|::symbol_decl_index_get(resolved, slot) as u64;
@@ -198,8 +199,7 @@ public machine collect_file_root_syms(
                     false -> {}
                 };
                 fill_loop(resolved, slot + 1u64, limit, out_syms)
-            },
-            _ -> {}
+            }
         }
     }
 }
@@ -385,7 +385,7 @@ public machine type_file_headers(
                     |parser|::Root::Constant { declaration } -> {
                         match declaration.type_reference.arena_index != 0 {
                             true -> {
-                                let symbol: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                                let symbol: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
                                 |stage03_type|::type_const_declaration_reusing(@roots.tables, resolved, declaration, symbol, scratch, typed);
                             },
                             false -> {}
@@ -407,7 +407,7 @@ public machine type_file_headers(
                             |records|::DataItem::Alias { .. } -> {}
                         },
                     |parser|::Root::Domain { declaration } -> {
-                        let domain_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
+                        let domain_sym: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
                         match domain_sym > 0u32 && (domain_sym as u64) <= typed.domain_predicates.length {
                             true -> {
                                 let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
@@ -509,7 +509,7 @@ machine seed_alias_constants(
                     let handle: |rel|::PageHandle = declaration.type_reference;
                     let initializer: |rel|::PageHandle = declaration.initializer;
                     let reference: u64 = (handle.arena_index as u64) -| 1;
-                    let symbol: u32 = lookup_root(resolved, root_syms, slot, |rside|::KIND_CONSTANT);
+                    let symbol: u32 = lookup_page_root(roots, resolved, root_syms, slot, |rside|::KIND_CONSTANT);
                     let target: u64 = (symbol as u64) -| 1;
                     match handle.arena_index != 0 && handle.generation == roots.tables.text.sources[0].generation && reference < resolved.type_syms.length
                             && reference < roots.tables.type_references.nodes.length && target < typed.index_values.length && symbol != 0 {
@@ -807,7 +807,7 @@ machine type_aliases(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Alias { definition } -> {
-                            let alias_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TYPE_ALIAS, typed);
+                            let alias_sym: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_TYPE_ALIAS, typed);
                             match |tside|::is_ok(typed) && (!work.retry || |type_declarations|::get_sym_type(typed, alias_sym) == |tside|::TYPE_NONE) {
                                 false -> {},
                                 true -> {
@@ -1080,7 +1080,7 @@ machine type_signatures(
                         |parser|::Root::Data { item } ->
                             match item {
                                 |records|::DataItem::Definition { definition } -> {
-                                    let data_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DATA, typed);
+                                    let data_sym: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_DATA, typed);
                                     match |resolve_batch|::demand_members(resolved, member_owner, data_sym, definition) {
                                         true -> {
                                             |type_declarations|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed);
@@ -1092,16 +1092,16 @@ machine type_signatures(
                                 |records|::DataItem::Alias { .. } -> {}
                             },
                         |parser|::Root::Domain { declaration } -> {
-                            let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
+                            let sym: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
                             let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
                             |type_declarations|::type_domain_declaration(@roots.tables, resolved, declaration, sym, mask, typed);
                         },
                         |parser|::Root::Measure { declaration } -> {
-                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
+                            let owner: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
                             |type_declarations|::type_measure_signature(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
                         },
                         |parser|::Root::Mathematical { declaration } -> {
-                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MATHEMATICAL_DEFINITION, typed);
+                            let owner: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_MATHEMATICAL_DEFINITION, typed);
                             // The resolver has checked the annotations. Form the term
                             // for a queried premise, or for every executable pass.
                             let id: u64 = owner as u64;
@@ -1111,12 +1111,12 @@ machine type_signatures(
                             };
                         },
                         |parser|::Root::Constant { declaration } -> {
-                            let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                            let sym: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
                             _ = |type_declarations|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
                         },
                         |parser|::Root::Conformance { declaration } -> {
                             |trait_arguments|::check(source, roots, resolved, root_syms, declaration, typed);
-                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
+                            let owner: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
                             match owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
                                 true -> {
                                     |type_declarations|::type_conformance_application(@roots.tables, resolved, declaration, owner, typed);
@@ -1126,11 +1126,11 @@ machine type_signatures(
                             };
                         },
                         |parser|::Root::Trait { declaration } -> {
-                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
+                            let owner: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
                             type_requirements(source, roots, resolved, declaration.machines, owner, declaration.is_boundary, headers_only, 0, typed);
                         },
                         |parser|::Root::Machine { declaration } -> {
-                            let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
+                            let machine_sym: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
                             match |rside|::body_deferred(resolved, machine_sym) {
                                 true -> {},
                                 false -> {
@@ -1617,7 +1617,7 @@ machine type_page_bodies_with_summary(
                         match declaration.type_reference.arena_index == 0 {
                             false -> false,
                             true -> {
-                                let symbol: u32 = root_symbol(resolved, root_symbols, root, |rside|::KIND_CONSTANT, typed);
+                                let symbol: u32 = root_symbol(roots, resolved, root_symbols, root, |rside|::KIND_CONSTANT, typed);
                                 match symbol == |rside|::SYMBOL_NONE || declaration.initializer.arena_index == 0 {
                                     true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                                     false -> {
@@ -1656,7 +1656,7 @@ machine type_bodies(
                 |parser|::Root::Constant { declaration } -> {
                     match declaration.type_reference.arena_index != 0 {
                         true -> {
-                            let symbol: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                            let symbol: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
                             |stage03_type|::type_const_declaration_reusing(@roots.tables, resolved, declaration, symbol, scratch, typed);
                         },
                         false -> {}
@@ -1671,7 +1671,7 @@ machine type_bodies(
                         |records|::DataItem::Alias { .. } -> {}
                     },
                 |parser|::Root::Domain { declaration } -> {
-                    let domain_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
+                    let domain_sym: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
                     match domain_sym > 0u32 && (domain_sym as u64) <= typed.domain_predicates.length {
                         true -> {
                             let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
@@ -1691,21 +1691,21 @@ machine type_bodies(
                     |stage03_type|::type_domain_predicates_reusing(@roots.tables, resolved, @roots.clauses, declaration.requires_facts, scratch, typed);
                 },
                 |parser|::Root::Trait { declaration } -> {
-                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
+                    let owner: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
                     match !headers_only && owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
                         true -> type_requirement_bodies(source, roots, resolved, declaration.machines, owner, 0u32, scratch, typed),
                         false -> {}
                     };
                 },
                 |parser|::Root::Conformance { declaration } -> {
-                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
+                    let owner: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
                     match !headers_only && owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
                         true -> type_conformance_member_bodies(source, roots, resolved, declaration.members, owner, 0, scratch, typed),
                         false -> {}
                     };
                 },
                 |parser|::Root::Machine { declaration } -> {
-                    let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
+                    let machine_sym: u32 = root_symbol(roots, resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
                     match headers_only || |rside|::body_deferred(resolved, machine_sym) {
                         true -> {},
                         false -> {
@@ -1835,6 +1835,22 @@ machine type_bodies(
     }
 }
 
+// Parser storage is indexed by u64. A declaration identity in the symbol
+// table has a u32 index, independent of the size of the current page.
+public machine lookup_page_root(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    index: u64,
+    kind: u8
+) -> u32
+    requires index < roots.items.length {
+    transition index <= 4294967295u64 {
+        true -> lookup_root(resolved, root_syms, index, kind),
+        false -> |rside|::SYMBOL_NONE
+    }
+}
+
 // A root index is local to the file. Only the original single-file
 // caller can recover a symbol by (kind, declaration index) alone.
 public machine lookup_root(
@@ -1843,7 +1859,7 @@ public machine lookup_root(
     index: u64,
     kind: u8
 ) -> u32
-    requires index < |parser|::ROOT_ITEM_CAPACITY {
+    requires index <= 4294967295u64 {
     transition {
         root_syms.length == 0 -> |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index as u32, kind),
         index < root_syms.length -> {
@@ -1867,15 +1883,16 @@ public machine lookup_root(
 }
 
 machine root_symbol(
+    roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     root_syms: @[u32],
     index: u64,
     kind: u8,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires index < |parser|::ROOT_ITEM_CAPACITY {
-    let sym: u32 = lookup_root(resolved, root_syms, index, kind);
-    match sym == |rside|::SYMBOL_NONE && root_syms.length != 0 {
+    requires index < roots.items.length {
+    let sym: u32 = lookup_page_root(roots, resolved, root_syms, index, kind);
+    match sym == |rside|::SYMBOL_NONE && (root_syms.length != 0 || index > 4294967295u64) {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         false -> {}
     };

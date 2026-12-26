@@ -118,7 +118,7 @@ machine collect(
     terminates by limit - index {
     transition {
         index == limit -> state.found_entry,
-        index >= rows.length || index >= checked.parsed.roots.items.length -> false,
+        index >= rows.length || index >= checked.parsed.roots.items.length || index > 4294967295u64 -> false,
         _ -> {
             let item: |parser|::Root = |parser|::root_items_get(@checked.parsed.roots, index);
             match item {

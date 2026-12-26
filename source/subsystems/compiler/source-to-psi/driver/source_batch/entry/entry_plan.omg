@@ -363,12 +363,13 @@ machine index_imports(
     terminates by roots.count - index {
     transition {
         index == roots.count -> |symbols|::is_ok(table),
-        index >= roots.items.length || !|symbols|::is_ok(table) -> false,
+        index >= roots.items.length || index > 4294967295u64 || !|symbols|::is_ok(table) -> false,
         _ -> {
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
+            let declaration_index: u32 = index as u32;
             match root {
                 |parser|::Root::Domain { declaration } -> {
-                    _ = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, table);
+                    _ = |resolve|::index_domain_declaration(source, @roots.tables, declaration, declaration_index, table);
                 },
                 |parser|::Root::Trait { declaration } ->
                     match index == policy {
@@ -379,7 +380,7 @@ machine index_imports(
                                 @roots.signatures,
                                 |parser|::root_members_slice(roots),
                                 declaration,
-                                index as u32,
+                                declaration_index,
                                 table
                             );
                         },
@@ -388,7 +389,7 @@ machine index_imports(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
-                            _ = |resolve|::index_data_definition(source, @roots.tables, definition, index as u32, table);
+                            _ = |resolve|::index_data_definition(source, @roots.tables, definition, declaration_index, table);
                         },
                         |records|::DataItem::Alias { .. } -> {}
                     },
@@ -493,7 +494,7 @@ machine type_field_decls(
     transition {
         !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
         index == roots.count -> true,
-        index >= roots.items.length -> false,
+        index >= roots.items.length || index > 4294967295u64 -> false,
         _ -> {
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
             match root {
@@ -568,7 +569,7 @@ machine index_helpers(
     terminates by roots.count - index {
     transition {
         index == roots.count -> |symbols|::is_ok(table),
-        index >= roots.items.length || index >= root_syms.length || !|symbols|::is_ok(table) -> false,
+        index >= roots.items.length || index >= root_syms.length || index > 4294967295u64 || !|symbols|::is_ok(table) -> false,
         _ -> {
             let item: |parser|::Root = |parser|::root_items_get(roots, index);
             let owner: u32 = table.active_module;
@@ -1303,7 +1304,7 @@ machine visit_helpers(
     transition {
         !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
         index == roots.count -> true,
-        index >= roots.items.length -> false,
+        index >= roots.items.length || index > 4294967295u64 -> false,
         _ -> {
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
             match root {
@@ -1523,7 +1524,7 @@ machine predicates(
     transition {
         !|typed|::is_ok(typed) -> false,
         index == roots.count -> true,
-        index >= roots.items.length || index >= symbols.length -> false,
+        index >= roots.items.length || index >= symbols.length || index > 4294967295u64 -> false,
         _ -> {
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let ready: bool8 = match root {

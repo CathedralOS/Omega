@@ -324,29 +324,32 @@ machine index_roots(
         true -> |spelled_integers|::install_types_and_static_args(source, @roots.tables, resolved),
         false -> {}
     };
-    transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
-        true -> {
+    transition {
+        root_index >= limit || !|stage02_resolve|::is_ok(resolved) -> {},
+        root_index > 4294967295u64 -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let declaration_index: u32 = root_index as u32;
             let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             let module_scope: u32 = resolved.active_module;
             let sym: u32 = match root_entry {
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
-                            let id: u32 = |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved);
+                            let id: u32 = |stage02_resolve|::index_data_definition(source, @roots.tables, definition, declaration_index, resolved);
                             index_vocabulary(source, origin, definition.name, id, resolved);
                             id
                         },
                         |records|::DataItem::Alias { definition } ->
-                            |stage02_resolve|::index_type_alias(source, @roots.tables, definition, root_index as u32, resolved)
+                            |stage02_resolve|::index_type_alias(source, @roots.tables, definition, declaration_index, resolved)
                     },
                 |parser|::Root::Domain { declaration } ->
-                    |stage02_resolve|::index_domain_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |stage02_resolve|::index_domain_declaration(source, @roots.tables, declaration, declaration_index, resolved),
                 |parser|::Root::Constant { declaration } ->
-                    |stage02_resolve|::index_const_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |stage02_resolve|::index_const_declaration(source, @roots.tables, declaration, declaration_index, resolved),
                 |parser|::Root::Mathematical { declaration } ->
-                    |stage02_resolve|::index_mathematical_definition(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |stage02_resolve|::index_mathematical_definition(source, @roots.tables, declaration, declaration_index, resolved),
                 |parser|::Root::Conformance { declaration } -> {
-                    let owner: u32 = |stage02_resolve|::index_conformance(source, @roots.tables, declaration, root_index as u32, resolved);
+                    let owner: u32 = |stage02_resolve|::index_conformance(source, @roots.tables, declaration, declaration_index, resolved);
                     resolve_members(source, roots, members, MemberPass::Index { deferred: deferred }, resolved, declaration, owner, 0);
                     owner
                 },
@@ -357,14 +360,14 @@ machine index_roots(
                         @roots.signatures,
                         members,
                         declaration,
-                        root_index as u32,
+                        declaration_index,
                         resolved
                     );
                     index_vocabulary(source, origin, declaration.name, id, resolved);
                     id
                 },
                 |parser|::Root::Capability { declaration } ->
-                    |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, declaration_index, resolved),
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = |stage02_resolve|::index_machine_declaration(
                         source,
@@ -372,7 +375,7 @@ machine index_roots(
                         members,
                         module_scope,
                         declaration,
-                        root_index as u32,
+                        declaration_index,
                         false,
                         resolved
                     );
@@ -418,7 +421,7 @@ machine index_roots(
                     };
                     machine_sym
                 },
-                |parser|::Root::Measure { declaration } -> |stage02_resolve|::index_measure(source, @roots.tables, declaration, root_index as u32, resolved),
+                |parser|::Root::Measure { declaration } -> |stage02_resolve|::index_measure(source, @roots.tables, declaration, declaration_index, resolved),
                 |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
                 |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
             };
@@ -428,8 +431,7 @@ machine index_roots(
                 true -> index_build_prelude_root(root_entry, sym, resolved)
             };
             index_roots(source, roots, members, root_index + 1u64, limit, root_syms, origin, deferred, resolved)
-        },
-        false -> {}
+        }
     }
 }
 
@@ -1540,6 +1542,7 @@ machine visit_page(
             binding.generation = generation;
             true
         },
+        count > binding.root_syms.length -> false,
         indexing -> {
             binding.module_scope = match resolved.has_file_selection {
                 true -> binding.module_scope,
@@ -3104,7 +3107,12 @@ public machine complete_deferred_bodies(
                                 load_binding(@bindings[index], resolved);
                                 |rside|::cover_expressions(resolved, restored.roots.tables.expressions.count);
                                 |rside|::cover_syntax(resolved, syntax_extent(@restored.roots));
-                                resume(@bytes[start..end], @restored.roots, @bindings[index].root_syms[..], resolved, 0);
+                                let items: @[|parser|::Root] = |parser|::root_items_slice(@restored.roots);
+                                let count: u64 = restored.roots.count;
+                                match count <= items.length && count <= bindings[index].root_syms.length {
+                                    true -> resume(@bytes[start..end], @restored.roots, @items[..count], @bindings[index].root_syms[..count], resolved, 0),
+                                    false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                                };
                                 replace_occurrences(@mutable bindings[index], resolved, restored.roots.tables.expressions.count);
                                 resolved.active_module = |rside|::ROOT_SYMBOL;
                             },
@@ -3123,18 +3131,19 @@ public machine complete_deferred_bodies(
     machine resume(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
+        items: @[|parser|::Root],
         symbols: @[u32],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         index: u64
     )
-        requires index <= roots.items.length
-        terminates by roots.items.length - index {
-        transition index < roots.count && index < roots.items.length && index < symbols.length && resolved.outstanding_bodies > 0 && |rside|::is_ok(resolved) {
+        requires index <= items.length && items.length == symbols.length
+        terminates by items.length - index {
+        transition index < items.length && resolved.outstanding_bodies > 0 && |rside|::is_ok(resolved) {
             false -> {},
             true -> {
                 let raw_id: u32 = symbols[index];
                 let used: u64 = roots.used as u64;
-                let root_entry: |parser|::Root = |parser|::root_items_get(roots, index);
+                let root_entry: |parser|::Root = items[index];
                 let slot: u64 = (raw_id as u64) -| 1;
                 let conformance: bool8 = match raw_id != 0 && slot < resolved.symbol_kind.length {
                     false -> false,
@@ -3171,7 +3180,7 @@ public machine complete_deferred_bodies(
                                 }
                         }
                 };
-                resume(source, roots, symbols, resolved, index + 1)
+                resume(source, roots, items, symbols, resolved, index + 1)
             }
         }
     }

@@ -191,11 +191,19 @@ public machine project_owned_entry(
     let index: u64 = workspace.file_index;
     transition selected {
         |candidates|::Selection::Selected { source_id, symbol,.. } -> {
-            transition index < files.length && files[index].source_id == source_id as u64 {
+            transition index < files.length {
                 false -> Result::Refused,
                 true -> {
-                    let source: @[u8] = file_bytes(input, files[index]);
-                    transition source.length > 0 && project_boundary(source, symbol, generation, @workspace.page.roots, @mutable workspace.symbols, surface) {
+                    let file: |targets|::EntryContractSourceFile = files[index];
+                    let source: @[u8] = file_bytes(input, file);
+                    transition file.source_id == source_id as u64 && source.length > 0 && project_boundary(
+                            source,
+                            symbol,
+                            generation,
+                            @workspace.page.roots,
+                            @mutable workspace.symbols,
+                            surface
+                        ) {
                         false -> {
                             clear(surface);
                             Result::Refused

@@ -640,7 +640,7 @@ machine locate(
             let slot: u64 = (state as u64) -| 1;
             transition {
                 root >= roots.count || root >= roots.items.length -> missing,
-                |typing|::lookup_root(resolved, @binding.root_syms[..], root, |symbols|::KIND_TRAIT) != owner -> missing,
+                |typing|::lookup_page_root(roots, resolved, @binding.root_syms[..], root, |symbols|::KIND_TRAIT) != owner -> missing,
                 state == 0 || state > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> missing,
                 // Capture validates the binders against the frozen signature.
                 // A generic declaration cannot supply closed execution evidence.

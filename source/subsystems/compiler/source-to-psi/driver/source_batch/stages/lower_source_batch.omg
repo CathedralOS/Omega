@@ -128,7 +128,7 @@ machine collect_predicate_summaries(
         true -> {
             match |parser|::root_items_get(roots, index) {
                 |parser|::Root::Machine { declaration } -> {
-                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_MACHINE);
                     match symbol != |rside|::SYMBOL_NONE {
                         true -> |predicate_summaries|::record_predicate_summary(@roots.tables, resolved, typed, prepared, declaration, symbol, program),
                         false -> {}
@@ -159,9 +159,9 @@ machine record_root_const_string(
     index: u64,
     program: @mutable |lpir|::LoweredProgram
 )
-    requires index < |parser|::ROOT_ITEM_CAPACITY
+    requires index < roots.items.length
     reaches |vmem|::OsPageMemory {
-    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
+    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_CONSTANT);
     let value: |pside|::ConstValue = match symbol != |rside|::SYMBOL_NONE {
         true -> |pside|::get_sym_const(prepared, symbol),
         false -> |pside|::const_none()
@@ -171,8 +171,8 @@ machine record_root_const_string(
             && expr_idx <= roots.tables.expressions.nodes.length {
         false -> {},
         true ->
-            match |exprs|::expr_nodes_get(@roots.tables.expressions, expr_idx - 1u64) {
-                |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
+            match |prepare|::string_initializer(|exprs|::expr_nodes_get(@roots.tables.expressions, expr_idx - 1u64)) {
+                |prepare|::StringInitializer::Literal { byte_start, byte_end } -> {
                     let b_start: u64 = byte_start as u64;
                     let b_end: u64 = byte_end as u64;
                     match {
@@ -187,7 +187,7 @@ machine record_root_const_string(
                         _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
                     }
                 },
-                _ -> {}
+                |prepare|::StringInitializer::Other -> {}
             }
     }
 }
@@ -225,7 +225,7 @@ machine emit(
                         |parser|::Root::Data { item } ->
                             match item {
                                 |records|::DataItem::Definition { definition } -> {
-                                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
+                                    let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_DATA);
                                     |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
                                     let first_bound: u64 = program.field_bound_count;
                                     match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
@@ -271,7 +271,7 @@ machine emit(
                                     )
                             },
                         |parser|::Root::Domain { declaration } -> {
-                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
+                            let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_DOMAIN);
                             match symbol > 0 && (symbol as u64) <= typed.domain_predicates.length && (symbol as u64) <= typed.sym_types.length {
                                 true -> {
                                     let slot: u64 = (symbol - 1) as u64;
@@ -318,7 +318,7 @@ machine emit(
                             };
                         },
                         |parser|::Root::Trait { declaration } -> {
-                            let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
+                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_TRAIT);
                             retain_requirement_crash_ceilings(roots, resolved, declaration.machines, owner, program, 0u32);
                             match declaration.is_boundary {
                                 true -> {
@@ -338,7 +338,7 @@ machine emit(
                             };
                         },
                         |parser|::Root::Machine { declaration } -> {
-                            let member: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                            let member: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_MACHINE);
                             let id: u64 = member as u64;
                             match declaration.bodyless && declaration.clauses.count > 0u32 && member != |rside|::SYMBOL_NONE && id > 0u64 && id <= typed.sym_types.length
                                     && |tside|::boundary_signature(typed, member) != |tside|::TYPE_NONE {
@@ -371,21 +371,21 @@ machine emit(
                 Pass::Machines ->
                     match root {
                         |parser|::Root::Trait { declaration } -> {
-                            let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
+                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_TRAIT);
                             match !declaration.is_boundary && owner != |rside|::SYMBOL_NONE {
                                 true -> lower_defaults(source, decoded, roots, resolved, typed, prepared, declaration.machines, owner, values, program, 0),
                                 false -> {}
                             }
                         },
                         |parser|::Root::Conformance { declaration } -> {
-                            let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONFORMANCE);
+                            let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_CONFORMANCE);
                             match owner != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
                                 true -> lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, values, program, 0),
                                 false -> {}
                             };
                         },
                         |parser|::Root::Machine { declaration } -> {
-                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                            let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_MACHINE);
                             match {
                                 |rside|::body_deferred(resolved, symbol) -> {},
                                 !|pside|::body_prepared(resolved, prepared, symbol) -> {},
