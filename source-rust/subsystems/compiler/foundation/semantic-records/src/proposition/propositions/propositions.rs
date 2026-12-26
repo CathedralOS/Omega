@@ -28,6 +28,9 @@ use crate::{
     StructuralCaseId, StructuralPlaceKind, ValueId,
 };
 
+use arena::IdTable;
+use std::sync::Arc;
+
 mod value_operations;
 
 #[derive(Debug, record_storage::Record)]
@@ -416,9 +419,35 @@ impl Proposition {
     }
 }
 
+// Concrete machines declare consecutive values. Contexts for individual
+// proofs and generic machines may omit IDs, including rigid parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum ValueTypes {
+    #[default]
+    Empty,
+    Dense(Arc<IdTable<ValueId, ScalarType>>),
+    Sparse(Arc<[(ValueId, ScalarType)]>),
+}
+
+impl ValueTypes {
+    fn normalized(rows: Vec<(ValueId, ScalarType)>) -> Self {
+        let Some(&(last, _)) = rows.last() else {
+            return Self::Empty;
+        };
+        // Normalization has already established strictly increasing nonzero IDs.
+        if last.get() == rows.len() as u64 {
+            let table = IdTable::from_rows(rows)
+                .expect("normalized value IDs span 1 through the row count");
+            Self::Dense(Arc::new(table))
+        } else {
+            Self::Sparse(rows.into())
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PropositionContext {
-    value_types: Vec<(ValueId, ScalarType)>, // Sorted by `ValueId`, unique keys.
+    value_types: ValueTypes,
     structural_places: Vec<(PlaceId, StructuralPlaceKind)>, // Sorted by `PlaceId`, unique keys.
 }
 
@@ -497,9 +526,22 @@ fn normalize_bindings<Identity: Copy + Ord, Binding: Copy + Eq>(
 impl PropositionContext {
     #[inline]
     fn value_type(&self, id: ValueId) -> Option<ScalarType> {
-        find_sorted_id(&self.value_types, id, ValueId::get)
-            .ok()
-            .map(|index| self.value_types[index].1)
+        match &self.value_types {
+            ValueTypes::Empty => None,
+            ValueTypes::Dense(rows) => rows.get(id).copied(),
+            ValueTypes::Sparse(rows) => find_sorted_id(rows, id, ValueId::get)
+                .ok()
+                .map(|index| rows[index].1),
+        }
+    }
+
+    /// Share the concrete types when this context covers the entire machine.
+    /// A missing interior or trailing rigid value must keep the tables separate.
+    pub fn machine_value_types(&self, count: usize) -> Option<Arc<IdTable<ValueId, ScalarType>>> {
+        match &self.value_types {
+            ValueTypes::Dense(rows) if rows.len() == count => Some(Arc::clone(rows)),
+            ValueTypes::Empty | ValueTypes::Dense(_) | ValueTypes::Sparse(_) => None,
+        }
     }
 
     #[inline]
@@ -570,7 +612,7 @@ impl PropositionContext {
         let mut structural_places = structural_places.into_iter().collect();
         Self::normalize_structural_places(&mut structural_places)?;
         Ok(Self {
-            value_types,
+            value_types: ValueTypes::normalized(value_types),
             structural_places,
         })
     }
@@ -1451,6 +1493,33 @@ macro_rules! proposition_atomic_pattern {
 #[cfg(test)]
 mod fused_validation_tests {
     use super::*;
+
+    #[test]
+    fn only_complete_value_declarations_share_machine_types() {
+        let first = ValueId::new(1).unwrap();
+        let second = ValueId::new(2).unwrap();
+        let third = ValueId::new(3).unwrap();
+        let flag = ScalarType::Boolean;
+        let word = ScalarType::Integer(IntegerType::new(crate::IntegerSign::Unsigned, 32).unwrap());
+        let ctx =
+            PropositionContext::from_value_types([(second, word), (first, flag), (first, flag)])
+                .unwrap();
+        let shared = ctx.machine_value_types(2).unwrap();
+        assert!(Arc::ptr_eq(&shared, &ctx.machine_value_types(2).unwrap()));
+        assert_eq!(shared.get(first), Some(&flag));
+        assert_eq!(ctx.value_type(second), Some(word));
+        assert_eq!(ctx.value_type(third), None);
+        assert!(ctx.machine_value_types(3).is_none());
+
+        let sparse = PropositionContext::from_value_types([(third, word), (first, flag)]).unwrap();
+        assert!(sparse.machine_value_types(2).is_none());
+        assert_eq!(sparse.value_type(second), None);
+        assert_eq!(sparse.value_type(third), Some(word));
+        assert!(matches!(
+            PropositionContext::from_value_types([(first, flag), (first, word)]),
+            Err(PropositionError::ConflictingValueType { id, .. }) if id == first
+        ));
+    }
 
     #[test]
     fn structural_errors_keep_precedence_over_earlier_context_errors() {
