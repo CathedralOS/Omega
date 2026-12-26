@@ -451,8 +451,7 @@ pub(super) fn analyze_block_graph(
         is_acyclic: true,
         dense,
         ids,
-        in_cycle: vec![false; count],
-        unsafe_block: vec![false; count],
+        flags: vec![0u8; count],
     };
     let mut visits = vec![BlockVisit::default(); count];
     let mut successors = Vec::with_capacity(count);
@@ -471,8 +470,7 @@ pub(super) fn analyze_block_graph(
             let (target_id, target_ordinal) = edge.target;
             if target_id == source_id {
                 if target_ordinal <= source_ordinal {
-                    graph.in_cycle[source] = true;
-                    graph.unsafe_block[source] = true;
+                    graph.flags[source] |= BLOCK_IN_CYCLE | BLOCK_UNSAFE;
                 }
                 continue;
             }
@@ -481,26 +479,25 @@ pub(super) fn analyze_block_graph(
                 continue;
             };
             if target_ordinal != 0 {
-                graph.unsafe_block[target] = true;
+                graph.flags[target] |= BLOCK_UNSAFE;
             }
             successors.push(target);
         }
         range.end = successors.len();
     }
     if !successors.is_empty() {
-        mark_block_cycles(&mut visits, &successors, &mut graph.in_cycle);
+        mark_block_cycles(&mut visits, &successors, &mut graph.flags);
     }
-    graph.is_acyclic &= !graph.in_cycle.iter().any(|&in_cycle| in_cycle);
+    graph.is_acyclic &= !graph
+        .flags
+        .iter()
+        .any(|&flags| (flags & BLOCK_IN_CYCLE) != 0);
     graph
 }
 
 // Iterative Tarjan traversal. A singleton retains its intra-block backedge
 // flag. Every member of a larger component is necessarily on a cycle.
-pub(super) fn mark_block_cycles(
-    visits: &mut [BlockVisit],
-    successors: &[usize],
-    in_cycle: &mut [bool],
-) {
+pub(super) fn mark_block_cycles(visits: &mut [BlockVisit], successors: &[usize], flags: &mut [u8]) {
     let mut discovery = 0;
     for start in 0..visits.len() {
         if visits[start].discovery != 0 {
@@ -534,7 +531,9 @@ pub(super) fn mark_block_cycles(
                     let member = component_head - 1;
                     component_head = visits[member].previous;
                     visits[member].lowlink = 0;
-                    in_cycle[member] |= multiple;
+                    if multiple {
+                        flags[member] |= BLOCK_IN_CYCLE;
+                    }
                     if member == block {
                         break;
                     }
@@ -831,10 +830,10 @@ pub(super) fn build_dead_tail_cutoff(
             }
             let block = entry.block?;
             let block_idx = graph.slot_of(block)?;
-            if graph.unsafe_block[block_idx] {
+            if graph.is_unsafe_block(block_idx) {
                 return None;
             }
-            if graph.in_cycle[block_idx] {
+            if graph.is_in_cycle(block_idx) {
                 if has_derivation.get(i).copied().unwrap_or(false) {
                     return None;
                 }

@@ -187,7 +187,7 @@ fn block_cycle_membership_matches_reachability_for_all_four_block_graphs() {
         let graph = analyze_block_graph(machine, &flow);
         for (slot, targets) in reachable.into_iter().enumerate() {
             assert_eq!(
-                graph.in_cycle[slot],
+                graph.is_in_cycle(slot),
                 targets & (1 << slot) != 0,
                 "graph {mask}, slot {slot}"
             );
@@ -220,13 +220,28 @@ fn sparse_block_ranges_keep_backedges_and_unknown_entries_conservative() {
     }
     let graph = analyze_block_graph(machine, &flow);
     assert!(!graph.dense && !graph.is_acyclic);
-    assert_eq!(graph.in_cycle, [true, true, false, true]);
-    assert_eq!(graph.unsafe_block, [false, false, true, true]);
+    assert_eq!(
+        (0..4)
+            .map(|slot| graph.is_in_cycle(slot))
+            .collect::<Vec<_>>(),
+        [true, true, false, true]
+    );
+    assert_eq!(
+        (0..4)
+            .map(|slot| graph.is_unsafe_block(slot))
+            .collect::<Vec<_>>(),
+        [false, false, true, true]
+    );
     let mut step = DescriptorFlowStep::default();
     step.successors.push(block_edge(unknown, 0));
     let graph = analyze_block_graph(machine, &FlatIdMap::from([((first, 0), step)]));
     assert!(!graph.is_acyclic);
-    assert_eq!(graph.in_cycle, [false; 4]);
+    assert_eq!(
+        (0..4)
+            .map(|slot| graph.is_in_cycle(slot))
+            .collect::<Vec<_>>(),
+        [false; 4]
+    );
 }
 
 fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalModule {

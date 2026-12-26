@@ -38,37 +38,56 @@ fn occ_hash(key: u64, mask: usize) -> usize {
     ((mixed ^ (mixed >> 32)) as usize) & mask
 }
 
+#[derive(Clone, Copy)]
+struct PositionScratchSlot {
+    first_occurrence: u32,
+    live_stamp: u32,
+    escaped_stamp: u32,
+}
+
+impl PositionScratchSlot {
+    const EMPTY: Self = Self {
+        first_occurrence: u32::MAX,
+        live_stamp: 0,
+        escaped_stamp: 0,
+    };
+}
+
+struct InternedLocation {
+    location: DescriptorLocation,
+    root_bit: u64,
+    hash: u64,
+}
+
+#[derive(Clone, Copy)]
+struct OccurrenceSlot {
+    pos: u32,
+    loc: u32,
+    pred_head: u32,
+    observed: bool,
+}
+
 struct LivePositionsScratch {
-    pos_count: usize, // Position count of the current machine; mismatch forces stamp arrays to resize.
-    stamp: u32,       // Monotonic walk generation counter; wrapping to 0 clears stamp arrays once.
-    /// First occurrence per position. An entry is current only if the
-    /// reverse mapping in this walk's occ_pos points back to the position.
-    first_occurrence: Vec<u32>,
-    /// Additional locations at the same position use sparse packed keys.
-    occ_keys: Vec<u64>,
-    occ_vals: Vec<u32>,
+    pos_count: usize, // Position count of the current machine; mismatch forces position slots to resize.
+    stamp: u32, // Monotonic walk generation counter; wrapping to 0 clears position slots once.
+    /// Per-position first occurrence and live/escaped walk stamps.
+    pos_slots: Vec<PositionScratchSlot>,
+    /// Additional locations at the same position use sparse packed `(key, occurrence_id)` slots.
+    occ_table: Vec<(u64, u32)>,
     occ_count: usize,
-    locs: Vec<DescriptorLocation>, // Interned locations for this walk; dense index is `loc_idx`.
-    loc_root_bits: Vec<u64>,       // Precomputed `root_bit(loc.root)` parallel to `locs`.
-    loc_hashes: Vec<u64>,          // Cached hashes parallel to `locs` for open-addressing probes.
+    locs: Vec<InternedLocation>, // Interned locations for this walk; dense index is `loc_idx`.
     /// Flat open-addressing index table mapping location hashes to dense indices
     /// in `locs` without cloning `DescriptorLocation` into a separate map.
     loc_buckets: Vec<u32>,
     loc_table_active: bool, // Promoted once `locs.len() > SMALL_LOC_LINEAR_LIMIT`; below that we scan linearly.
     derived: Vec<DescriptorLocation>,
-    occ_pos: Vec<u32>, // Dense position index for each interned `(pos_idx, loc_idx)` occurrence.
-    occ_loc: Vec<u32>, // Dense location index parallel to `occ_pos`.
-    pred_head: Vec<u32>, // Intrusive linked-list head into `pred_src`/`pred_next` per occurrence, or `u32::MAX`.
-    pred_src: Vec<u32>,  // Source occurrence id for each backward demand edge.
-    pred_next: Vec<u32>, // Next edge index in the intrusive predecessor list, or `u32::MAX`.
+    occurrences: Vec<OccurrenceSlot>, // Dense `(pos_idx, loc_idx, pred_head, observed)` records per occurrence.
+    pred_edges: Vec<(u32, u32)>, // Intrusive `(source_occurrence, next_edge)` backward demand edges.
     pending: Vec<u32>,
     observations: Vec<u32>,
     escaped: Vec<u32>,
     outputs: Vec<u32>,
-    observed: Vec<bool>,
-    live_pos_stamp: Vec<u32>, // Equals `stamp` when position is already recorded in `touched_live_pos`.
     touched_live_pos: Vec<u32>, // Deduplicated dense position indices marked live during this walk.
-    escaped_pos_stamp: Vec<u32>, // Equals `stamp` when an escaped descriptor has already propagated through this position.
 }
 
 impl LivePositionsScratch {
@@ -76,54 +95,39 @@ impl LivePositionsScratch {
         Self {
             pos_count: 0,
             stamp: 0,
-            first_occurrence: Vec::new(),
-            occ_keys: Vec::new(),
-            occ_vals: Vec::new(),
+            pos_slots: Vec::new(),
+            occ_table: Vec::new(),
             occ_count: 0,
             locs: Vec::new(),
-            loc_root_bits: Vec::new(),
-            loc_hashes: Vec::new(),
             loc_buckets: Vec::new(),
             loc_table_active: false,
             derived: Vec::new(),
-            occ_pos: Vec::new(),
-            occ_loc: Vec::new(),
-            pred_head: Vec::new(),
-            pred_src: Vec::new(),
-            pred_next: Vec::new(),
+            occurrences: Vec::new(),
+            pred_edges: Vec::new(),
             pending: Vec::new(),
             observations: Vec::new(),
             escaped: Vec::new(),
             outputs: Vec::new(),
-            observed: Vec::new(),
-            live_pos_stamp: Vec::new(),
             touched_live_pos: Vec::new(),
-            escaped_pos_stamp: Vec::new(),
         }
     }
 
     fn reset(&mut self, pos_count: usize) {
         self.locs.clear();
-        self.loc_root_bits.clear();
-        self.loc_hashes.clear();
         if self.loc_table_active {
             self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
             self.loc_table_active = false;
         }
         self.derived.clear();
-        self.occ_pos.clear();
-        self.occ_loc.clear();
-        self.pred_head.clear();
-        self.pred_src.clear();
-        self.pred_next.clear();
+        self.occurrences.clear();
+        self.pred_edges.clear();
         self.pending.clear();
         self.observations.clear();
         self.escaped.clear();
         self.outputs.clear();
-        self.observed.clear();
         self.touched_live_pos.clear();
         if self.occ_count > 0 {
-            self.occ_keys.fill(OCC_EMPTY_KEY);
+            self.occ_table.fill((OCC_EMPTY_KEY, u32::MAX));
             self.occ_count = 0;
         }
 
@@ -131,17 +135,8 @@ impl LivePositionsScratch {
         if self.stamp == 0 || self.pos_count != pos_count {
             self.pos_count = pos_count;
             self.stamp = 1;
-            // Oversized walks discard position scratch after every query.
-            // Keep their occurrence index sparse even on a short walk.
-            if pos_count <= SCRATCH_RETENTION_LIMIT {
-                self.first_occurrence.resize(pos_count, u32::MAX);
-            } else {
-                self.first_occurrence.clear();
-            }
-            self.live_pos_stamp.clear();
-            self.live_pos_stamp.resize(pos_count, 0);
-            self.escaped_pos_stamp.clear();
-            self.escaped_pos_stamp.resize(pos_count, 0);
+            self.pos_slots.clear();
+            self.pos_slots.resize(pos_count, PositionScratchSlot::EMPTY);
         }
     }
 
@@ -149,8 +144,6 @@ impl LivePositionsScratch {
     /// worker threads do not retain multi-megabyte thread-local scratch.
     fn release_oversized(&mut self) {
         self.locs.clear();
-        self.loc_root_bits.clear();
-        self.loc_hashes.clear();
         if self.loc_table_active {
             self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
             self.loc_table_active = false;
@@ -158,8 +151,6 @@ impl LivePositionsScratch {
         self.derived.clear();
         if self.locs.capacity() > SCRATCH_RETENTION_LIMIT {
             self.locs = Vec::new();
-            self.loc_root_bits = Vec::new();
-            self.loc_hashes = Vec::new();
         }
         if self.loc_buckets.capacity() > SCRATCH_RETENTION_LIMIT {
             self.loc_buckets = Vec::new();
@@ -168,29 +159,22 @@ impl LivePositionsScratch {
         if self.derived.capacity() > SCRATCH_RETENTION_LIMIT {
             self.derived = Vec::new();
         }
-        if self.occ_keys.capacity() > SCRATCH_RETENTION_LIMIT {
-            self.occ_keys = Vec::new();
-            self.occ_vals = Vec::new();
+        if self.occ_table.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.occ_table = Vec::new();
             self.occ_count = 0;
         }
-        if self.occ_pos.capacity() > SCRATCH_RETENTION_LIMIT {
-            self.occ_pos = Vec::new();
-            self.occ_loc = Vec::new();
-            self.pred_head = Vec::new();
+        if self.occurrences.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.occurrences = Vec::new();
             self.pending = Vec::new();
             self.observations = Vec::new();
-            self.observed = Vec::new();
         }
-        if self.pred_src.capacity() > SCRATCH_RETENTION_LIMIT {
-            self.pred_src = Vec::new();
-            self.pred_next = Vec::new();
+        if self.pred_edges.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.pred_edges = Vec::new();
         }
-        if self.live_pos_stamp.capacity() > SCRATCH_RETENTION_LIMIT {
+        if self.pos_slots.capacity() > SCRATCH_RETENTION_LIMIT {
             self.pos_count = 0;
             self.stamp = 0;
-            self.first_occurrence = Vec::new();
-            self.live_pos_stamp = Vec::new();
-            self.escaped_pos_stamp = Vec::new();
+            self.pos_slots = Vec::new();
             self.touched_live_pos = Vec::new();
             self.escaped = Vec::new();
         }
@@ -198,30 +182,27 @@ impl LivePositionsScratch {
 
     fn grow_occ_table(&mut self, new_capacity: usize) {
         debug_assert!(new_capacity.is_power_of_two());
-        let mut new_keys = vec![OCC_EMPTY_KEY; new_capacity];
-        let mut new_occurrence_ids = vec![u32::MAX; new_capacity];
+        let mut new_table = vec![(OCC_EMPTY_KEY, u32::MAX); new_capacity];
         let mask = new_capacity - 1;
-        for (&key, &occurrence_id) in self.occ_keys.iter().zip(&self.occ_vals) {
+        for &(key, occurrence_id) in &self.occ_table {
             if key == OCC_EMPTY_KEY {
                 continue;
             }
             let mut bucket_index = occ_hash(key, mask);
-            while new_keys[bucket_index] != OCC_EMPTY_KEY {
+            while new_table[bucket_index].0 != OCC_EMPTY_KEY {
                 bucket_index = (bucket_index + 1) & mask;
             }
-            new_keys[bucket_index] = key;
-            new_occurrence_ids[bucket_index] = occurrence_id;
+            new_table[bucket_index] = (key, occurrence_id);
         }
-        self.occ_keys = new_keys;
-        self.occ_vals = new_occurrence_ids;
+        self.occ_table = new_table;
     }
 
     fn grow_location_table(&mut self, new_capacity: usize) {
         debug_assert!(new_capacity.is_power_of_two());
         let mut new_buckets = vec![EMPTY_LOCATION_BUCKET; new_capacity];
         let mask = new_capacity - 1;
-        for (location_index, &hash) in self.loc_hashes.iter().enumerate() {
-            let mut bucket_index = location_bucket_slot(hash, mask);
+        for (location_index, entry) in self.locs.iter().enumerate() {
+            let mut bucket_index = location_bucket_slot(entry.hash, mask);
             while new_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
                 bucket_index = (bucket_index + 1) & mask;
             }
@@ -232,10 +213,8 @@ impl LivePositionsScratch {
     }
 
     fn activate_location_table(&mut self) {
-        self.loc_hashes.clear();
-        self.loc_hashes.reserve(self.locs.len());
-        for existing in &self.locs {
-            self.loc_hashes.push(hash_location(existing));
+        for existing in &mut self.locs {
+            existing.hash = hash_location(&existing.location);
         }
         let needed_capacity = (self.locs.len() * 2)
             .next_power_of_two()
@@ -243,8 +222,8 @@ impl LivePositionsScratch {
         if self.loc_buckets.len() >= needed_capacity {
             self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
             let mask = self.loc_buckets.len() - 1;
-            for (location_index, &hash) in self.loc_hashes.iter().enumerate() {
-                let mut bucket_index = location_bucket_slot(hash, mask);
+            for (location_index, entry) in self.locs.iter().enumerate() {
+                let mut bucket_index = location_bucket_slot(entry.hash, mask);
                 while self.loc_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
                     bucket_index = (bucket_index + 1) & mask;
                 }
@@ -269,8 +248,8 @@ impl LivePositionsScratch {
             if slot == EMPTY_LOCATION_BUCKET {
                 return Err((hash, bucket_index));
             }
-            let entry_index = slot as usize;
-            if self.loc_hashes[entry_index] == hash && self.locs[entry_index] == *location {
+            let entry = &self.locs[slot as usize];
+            if entry.hash == hash && entry.location == *location {
                 return Ok(slot);
             }
             bucket_index = (bucket_index + 1) & mask;
@@ -279,12 +258,19 @@ impl LivePositionsScratch {
 
     fn intern_loc_ref(&mut self, location: &DescriptorLocation) -> u32 {
         if !self.loc_table_active {
-            if let Some(id) = self.locs.iter().position(|existing| existing == location) {
+            if let Some(id) = self
+                .locs
+                .iter()
+                .position(|existing| existing.location == *location)
+            {
                 return id as u32;
             }
             let id = self.locs.len() as u32;
-            self.loc_root_bits.push(root_bit(location.root));
-            self.locs.push(location.clone());
+            self.locs.push(InternedLocation {
+                root_bit: root_bit(location.root),
+                location: location.clone(),
+                hash: 0,
+            });
             if self.locs.len() > SMALL_LOC_LINEAR_LIMIT {
                 self.activate_location_table();
             }
@@ -294,9 +280,11 @@ impl LivePositionsScratch {
             Ok(existing_id) => existing_id,
             Err((hash, bucket_index)) => {
                 let id = self.locs.len() as u32;
-                self.loc_root_bits.push(root_bit(location.root));
-                self.loc_hashes.push(hash);
-                self.locs.push(location.clone());
+                self.locs.push(InternedLocation {
+                    root_bit: root_bit(location.root),
+                    location: location.clone(),
+                    hash,
+                });
                 self.loc_buckets[bucket_index] = id;
                 id
             }
@@ -305,12 +293,19 @@ impl LivePositionsScratch {
 
     fn intern_loc(&mut self, loc: DescriptorLocation) -> u32 {
         if !self.loc_table_active {
-            if let Some(id) = self.locs.iter().position(|existing| existing == &loc) {
+            if let Some(id) = self
+                .locs
+                .iter()
+                .position(|existing| existing.location == loc)
+            {
                 return id as u32;
             }
             let id = self.locs.len() as u32;
-            self.loc_root_bits.push(root_bit(loc.root));
-            self.locs.push(loc);
+            self.locs.push(InternedLocation {
+                root_bit: root_bit(loc.root),
+                location: loc,
+                hash: 0,
+            });
             if self.locs.len() > SMALL_LOC_LINEAR_LIMIT {
                 self.activate_location_table();
             }
@@ -320,9 +315,11 @@ impl LivePositionsScratch {
             Ok(existing_id) => existing_id,
             Err((hash, bucket_index)) => {
                 let id = self.locs.len() as u32;
-                self.loc_root_bits.push(root_bit(loc.root));
-                self.loc_hashes.push(hash);
-                self.locs.push(loc);
+                self.locs.push(InternedLocation {
+                    root_bit: root_bit(loc.root),
+                    location: loc,
+                    hash,
+                });
                 self.loc_buckets[bucket_index] = id;
                 id
             }
@@ -331,51 +328,52 @@ impl LivePositionsScratch {
 
     #[inline]
     fn push_occurrence(&mut self, position_index: u32, location_index: u32) -> u32 {
-        let occurrence_id = self.occ_pos.len() as u32;
-        self.occ_pos.push(position_index);
-        self.occ_loc.push(location_index);
-        self.pred_head.push(u32::MAX);
+        let occurrence_id = self.occurrences.len() as u32;
+        self.occurrences.push(OccurrenceSlot {
+            pos: position_index,
+            loc: location_index,
+            pred_head: u32::MAX,
+            observed: false,
+        });
         self.pending.push(occurrence_id);
         occurrence_id
     }
 
     #[inline]
     fn intern_occ(&mut self, position_index: u32, location_index: u32) -> u32 {
-        let Some(&first) = self.first_occurrence.get(position_index as usize) else {
-            return self.intern_additional_occurrence(position_index, location_index);
-        };
-        // reset clears occ_pos. A reused ID belonging to a different
+        let first = self.pos_slots[position_index as usize].first_occurrence;
+        // reset clears occurrences. A reused ID belonging to a different
         // position cannot match, so no per-walk table clear is necessary.
-        if self.occ_pos.get(first as usize) != Some(&position_index) {
-            let id = self.push_occurrence(position_index, location_index);
-            self.first_occurrence[position_index as usize] = id;
-            return id;
+        if let Some(existing) = self.occurrences.get(first as usize)
+            && existing.pos == position_index
+        {
+            if existing.loc == location_index {
+                return first;
+            }
+            return self.intern_additional_occurrence(position_index, location_index);
         }
-        if self.occ_loc[first as usize] == location_index {
-            return first;
-        }
-        self.intern_additional_occurrence(position_index, location_index)
+        let id = self.push_occurrence(position_index, location_index);
+        self.pos_slots[position_index as usize].first_occurrence = id;
+        id
     }
 
     fn intern_additional_occurrence(&mut self, position_index: u32, location_index: u32) -> u32 {
         let key = occ_key(position_index, location_index);
-        if self.occ_keys.is_empty() {
-            self.occ_keys = vec![OCC_EMPTY_KEY; OCC_INITIAL_CAPACITY];
-            self.occ_vals = vec![u32::MAX; OCC_INITIAL_CAPACITY];
-        } else if (self.occ_count + 1) * 2 > self.occ_keys.len() {
-            self.grow_occ_table(self.occ_keys.len() * 2);
+        if self.occ_table.is_empty() {
+            self.occ_table = vec![(OCC_EMPTY_KEY, u32::MAX); OCC_INITIAL_CAPACITY];
+        } else if (self.occ_count + 1) * 2 > self.occ_table.len() {
+            self.grow_occ_table(self.occ_table.len() * 2);
         }
-        let mask = self.occ_keys.len() - 1;
+        let mask = self.occ_table.len() - 1;
         let mut bucket_index = occ_hash(key, mask);
         loop {
-            let stored_key = self.occ_keys[bucket_index];
+            let (stored_key, stored_val) = self.occ_table[bucket_index];
             if stored_key == key {
-                return self.occ_vals[bucket_index];
+                return stored_val;
             }
             if stored_key == OCC_EMPTY_KEY {
                 let occurrence_id = self.push_occurrence(position_index, location_index);
-                self.occ_keys[bucket_index] = key;
-                self.occ_vals[bucket_index] = occurrence_id;
+                self.occ_table[bucket_index] = (key, occurrence_id);
                 self.occ_count += 1;
                 return occurrence_id;
             }
@@ -384,7 +382,7 @@ impl LivePositionsScratch {
     }
 
     fn mark_live(&mut self, pos_idx: u32) {
-        let slot = &mut self.live_pos_stamp[pos_idx as usize];
+        let slot = &mut self.pos_slots[pos_idx as usize].live_stamp;
         if *slot != self.stamp {
             *slot = self.stamp;
             self.touched_live_pos.push(pos_idx);
@@ -548,15 +546,13 @@ pub(super) fn location_live_positions_compact_indexed(
         }
         let birth_names = if !has_escape
             && let Some(birth_idx) = index.position_index(birth)
-            && scratch.live_pos_stamp[birth_idx as usize] == stamp
+            && scratch.pos_slots[birth_idx as usize].live_stamp == stamp
             && index.steps[birth_idx as usize].view_reborrow.is_some()
         {
             let mut set = FlatIdSet::new();
-            for (occ_id, (&pos_idx, &loc_idx)) in
-                scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
-            {
-                if pos_idx == birth_idx && scratch.observed[occ_id] {
-                    set.insert(scratch.locs[loc_idx as usize].clone());
+            for occ in &scratch.occurrences {
+                if occ.pos == birth_idx && occ.observed {
+                    set.insert(scratch.locs[occ.loc as usize].location.clone());
                 }
             }
             (!set.is_empty()).then_some(set)
@@ -614,15 +610,13 @@ fn location_live_positions_with_scratch(
         names = demanded_names(scratch, &index.positions);
     } else if !has_escape
         && let Some(birth_idx) = index.position_index(birth)
-        && scratch.live_pos_stamp[birth_idx as usize] == stamp
+        && scratch.pos_slots[birth_idx as usize].live_stamp == stamp
     {
-        for (occ_id, (&pos_idx, &loc_idx)) in
-            scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
-        {
-            if pos_idx == birth_idx && scratch.observed[occ_id] {
+        for occ in &scratch.occurrences {
+            if occ.pos == birth_idx && occ.observed {
                 names
                     .entry_or_default(birth)
-                    .insert(scratch.locs[loc_idx as usize].clone());
+                    .insert(scratch.locs[occ.loc as usize].location.clone());
             }
         }
     }
@@ -642,23 +636,20 @@ fn demanded_names(
     positions: &[DescriptorPosition],
 ) -> LocationsByPosition {
     debug_assert!(scratch.pending.is_empty());
-    for (id, &position_index) in scratch.occ_pos.iter().enumerate() {
-        if scratch.observed[id]
-            || scratch.escaped_pos_stamp[position_index as usize] == scratch.stamp
-        {
+    for (id, occ) in scratch.occurrences.iter().enumerate() {
+        if occ.observed || scratch.pos_slots[occ.pos as usize].escaped_stamp == scratch.stamp {
             scratch.pending.push(id as u32);
         }
     }
     scratch
         .pending
-        .sort_unstable_by_key(|&id| scratch.occ_pos[id as usize]);
+        .sort_unstable_by_key(|&id| scratch.occurrences[id as usize].pos);
     let mut names = LocationsByPosition::new();
     for id in scratch.pending.drain(..) {
-        let position_index = scratch.occ_pos[id as usize];
-        let loc = scratch.occ_loc[id as usize];
+        let occ = scratch.occurrences[id as usize];
         names
-            .entry_or_default(positions[position_index as usize])
-            .insert(scratch.locs[loc as usize].clone());
+            .entry_or_default(positions[occ.pos as usize])
+            .insert(scratch.locs[occ.loc as usize].location.clone());
     }
     names
 }
@@ -708,14 +699,15 @@ fn run_live_positions_with_scratch(
     }
 
     while let Some(occ_id) = scratch.pending.pop() {
-        let pos_idx = scratch.occ_pos[occ_id as usize];
-        let loc_idx = scratch.occ_loc[occ_id as usize];
+        let occ = scratch.occurrences[occ_id as usize];
+        let pos_idx = occ.pos;
+        let loc_idx = occ.loc;
         let position = index.positions[pos_idx as usize];
         let step = index.steps[pos_idx as usize];
         let masks = index.root_masks[pos_idx as usize];
-        let rbit = scratch.loc_root_bits[loc_idx as usize];
+        let rbit = scratch.locs[loc_idx as usize].root_bit;
         {
-            let name = &scratch.locs[loc_idx as usize];
+            let name = &scratch.locs[loc_idx as usize].location;
             if (masks.observed & rbit) != 0 && index.step_observes_location(pos_idx as usize, name)
             {
                 scratch.observations.push(occ_id);
@@ -737,7 +729,7 @@ fn run_live_positions_with_scratch(
         if (masks.derivations & rbit) != 0 {
             scratch.derived.clear();
             {
-                let name = &scratch.locs[loc_idx as usize];
+                let name = &scratch.locs[loc_idx as usize].location;
                 let derived = &mut scratch.derived;
                 index.step_for_each_deriv_from(pos_idx as usize, name, |source, result| {
                     if let Some(loc) = name.transported(source, result) {
@@ -762,27 +754,29 @@ fn run_live_positions_with_scratch(
                 for out_i in 0..out_count {
                     let out_loc = scratch.outputs[out_i];
                     if cutoff.is_some_and(|dead_tail_cutoff| {
-                        dead_tail_cutoff.stops_after(scratch.locs[out_loc as usize].root, position)
+                        dead_tail_cutoff
+                            .stops_after(scratch.locs[out_loc as usize].location.root, position)
                     }) {
                         continue;
                     }
                     let next_occ = scratch.intern_occ(target_idx, out_loc);
-                    let edge_idx = scratch.pred_src.len() as u32;
-                    scratch.pred_src.push(occ_id);
-                    scratch.pred_next.push(scratch.pred_head[next_occ as usize]);
-                    scratch.pred_head[next_occ as usize] = edge_idx;
+                    let edge_idx = scratch.pred_edges.len() as u32;
+                    let next_head = &mut scratch.occurrences[next_occ as usize].pred_head;
+                    scratch.pred_edges.push((occ_id, *next_head));
+                    *next_head = edge_idx;
                 }
                 continue;
             }
             for out_i in 0..out_count {
                 let out_loc = scratch.outputs[out_i];
                 if cutoff.is_some_and(|dead_tail_cutoff| {
-                    dead_tail_cutoff.stops_after(scratch.locs[out_loc as usize].root, position)
+                    dead_tail_cutoff
+                        .stops_after(scratch.locs[out_loc as usize].location.root, position)
                 }) {
                     continue;
                 }
                 let destinations: Vec<DescriptorLocation> = {
-                    let output = &scratch.locs[out_loc as usize];
+                    let output = &scratch.locs[out_loc as usize].location;
                     let mut destinations = if borrowed_authority {
                         edge.forward_authority(output)
                     } else {
@@ -799,41 +793,43 @@ fn run_live_positions_with_scratch(
                 for destination in destinations {
                     let dest_loc = scratch.intern_loc(destination);
                     let next_occ = scratch.intern_occ(target_idx, dest_loc);
-                    let edge_idx = scratch.pred_src.len() as u32;
-                    scratch.pred_src.push(occ_id);
-                    scratch.pred_next.push(scratch.pred_head[next_occ as usize]);
-                    scratch.pred_head[next_occ as usize] = edge_idx;
+                    let edge_idx = scratch.pred_edges.len() as u32;
+                    let next_head = &mut scratch.occurrences[next_occ as usize].pred_head;
+                    scratch.pred_edges.push((occ_id, *next_head));
+                    *next_head = edge_idx;
                 }
             }
         }
     }
 
-    scratch.observed.resize(scratch.occ_pos.len(), false);
     while let Some(occ_id) = scratch.observations.pop() {
-        if scratch.observed[occ_id as usize] {
+        let occ = &mut scratch.occurrences[occ_id as usize];
+        if occ.observed {
             continue;
         }
-        scratch.observed[occ_id as usize] = true;
-        let pos_idx = scratch.occ_pos[occ_id as usize];
+        occ.observed = true;
+        let pos_idx = occ.pos;
+        let mut edge_idx = occ.pred_head;
         scratch.mark_live(pos_idx);
-        let mut edge_idx = scratch.pred_head[occ_id as usize];
         while edge_idx != u32::MAX {
-            let source_occurrence = scratch.pred_src[edge_idx as usize];
-            if !scratch.observed[source_occurrence as usize] {
+            let (source_occurrence, next_edge) = scratch.pred_edges[edge_idx as usize];
+            if !scratch.occurrences[source_occurrence as usize].observed {
                 scratch.observations.push(source_occurrence);
             }
-            edge_idx = scratch.pred_next[edge_idx as usize];
+            edge_idx = next_edge;
         }
     }
     let has_escape = !scratch.escaped.is_empty();
     while let Some(pos_idx) = scratch.escaped.pop() {
-        if scratch.escaped_pos_stamp[pos_idx as usize] == stamp {
+        if scratch.pos_slots[pos_idx as usize].escaped_stamp == stamp {
             continue;
         }
-        scratch.escaped_pos_stamp[pos_idx as usize] = stamp;
+        scratch.pos_slots[pos_idx as usize].escaped_stamp = stamp;
         scratch.mark_live(pos_idx);
         for &target_idx in index.edge_targets_for(pos_idx as usize) {
-            if target_idx != u32::MAX && scratch.escaped_pos_stamp[target_idx as usize] != stamp {
+            if target_idx != u32::MAX
+                && scratch.pos_slots[target_idx as usize].escaped_stamp != stamp
+            {
                 scratch.escaped.push(target_idx);
             }
         }
@@ -860,10 +856,9 @@ fn occurrence_ids_match_first_visit_order_across_walks() {
         }
         assert!(
             scratch
-                .occ_pos
+                .occurrences
                 .iter()
-                .copied()
-                .zip(scratch.occ_loc.iter().copied())
+                .map(|occ| (occ.pos, occ.loc))
                 .eq(seen)
         );
         assert!(
@@ -871,9 +866,14 @@ fn occurrence_ids_match_first_visit_order_across_walks() {
                 .pending
                 .iter()
                 .copied()
-                .eq(0..scratch.occ_pos.len() as u32)
+                .eq(0..scratch.occurrences.len() as u32)
         );
-        assert_eq!(scratch.pred_head, vec![u32::MAX; scratch.occ_pos.len()]);
+        assert!(
+            scratch
+                .occurrences
+                .iter()
+                .all(|occ| occ.pred_head == u32::MAX)
+        );
     }
     scratch.reset(3);
     assert_eq!(scratch.intern_occ(1, 4), 0);
@@ -883,11 +883,11 @@ fn occurrence_ids_match_first_visit_order_across_walks() {
     assert_eq!(scratch.intern_occ(2, 4), 0);
     for _ in 0..2 {
         scratch.reset(SCRATCH_RETENTION_LIMIT + 1);
-        assert!(scratch.first_occurrence.is_empty());
         assert_eq!(scratch.intern_occ(7, 4), 0);
         assert_eq!(scratch.intern_occ(7, 5), 1);
         assert_eq!(scratch.intern_occ(7, 4), 0);
         scratch.release_oversized();
+        assert!(scratch.pos_slots.is_empty());
     }
 }
 
@@ -907,10 +907,9 @@ fn demanded_names_match_unordered_observed_and_escaped_occurrences() {
                 let pos = (step * 37 + shift) % 64;
                 let id = scratch.intern_occ(pos, loc);
                 let observed = (pos + root as u32).is_multiple_of(4);
-                assert_eq!(id as usize, scratch.observed.len());
-                scratch.observed.push(observed);
+                scratch.occurrences[id as usize].observed = observed;
                 if pos.is_multiple_of(5) {
-                    scratch.escaped_pos_stamp[pos as usize] = scratch.stamp;
+                    scratch.pos_slots[pos as usize].escaped_stamp = scratch.stamp;
                 }
                 if observed || pos.is_multiple_of(5) {
                     expected
