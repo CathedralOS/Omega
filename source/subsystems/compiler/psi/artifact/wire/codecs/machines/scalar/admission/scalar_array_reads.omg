@@ -121,7 +121,8 @@ machine storage_arguments(
             let input: |inputs|::Input = record_rows[row];
             // An address first taken on one arm must still name the
             // same frame after the join. Plan storage at the definition.
-            match input.array_extent == 0 && slot < block_rows.length && block_rows[slot].id != body.entry_block && |inputs|::writable(input.access)
+            let member_array: bool8 = |inputs|::projected_array(input);
+            match (member_array || (input.array_extent == 0 && |inputs|::writable(input.access))) && slot < block_rows.length && block_rows[slot].id != body.entry_block
                     && input.place >(body.layout.parameters.span.count as u64) && input.place <= definitions.storage.length {
                 true -> {
                     definitions.storage[input.place - 1] = true;
@@ -129,7 +130,7 @@ machine storage_arguments(
                 false -> {}
             };
             let projected: bool8 = input.projection.position != 0 && input.place > 0 && input.place <= body.layout.array_elements.length && body.layout.array_elements[input.place - 1].tag != 0;
-            transition (input.array_extent == 0 && !projected) || array_use(block_rows, body, definitions, slot, input.place, true) {
+            transition ((member_array || input.array_extent == 0) && !projected) || array_use(block_rows, body, definitions, slot, input.place, true) {
                 true -> storage_arguments(table, block_rows, record_rows, body, definitions, slot, row + 1, remaining - 1),
                 false -> false
             }
@@ -213,7 +214,7 @@ machine array_rows(
     }
 }
 
-machine latest_view_measurement(
+public machine latest_view_measurement(
     ops: @[|scalar|::ScalarOperation],
     first_op: u64,
     cursor: u64,
@@ -258,7 +259,7 @@ public machine check_array_reads(
             let args: |inputs|::Span = operation.record_arguments;
             // A local whose address is taken on only one branch still
             // needs its storage established before the split.
-            let takes_address: bool8 = (|scalar|::direct_call(operation.kind) || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE) && args.count != 0;
+            let takes_address: bool8 = (|scalar|::invocation(operation.kind) || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE) && args.count != 0;
             let measure: bool8 = operation.kind == |scalar|::INTEGER_CONSTANT && place != 0;
             let observation: bool8 = |scalar|::storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length
                 && body.layout.array_elements[place - 1].tag != 0;
@@ -271,7 +272,8 @@ public machine check_array_reads(
             let view_replace: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && runtime.value != 0 && runtime.extent == 0;
             let array_replace: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && runtime.value != 0 && runtime.extent != 0;
             let array_write: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-            let field_store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+            let field_store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
+                && runtime.value == 0);
             let predicate: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE;
             let byte_equal: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL;
             let read: bool8 = slice || view || view_write || view_copy || array_copy || view_replace || array_replace || measure || observation

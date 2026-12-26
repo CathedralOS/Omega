@@ -675,6 +675,9 @@ public machine decode_scalar_qualifications(
                             true -> {
                                 rows.domains[rows.domain_count] = |cat_root|::IntegerDomain {
                                     id: domain_id.value,
+                                    semantic_domain: semantic_domain_id.value,
+                                    primitive_domain: 0,
+                                    primitive_storage: 0,
                                     identity: domain_ident.value,
                                     carrier: carrier.value
                                 };

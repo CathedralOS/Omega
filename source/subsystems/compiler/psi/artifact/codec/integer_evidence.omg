@@ -1,6 +1,7 @@
 // Fixed-integer evidence. Encode the selected proof against the
 // whole reconstructed goal, including alternatives the proof did not use.
 use {psi_artifact_wire}/verification/proof_system.omg;
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as domains;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
@@ -193,13 +194,7 @@ machine scalar_leaf(
                 }
             );
             word(writer, (value & 18446744073709551615i128) as u64);
-            word(
-                writer,
-                match value < 0 {
-                    true -> 18446744073709551615u64,
-                    false -> 0
-                }
-            );
+            word(writer, ((value >> 64i128) & 18446744073709551615i128) as u64);
         },
         false -> {}
     };
@@ -556,6 +551,99 @@ machine unsigned_maximum(
     }
 }
 
+// Goal comparison consumes wire literals, independently of the range
+// arithmetic available to the proof producer. Mathematical literals carry
+// a sign and two magnitude words. An unsigned maximum can use all 128 bits.
+machine received_arithmetic(
+    writer: @mutable Payload,
+    result: |scalar|::ScalarType,
+    right: |scalar|::ScalarType,
+    operation: u8,
+    shape: u8
+) -> bool8 {
+    transition {
+        shape == |goal|::PROP_ERR || result.width == 0 || result.width > 128 -> false,
+        _ -> {
+            let magnitude: u16 = match result.signed {
+                true -> result.width -| 1,
+                false -> result.width
+            };
+            let lower: i128 = match result.signed {
+                true -> signed_minimum(result.width),
+                false -> 0
+            };
+            arithmetic_goal(
+                writer,
+                Arithmetic {
+                    shape: shape,
+                    op: operation,
+                    right_type: right,
+                    unsigned_limit_width: magnitude,
+                    bounds: |goal|::FixedBounds { minimum: lower, .. },
+                    ..
+                }
+            );
+            writer.cursor.ok
+        }
+    }
+}
+
+machine signed_minimum(
+    width: u16
+) -> i128
+    requires width > 0 && width <= 128 {
+    let exponent: u64 = (width as u64) - 1;
+    match exponent < 64 {
+        true -> 0i128 -% ((1u64 << exponent) as i128),
+        false -> (0i128 -% ((1u64 << (exponent - 64)) as i128)) *% 18446744073709551616i128
+    }
+}
+
+// Exact signed division excludes MIN / -1. Reconstruct the original
+// three alternatives in wire order, including the full MIN + 1 literal.
+machine received_division(
+    result: |scalar|::ScalarType,
+    operation: u8
+) -> |goal|::DivisionGoal {
+    let meta: |goal|::IntegerTypeMeta = fixed_type(result);
+    let invalid: |goal|::DivisionGoal = |goal|::DivisionGoal { .. };
+    transition {
+        result.width <= 64 -> division(meta, operation),
+        result.width > 128 || operation < |wire|::OP_EXACT_INTEGER_DIVIDE || operation > |wire|::OP_SATURATING_INTEGER_REMAINDER -> invalid,
+        _ -> {
+            let shape: u8 = match operation == |wire|::OP_EXACT_INTEGER_DIVIDE || operation == |wire|::OP_EXACT_INTEGER_REMAINDER {
+                true -> |goal|::exact_division_defined_goal_shape(meta),
+                false -> |goal|::nonzero_divisor_goal_shape(meta)
+            };
+            let positive: |goal|::ScalarClause = |goal|::ScalarClause { first: |goal|::ScalarBound { limit: 1,.. }, .. };
+            let negative: |goal|::ScalarBound = |goal|::ScalarBound { upper: true, limit: -1, .. };
+            match shape {
+                |goal|::PROP_LOWER_ONLY -> |goal|::DivisionGoal { alternatives: 1, first: positive, .. },
+                |goal|::PROP_SIGNED_NONZERO_DISJ ->
+                    |goal|::DivisionGoal {
+                        alternatives: 2,
+                        first: |goal|::ScalarClause { first: negative, .. },
+                        positive: positive,
+                        ..
+                    },
+                |goal|::PROP_SIGNED_DIV_THREE_WAY ->
+                    |goal|::DivisionGoal {
+                        alternatives: 3,
+                        first: |goal|::ScalarClause { first: |goal|::ScalarBound { upper: true, limit: -2,.. }, .. },
+                        positive: positive,
+                        exceptional: |goal|::ScalarClause {
+                            first: negative,
+                            second: |goal|::ScalarBound { left: true, limit: signed_minimum(result.width) +% 1, .. },
+                            pair: true
+                        },
+                        ..
+                    },
+                _ -> invalid
+            }
+        }
+    }
+}
+
 // A reader checks the canonical question independently of the producer's
 // chosen witnesses. In particular a proof may use different hypotheses.
 public machine encode_goal(
@@ -575,17 +663,9 @@ public machine encode_goal(
         scalar_type.is_address || source.is_address || site.first.sign == |places|::INT_WIRE_ADDRESS -> address_goal(writer, site, scalar_type, source),
         scalar_type.tag != |places|::SCALAR_INTEGER || source.tag != |places|::SCALAR_INTEGER -> false,
         site.operation == |wire|::OP_INTEGER_EXACT_CAST -> {
-            let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(meta);
-            let input: |goal|::IntegerTypeMeta = fixed_type(source);
-            let shape: u8 = |goal|::exact_cast_goal_shape(input, meta);
-            transition bounds.valid && |goal|::fixed_bounds(input).valid && shape != |goal|::PROP_ERR {
-                false -> false,
-                true -> {
-                    writer.carrier = source;
-                    arithmetic_goal(writer, Arithmetic { shape: shape, bounds: bounds,.. });
-                    writer.cursor.ok
-                }
-            }
+            let shape: u8 = |goal|::exact_cast_goal_shape(fixed_type(source), meta);
+            writer.carrier = source;
+            source.width > 0 && source.width <= 128 && received_arithmetic(writer, scalar_type, source, 0, shape)
         },
         site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT || site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
             let goal_question: RangeGoal = shift_range(site.operation, scalar_type, source);
@@ -598,19 +678,10 @@ public machine encode_goal(
                 }
             }
         },
-        operation_kind != 0 -> {
-            let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(meta);
-            let shape: u8 = arithmetic_shape(meta, operation_kind, site.left == site.right);
-            transition bounds.valid && shape != |goal|::PROP_ERR {
-                false -> false,
-                true -> {
-                    arithmetic_goal(writer, Arithmetic { shape: shape, op: operation_kind, bounds: bounds, right_type: scalar_type,.. });
-                    writer.cursor.ok
-                }
-            }
-        },
+        operation_kind != 0 ->
+            received_arithmetic(writer, scalar_type, scalar_type, operation_kind, arithmetic_shape(meta, operation_kind, site.left == site.right)),
         _ -> {
-            let goal_question: |goal|::DivisionGoal = division(meta, site.operation);
+            let goal_question: |goal|::DivisionGoal = received_division(scalar_type, site.operation);
             transition goal_question.alternatives > 0 {
                 false -> false,
                 true -> {
@@ -784,7 +855,7 @@ machine literal(
         }
     );
     word(writer, (magnitude & 18446744073709551615i128) as u64);
-    word(writer, 0);
+    word(writer, ((magnitude >> 64i128) & 18446744073709551615i128) as u64);
 }
 
 machine operand(
@@ -1468,6 +1539,38 @@ machine index_range(
     transition {
         shape == |goal|::PROP_ERR || scalar_type.tag != |places|::SCALAR_INTEGER || extent == 0 -> RangeGoal { .. },
         _ -> scalar_range(shape, extent as i128, true)
+    }
+}
+
+// A restricted byte store owes both inclusive endpoints. Rust orders
+// the value-first comparison before the literal-first comparison.
+public machine encode_receiving_goal(
+    writer: @mutable Payload,
+    value: u64,
+    predicates: u8
+) -> bool8 {
+    let ascii: bool8 = (predicates & |domains|::BYTE_PREDICATE_ASCII_ONLY) != 0;
+    let nonzero: bool8 = (predicates & |domains|::BYTE_PREDICATE_NO_NUL) != 0;
+    let selected: u8 = |domains|::BYTE_PREDICATE_ASCII_ONLY | |domains|::BYTE_PREDICATE_NO_NUL;
+    writer.cursor = |bytes|::WriteResult { .. };
+    transition {
+        value == 0 || predicates == 0 || (predicates & selected) != predicates -> false,
+        _ -> {
+            let upper: i128 = match ascii {
+                true -> 127,
+                false -> 255
+            };
+            mutable bounds: RangeGoal = scalar_range(|goal|::PROP_BOTH_BOUNDS, upper, false);
+            bounds.second.limit = match nonzero {
+                true -> 1,
+                false -> 0
+            };
+            writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+            writer.carrier = |scalar|::unsigned_type(8);
+            writer.right = value;
+            range_question(writer, bounds);
+            writer.cursor.ok
+        }
     }
 }
 

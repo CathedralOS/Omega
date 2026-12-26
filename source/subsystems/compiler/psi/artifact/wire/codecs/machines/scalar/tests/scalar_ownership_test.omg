@@ -353,9 +353,92 @@ public machine test_structural_case_resolves_named_payloads_and_refines_each_edg
         mutable cursor_position: |cursor|::Cursor;
         table.count = 0;
         table.used = 0;
-        let dispatch: |cases|::Dispatch = |cases|::read(bytes, @mutable cursor_position, @mutable locals, table);
-        dispatch.count == 2 && cursor_position.offset == bytes.length && |cases|::has_target(table, dispatch, 3) && !|cases|::has_target(table, dispatch, 4)
-            && |homes|::enter_branch(@mutable locals, 2) && locals.excluded == 1 && |homes|::enter_branch(@mutable locals, 3) && locals.excluded == 2
+        mutable case_offset: u64;
+        let dispatch: |cases|::Dispatch = |cases|::read(bytes, @mutable cursor_position, @mutable locals, table, @mutable case_offset);
+        dispatch.count == 2 && case_offset == 0 && cursor_position.offset == bytes.length && |cases|::has_target(table, dispatch, 3) && !|cases|::has_target(
+            table,
+            dispatch,
+            4
+        ) && |homes|::enter_branch(@mutable locals, 2) && locals.excluded == 1 && |homes|::enter_branch(@mutable locals, 3) && locals.excluded == 2
+    }
+}
+
+public machine test_nested_case_keeps_the_discriminant_and_payload_in_the_same_place()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 103];
+    bytes[0] = 16;
+    bytes[1] = 1;
+    bytes[9] = 1;
+    bytes[13] = |places|::SEG_FIELD;
+    bytes[14] = 14;
+    bytes[18] = 2;
+    bytes[22] = 4;
+    bytes[30] = 2;
+    bytes[38] = 9;
+    bytes[46] = 1;
+    bytes[50] = 12;
+    bytes[66] = 5;
+    bytes[74] = 3;
+    bytes[82] = 7;
+    |fixtures|::require_true(selected(@bytes[..]));
+    bytes[14] = 15;
+    |fixtures|::require_true(!selected(@bytes[..]));
+    bytes[14] = 14;
+    bytes[50] = 13;
+    |fixtures|::require_true(!selected(@bytes[..]));
+
+    machine selected(
+        bytes: @[u8]
+    ) -> bool8 {
+        mutable locals: |homes|::Locals;
+        locals.count = 1;
+        locals.case_count = 2;
+        locals.slots[0] = |homes|::Place {
+            live: true,
+            storage: 1,
+            first: 8,
+            count: 302,
+            nested_case_mask: 3,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        };
+        locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+        locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, place_start: 309, count: 1, width: 1, .. };
+        locals.member_count = 2;
+        locals.members[0] = |homes|::Member {
+            identity: 14,
+            id: 11,
+            first: 308,
+            width: 2,
+            next: 2,
+            nested: true,
+            storage: 2,
+            case_count: 2,
+            ..
+        };
+        locals.first_member[309] = 1;
+        locals.members[1] = |homes|::Member { id: 12, identity: 15, first: 309, width: 1, next: 2, .. };
+        locals.copies = |sets|::single(1);
+        mutable position: |cursor|::Cursor;
+        mutable table: |cases|::Table;
+        mutable offset: u64;
+        let dispatch: |cases|::Dispatch = |cases|::read(bytes, @mutable position, @mutable locals, @mutable table, @mutable offset);
+        mutable projection: |places|::StructuralPathList;
+        projection.len = 2;
+        projection.segments[0].tag = |places|::SEG_FIELD;
+        projection.segments[0].field_index = 14;
+        projection.segments[1].tag = |places|::SEG_CASE;
+        projection.segments[1].u64_a = 9;
+        mutable path: |homes|::FieldPath;
+        |homes|::operand_field_path(@projection, @mutable path) == 0 && dispatch.count == 2 && position.offset == bytes.length && offset == 300
+            && table.used == 1 && table.fields[0] == 301 && |homes|::enter_branch(@mutable locals, 2) && locals.excluded == 1 && |homes|::field_position(
+            @locals,
+            1,
+            @path,
+            15,
+            true
+        ) == 301 && |homes|::enter_branch(@mutable locals, 3) && locals.excluded == 2 && |homes|::field_position(@locals, 1, @path, 15, true) == locals.scalars.length
     }
 }
 
@@ -474,12 +557,36 @@ public machine test_block_arrivals_agree_on_the_live_affine_root()
     |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 900, |sets|::single(1)));
     |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 800, |sets|::PlaceSet { .. }));
     locals.closed = true;
+    locals.ordered = false;
     |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 900));
     |fixtures|::require_true(!|homes|::readable_record(@locals, 1));
     |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 800));
     |fixtures|::require_true(|homes|::readable_record(@locals, 1));
     |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 800, |sets|::single(1)));
     |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 700, |sets|::single(2)));
+    locals.slots[0].producer = 1;
+    |fixtures|::require_true(|homes|::writable_after_split(@locals, 1));
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 900));
+    |fixtures|::require_true(!|homes|::writable_after_split(@locals, 1));
+
+    // An out-of-order block may depend on a copyable machine input.
+    // No edge may have retired the input before reaching that block.
+    locals.count = 2;
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.input_copies = |sets|::single(2);
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 500));
+    |fixtures|::require_true(locals.pending_arrivals == 1 && |homes|::readable_record(@locals, 2) && !|homes|::writable_after_split(@locals, 2));
+    locals.copies = |sets|::PlaceSet { .. };
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 500, |sets|::PlaceSet { .. }) && locals.pending_arrivals == 1);
+    locals.copies = |sets|::single(2);
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 500, |sets|::PlaceSet { .. }) && locals.pending_arrivals == 0);
+    locals.copies = |sets|::PlaceSet { .. };
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 500, |sets|::PlaceSet { .. }));
 }
 
 public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
@@ -523,6 +630,19 @@ public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
     |fixtures|::require_true(!|homes|::cleanup(actions, @mutable cursor_position, @mutable locals, 1, true).ok);
     |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 3));
     |fixtures|::require_true(|homes|::live_sum(@locals, 1) && |homes|::array_index(@locals, 2, 3));
+
+    // The temporary also dies after an ordinary last read. A borrow
+    // forwarded to a successor keeps the original storage alive.
+    locals.retire = |sets|::PlaceSet { .. };
+    locals.slots[1].producer = 9;
+    let loans: [|inputs|::Input; 1] = [|inputs|::Input { place: 2, access: |tags|::ACCESS_SHARED_BORROW,.. }];
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup_with_loans(actions, @mutable cursor_position, @mutable locals, 1, true, @loans[..]).ok);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|homes|::cleanup(actions, @mutable cursor_position, @mutable locals, 1, true).ok);
+    |fixtures|::require_true(!|homes|::array_index(@locals, 2, 3));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable cursor_position, @mutable locals, 1, true).ok);
 }
 
 public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
@@ -1285,7 +1405,7 @@ public machine test_copy_member_local_affine_sum_and_pass_record_element_twins()
     |fixtures|::require_true(|homes|::copy_member(@locals, 1u64, @path).storage == 0);
     locals.roots = |sets|::single(1);
 
-    // Positive: 1D fixed record array element (extent != 0, record_element != 0) can pass by shared borrow.
+    // A record array needs both the element's storage and its width.
     locals.slots[0] = |homes|::Place {
         live: true,
         first: 0,
@@ -1296,6 +1416,8 @@ public machine test_copy_member_local_affine_sum_and_pass_record_element_twins()
         multiplicity: |tags|::MULTIPLICITY_AFFINE,
         ..
     };
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
+    locals.slots[0].fields_per_element = 1;
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
     // Negative twin: non-record-element extent array (rank == 0, record_element == 0) remains refused.
     locals.slots[0].record_element = 0;
@@ -1631,10 +1753,22 @@ public machine test_immutable_local_view_branch_and_sibling_release_twins()
     locals.slots[1].view_mutable = true;
     |fixtures|::require_true(!|homes|::only_shared_immutable_views(@locals));
 
-    // Negative twin 2: immutable view over a writable parameter fails only_shared_immutable_views.
+    |fixtures|::require_true(!|homes|::straight_view_loans(@locals));
+
+    // An immutable view of a writable parameter can cross a straight
+    // jump only while its backing stays readable and its loan stays open.
     locals.slots[1].view_mutable = false;
     locals.writable_parameters = |sets|::single(1);
     |fixtures|::require_true(!|homes|::only_shared_immutable_views(@locals));
+    |fixtures|::require_true(!|homes|::straight_view_loans(@locals));
+    locals.readable_parameters = |sets|::single(1);
+    |fixtures|::require_true(|homes|::straight_view_loans(@locals));
+    |fixtures|::require_true(!|homes|::only_shared_immutable_views(@locals));
+    |fixtures|::require_true(|homes|::open_view_aliases(@locals, 1, false));
+    locals.closed = true;
+    |fixtures|::require_true(!|homes|::straight_view_loans(@locals));
+    locals.closed = false;
+    locals.readable_parameters = |sets|::PlaceSet { .. };
     locals.writable_parameters = |sets|::PlaceSet { .. };
 
     // Positive twin: closed immutable view after branch can be released across sibling branches.

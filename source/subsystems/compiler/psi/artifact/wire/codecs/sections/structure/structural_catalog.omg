@@ -1,5 +1,6 @@
 // The structural type list immediately follows named declarations. Index
 // immutable rows without admitting the graph or discharging any obligations.
+use codecs/sections/structure/structural_domain_catalog.omg as byte_rules;
 use codecs/values/semantic_prefix.omg as prefix;
 use {wire}/record_views.omg as views;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
@@ -27,6 +28,8 @@ public data StructuralRow [copy] {
     // Arrays and views without an access qualifier have zero access.
     target_type: u64;
     target_access: u8;
+    // A whole-array byte predicate never qualifies individual scalar loads.
+    byte_domains: |byte_rules|::ByteDomains;
     // Nonzero storage_start locates the parallel field storage list.
     byte_size: u64;
     byte_alignment: u64;
@@ -523,6 +526,7 @@ machine read_row(
             row.clause_count = 0;
             row.target_type = 0;
             row.target_access = 0;
+            row.byte_domains = |byte_rules|::ByteDomains { .. };
             row.byte_size = 0;
             row.byte_alignment = 0;
             row.storage_start = 0;

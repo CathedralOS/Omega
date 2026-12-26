@@ -2,6 +2,7 @@
 // prefixes, and restore those same indices when checking a call or lowering
 // one machine. A scalar-only program has no places, fields or domains.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar/admission/scalar_crash_guards.omg as guards;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/layout/native_record_places.omg as homes;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
@@ -15,6 +16,8 @@ use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_intervals.omg as rang
 // Mirror the checked body, replacing only its three variable-length tables.
 // Exhaustive constructors make changes to either representation visible here.
 public data Body [copy] {
+    // Used only when linking calls in this body.
+    parameter_facts: Clauses;
     semantic_declaration: u32;
     contract: [u8; 32];
     has_services: bool8;
@@ -33,6 +36,7 @@ public data Body [copy] {
     has_trapping_integer: bool8;
     has_safety_obligations: bool8;
     has_data_obligations: bool8;
+    has_indexed_transfer: bool8;
     has_runtime_arrival: bool8;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
     has_empty_write_frame: bool8;
@@ -86,6 +90,7 @@ public machine compact_body(
     exits: Clauses
 ) -> Body {
     Body {
+        parameter_facts: Clauses { .. },
         semantic_declaration: body.semantic_declaration,
         contract: body.contract,
         has_services: body.has_services,
@@ -104,6 +109,7 @@ public machine compact_body(
         has_trapping_integer: body.has_trapping_integer,
         has_safety_obligations: body.has_safety_obligations,
         has_data_obligations: body.has_data_obligations,
+        has_indexed_transfer: body.has_indexed_transfer,
         has_runtime_arrival: body.has_runtime_arrival,
         has_empty_write_frame: body.has_empty_write_frame,
         frame: body.frame,
@@ -169,6 +175,7 @@ public machine expand_body_meta_into(
     out.has_trapping_integer = body.has_trapping_integer;
     out.has_safety_obligations = body.has_safety_obligations;
     out.has_data_obligations = body.has_data_obligations;
+    out.has_indexed_transfer = body.has_indexed_transfer;
     out.has_runtime_arrival = body.has_runtime_arrival;
     out.has_empty_write_frame = body.has_empty_write_frame;
     out.frame = body.frame;
@@ -243,6 +250,7 @@ public machine expand_body(
         has_trapping_integer: body.has_trapping_integer,
         has_safety_obligations: body.has_safety_obligations,
         has_data_obligations: body.has_data_obligations,
+        has_indexed_transfer: body.has_indexed_transfer,
         has_runtime_arrival: body.has_runtime_arrival,
         has_empty_write_frame: body.has_empty_write_frame,
         frame: body.frame,
@@ -308,15 +316,21 @@ public data Place [copy] {
 }
 
 public data Field [copy] {
+    discriminant: bool8;
+    in_write_frame: bool8;
     case_id: u64;
     ty: |scalar|::ScalarType;
     key_element: u64;
-    key_first_segment: u32;
+    record_element: u64;
+    record_depth: u64;
+    byte_predicates: u8;
+    key_first_segment: u64;
     source: u16;
     key_depth: u8;
 }
 
 public data DomainRow [copy] {
+    element_width: u64;
     zero_case: u64;
     clause_start: u32;
     clause_end: u32;
@@ -328,7 +342,17 @@ public data DomainRow [copy] {
 // Cursor record for caller-supplied retained layout and clause backing slices.
 // Backing storage lives in growable `DynamicBuffer<T>` pools in hosted drivers,
 // eliminating fixed-capacity array limits inside `ScalarProgram`.
+public data Shortage [copy] {
+    case None;
+    case Places;
+    case Fields;
+    case Segments;
+    case Domains;
+    case Clauses;
+}
+
 public data Tables [copy] {
+    shortage: Shortage;
     place_count: u64;
     field_count: u64;
     key_segment_count: u64;
@@ -339,6 +363,7 @@ public data Tables [copy] {
 public machine reset(
     tables: @mutable Tables
 ) {
+    tables.shortage = Shortage::None;
     tables.place_count = 0u64;
     tables.field_count = 0u64;
     tables.key_segment_count = 0u64;
@@ -388,22 +413,28 @@ machine count_field_key_segments(
     layout: @|scalar|::FieldLayout,
     index: u64,
     count: u64,
-    budget: u64,
     used: u64
-) -> bool8
-    requires index <= count && count <= layout.field_keys.length && used <= budget
+) -> u64
+    requires index <= count && count <= layout.field_keys.length
     terminates by count - index {
     transition index == count {
-        true -> true,
+        true -> used,
         false -> {
             let depth: u64 = layout.field_keys[index].depth;
-            let max_depth: u64 = layout.field_keys[index].ids.length;
-            transition depth > max_depth || depth > 255u64 || depth > budget - used {
-                true -> false,
-                false -> count_field_key_segments(layout, index + 1u64, count, budget, used + depth)
+            transition depth > layout.field_keys[index].ids.length || depth > 255u64 {
+                true -> 18446744073709551615u64,
+                false -> count_field_key_segments(layout, index + 1, count, used +| depth)
             }
         }
     }
+}
+
+machine insufficient(
+    tables: @mutable Tables,
+    shortage: Shortage
+) -> bool8 {
+    tables.shortage = shortage;
+    false
 }
 
 public machine retain(
@@ -415,15 +446,20 @@ public machine retain(
     layout: @|scalar|::FieldLayout,
     span: @mutable Span
 ) -> bool8 {
+    tables.shortage = Shortage::None;
+    let segments: u64 = match layout.field_count <= layout.field_keys.length {
+        true -> count_field_key_segments(layout, 0, layout.field_count, 0),
+        false -> 18446744073709551615u64
+    };
     transition {
-        layout.place_count > layout.first.length || tables.place_count > places.length || layout.place_count > places.length - tables.place_count -> false,
-        layout.field_count > layout.fields.length || tables.field_count > fields.length || layout.field_count > fields.length - tables.field_count -> false,
-        tables.key_segment_count > key_segments.length -> false,
-        layout.domains.count > layout.domains.rows.length || tables.domain_count > domains.length || layout.domains.count > domains.length - tables.domain_count ->
+        layout.place_count > layout.first.length || layout.field_count > layout.fields.length || layout.domains.count > layout.domains.rows.length -> false,
+        segments == 18446744073709551615u64 || !places_fit_compact(layout, layout.place_count) || !domains_fit_compact(layout, layout.domains.count) -> false,
+        tables.place_count > places.length || tables.field_count > fields.length || tables.key_segment_count > key_segments.length || tables.domain_count > domains.length ->
             false,
-        !places_fit_compact(layout, layout.place_count) -> false,
-        !domains_fit_compact(layout, layout.domains.count) -> false,
-        !count_field_key_segments(layout, 0u64, layout.field_count, key_segments.length - tables.key_segment_count, 0u64) -> false,
+        layout.place_count > places.length - tables.place_count -> insufficient(tables, Shortage::Places),
+        layout.field_count > fields.length - tables.field_count -> insufficient(tables, Shortage::Fields),
+        segments > key_segments.length - tables.key_segment_count -> insufficient(tables, Shortage::Segments),
+        layout.domains.count > domains.length - tables.domain_count -> insufficient(tables, Shortage::Domains),
         _ -> {
             let place_start: u64 = tables.place_count;
             let field_start: u64 = tables.field_count;
@@ -575,16 +611,17 @@ machine store_fields(
                 false -> 0u64
             };
             let packed_depth: u8 = depth as u8;
-            let packed_seg: u32 = match seg_cursor <= 4294967295u64 {
-                true -> seg_cursor as u32,
-                false -> 0u32
-            };
             copy_segments_in(key_segments, seg_cursor, @key.ids[..], 0u64, depth);
             rows[index].ty = layout.fields[index];
             rows[index].case_id = layout.field_cases[index];
             rows[index].source = layout.element_sources[index];
             rows[index].key_element = key.element;
-            rows[index].key_first_segment = packed_seg;
+            rows[index].discriminant = key.discriminant;
+            rows[index].record_element = key.record_element;
+            rows[index].record_depth = key.record_depth;
+            rows[index].byte_predicates = key.byte_predicates;
+            rows[index].in_write_frame = key.in_write_frame;
+            rows[index].key_first_segment = seg_cursor;
             rows[index].key_depth = packed_depth;
             store_fields(rows, key_segments, seg_cursor + depth, layout, index + 1u64, count)
         }
@@ -602,9 +639,10 @@ machine fields_keys_valid(
         true -> true,
         false -> {
             let index: u64 = left - 1u64;
-            let first: u64 = rows[index].key_first_segment as u64;
+            let first: u64 = rows[index].key_first_segment;
             let depth: u64 = rows[index].key_depth as u64;
-            transition depth > 16u64 || first > segment_count || depth > segment_count - first {
+            let key: |homes|::FieldKey = |homes|::FieldKey { .. };
+            transition depth > key.ids.length || first > segment_count || depth > segment_count - first {
                 true -> false,
                 false -> fields_keys_valid(rows, segment_count, index)
             }
@@ -646,12 +684,17 @@ machine load_fields(
         false -> {
             let index: u64 = left - 1u64;
             let row: Field = rows[index];
-            let first: u64 = row.key_first_segment as u64;
+            let first: u64 = row.key_first_segment;
             let depth: u64 = row.key_depth as u64;
             layout.fields[index] = row.ty;
             layout.element_sources[index] = row.source;
             layout.field_cases[index] = row.case_id;
+            layout.field_keys[index].discriminant = row.discriminant;
             layout.field_keys[index].element = row.key_element;
+            layout.field_keys[index].record_element = row.record_element;
+            layout.field_keys[index].record_depth = row.record_depth;
+            layout.field_keys[index].byte_predicates = row.byte_predicates;
+            layout.field_keys[index].in_write_frame = row.in_write_frame;
             layout.field_keys[index].depth = depth;
             match depth <= layout.field_keys[index].ids.length && first <= key_segments.length && depth <= key_segments.length - first {
                 true -> {
@@ -680,6 +723,7 @@ machine store_domains(
                     && dom.clauses.end <= 4294967295u64 {
                 true ->
                     DomainRow {
+                        element_width: dom.element_width,
                         zero_case: dom.zero_case,
                         clause_start: dom.clauses.start as u32,
                         clause_end: dom.clauses.end as u32,
@@ -688,6 +732,7 @@ machine store_domains(
                         prefix: dom.prefix as u16
                     },
                 false -> DomainRow {
+                        element_width: 0,
                         zero_case: 0u64,
                         clause_start: 0u32,
                         clause_end: 0u32,
@@ -714,6 +759,7 @@ machine load_domains(
             let index: u64 = left - 1u64;
             let row: DomainRow = rows[index];
             layout.domains.rows[index] = |homes|::Domain {
+                element_width: row.element_width,
                 first: row.first as u64,
                 count: row.count as u64,
                 prefix: row.prefix as u64,
@@ -725,16 +771,100 @@ machine load_domains(
     }
 }
 
-public machine retain_clauses(
+// Share the growable clause buffer, with disjoint spans for the
+// published entry contract and facts private to this body.
+public machine retain_parameter_facts(
+    tables: @mutable Tables,
+    clauses: @mutable [|conditions|::Comparison],
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    locals: @|homes|::Locals,
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    span: @mutable Clauses
+) -> bool8 {
+    tables.shortage = Shortage::None;
+    let first: u64 = tables.clause_count;
+    mutable count: u64;
+    let base: u64 = body.first_block;
+    let length: u64 = body.block_count;
+    transition {
+        first > clauses.length || start == 0 || end <= start || end > bytes.length -> false,
+        base > blocks.length || length > blocks.length - base -> false,
+        !|guards|::collect_parameter_facts(@bytes[start..end], locals, @blocks[base..base + length], parameters, @mutable clauses[first..], @mutable count, length) ->
+            false,
+        count > clauses.length - first -> insufficient(tables, Shortage::Clauses),
+        _ -> {
+            span.first = first;
+            span.count = count;
+            tables.clause_count = first + count;
+            true
+        }
+    }
+}
+
+// Large contracts are decoded directly into the unused suffix. Report
+// its shortage before interpreting a failed decode as a malformed body.
+public machine entry_space(
+    tables: @mutable Tables,
+    capacity: u64,
+    input: @|conditions|::Conditions
+) -> bool8 {
+    let start: u64 = tables.clause_count;
+    transition start <= capacity && input.count <= input.rows.length {
+        false -> false,
+        true -> (input.count <= capacity - start && input.additional <= capacity - start - input.count) || insufficient(tables, Shortage::Clauses)
+    }
+}
+
+public machine retain_entry(
     tables: @mutable Tables,
     clauses: @mutable [|conditions|::Comparison],
     input: @|conditions|::Conditions,
     span: @mutable Clauses
 ) -> bool8 {
     let first: u64 = tables.clause_count;
+    let count: u64 = input.count +| input.additional;
+    transition {
+        input.additional == 0 -> retain_clauses(tables, clauses, input, span),
+        input.count != input.rows.length || count -| input.count != input.additional || first > clauses.length || count > clauses.length - first -> false,
+        _ -> {
+            span.first = first;
+            span.count = count;
+            tables.clause_count = first +| count;
+            true
+        }
+    }
+}
+
+public machine restore_entry(
+    tables: @Tables,
+    clauses: @[|conditions|::Comparison],
+    span: Clauses,
+    output: @mutable |conditions|::Conditions
+) -> bool8 {
+    let first: u64 = span.first;
+    let count: u64 = span.count;
+    tables.clause_count <= clauses.length && first <= tables.clause_count && count <= tables.clause_count - first && |conditions|::load_prefix(
+        @clauses[first..first + count],
+        output
+    )
+}
+
+public machine retain_clauses(
+    tables: @mutable Tables,
+    clauses: @mutable [|conditions|::Comparison],
+    input: @|conditions|::Conditions,
+    span: @mutable Clauses
+) -> bool8 {
+    tables.shortage = Shortage::None;
+    let first: u64 = tables.clause_count;
     let count: u64 = input.count;
     transition {
-        count > input.rows.length || first > clauses.length || count > clauses.length - first -> false,
+        input.additional != 0 || count > input.rows.length || first > clauses.length -> false,
+        count > clauses.length - first -> insufficient(tables, Shortage::Clauses),
         _ -> {
             copy_clauses(@input.rows[..count], @mutable clauses[first..first + count], count);
             span.first = first;
@@ -758,6 +888,7 @@ public machine restore_clauses(
         _ -> {
             copy_clauses(@clauses[first..first + count], @mutable output.rows[..count], count);
             output.count = count;
+            output.additional = 0;
             true
         }
     }

@@ -1,3 +1,6 @@
+use {psi_artifact_wire}/codecs/sections/contracts/float_contracts.omg as catalogue;
+use {psi_artifact_wire}/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_policies.omg as policies;
 use {psi_declaration_encoding}/declarations/places.omg as types;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_declaration_encoding}/tags.omg;
@@ -300,17 +303,17 @@ machine conversion_float_sub_op(
     }
 }
 
-machine numeric_primitive_sub_op(
+machine numeric_primitive(
     bytes: @[u8],
     row: |calling|::BoundaryMachineRow
-) -> u8 {
+) -> |scalar|::ExternalCall {
     let start: u64 = row.numeric_intrinsic_start;
     transition {
-        !row.has_declaration || !row.has_numeric_intrinsic || row.has_attachment || row.has_owning_service -> 254u8,
+        !row.has_declaration || !row.has_numeric_intrinsic || row.has_attachment || row.has_owning_service -> |scalar|::ExternalCall::None,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.declaration_suspends || row.declaration_blocks ->
-            254u8,
-        row.structural_parameter_count != 0 || row.fixed_reach_count != 0 || row.synchronous_count != 0 -> 254u8,
-        start > bytes.length || 24u64 > bytes.length - start -> 254u8,
+            |scalar|::ExternalCall::None,
+        row.structural_parameter_count != 0 || row.fixed_reach_count != 0 || row.synchronous_count != 0 -> |scalar|::ExternalCall::None,
+        start > bytes.length || 24u64 > bytes.length - start -> |scalar|::ExternalCall::None,
         _ -> {
             let intrinsic: @[u8] = @bytes[start..start + 24u64];
             let kind: u8 = intrinsic[0u64];
@@ -338,14 +341,14 @@ machine numeric_primitive_sub_op(
                         false -> |types|::boolean_width(r_ty.value) > 0u16
                     };
                     match params_ok && result_ok {
-                        true -> (first * 2u8) + second,
-                        false -> 254u8
+                        true -> |scalar|::ExternalCall::NumericFloat { sub_op: (first * 2u8) + second },
+                        false -> |scalar|::ExternalCall::None
                     }
                 },
                 kind == 4u8 -> {
                     let sub_op: u8 = conversion_float_sub_op(first, @intrinsic[4u64..14u64], @intrinsic[14u64..24u64]);
                     transition sub_op == 255u8 {
-                        true -> 255u8,
+                        true -> |scalar|::ExternalCall::NumericFloat { sub_op: 255u8 },
                         false -> {
                             mutable p_pos: |encoding|::WireReader = |encoding|::WireReader { offset: row.scalar_parameters_start };
                             let p_cnt: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable p_pos, bytes, 1u64);
@@ -360,13 +363,79 @@ machine numeric_primitive_sub_op(
                             ) && r_tag.status == |errors|::CODEC_OK && r_tag.value == |tags|::CALL_RESULT_SCALAR && r_ty.status == |errors|::CODEC_OK
                                 && numeric_type_matches_wire(@intrinsic[14u64..24u64], r_ty.value);
                             match sig_ok {
-                                true -> sub_op,
-                                false -> 254u8
+                                true -> |scalar|::ExternalCall::NumericFloat { sub_op: sub_op },
+                                false -> |scalar|::ExternalCall::None
                             }
                         }
                     }
                 },
-                _ -> 255u8
+                kind == 0 || kind == 3 -> float_builtin(bytes, row, intrinsic),
+                kind == 2 -> |scalar|::ExternalCall::NumericFloat { sub_op: 255u8 },
+                _ -> |scalar|::ExternalCall::None
+            }
+        }
+    }
+}
+
+// Preserve the semantic operation even when the native target has no
+// opcode for it. A result equation can only use a signature-checked call.
+machine float_builtin(
+    bytes: @[u8],
+    row: |calling|::BoundaryMachineRow,
+    encoded: @[u8]
+) -> |scalar|::ExternalCall
+    requires encoded.length == 24 {
+    let semantic: u8 = |catalogue|::semantic_row(encoded[0], encoded[1]);
+    let signature: |catalogue|::Operation = |catalogue|::fixed(semantic);
+    let precision: u8 = match encoded[0] == 3 {
+        true -> encoded[1],
+        false -> encoded[2]
+    };
+    let format: u8 = match precision == 0 {
+        true -> |types|::FLOAT_BINARY32,
+        false -> |types|::FLOAT_BINARY64
+    };
+    transition {
+        precision > 1 || signature.result == 0 || row.has_crash_routes || row.parameter_count != (signature.operands as u64) || row.scalar_parameter_count != row.parameter_count ->
+            |scalar|::ExternalCall::None,
+        signature.result == |catalogue|::CLASS -> |scalar|::ExternalCall::NumericFloat { sub_op: 255 },
+        row.result_tag != |tags|::CALL_RESULT_SCALAR -> |scalar|::ExternalCall::None,
+        _ -> {
+            mutable parameters: |encoding|::WireReader = |encoding|::WireReader { offset: row.scalar_parameters_start };
+            let count: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable parameters, bytes, 2);
+            mutable result: |encoding|::WireReader = |encoding|::WireReader { offset: row.result_start };
+            let tag: |encoding|::ReadU8Result = |encoding|::read_u8(@mutable result, bytes);
+            let ty: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable result, bytes);
+            let result_ok: bool8 = match signature.result {
+                |catalogue|::MEANING -> ty.value.tag == |types|::SCALAR_IEEE_FLOAT && ty.value.sub_tag == format,
+                |catalogue|::BOOLEAN -> |types|::boolean_width(ty.value) > 0,
+                _ -> false
+            };
+            transition {
+                count.status != |errors|::CODEC_OK || count.value != (signature.operands as u64) || !operands(bytes, @mutable parameters, format, count.value) ->
+                    |scalar|::ExternalCall::None,
+                tag.status != |errors|::CODEC_OK || tag.value != |tags|::CALL_RESULT_SCALAR || ty.status != |errors|::CODEC_OK || !result_ok ->
+                    |scalar|::ExternalCall::None,
+                _ -> |scalar|::ExternalCall::FloatBuiltin { semantic: semantic, format: format }
+            }
+        }
+    }
+
+    machine operands(
+        bytes: @[u8],
+        position: @mutable |encoding|::WireReader,
+        format: u8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let param: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(position, bytes);
+                transition param.status == |errors|::CODEC_OK && param.value.tag == |types|::SCALAR_IEEE_FLOAT && param.value.sub_tag == format {
+                    false -> false,
+                    true -> operands(bytes, position, format, remaining - 1)
+                }
             }
         }
     }
@@ -404,11 +473,11 @@ machine bind_external_boundaries(
                             }
                         },
                         row.execution.tag == |execution|::NUMERIC_PRIMITIVE -> {
-                            let sub_op: u8 = numeric_primitive_sub_op(bytes, row);
-                            match ext_index == external_boundaries.length && sub_op != 254u8 {
+                            let resolved: |scalar|::ExternalCall = numeric_primitive(bytes, row);
+                            match ext_index == external_boundaries.length && !(resolved in |scalar|::ExternalCall::None) {
                                 true -> {
                                     bodies[entry_index].boundary = row.boundary_id;
-                                    bodies[entry_index].external = |scalar|::ExternalCall::NumericFloat { sub_op: sub_op };
+                                    bodies[entry_index].external = resolved;
                                 },
                                 false -> {}
                             }
@@ -770,7 +839,8 @@ machine collect(
                         row.has_source_candidate_package && (row.source_candidate_package_offset == 0 || row.source_candidate_package_offset > bytes.length || bytes.length - row.source_candidate_package_offset < 32) ->
                             failed,
                         synchronous[slot].required && !agree(@mutable synchronous[slot], choice, false) -> failed,
-                        bodies[slot].callee != 0 || !install_body(bytes, row, boundary_machines[slot], machines[body].contract, @mutable bodies[slot]) -> failed,
+                        bodies[slot].callee != 0 || !install_body(bytes, @tables.qualifications, row, boundary_machines[slot], machines[body].contract, @mutable bodies[slot]) ->
+                            failed,
                         _ -> {
                             let package_key: u32 = package_identity(bytes, row, surface);
                             surface.methods[count] = |logical|::CandidateRow {
@@ -828,6 +898,7 @@ machine package_identity(
 
 machine install_body(
     bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
     row: |providers|::ProviderCandidateRow,
     boundary: |calling|::BoundaryMachineRow,
     body: |contracts|::MachineContractSummary,
@@ -835,7 +906,7 @@ machine install_body(
 ) -> bool8 {
     transition {
         |execution|::is_alpha_stream(boundary.execution) -> false,
-        !local_body(bytes, row, boundary, body) || boundary.has_crash_routes != (body.crash_route_count != 0) -> false,
+        !local_body(bytes, qualifications, row, boundary, body) || boundary.has_crash_routes != (body.crash_route_count != 0) -> false,
         _ -> {
             let mask: u8 = match boundary.has_crash_routes {
                 true -> unconditional_mask(bytes, boundary.crash_routes_start),
@@ -892,6 +963,7 @@ machine unconditional_mask(
 
 machine local_body(
     bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
     row: |providers|::ProviderCandidateRow,
     boundary: |calling|::BoundaryMachineRow,
     body: |contracts|::MachineContractSummary
@@ -903,17 +975,13 @@ machine local_body(
         boundary.parameter_order_start,
         body.parameter_order_start,
         boundary.parameter_count +| 4
-    ) && scalar_contract(bytes, boundary, body) && !boundary.has_attachment && !boundary.has_numeric_intrinsic && !body.has_result_lifetimes && !body.declared_must_crash
-        && row.declaration_application == row.receiving_application && row.required_domain_count == 0 && row.receiving_region_count == 0 && same_reach(
-        bytes,
-        row,
-        boundary,
-        body
-    ) && boundary.has_declaration && boundary.identity == row.requirement_identity && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT
-        && (boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || boundary.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT)
-        && !boundary.declaration_suspends && boundary.result_lifetime_count == 0 && (!boundary.unconditional_termination || body.termination == |contracts|::TERMINATION_TERMINATES)
-        && body.membership_requires_count == 0 && body.membership_ensures_count == 0 && !body.published_may_suspend && (!body.published_may_block
-        || boundary.declaration_blocks)
+    ) && scalar_domains_match(bytes, qualifications, boundary, body) && scalar_contract(bytes, boundary, body) && !boundary.has_attachment && !boundary.has_numeric_intrinsic
+        && !body.has_result_lifetimes && !body.declared_must_crash && row.declaration_application == row.receiving_application && row.required_domain_count == 0
+        && row.receiving_region_count == 0 && same_reach(bytes, row, boundary, body) && boundary.has_declaration && boundary.identity == row.requirement_identity
+        && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && (boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
+        || boundary.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT) && !boundary.declaration_suspends && boundary.result_lifetime_count == 0
+        && (!boundary.unconditional_termination || body.termination == |contracts|::TERMINATION_TERMINATES) && body.membership_requires_count == 0
+        && body.membership_ensures_count == 0 && !body.published_may_suspend && (!body.published_may_block || boundary.declaration_blocks)
 }
 
 // The fixed reach and the service ceiling are canonical lists of IDs.
@@ -957,6 +1025,100 @@ machine same_reach(
                 size
             )
         }
+    }
+}
+
+// A fused call transfers the argument directly to the selected machine.
+// The call linker checks the exact qualification set on that transfer.
+// Match each singleton to the boundary's ordered (scalar index, domain)
+// list here, including the carrier on both sides of the boundary.
+machine scalar_domains_match(
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    boundary: |calling|::BoundaryMachineRow,
+    body: |contracts|::MachineContractSummary
+) -> bool8 {
+    let count: u64 = boundary.scalar_parameter_count;
+    let start: u64 = boundary.scalar_domains_start;
+    let end: u64 = match start == 0 {
+        true -> 0,
+        false -> boundary.predicates.requires_start
+    };
+    transition {
+        count != body.scalar_parameter_count || start > end || end > bytes.length -> false,
+        count == 0 -> start == 0,
+        boundary.crash_routes_start > bytes.length || body.parameter_order_start > bytes.length -> false,
+        _ -> {
+            mutable declared: |encoding|::WireReader = |encoding|::WireReader { offset: boundary.scalar_parameters_start };
+            mutable provided: |encoding|::WireReader = |encoding|::WireReader { offset: body.parameters_start };
+            mutable required: |encoding|::WireReader = |encoding|::WireReader { offset: start };
+            let carriers: @[u8] = @bytes[..boundary.crash_routes_start];
+            let values: @[u8] = @bytes[..body.parameter_order_start];
+            let domains: @[u8] = @bytes[..end];
+            let parameters: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable declared, carriers, 1);
+            let formals: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable provided, values, 17);
+            let requirements: |encoding|::ReadU64Result = match start == 0 {
+                true -> |encoding|::ReadU64Result { .. },
+                false -> |encoding|::read_bounded_count(@mutable required, domains, 12)
+            };
+            parameters.status == 0 && parameters.value == count && formals.status == 0 && formals.value == count && requirements.status == 0 && requirements.value <= count
+                && end -| required.offset == requirements.value *| 12 && match_parameters(
+                qualifications,
+                carriers,
+                @mutable declared,
+                values,
+                @mutable provided,
+                domains,
+                @mutable required,
+                0,
+                count
+            )
+        }
+    }
+
+    machine match_parameters(
+        qualifications: @|prelude|::QualificationRows,
+        carriers: @[u8],
+        declared: @mutable |encoding|::WireReader,
+        values: @[u8],
+        provided: @mutable |encoding|::WireReader,
+        domains: @[u8],
+        required: @mutable |encoding|::WireReader,
+        index: u64,
+        count: u64
+    ) -> bool8
+        requires index <= count
+        terminates by count - index {
+        transition {
+            index == count -> declared.offset == carriers.length && provided.offset == values.length && required.offset == domains.length,
+            _ -> {
+                let parameter: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(declared, carriers);
+                let formal: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(provided, values);
+                transition {
+                    parameter.status != 0 || formal.status != 0 -> false,
+                    parameter.value.tag != formal.scalar_type.tag || parameter.value.sub_tag != formal.scalar_type.sub_tag || parameter.value.width_bits != formal.scalar_type.width_bits || parameter.value.contract_id != formal.scalar_type.contract_id ->
+                        false,
+                    formal.qualifications != 0 && !matches_requirement(qualifications, formal, domains, required, index) -> false,
+                    _ -> match_parameters(qualifications, carriers, declared, values, provided, domains, required, index + 1, count)
+                }
+            }
+        }
+    }
+
+    machine matches_requirement(
+        qualifications: @|prelude|::QualificationRows,
+        formal: |contracts|::ScalarDeclaration,
+        domains: @[u8],
+        required: @mutable |encoding|::WireReader,
+        index: u64
+    ) -> bool8 {
+        let argument: |encoding|::ReadU32Result = |encoding|::read_u32(required, domains);
+        let domain: |encoding|::ReadU64Result = |encoding|::read_id(required, domains);
+        argument.status == 0 && (argument.value as u64) == index && domain.status == 0 && domain.value != 0 && domain.value == |policies|::admitted_domain(
+            qualifications,
+            formal.qualifications,
+            formal.scalar_type
+        )
     }
 }
 

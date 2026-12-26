@@ -1,6 +1,7 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
+use codecs/machines/records/record_requirements.omg as requirements;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/layout/native_record_places.omg as local_records;
@@ -16,6 +17,379 @@ use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/machines/scalar/rows/scalar_row_fields.omg as row_fields;
 use codecs/machines/scalar/storage/scalar_element_views.omg as element_views;
 use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
+use codecs/machines/scalar/admission/scalar_crash_guards.omg as guards;
+use codecs/sections/structure/structural_domain_catalog.omg as byte_rules;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
+
+// ASCII and absence of NUL are element-wise predicates. Copies,
+// subslices and joins can preserve them. Nonempty and valid UTF-8
+// would need additional evidence about the chosen endpoints.
+public machine result_predicates(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    locals: @|local_records|::Locals,
+    body: @mutable |scalar|::ScalarBodyResult,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+            let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
+            let claim: BytePredicate = byte_predicate(bytes, locals, row);
+            cursor_position.offset = reader.offset;
+            transition {
+                !id.ok || id.value != (body.result_bound.count -| remaining) +| 1 -> false,
+                claim.mask == 0 || claim.place == 0 || claim.place != locals.result_place -> false,
+                _ -> {
+                    body.record_result.byte_predicates = body.record_result.byte_predicates | claim.mask;
+                    result_predicates(bytes, cursor_position, locals, body, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public data BytePredicate [copy] {
+    place: u64;
+    mask: u8;
+}
+
+public machine byte_predicate(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    row: |proposition|::Statement
+) -> BytePredicate {
+    let left: u64 = row.operands.left;
+    let right: u64 = row.operands.right;
+    transition {
+        row.status != |err|::CODEC_OK || row.rows != 1 || row.tag != |proposition|::EQUAL || left >= right || right >= row.end || row.end > bytes.length ->
+            BytePredicate { .. },
+        truth(@bytes[left..right]) -> predicate(@bytes[right..row.end], locals),
+        truth(@bytes[right..row.end]) -> predicate(@bytes[left..right], locals),
+        _ -> BytePredicate { .. }
+    }
+
+    machine truth(
+        term: @[u8]
+    ) -> bool8 {
+        mutable position: |cursor|::Cursor;
+        |row_fields|::count_is(term, @mutable position, 1) && |row_fields|::byte_is(term, @mutable position, 2) && |row_fields|::byte_is(
+            term,
+            @mutable position,
+            1
+        ) && position.offset == term.length
+    }
+
+    machine predicate(
+        term: @[u8],
+        locals: @|local_records|::Locals
+    ) -> BytePredicate {
+        mutable position: |cursor|::Cursor;
+        transition |row_fields|::count_is(term, @mutable position, 1) && |row_fields|::byte_is(term, @mutable position, 39) {
+            false -> BytePredicate { .. },
+            true -> {
+                let mask: |cursor|::ReadU8Result = |cursor|::cursor_byte(term, @mutable position);
+                let root: |cursor|::ReadU64Result = |cursor|::cursor_u64(term, @mutable position);
+                match mask.ok && (mask.value == |byte_rules|::BYTE_PREDICATE_ASCII_ONLY || mask.value == |byte_rules|::BYTE_PREDICATE_NO_NUL)
+                        && root.ok && root.value != 0 && |row_fields|::count_is(term, @mutable position, 0) && position.offset == term.length {
+                    true -> BytePredicate {
+                            mask: mask.value,
+                            place: |local_records|::local_id(locals, root.value)
+                        },
+                    false -> BytePredicate { .. }
+                }
+            }
+        }
+    }
+}
+
+// A block predicate is established only by checking all incoming
+// arguments. It cannot rely on the destination's own declaration.
+public machine proves_arrival(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    rows: @[|inputs|::Input],
+    body: @|scalar|::ScalarBodyResult,
+    block: u64,
+    statement: |proposition|::Statement
+) -> bool8 {
+    let claim: BytePredicate = byte_predicate(bytes, locals, statement);
+    let place: u64 = claim.place;
+    transition {
+        claim.mask == 0 || place == 0 || place > locals.slots.length || place > locals.count -> false,
+        !locals.slots[place - 1].byte_view || locals.slots[place - 1].view_mutable || locals.slots[place - 1].block != block -> false,
+        block == 0 || block == body.entry_block || table.records.count > rows.length -> false,
+        _ ->
+            |sets|::contains (
+                backed_parameters(locals, table, blocks, @rows[..table.records.count], body, claim.mask, |sets|::PlaceSet { .. }, locals.count),
+                place
+            )
+    }
+}
+
+machine covered_bytes(
+    layout: @|scalar|::FieldLayout,
+    owner: |local_records|::Place,
+    descriptor: |local_records|::Place,
+    mask: u8
+) -> bool8 {
+    let start: u64 = owner.first +| descriptor.origin_first;
+    let width: u64 = descriptor.origin_width;
+    !owner.byte_view && descriptor.byte_view && width != 0 && descriptor.origin_first <= owner.count && width <= owner.count - descriptor.origin_first
+        && start <= layout.field_count && width <= layout.field_count - start && scan(layout, start, mask, width)
+
+    machine scan(
+        layout: @|scalar|::FieldLayout,
+        first: u64,
+        mask: u8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let index: u64 = first +| (remaining -| 1);
+        transition {
+            remaining == 0 -> true,
+            index >= layout.fields.length || index >= layout.field_keys.length -> false,
+            !|scalar|::same_type(layout.fields[index], |scalar|::unsigned_type(8)) || (layout.field_keys[index].byte_predicates & mask) != mask -> false,
+            _ -> scan(layout, first, mask, remaining - 1)
+        }
+    }
+}
+
+// A descriptor carries its backing through copies and slices. A block
+// parameter may receive distinct origins, so certify it only after every
+// incoming binding resolves to longer-lived storage. A cycle without a
+// complete derivation cannot establish a new origin.
+machine survives_return(
+    locals: @|local_records|::Locals,
+    mask: u8,
+    known: |sets|::PlaceSet,
+    body: @|scalar|::ScalarBodyResult,
+    place: u64
+) -> bool8 {
+    let root: u64 = |local_records|::view_root(locals, place);
+    let parameters: u64 = body.layout.parameters.span.count as u64;
+    transition {
+        place == 0 || place > locals.slots.length -> false,
+        root == 0 || root > locals.count || root > locals.slots.length -> false,
+        mask != 0 && (locals.slots[place - 1].view_predicates & mask) == mask && !locals.slots[place - 1].view_mutable && (locals.slots[root - 1].byte_literal || (root <= parameters && (|local_records|::is_shared(locals, root) || locals.slots[root - 1].byte_view))) ->
+            !locals.slots[root - 1].view_mutable,
+        mask != 0 && root <= parameters ->
+            |local_records|::is_shared(locals, root) && covered_bytes(@body.layout, locals.slots[root - 1], locals.slots[place - 1], mask),
+        locals.slots[root - 1].byte_literal -> mask == 0 && !locals.slots[root - 1].view_mutable,
+        root <= parameters -> |local_records|::is_shared(locals, root) || (locals.slots[root - 1].byte_view && !locals.slots[root - 1].view_mutable),
+        _ -> |sets|::contains (known, root)
+    }
+}
+
+machine backed_parameter(
+    locals: @|local_records|::Locals,
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    rows: @[|inputs|::Input],
+    body: @|scalar|::ScalarBodyResult,
+    mask: u8,
+    known: |sets|::PlaceSet,
+    place: u64,
+    target: |scalar|::ScalarBlock,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let slot: u64 = |guards|::predecessor(table, blocks, body, target.id, remaining);
+    transition {
+        slot == |scalar|::NO_BLOCK_SLOT -> remaining < body.block_count,
+        slot >= blocks.length || slot < body.first_block || slot - body.first_block >= remaining -> false,
+        _ -> {
+            let row: |scalar|::ScalarBlock = blocks[slot];
+            let incoming: bool8 = match row.exit {
+                |scalar|::ScalarExit::Jump { successor } -> edge(locals, rows, body, mask, known, place, target.transfers.parameters, row.transfers.taken),
+                |scalar|::ScalarExit::Conditional { when_true, when_false,.. } ->
+                    (when_true.target != target.id || edge(locals, rows, body, mask, known, place, target.transfers.parameters, row.transfers.taken))
+                        && (when_false.target != target.id || edge(locals, rows, body, mask, known, place, target.transfers.parameters, row.transfers.other)),
+                _ -> false
+            };
+            transition incoming {
+                true -> backed_parameter(locals, table, blocks, rows, body, mask, known, place, target, slot - body.first_block),
+                false -> false
+            }
+        }
+    }
+
+    machine edge(
+        locals: @|local_records|::Locals,
+        rows: @[|inputs|::Input],
+        body: @|scalar|::ScalarBodyResult,
+        mask: u8,
+        known: |sets|::PlaceSet,
+        place: u64,
+        formals: |inputs|::Span,
+        actuals: |inputs|::Span
+    ) -> bool8 {
+        let source: u64 = |inputs|::source_place(rows, formals, actuals, place, 0, true, formals.count as u64);
+        survives_return(locals, mask, known, body, source)
+    }
+}
+
+machine backed_parameters(
+    locals: @|local_records|::Locals,
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    rows: @[|inputs|::Input],
+    body: @|scalar|::ScalarBodyResult,
+    mask: u8,
+    known: |sets|::PlaceSet,
+    remaining: u64
+) -> |sets|::PlaceSet
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> known,
+        false -> {
+            let next: |sets|::PlaceSet = scan(locals, table, blocks, rows, body, mask, known, locals.count);
+            transition |sets|::equal(next, known) {
+                true -> next,
+                false -> backed_parameters(locals, table, blocks, rows, body, mask, next, remaining - 1)
+            }
+        }
+    }
+
+    machine scan(
+        locals: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        rows: @[|inputs|::Input],
+        body: @|scalar|::ScalarBodyResult,
+        mask: u8,
+        known: |sets|::PlaceSet,
+        place: u64
+    ) -> |sets|::PlaceSet
+        terminates by place {
+        transition {
+            place == 0 || place > locals.slots.length -> known,
+            _ -> {
+                let home: |local_records|::Place = locals.slots[place - 1];
+                transition {
+                    home.block == 0 || home.block == body.entry_block || |sets|::contains (known, place) || (!home.byte_view && (mask != 0 || !|local_records|::is_shared(locals, place))) ->
+                        scan(locals, table, blocks, rows, body, mask, known, place - 1),
+                    _ -> {
+                        let slot: u64 = |scalar|::block_index(blocks, body, home.block, body.block_count);
+                        let proved: bool8 = slot < blocks.length && backed_parameter(
+                            locals,
+                            table,
+                            blocks,
+                            rows,
+                            body,
+                            mask,
+                            known,
+                            place,
+                            blocks[slot],
+                            body.block_count
+                        );
+                        scan(locals, table, blocks, rows, body, mask, |sets|::set(known, place, proved), place - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine returned_views(
+    locals: @|local_records|::Locals,
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    rows: @[|inputs|::Input],
+    body: @|scalar|::ScalarBodyResult
+) -> bool8 {
+    transition {
+        !body.record_result.view || body.record_result.storage == 0 -> false,
+        table.records.count > rows.length || body.first_block > blocks.length || body.block_count > blocks.length - body.first_block -> false,
+        _ -> check(locals, table, blocks, @rows[..table.records.count], body, |sets|::PlaceSet { .. }, false, body.block_count)
+    }
+
+    machine check(
+        locals: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        rows: @[|inputs|::Input],
+        body: @|scalar|::ScalarBodyResult,
+        known: |sets|::PlaceSet,
+        resolved: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let slot: u64 = body.first_block +| (remaining -| 1);
+        transition {
+            remaining == 0 -> resolved,
+            slot >= blocks.length -> false,
+            _ -> {
+                let incoming: |scalar|::ScalarBlock = blocks[slot];
+                let place: u64 = match incoming.exit {
+                    |scalar|::ScalarExit::ReturnStructural { source,.. } -> source,
+                    _ -> 0
+                };
+                transition {
+                    place > locals.count || place > locals.slots.length -> false,
+                    place == 0 -> check(locals, table, blocks, rows, body, known, resolved, remaining - 1),
+                    !locals.slots[place - 1].byte_view || locals.slots[place - 1].view_mutable -> false,
+                    _ -> {
+                        let origins: |sets|::PlaceSet = match resolved {
+                            true -> known,
+                            false -> backed_parameters(locals, table, blocks, rows, body, body.record_result.byte_predicates, known, locals.count)
+                        };
+                        transition survives_return(locals, body.record_result.byte_predicates, origins, body, place) {
+                            true -> check(locals, table, blocks, rows, body, origins, true, remaining - 1),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A single shared structural input is a conservative loan for any
+// descriptor the ordinary callee can return. The linker checks that
+// the callee accepts this exact input and rejects recursive origins.
+// Keep the entire owner live when the callee slices it with local indices.
+public machine bind_call(
+    locals: @mutable |local_records|::Locals,
+    layout: @|scalar|::FieldLayout,
+    records: @mutable |inputs|::Table,
+    rows: @mutable [|inputs|::Input],
+    arguments: |inputs|::Span,
+    place: u64,
+    entry: bool8
+) -> bool8 {
+    let index: u64 = arguments.first as u64;
+    transition {
+        place == 0 || place > locals.count || place > locals.slots.length || locals.open_reference != 0 -> false,
+        !locals.slots[place - 1].byte_view || locals.slots[place - 1].view_mutable || !locals.slots[place - 1].live -> false,
+        arguments.count != 1 || index >= records.count || index >= rows.length -> false,
+        _ -> {
+            let argument: |inputs|::Input = rows[index];
+            let source: u64 = argument.place;
+            transition {
+                source == 0 || source > locals.slots.length -> false,
+                source == place || source > locals.count || !locals.slots[source - 1].live -> false,
+                argument.access != |tags|::ACCESS_SHARED_BORROW || argument.reference || argument.via != 0 || argument.element.index != 0 || argument.projection.position != 0 ->
+                    false,
+                locals.slots[source - 1].view_mutable || |local_records|::open_view_conflicts_borrow(locals, source, false) -> false,
+                _ -> {
+                    locals.slots[place - 1].origin = source;
+                    locals.slots[place - 1].from_call = true;
+                    (locals.slots[source - 1].byte_view || mark_address(locals, layout, records, rows, source, entry)) && |local_records|::add_open_view(
+                        locals,
+                        place
+                    )
+                }
+            }
+        }
+    }
+}
 
 public machine mark_address(
     locals: @mutable |local_records|::Locals,
@@ -211,6 +585,8 @@ public machine subslice(
                 !|local_records|::add_open_view(locals, result) -> false,
                 _ -> {
                     locals.slots[result - 1].origin = place;
+                    locals.slots[result - 1].view_qualifications = source_home.view_qualifications;
+                    locals.slots[result - 1].view_predicates = source_home.view_predicates;
                     locals.slots[result - 1].origin_first = source_home.origin_first;
                     locals.slots[result - 1].origin_width = source_home.origin_width;
                     operation.kind = |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
@@ -284,14 +660,31 @@ public machine establish_byte_view(
                 |local_records|::open_view_conflicts_borrow_range(locals, place, member.first, member.width, writable) -> false,
                 target.element_storage != 0 && target.element_storage != element.value -> false,
                 |element_views|::view_stride(target_element) == 0 || !|scalar|::same_type(source_element, target_element) -> false,
-                writable && (|local_records|::is_shared(locals, place) || record.requirements.end != 0) -> false,
+                member.element_storage != 0 && member.element_storage != element.value -> false,
+                writable && (|local_records|::is_shared(locals, place) || !|requirements|::independent_range(bytes, locals, place, member.first, member.width)) ->
+                    false,
+                writable && !|local_records|::mark_range(locals, place, member.first, member.width) -> false,
                 !mark_address(locals, layout, records, record_rows, place, entry) -> false,
                 !|local_records|::establish(produced, operation.id, locals).live -> false,
                 !|local_records|::add_open_view(locals, result) -> false,
                 _ -> {
                     locals.slots[result - 1].origin = place;
+                    locals.slots[result - 1].view_qualifications = source_element.qualifications;
                     locals.slots[result - 1].origin_first = member.first;
                     locals.slots[result - 1].origin_width = member.width;
+                    match !writable && |local_records|::is_shared(locals, place) {
+                        true -> {
+                            let descriptor: |local_records|::Place = locals.slots[result - 1];
+                            locals.slots[result - 1].view_predicates = match covered_bytes(layout, record, descriptor, |byte_rules|::BYTE_PREDICATE_ASCII_ONLY) {
+                                true -> |byte_rules|::BYTE_PREDICATE_ASCII_ONLY,
+                                false -> 0u8
+                            } | match covered_bytes(layout, record, descriptor, |byte_rules|::BYTE_PREDICATE_NO_NUL) {
+                                true -> |byte_rules|::BYTE_PREDICATE_NO_NUL,
+                                false -> 0u8
+                            };
+                        },
+                        false -> {}
+                    };
                     operation.left = result;
                     operation.right = place;
                     operation.constant = member.width;
@@ -357,7 +750,11 @@ public machine establish_byte_view(
                 false -> {
                     let source_element: |scalar|::ScalarType = match array.byte_view {
                         true -> |element_views|::view_scalar_type(array),
-                        false -> |scalar|::admitted_type(array.element)
+                        false ->
+                            match layout.array_elements[place - 1].tag == 0 {
+                                true -> |scalar|::admitted_type(array.element),
+                                false -> layout.array_elements[place - 1]
+                            }
                     };
                     let target_element: |scalar|::ScalarType = |element_views|::view_scalar_type(target);
                     transition {
@@ -372,8 +769,10 @@ public machine establish_byte_view(
                         !|local_records|::add_open_view(locals, result) -> false,
                         _ -> {
                             locals.slots[result - 1].origin = place;
+                            locals.slots[result - 1].view_qualifications = source_element.qualifications;
                             locals.slots[result - 1].origin_first = array.origin_first;
                             locals.slots[result - 1].origin_width = array.origin_width;
+                            locals.slots[result - 1].view_predicates = array.view_predicates;
                             operation.left = result;
                             operation.right = place;
                             match array.byte_view {
@@ -485,9 +884,17 @@ public machine read_byte_sequence_literal(
                     false,
                 span.start > bytes.length || span.len > bytes.length - span.start || span.len > 65535u64 -> false,
                 current_count > literals.length || span.len > literals.length - current_count -> false,
-                !|local_records|::establish_byte_literal(locals, dest_place) -> false,
+                dest_place == 0 || dest_place > locals.slots.length || !|local_records|::establish_byte_literal(locals, dest_place) -> false,
                 _ -> {
-                    copy_literal_bytes(@bytes[span.start..span.start + span.len], @mutable literals[current_count..current_count + span.len], 0u64);
+                    let literal: @[u8] = @bytes[span.start..span.start + span.len];
+                    locals.slots[dest_place - 1].view_predicates = match |byte_obs|::ascii_only(literal) {
+                        true -> |byte_rules|::BYTE_PREDICATE_ASCII_ONLY,
+                        false -> 0u8
+                    } | match |byte_obs|::no_nul(literal) {
+                        true -> |byte_rules|::BYTE_PREDICATE_NO_NUL,
+                        false -> 0u8
+                    };
+                    copy_literal_bytes(literal, @mutable literals[current_count..current_count + span.len], 0u64);
                     $literal_count = current_count + span.len;
                     operation.left = dest_place;
                     operation.right = 0u64;

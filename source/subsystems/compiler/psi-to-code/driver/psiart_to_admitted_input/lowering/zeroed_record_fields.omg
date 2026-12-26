@@ -580,171 +580,117 @@ machine establish(
     }
 }
 
-// Lay out a 1D record array with uniform C-ABI element stride so that
-// element k's field f lies at byte offset k * element_stride + field_offset[f].
-machine establish_record_array(
-    locals: @mutable LocalFields,
-    zext: @mutable [u8],
-    fields_buf: @mutable [FieldBytes],
-    homes_buf: @mutable [RecordHome],
-    arrays_buf: @mutable [ArrayHome],
+// One record layout per array, including the padding at each element
+// boundary. The first element occupies its final slots in the caller's
+// field table. Later elements use those offsets with the aligned stride.
+// A projected array must already have exactly that geometry in its owner.
+machine aggregate_fields(
+    layout: @|body|::FieldLayout,
+    fields: @mutable [FieldBytes],
     place: u64,
+    first: u64,
     count: u64,
-    fields_per_element: u64
-) -> bool8
-    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
-        && fields_buf.length == MAX_RECORD_FIELDS
-        && homes_buf.length == LOCAL_HOMES_CAPACITY
-        && arrays_buf.length == LOCAL_HOMES_CAPACITY {
+    width: u64,
+    projected: bool8
+) -> u16 {
     transition {
-        place == 0 || place > homes_buf.length || place > locals.layout.first.length -> false,
-        count == 0 || count > MAX_RECORD_FIELDS || fields_per_element == 0 || fields_per_element > 64 || fields_per_element > count || count % fields_per_element != 0 ->
-            false,
-        homes_buf[place - 1].count != 0 -> false,
+        place == 0 || place > layout.first.length || width == 0 || width > count || count % width != 0 -> 0,
         _ -> {
-            let base: u64 = locals.layout.first[place - 1] as u64;
-            let extent: u64 = count / fields_per_element;
-            mutable elem_offsets: [u64; 64];
-            mutable elem_widths: [u64; 64];
-            mutable elem_end: u64 = 0;
-            let alignment: u16 = describe_element(
-                @locals.layout,
-                place,
-                @mutable elem_offsets[..],
-                @mutable elem_widths[..],
-                @mutable elem_end,
-                fields_per_element,
-                0u64,
-                0u64,
-                1u16
-            );
-            let element_stride: u64 = match alignment == 0 {
-                true -> 0,
-                false -> |zeroed|::compute_aligned_stride(elem_end, alignment as u64)
-            };
+            let start: u64 = (layout.first[place - 1] as u64) +| first;
+            let limit: u64 = start +| count;
             transition {
-                alignment == 0 || element_stride == 0 || element_stride > 512 || extent > 512 / element_stride || base > MAX_RECORD_FIELDS - count -> false,
+                start >= fields.length || start >= limit || limit > fields.length || limit > layout.field_count || limit > layout.fields.length -> 0,
+                limit - start != count || width > limit - start -> 0,
                 _ -> {
-                    transition install_elements(
-                            locals,
-                            zext,
-                            fields_buf,
-                            homes_buf,
-                            arrays_buf,
-                            @elem_offsets[..],
-                            @elem_widths[..],
-                            place,
-                            base,
-                            count,
-                            fields_per_element,
-                            element_stride,
-                            0u64
-                        ) {
-                        false -> false,
-                        true -> {
-                            homes_buf[place - 1].alignment = alignment;
-                            true
-                        }
-                    }
+                    let origin: u64 = match projected {
+                        true -> fields[start].byte_offset as u64,
+                        false -> 0
+                    };
+                    describe(@layout.fields[start..limit], @mutable fields[start..limit], width, projected, origin, 0, 0, 1)
                 }
             }
         }
     }
 
-    machine describe_element(
-        layout: @|body|::FieldLayout,
-        place: u64,
-        offsets: @mutable [u64],
-        widths: @mutable [u64],
-        out_end: @mutable u64,
-        fields_per_element: u64,
+    machine describe(
+        types: @[|body|::ScalarType],
+        fields: @mutable [FieldBytes],
+        width: u64,
+        projected: bool8,
+        origin: u64,
         index: u64,
         end: u64,
         alignment: u16
     ) -> u16
-        requires index <= fields_per_element && fields_per_element <= offsets.length && fields_per_element <= widths.length
-        terminates by fields_per_element - index {
-        transition index < fields_per_element {
-            false -> {
-                $out_end = end;
-                alignment
-            },
-            true -> {
-                let geometry: |abi|::ValueShape = field_geometry(|body|::local_field_type(layout, place, index));
-                let width: u64 = geometry.byte_size as u64;
+        requires width > 0 && width <= fields.length && fields.length == types.length && index <= fields.length
+        terminates by fields.length - index {
+        transition {
+            index == fields.length -> alignment,
+            index < width -> {
+                let geometry: |abi|::ValueShape = field_geometry(types[index]);
+                let size: u64 = geometry.byte_size as u64;
                 let offset: u64 = |zeroed|::compute_aligned_stride(end, geometry.alignment as u64);
+                let largest: u16 = match geometry.alignment > alignment {
+                    true -> geometry.alignment,
+                    false -> alignment
+                };
                 transition {
-                    geometry.alignment == 0 || width == 0 || width > 8 || offset < end || offset > 1024 - width -> 0,
+                    geometry.alignment == 0 || size == 0 || size > 8 || offset < end || offset > 0xffffffffu64 || offset > 0xffffffffu64 - size -> 0,
+                    projected && (origin % (geometry.alignment as u64) != 0 || fields[index].byte_offset as u64 != origin +| offset || fields[index].byte_size as u64 != size) ->
+                        0,
                     _ -> {
-                        offsets[index] = offset;
-                        widths[index] = width;
-                        let maximum: u16 = match geometry.alignment > alignment {
-                            true -> geometry.alignment,
-                            false -> alignment
+                        match !projected {
+                            true -> {
+                                fields[index] = FieldBytes { byte_offset: offset as u32, byte_size: size as u32 };
+                            },
+                            false -> {}
                         };
-                        describe_element(layout, place, offsets, widths, out_end, fields_per_element, index + 1, offset + width, maximum)
+                        describe(types, fields, width, projected, origin, index + 1, offset + size, largest)
+                    }
+                }
+            },
+            _ -> {
+                let stride: u64 = |zeroed|::compute_aligned_stride(end, alignment as u64);
+                let prior: FieldBytes = fields[index - width];
+                let offset: u64 = (prior.byte_offset as u64) +| stride;
+                transition {
+                    stride == 0 || !|body|::same_type(types[index], types[index - width]) || offset > 0xffffffffu64 || offset > 0xffffffffu64 - (prior.byte_size as u64) ->
+                        0,
+                    projected && (fields[index].byte_offset as u64 != offset || fields[index].byte_size != prior.byte_size) -> 0,
+                    _ -> {
+                        match !projected {
+                            true -> {
+                                fields[index] = FieldBytes { byte_offset: offset as u32, byte_size: prior.byte_size };
+                            },
+                            false -> {}
+                        };
+                        describe(types, fields, width, projected, origin, index + 1, end, alignment)
                     }
                 }
             }
         }
     }
+}
 
-    machine install_elements(
-        locals: @mutable LocalFields,
-        zext: @mutable [u8],
-        fields_buf: @mutable [FieldBytes],
-        homes_buf: @mutable [RecordHome],
-        arrays_buf: @mutable [ArrayHome],
-        offsets: @[u64],
-        widths: @[u64],
-        place: u64,
-        base: u64,
-        count: u64,
-        fields_per_element: u64,
-        element_stride: u64,
-        index: u64
-    ) -> bool8
-        requires zext.length == LOCAL_ZERO_EXT_CAPACITY
-            && fields_buf.length == MAX_RECORD_FIELDS
-            && homes_buf.length == LOCAL_HOMES_CAPACITY
-            && arrays_buf.length == LOCAL_HOMES_CAPACITY
-            && index <= count
-            && count <= MAX_RECORD_FIELDS
-            && base <= MAX_RECORD_FIELDS - count
-        requires fields_per_element > 0 && fields_per_element <= offsets.length && fields_per_element <= widths.length
-        requires place > 0 && place <= |sets|::CAPACITY
-        terminates by count - index {
-        transition index < count {
-            false -> {
-                homes_buf[place - 1].count = count;
-                homes_buf[place - 1].slot = place as u32;
-                true
-            },
-            true -> {
-                let element_index: u64 = index / fields_per_element;
-                let field_index: u64 = index % fields_per_element;
-                let byte_offset: u64 = (element_index *| element_stride) +| offsets[field_index];
-                let width: u64 = widths[field_index];
-                transition base < MAX_RECORD_FIELDS && index < MAX_RECORD_FIELDS - base && width > 0 && width <= 8 && byte_offset <= 16384 && byte_offset <= 16384 - width {
-                    false -> false,
-                    true -> {
-                        fields_buf[base + index] = FieldBytes { byte_offset: byte_offset as u32, byte_size: width as u32 };
-                        install_elements(
-                            locals,
-                            zext,
-                            fields_buf,
-                            homes_buf,
-                            arrays_buf,
-                            offsets,
-                            widths,
-                            place,
-                            base,
-                            count,
-                            fields_per_element,
-                            element_stride,
-                            index + 1u64
-                        )
-                    }
+machine establish_record_array(
+    layout: @|body|::FieldLayout,
+    fields: @mutable [FieldBytes],
+    homes: @mutable [RecordHome],
+    place: u64,
+    count: u64,
+    fields_per_element: u64
+) -> bool8 {
+    transition {
+        place == 0 || place > homes.length || place > 0xffffffffu64 || homes[place - 1].count != 0 -> false,
+        _ -> {
+            let alignment: u16 = aggregate_fields(layout, fields, place, 0, count, fields_per_element, false);
+            transition alignment == 0 {
+                true -> false,
+                false -> {
+                    homes[place - 1].alignment = alignment;
+                    homes[place - 1].count = count;
+                    homes[place - 1].slot = place as u32;
+                    true
                 }
             }
         }
@@ -2398,7 +2344,11 @@ machine bind_input(
             }
         },
         |dense|::by_address(row) -> {
-            transition row.place > 0 && row.place <= homes_buf.length && establish(locals, zext, fields_buf, homes_buf, arrays_buf, row.place, row.count) {
+            let established: bool8 = match row.element_fields != 0 {
+                true -> establish_record_array(@locals.layout, fields_buf, homes_buf, row.place, row.count, row.element_fields),
+                false -> establish(locals, zext, fields_buf, homes_buf, arrays_buf, row.place, row.count)
+            };
+            transition row.place > 0 && row.place <= homes_buf.length && established {
                 false -> false,
                 true -> {
                     homes_buf[row.place - 1].address = base;
@@ -2529,7 +2479,7 @@ machine reference(
         && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     transition {
         values.length == 0 || row.place == 0 || row.place > homes_buf.length -> false,
-        row.array_extent != 0 -> {
+        row.array_extent != 0 && !|inputs|::projected_array(row) -> {
             let array_address: u64 = homes_buf[row.place - 1].address;
             transition array_address != 0u64 && array_address <= 0xffffffffu64 {
                 false -> false,
@@ -2539,7 +2489,7 @@ machine reference(
                 }
             }
         },
-        row.count == 0 -> false,
+        row.count == 0 && !|inputs|::projected_array(row) -> false,
         row.via != 0 -> {
             let slot: u64 = row.via - 1;
             let width: u64 = match row.projection.position == 0 {
@@ -2563,11 +2513,17 @@ machine reference(
         row.projection.position != 0 -> {
             let field: u64 = row.projection.position - 1;
             let selected: Location = location(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], row.place, row.projection.position);
-            let record_projection_borrow: bool8 = selected.stride == 0 && |inputs|::borrowed(row.access) && row.count >= 1;
+            let member_array: bool8 = |inputs|::projected_array(row);
+            let record_projection_borrow: bool8 = selected.stride == 0 && |inputs|::borrowed(row.access) && (row.count >= 1 || member_array);
             let element_borrow: bool8 = |inputs|::borrowed(row.access) && !|inputs|::writable(row.access) && row.count > 1;
             transition {
                 (!record_projection_borrow && !element_borrow && (row.count != 1 || !|inputs|::writable(row.access))) || selected.alignment == 0 || field >= row.projection.owner_width ->
                     false,
+                member_array && (selected.stride != 0 || row.place > locals.layout.first.length || row.array_extent > row.projection.owner_width -| field) ->
+                    false,
+                row.element_fields != 0 && (selected.stride != 0 || row.count > row.projection.owner_width -| field || aggregate_fields(@locals.layout, fields_buf, row.place, field, row.count, row.element_fields, true) == 0) ->
+                    false,
+                member_array && !contiguous_array(@locals.layout, @fields_buf[..], row.place, field, row.array_extent) -> false,
                 selected.stride == 0 && row.projection.owner_width != homes_buf[row.place - 1].count -> false,
                 selected.stride != 0 && row.projection.owner_width != (arrays_buf[row.place - 1].extent as u64) -> false,
                 _ -> {
@@ -3110,6 +3066,7 @@ public machine edge_bindings(
     arrays_buf: @mutable [ArrayHome],
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
+    arguments: @[u64],
     actual: |inputs|::Span,
     formal: |inputs|::Span,
     operations: @mutable [|ir|::AdmittedOpInput],
@@ -3129,6 +3086,7 @@ public machine edge_bindings(
         arrays_buf,
         records,
         record_rows,
+        arguments,
         actual.first as u64,
         formal.first as u64,
         actual.count as u64,
@@ -3146,6 +3104,7 @@ public machine edge_bindings(
         fields_buf: @mutable [FieldBytes],
         homes_buf: @mutable [RecordHome],
         arrays_buf: @mutable [ArrayHome],
+        arguments: @[u64],
         from: |inputs|::Input,
         to: |inputs|::Input,
         operations: @mutable [|ir|::AdmittedOpInput],
@@ -3162,9 +3121,22 @@ public machine edge_bindings(
                 |ir|::ScalarBinding { .. },
             _ -> {
                 let to_address: u64 = homes_buf[to.place - 1].address;
-                let from_address: u64 = match from.reference || from.array_extent != 0 {
-                    true -> homes_buf[from.place - 1].address,
-                    false -> record_address(locals, zext, fields_buf, homes_buf, arrays_buf, from.place, false, operations, cursor)
+                let from_address: u64 = match {
+                    from.element.index != 0 -> {
+                        let operand_slot: u64 = from.element.operand;
+                        let shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(@locals.layout, to.place, 0));
+                        let stride: u64 = |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64);
+                        match {
+                            operand_slot >= arguments.length || !|sets|::contains (locals.layout.byte_views, from.place) -> 0,
+                            stride == 0 || stride > 8 || (shape.byte_size as u64) != stride || from.element.measurement == 0 -> 0,
+                            _ -> {
+                                let base: u64 = byte_pointer(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], from.place);
+                                emit_indexed_element_address(locals, 0, base, 0, arguments[operand_slot], stride, operations, cursor)
+                            }
+                        }
+                    },
+                    from.reference || from.array_extent != 0 -> homes_buf[from.place - 1].address,
+                    _ -> record_address(locals, zext, fields_buf, homes_buf, arrays_buf, from.place, false, operations, cursor)
                 };
                 |ir|::ScalarBinding {
                     parameter: match to_address <= 4294967295u64 {
@@ -3189,6 +3161,7 @@ public machine edge_bindings(
         arrays_buf: @mutable [ArrayHome],
         records: @|inputs|::Table,
         record_rows: @[|inputs|::Input],
+        arguments: @[u64],
         source: u64,
         target: u64,
         places: u64,
@@ -3213,7 +3186,7 @@ public machine edge_bindings(
                 let to: |inputs|::Input = record_rows[target];
                 let width: u64 = |dense|::width(to);
                 let binding: |ir|::ScalarBinding = match from.reference || from.array_extent != 0 || |dense|::by_address(to) {
-                    true -> address_binding(locals, zext, fields_buf, homes_buf, arrays_buf, from, to, operations, cursor),
+                    true -> address_binding(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, from, to, operations, cursor),
                     false -> {
                         let param: LocalField = field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], to.place, field);
                         let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], param);
@@ -3256,6 +3229,7 @@ public machine edge_bindings(
                             arrays_buf,
                             records,
                             record_rows,
+                            arguments,
                             source + next,
                             target + next,
                             places -| next,
@@ -3778,18 +3752,59 @@ public machine case_test(
         && fields_buf.length == MAX_RECORD_FIELDS
         && homes_buf.length == LOCAL_HOMES_CAPACITY
         && arrays_buf.length == LOCAL_HOMES_CAPACITY {
+    case_test_at(locals, zext, fields_buf, homes_buf, arrays_buf, place, 0, tag, operations, cursor)
+}
+
+public machine case_test_at(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buf: @mutable [FieldBytes],
+    homes_buf: @mutable [RecordHome],
+    arrays_buf: @mutable [ArrayHome],
+    place: u64,
+    offset: u64,
+    tag: u64,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> u64
+    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == MAX_RECORD_FIELDS
+        && homes_buf.length == LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let result: u64 = locals.next_register;
     transition {
         result == 0 || result >= |ir|::MAX_ABSTRACT_VREGS -> 0,
         _ -> {
             locals.next_register = result + 1;
-            let step: FieldStep = discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, place, tag, false, 0, 0, result, $cursor, operations);
+            let step: FieldStep = discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, place, tag, false, offset, 0, result, $cursor, operations);
             $cursor = step.next_dest;
             match step.ok {
                 true -> result,
                 false -> 0
             }
         }
+    }
+}
+
+public machine payload_value(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buf: @mutable [FieldBytes],
+    homes_buf: @mutable [RecordHome],
+    arrays_buf: @mutable [ArrayHome],
+    place: u64,
+    offset: u64,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> u64
+    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == MAX_RECORD_FIELDS
+        && homes_buf.length == LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == LOCAL_HOMES_CAPACITY {
+    let field: LocalField = field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], place, offset);
+    transition offset != 0 && field.place != 0 {
+        true -> operand(locals, zext, fields_buf, homes_buf, arrays_buf, field, operations, cursor),
+        false -> 0
     }
 }
 
@@ -3817,8 +3832,7 @@ public machine payload_values(
         index == fields.length -> true,
         fields[index] == 0 -> false,
         _ -> {
-            let field: LocalField = field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], place, fields[index] as u64);
-            let value: u64 = operand(locals, zext, fields_buf, homes_buf, arrays_buf, field, operations, cursor);
+            let value: u64 = payload_value(locals, zext, fields_buf, homes_buf, arrays_buf, place, fields[index] as u64, operations, cursor);
             values[index] = value;
             transition value != 0 {
                 true -> payload_values(locals, zext, fields_buf, homes_buf, arrays_buf, place, fields, operations, cursor, values, index + 1),
@@ -4047,6 +4061,92 @@ machine subslice(
     }
 }
 
+// The size of a scalar is not the stride of the enclosing record. Read
+// the target offsets of the selected leaf, including inter-field padding.
+// A singleton can only be indexed by zero and needs no second element.
+machine member_stride(
+    layout: @|body|::FieldLayout,
+    fields: @[FieldBytes],
+    homes: @[RecordHome],
+    first: LocalField,
+    index: |body|::RuntimeIndex,
+    shape: |abi|::ValueShape
+) -> u64 {
+    let scalar_stride: u64 = |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64);
+    let place: u64 = first.place;
+    transition {
+        index.element_fields == 0 -> scalar_stride,
+        place == 0 || place > homes.length || place > layout.first.length || first.byte_size != shape.byte_size -> 0,
+        index.extent == 0 || index.outer_value != 0 || index.measurement != 0 || scalar_stride == 0 -> 0,
+        first.position >= homes[place - 1].count || index.extent - 1 >(homes[place - 1].count - first.position - 1) / index.element_fields -> 0,
+        index.extent == 1 -> scalar_stride,
+        _ -> {
+            let start: u64 = (layout.first[place - 1] as u64) +| first.position;
+            let second: u64 = start +| index.element_fields;
+            transition {
+                second >= fields.length || fields[second].byte_offset <= first.byte_offset -> 0,
+                _ -> {
+                    let stride: u64 = (fields[second].byte_offset - first.byte_offset) as u64;
+                    transition stride >= scalar_stride && uniform_offsets(fields, first, start, index.element_fields, stride, index.extent) {
+                        true -> stride,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contiguous_array(
+    layout: @|body|::FieldLayout,
+    fields: @[FieldBytes],
+    place: u64,
+    field: u64,
+    extent: u64
+) -> bool8 {
+    transition {
+        place == 0 || place > layout.first.length || extent == 0 -> false,
+        _ -> {
+            let start: u64 = (layout.first[place - 1] as u64) +| field;
+            let shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(layout, place, field));
+            let stride: u64 = |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64);
+            transition {
+                start >= fields.length || extent > fields.length - start || stride == 0 -> false,
+                _ -> {
+                    let first: LocalField = LocalField {
+                        byte_size: shape.byte_size,
+                        byte_offset: fields[start].byte_offset,
+                        ..
+                    };
+                    uniform_offsets(fields, first, start, 1, stride, extent)
+                }
+            }
+        }
+    }
+}
+
+machine uniform_offsets(
+    fields: @[FieldBytes],
+    first: LocalField,
+    start: u64,
+    step: u64,
+    stride: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        _ -> {
+            let position: u64 = start +| ((remaining - 1) *| step);
+            let offset: u64 = (first.byte_offset as u64) +| ((remaining - 1) *| stride);
+            transition {
+                position >= fields.length || fields[position].byte_size != first.byte_size || (fields[position].byte_offset as u64) != offset -> false,
+                _ -> uniform_offsets(fields, first, start, step, stride, remaining - 1)
+            }
+        }
+    }
+}
+
 // Inspection bound the index to this array extent or view measurement
 // before register assignment. Views already carry their backing pointer.
 machine indexed_read(
@@ -4075,7 +4175,8 @@ machine indexed_read(
     let projected_view: bool8 = measured && operation.constant != 0;
     let stride: u64 = match {
         projected_view -> operation.constant,
-        measured || member -> |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64),
+        measured -> |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64),
+        member -> member_stride(@locals.layout, @fields_buf[..], @homes_buf[..], first, index, shape),
         _ -> location(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], place, 0).stride
     };
     mutable cursor: u64 = dest;
@@ -4339,7 +4440,7 @@ machine store_element(
             let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, place, index.field -| 1);
             let geometry: |abi|::ValueShape = field_geometry(scalar);
             let width: u64 = geometry.byte_size as u64;
-            let stride: u64 = |zeroed|::compute_aligned_stride(width, geometry.alignment as u64);
+            let stride: u64 = member_stride(@locals.layout, @fields_buf[..], @homes_buf[..], first, index, geometry);
             mutable cursor: u64 = dest;
             let record: u64 = match dynamic && first.place != 0 && index.extent != 0 && index.extent <= homes_buf[place - 1].count -| first.position {
                 true -> record_address(locals, zext, fields_buf, homes_buf, arrays_buf, place, entry, operations, @mutable cursor),
@@ -4369,7 +4470,7 @@ machine store_element(
                 is_2d && (index.inner_extent == 0 || index.outer_value >= |ir|::MAX_ABSTRACT_VREGS || cursor >= operations.length || operations.length - cursor < 3 || base_cursor >= operations.length) ->
                     rejected,
                 !dynamic || index.measurement != 0 || index.obligation == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
-                record == 0 || width == 0 || width > 8 || stride == 0 || stride > 8 -> rejected,
+                record == 0 || width == 0 || width > 8 || stride == 0 || (index.element_fields == 0 && stride > 8) -> rejected,
                 base_cursor >= operations.length || cursor >= operations.length || at >= operations.length -> rejected,
                 stride != 1 && mul_at >= operations.length -> rejected,
                 dim_reg == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
@@ -4949,8 +5050,7 @@ public machine lower(
         operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
             mutable cursor: u64 = dest;
             let total: u64 = operation.constant *| operation.right;
-            let ok: bool8 = unit && establish_record_array(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, total, operation.right)
-                && initialize_elements(
+            let ok: bool8 = unit && establish_record_array(@locals.layout, fields_buf, homes_buf, operation.left, total, operation.right) && initialize_elements(
                 locals,
                 zext,
                 fields_buf,
@@ -5035,7 +5135,7 @@ public machine lower(
         operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
             mutable cursor: u64 = dest;
             let established: bool8 = match operation.constant_high != 0 {
-                true -> establish_record_array(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, operation.constant, operation.constant_high),
+                true -> establish_record_array(@locals.layout, fields_buf, homes_buf, operation.left, operation.constant, operation.constant_high),
                 false -> establish(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, operation.constant)
             };
             let ok: bool8 = unit && operation.right != 0u64 && established && materialize(

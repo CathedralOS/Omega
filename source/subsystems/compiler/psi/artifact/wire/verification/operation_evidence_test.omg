@@ -278,6 +278,16 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 156);
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 6, 4, @mutable work).start == 0);
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, 3, 5, 4, @mutable work).start == 0);
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
+    goals[index].psi_block = op_entry;
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
+    goals[index].psi_operation = 0;
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 156);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, 3, 5, 4, @mutable work).start == 0);
+    require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 6, 4, @mutable work).start == 0);
+    goals[index].psi_block = 0;
+    goals[index].psi_operation = op_entry;
     require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     mutable spent: |loading|::LoadAccount;
     require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);

@@ -19,9 +19,26 @@ public data Projection [copy] {
     requirements: RequirementSpan;
 }
 
+// An indexed transfer lends the element, keeping the view as its
+// owner. The index operand joins the other SSA uses of this edge.
+public data ElementBorrow [copy] {
+    index: u64;
+    obligation: u64;
+    operand: u64;
+    measurement: u64;
+    byte_predicates: u8;
+    // Shared by whole-view arguments and indexed loans of their elements.
+    qualifications: u64;
+}
+
 public data Input [copy] {
+    // Formal owners of a mutable block parameter used as a call argument.
+    write_sources: |sets|::PlaceSet;
+    element: ElementBorrow;
     // An owned reference on a block edge transfers the pointer itself.
     reference: bool8;
+    // Exact encoded projected domains, bound once the storage layout is known.
+    projected_domains: RequirementSpan;
     // Data-domain standing of the parameter's declared storage.
     requirements: RequirementSpan;
     // Proof and frame checks always see the owner in place. A stored
@@ -32,6 +49,9 @@ public data Input [copy] {
     // Nonempty scalar arrays have an extent and no flattened record
     // fields. Their storage declaration fixes the element type.
     array_extent: u64;
+    // A borrowed matrix or record array has a flat leaf span. Preserve
+    // its element boundary so address lowering includes tail padding.
+    element_fields: u64;
     place: u64;
     storage: u64;
     view_element: u64;
@@ -52,6 +72,11 @@ public data Input [copy] {
 // different result place and each return supplies its own source.
 // Storage IDs, unlike place ordinals, are comparable across machines.
 public data RecordResult [copy] {
+    // A view result transports a descriptor. Its element qualifications
+    // and proved byte predicates describe the referenced storage.
+    view: bool8;
+    byte_predicates: u8;
+    view_qualifications: u64;
     // Reference results use the ordinary one-register return convention.
     // Their field range describes storage at the returned address.
     reference: bool8;
@@ -104,6 +129,23 @@ public data Table [copy] {
     count: u64;
 }
 
+// The flattened owner stores one leaf per scalar array element, even
+// though the parameter itself occupies no record fields.
+public machine projected_array(
+    input: Input
+) -> bool8 {
+    input.projection.position != 0 && input.array_extent != 0 && input.count == 0
+}
+
+machine projected_width(
+    input: Input
+) -> u64 {
+    match projected_array(input) {
+        true -> input.array_extent,
+        false -> input.count
+    }
+}
+
 public machine writable(
     access: u8
 ) -> bool8 {
@@ -124,13 +166,40 @@ public machine may_replace(
     span: Span,
     place: u64
 ) -> bool8 {
-    touches(records, record_rows, span, place, span.count as u64)
+    may_replace_at(records, record_rows, span, place, 0)
+}
+
+// Position zero asks about the whole place. Other positions name one
+// scalar leaf in the same one-based coordinate system as Projection.
+public machine may_replace_at(
+    records: @Table,
+    record_rows: @[Input],
+    span: Span,
+    place: u64,
+    position: u64
+) -> bool8 {
+    touches(records, record_rows, span, place, position, span.count as u64)
+
+    machine disjoint(
+        input: @Input,
+        position: u64
+    ) -> bool8 {
+        let count: u64 = projected_width($input);
+        let start: u64 = input.projection.position;
+        let width: u64 = input.projection.owner_width;
+        match {
+            position == 0 || position > width || start == 0 || start > width -> false,
+            count == 0 || count > width - (start - 1) -> false,
+            _ -> position < start || position -| start >= count
+        }
+    }
 
     machine touches(
         records: @Table,
         record_rows: @[Input],
         inputs: Span,
         place: u64,
+        position: u64,
         count: u64
     ) -> bool8
         terminates by count {
@@ -141,8 +210,9 @@ public machine may_replace(
             // Only a well-formed argument can establish disjointness.
             record_rows[at].place == 0 || record_rows[at].destination_field != 0 -> true,
             record_rows[at].access != |tags|::ACCESS_OWNED && !borrowed(record_rows[at].access) -> true,
-            writable(record_rows[at].access) && (record_rows[at].place == place || record_rows[at].via != 0 || record_rows[at].reference) -> true,
-            _ -> touches(records, record_rows, inputs, place, count - 1)
+            writable(record_rows[at].access) && (record_rows[at].via != 0 || record_rows[at].reference) -> true,
+            writable(record_rows[at].access) && record_rows[at].place == place && !disjoint(@record_rows[at], position) -> true,
+            _ -> touches(records, record_rows, inputs, place, position, count - 1)
         }
     }
 }
@@ -203,12 +273,14 @@ public machine argument_disjoint(
     ) -> bool8 {
         let left_pos: u64 = left.projection.position;
         let right_pos: u64 = right.projection.position;
-        transition left_pos == 0 || right_pos == 0 || left.count == 0 || right.count == 0 {
+        let left_width: u64 = projected_width(left);
+        let right_width: u64 = projected_width(right);
+        transition left_pos == 0 || right_pos == 0 || left_width == 0 || right_width == 0 {
             true -> false,
             false -> {
                 let left_start: u64 = left_pos - 1;
                 let right_start: u64 = right_pos - 1;
-                (left_start +| left.count) <= right_start || (right_start +| right.count) <= left_start
+                (left_start +| left_width) <= right_start || (right_start +| right_width) <= left_start
             }
         }
     }
@@ -280,7 +352,7 @@ public machine valid_reference(
     row: Input
 ) -> bool8 {
     row.reference && row.access == |tags|::ACCESS_OWNED && row.multiplicity == |tags|::MULTIPLICITY_AFFINE && row.storage != 0 && row.projection.position == 0
-        && row.array_extent == 0 && row.count == 1
+        && row.array_extent == 0 && row.element_fields == 0 && row.count == 1
 }
 
 machine same_storage(
@@ -290,11 +362,23 @@ machine same_storage(
     let field: |places|::ScalarTypeWire = actual.primitive;
     let expected: |places|::ScalarTypeWire = formal.primitive;
     transition {
-        actual.reference != formal.reference || formal.projection.position != 0 -> false,
+        actual.element_fields != formal.element_fields -> false,
+        actual.element_fields != 0 && (actual.array_extent != 0 || actual.reference || actual.element.index != 0 || actual.count == 0 || actual.count % actual.element_fields != 0 || !borrowed(actual.access) || actual.storage == 0 || actual.storage != formal.storage) ->
+            false,
+        actual.reference != formal.reference || formal.projection.position != 0 || formal.element.index != 0 || actual.element.qualifications != formal.element.qualifications ->
+            false,
+        actual.element.index != 0 ->
+            actual.element.obligation != 0 && actual.element.measurement != 0 && actual.access == |tags|::ACCESS_MUTABLE_BORROW && !actual.reference
+                && actual.projection.position == 0 && actual.storage != 0 && actual.storage == formal.storage && actual.array_extent == 0 && actual.count == 1
+                && field.tag != 0 && field.tag == expected.tag && field.sub_tag == expected.sub_tag && field.width_bits == expected.width_bits
+                && field.contract_id == expected.contract_id,
         actual.reference -> valid_reference(actual) && valid_reference(formal) && actual.storage == formal.storage,
         actual.projection.position == 0 ->
             actual.storage == formal.storage || (actual.view_element != 0 && formal.view_element != 0 && actual.view_element == formal.view_element
                 && actual.count == 2 && formal.count == 2),
+        projected_array(actual) ->
+            (actual.access == |tags|::ACCESS_SHARED_BORROW || actual.access == |tags|::ACCESS_MUTABLE_BORROW) && actual.storage != 0 && actual.storage == formal.storage
+                && actual.via == 0 && field.tag == 0 && actual.projection.position <= actual.projection.owner_width && actual.array_extent <= actual.projection.owner_width -| (actual.projection.position -| 1),
         (actual.access == |tags|::ACCESS_SHARED_BORROW || actual.access == |tags|::ACCESS_MUTABLE_BORROW) && actual.count > 0 && actual.storage != 0 && field.tag == 0 ->
             actual.projection.position <= actual.projection.owner_width && actual.count == formal.count && actual.count <= actual.projection.owner_width -| (actual.projection.position -| 1)
                 && actual.array_extent == 0 && actual.storage == formal.storage,
@@ -486,6 +570,43 @@ public machine resolve_loans(
                         propagate(links, record_rows, changed, slot)
                     }
                 }
+            }
+        }
+    }
+}
+
+// Only an exact whole-place transfer preserves the meaning of a
+// field offset. Array inputs record their extent instead of a leaf count.
+public machine source_place(
+    records: @[Input],
+    parameters: Span,
+    arguments: Span,
+    place: u64,
+    field: u64,
+    destination: bool8,
+    left: u64
+) -> u64
+    terminates by left {
+    let ordinal: u64 = (parameters.count as u64) -| left;
+    let formal: u64 = (parameters.first as u64) +| ordinal;
+    let actual: u64 = (arguments.first as u64) +| ordinal;
+    transition {
+        parameters.count != arguments.count -> 0,
+        parameters.count == 0 && !destination -> place,
+        left == 0 || formal >= records.length || actual >= records.length -> 0,
+        records[formal].place != place -> source_place(records, parameters, arguments, place, field, destination, left - 1),
+        _ -> {
+            let input: Input = records[formal];
+            let output: Input = records[actual];
+            transition {
+                input.storage == 0 || input.storage != output.storage || input.count != output.count || input.array_extent != output.array_extent || input.element_fields != output.element_fields ->
+                    0,
+                input.array_extent == 0 && field >= input.count -> 0,
+                input.array_extent != 0 && (input.count != 0 || field >= input.array_extent) -> 0,
+                input.element.index != 0 || output.element.index != 0 -> 0,
+                input.projection.position != 0 || output.projection.position != 0 || input.via != 0 || output.via != 0 -> 0,
+                input.reference || output.reference -> 0,
+                _ -> output.place
             }
         }
     }

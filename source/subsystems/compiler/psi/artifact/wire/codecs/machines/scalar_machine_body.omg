@@ -1,3 +1,4 @@
+use codecs/machines/records/integer_predicates.omg as predicates;
 // Public scalar machine rows, operation tags and entry points.
 // read_with_records coordinates decoding, linking and validation.
 use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
@@ -39,6 +40,7 @@ use codecs/machines/scalar/storage/scalar_byte_views.omg as byte_views;
 use codecs/machines/scalar/storage/scalar_initializers.omg as initializers;
 use codecs/machines/scalar/rows/scalar_block_rows.omg as block_rows;
 use codecs/machines/scalar/calls/scalar_signatures.omg as signatures;
+use codecs/machines/scalar/calls/float_results.omg;
 use codecs/machines/scalar/calls/scalar_contracts.omg as contracts;
 use codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
 use codecs/machines/scalar/admission/scalar_flow_analysis.omg as flow_analysis;
@@ -130,6 +132,14 @@ public machine direct_call(
     kind == SCALAR_CALL || kind == UNIT_CALL
 }
 
+// Both forms can lend caller storage. Keep the indirect form until
+// descriptor linking establishes its target and verifies the callable type.
+public machine invocation(
+    kind: u8
+) -> bool8 {
+    direct_call(kind) || kind == CALL_MACHINE
+}
+
 public data ScalarLeafOperands [copy] {
     case IntegerLiteral;
     case BooleanLiteral;
@@ -185,6 +195,7 @@ public data ExternalCall [copy] {
     case AlphaReadByte;
     case AlphaWriteByte;
     case NumericFloat(sub_op: u8);
+    case FloatBuiltin(semantic: u8, format: u8);
 }
 
 public machine same_external(
@@ -200,6 +211,11 @@ public machine same_external(
             },
         ExternalCall::AlphaReadByte -> right in ExternalCall::AlphaReadByte,
         ExternalCall::AlphaWriteByte -> right in ExternalCall::AlphaWriteByte,
+        ExternalCall::FloatBuiltin { semantic, format } ->
+            match right {
+                ExternalCall::FloatBuiltin { semantic as other, format as other_format } -> semantic == other && format == other_format,
+                _ -> false
+            },
         ExternalCall::NumericFloat { sub_op } ->
             match right {
                 ExternalCall::NumericFloat { sub_op as other } -> sub_op == other,
@@ -353,6 +369,9 @@ public machine admitted_type(
 // The value is an SSA identity until native register assignment. Its
 // carrier comes from the dominating declaration, the extent from the place.
 public data RuntimeIndex [copy] {
+    // Distance in flattened fields between corresponding leaves of
+    // adjacent record elements. Scalar arrays use the implicit step of one.
+    element_fields: u64;
     // One-based first scalar of an indexed field within a record.
     // A standalone array or byte descriptor uses zero.
     field: u64;
@@ -391,7 +410,7 @@ public machine empty_runtime_index(
 ) -> bool8 {
     value.field == 0 && value.measurement == 0 && value.end == 0 && value.value == 0 && value.outer_value == 0 && value.outer_obligation == 0
         && value.outer_extent == 0 && value.outer_carrier.tag == 0 && value.inner_extent == 0 && value.obligation == 0 && value.extent == 0 && value.projected_bytes == 0
-        && value.carrier.tag == 0
+        && value.carrier.tag == 0 && value.element_fields == 0
 }
 
 public machine get_runtime_index(
@@ -442,7 +461,8 @@ public data RecordResultPool [copy] {
 public machine empty_record_result(
     value: @|inputs|::RecordResult
 ) -> bool8 {
-    !value.reference && value.place == 0 && value.storage == 0 && value.first == 0 && value.count == 0
+    !value.view && value.byte_predicates == 0 && value.view_qualifications == 0 && !value.reference && value.place == 0 && value.storage == 0
+        && value.first == 0 && value.count == 0
 }
 
 public machine get_record_result(
@@ -490,6 +510,7 @@ public machine alloc_record_result(
 // pools on `ScalarBlocks` (`0` = absent). Per-machine derived intervals live
 // directly in `ScalarBlocks.intervals`.
 public data ScalarOperation [copy] {
+    borrowed_write: |local_records|::BorrowedWrite;
     // One-based position of the closed callable input, set after call validation.
     callable_argument: u64;
     id: u64;
@@ -499,6 +520,10 @@ public data ScalarOperation [copy] {
     // position for a projected leaf. Scalar reads remain zero-based.
     constant: u64;
     constant_high: u64;
+    // A receiving range is distinct from an integer result proof and
+    // from the proof for indexing the destination.
+    store_obligation: u64;
+    store_predicates: u8;
     // The wire carries a distinct proof obligation ID on integer tags 21 through 32.
     obligation: u64;
     // SelectMachine names a descriptor here. CallMachine names the
@@ -649,6 +674,7 @@ public data ScalarBodyResult [copy] {
     has_guarded_call: bool8;
     has_trapping_integer: bool8;
     has_safety_obligations: bool8;
+    has_indexed_transfer: bool8;
     has_data_obligations: bool8;
     has_runtime_arrival: bool8;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
@@ -699,6 +725,8 @@ public data ScalarExit [copy] {
 }
 
 public data ScalarBlock [copy] {
+    // The discriminant slot in the source place of a StructuralCase.
+    case_offset: u64;
     id: u64;
     first_param: u64;
     param_count: u64;
@@ -1021,6 +1049,13 @@ public data ContractSpans [copy] {
 
 // Intersect clauses on the result binder once. Relations between
 // live operands are evaluated separately at each normal exit.
+// The flow traversal has finished when result clauses borrow its stack.
+public machine float_proof_words(
+    arguments: u64
+) -> u64 {
+    |float_results|::storage_words(arguments)
+}
+
 public data ResultBound [copy] {
     // Resolve field contents and the scalar result binder on the same
     // return edge. A relational bound alone cannot forward an expression.
@@ -1085,7 +1120,27 @@ public machine proves_normal_bound_with_expressions(
     ops: @[ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
-    |contracts|::proves_normal_bound_with_expressions(
+    let none: [|conditions|::Comparison; 0] = [];
+    proves_normal_bound_with_facts(@none[..], bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, expr_rows, params, ops, arguments)
+}
+
+public machine proves_normal_bound_with_facts(
+    parameter_facts: @[|conditions|::Comparison],
+    bytes: @[u8],
+    body: @ScalarBodyResult,
+    table: @ScalarBlocks,
+    block_rows: @[ScalarBlock],
+    block_params: @[ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    expr_rows: @[|conditions|::Term],
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
+    arguments: @[u64]
+) -> bool8 {
+    |contracts|::proves_normal_bound_with_facts(
+        parameter_facts,
         bytes,
         body,
         table,
@@ -1175,6 +1230,43 @@ public machine block_index_span(
                 block_rows[slot].id == id -> slot,
                 _ -> block_index_span(block_rows, first_block, id, remaining - 1)
             }
+        }
+    }
+}
+
+// A call can return through an empty continuation. Resolve only jumps
+// with no bindings, within this machine. Leave every other exit intact
+// so linking and lowering agree on whether a tail call is possible.
+public machine return_path(
+    blocks: @[ScalarBlock],
+    first: u64,
+    count: u64,
+    block: ScalarBlock
+) -> ScalarExit {
+    follow(blocks, first, count, block, block.exit, count)
+
+    machine follow(
+        blocks: @[ScalarBlock],
+        first: u64,
+        count: u64,
+        current: ScalarBlock,
+        original: ScalarExit,
+        remaining: u64
+    ) -> ScalarExit
+        terminates by remaining {
+        match current.exit {
+            ScalarExit::Return { .. } -> current.exit,
+            ScalarExit::ReturnUnit { .. } -> current.exit,
+            ScalarExit::Jump { successor } -> {
+                let target: u64 = block_index_span(blocks, first, successor.target, count);
+                transition {
+                    remaining == 0 || successor.target == 0 || target >= blocks.length -> original,
+                    successor.argument_count != 0 || current.transfers.taken.count != 0 -> original,
+                    blocks[target].op_count != 0 || blocks[target].param_count != 0 || blocks[target].transfers.parameters.count != 0 -> original,
+                    _ -> follow(blocks, first, count, blocks[target], original, remaining - 1)
+                }
+            },
+            _ -> original
         }
     }
 }
@@ -1359,6 +1451,65 @@ public machine proves_dispatch_arrival_with_records(
         ops,
         arguments
     )
+}
+
+public machine proves_dispatch_arrival_with_ranges(
+    params: @[ScalarValue],
+    rr_rows: @[|inputs|::RecordResult],
+    bytes: @[u8],
+    spans: @[|proof_crash|::InvariantSpan],
+    owner: u64,
+    table: @mutable ScalarBlocks,
+    block_rows: @[ScalarBlock],
+    block_params: @[ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[RuntimeIndex],
+    locals: @|local_records|::Locals,
+    body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
+    arguments: @[u64]
+) -> bool8 {
+    transition {
+        !body.ok || body.operation_count > ops.length || body.parameter_count > params.length -> false,
+        _ -> {
+            // Seal matching has succeeded. Derive only local ranges here.
+            // Linking later adds the callee postconditions.
+            |range_evidence|::local_ranges(
+                bytes,
+                body,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                arguments,
+                @params[..body.parameter_count],
+                @ops[..body.operation_count],
+                0
+            );
+            let count: u64 = match body.operation_count <= table.intervals.rows.length {
+                true -> body.operation_count,
+                false -> table.intervals.rows.length
+            };
+            |crash_guards|::proves_dispatch_arrival_with_intervals(
+                @table.intervals.rows[..count],
+                bytes,
+                spans,
+                owner,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                locals,
+                body,
+                ops,
+                arguments
+            )
+        }
+    }
 }
 
 public machine proves_dispatch_arrival_with_rt(
@@ -1792,7 +1943,9 @@ public machine read_with_records_and_exits_into(
     mutable domain_rows: [|obligations|::Obligation; 256];
     mutable selection_rows: [|callbacks|::Selection; 256];
     mutable route_rows: [|crash_routes|::RoutePredicates; 256];
+    mutable inline_only: [|conditions|::Comparison; 0];
     read_with_records_and_exits_reusing(
+        @mutable inline_only[..],
         bytes,
         qualifications,
         identities,
@@ -1848,6 +2001,7 @@ machine read_ranked_scc(
 }
 
 public machine read_with_records_and_exits_reusing(
+    entry_rows: @mutable [|conditions|::Comparison],
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
     identities: @[|names|::IdentitySlot],
@@ -1903,6 +2057,7 @@ public machine read_with_records_and_exits_reusing(
     body.has_guarded_call = false;
     body.has_trapping_integer = false;
     body.has_safety_obligations = false;
+    body.has_indexed_transfer = false;
     body.has_data_obligations = false;
     body.has_runtime_arrival = false;
     body.has_empty_write_frame = false;
@@ -1924,6 +2079,7 @@ public machine read_with_records_and_exits_reusing(
     body.site_count = 0;
     body.result = ScalarValue { id: 0, scalar_type: unknown_type() };
     body.requirements.count = 0;
+    body.requirements.additional = 0;
     body.first_call_obligation = 0;
     body.last_call_obligation = 0;
     body.result_bound.exit_conditions.count = 0;
@@ -1944,7 +2100,7 @@ public machine read_with_records_and_exits_reusing(
     bindings.total = 0;
     |array_reads|::reset_storage_definitions_prefix(arrays, prior_local_count);
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
-    transition {
+    match {
         decl_start >= decl_end || decl_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
         !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
         !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) -> {},
@@ -1954,12 +2110,14 @@ public machine read_with_records_and_exits_reusing(
         !native_admission && locals.count != 0 -> {},
         !|field_layout|::field_layout(locals, @mutable body.layout) -> {},
         !|field_layout|::field_memberships(qualifications, locals, @mutable body.layout, locals.member_count) -> {},
+        !|field_layout|::parameter_memberships(bytes, qualifications, locals, @mutable body.layout, @mutable record_rows[..]) -> {},
         _ -> {
             mutable peek: |cursor|::Cursor = cursor_position;
             let form_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable peek);
             match form_count.ok && (form_count.value as u64) <= 256u64 {
                 true ->
                     read_body_small_formations(
+                        entry_rows,
                         bytes,
                         qualifications,
                         identities,
@@ -1995,6 +2153,7 @@ public machine read_with_records_and_exits_reusing(
                     ),
                 false ->
                     read_body_large_formations(
+                        entry_rows,
                         bytes,
                         qualifications,
                         identities,
@@ -2030,10 +2189,12 @@ public machine read_with_records_and_exits_reusing(
                     )
             };
         }
-    }
+    };
+    body.ok = body.ok && |contracts|::additional_entries_typed(@parameters[..], body, @entry_rows[..]);
 }
 
 machine read_body_small_formations(
+    entry_rows: @mutable [|conditions|::Comparison],
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
     identities: @[|names|::IdentitySlot],
@@ -2071,6 +2232,7 @@ machine read_body_small_formations(
     mutable tail_callees: [u64; 256];
     mutable runtime_ids: [u64; 256];
     read_body_after_formations(
+        entry_rows,
         bytes,
         qualifications,
         identities,
@@ -2110,6 +2272,7 @@ machine read_body_small_formations(
 }
 
 machine read_body_large_formations(
+    entry_rows: @mutable [|conditions|::Comparison],
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
     identities: @[|names|::IdentitySlot],
@@ -2147,6 +2310,7 @@ machine read_body_large_formations(
     mutable tail_callees: [u64; MAX_BLOCKS];
     mutable runtime_ids: [u64; MAX_CALL_SITES];
     read_body_after_formations(
+        entry_rows,
         bytes,
         qualifications,
         identities,
@@ -2186,6 +2350,7 @@ machine read_body_large_formations(
 }
 
 machine read_body_after_formations(
+    entry_rows: @mutable [|conditions|::Comparison],
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
     identities: @[|names|::IdentitySlot],
@@ -2228,7 +2393,7 @@ machine read_body_after_formations(
     transition {
         !|formations|::read_formations_with_exits_slices(bytes, cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
         !|row_fields|::empty_lists(bytes, cursor_position, 3) -> {},
-        !|contracts|::entry_requirements(bytes, contract.requirements, locals, body) -> {},
+        !|contracts|::entry_requirements(entry_rows, bytes, contract.requirements, locals, body) -> {},
         _ -> {
             mutable peek: |cursor|::Cursor = $cursor_position;
             let _entry_peek: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable peek);
@@ -2621,6 +2786,7 @@ machine read_body_blocks_large(
 // Caller-supplied scratch variant eliminating per-machine stack caps for
 // tail edges/callees, runtime call sites, block transfers, and flow graphs.
 public machine read_with_records_and_exits_reusing_with_scratch(
+    entry_rows: @mutable [|conditions|::Comparison],
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
     identities: @[|names|::IdentitySlot],
@@ -2688,6 +2854,7 @@ public machine read_with_records_and_exits_reusing_with_scratch(
     body.has_guarded_call = false;
     body.has_trapping_integer = false;
     body.has_safety_obligations = false;
+    body.has_indexed_transfer = false;
     body.has_data_obligations = false;
     body.has_runtime_arrival = false;
     body.has_empty_write_frame = false;
@@ -2709,6 +2876,7 @@ public machine read_with_records_and_exits_reusing_with_scratch(
     body.site_count = 0;
     body.result = ScalarValue { id: 0, scalar_type: unknown_type() };
     body.requirements.count = 0;
+    body.requirements.additional = 0;
     body.first_call_obligation = 0;
     body.last_call_obligation = 0;
     body.result_bound.exit_conditions.count = 0;
@@ -2732,7 +2900,7 @@ public machine read_with_records_and_exits_reusing_with_scratch(
     mutable tail_count: u64 = 0u64;
     mutable tail_owner_edge: u64 = 0u64;
     mutable runtime_count: u64 = 0u64;
-    transition {
+    match {
         decl_start >= decl_end || decl_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
         !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
         !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) -> {},
@@ -2742,9 +2910,10 @@ public machine read_with_records_and_exits_reusing_with_scratch(
         !native_admission && locals.count != 0 -> {},
         !|field_layout|::field_layout(locals, @mutable body.layout) -> {},
         !|field_layout|::field_memberships(qualifications, locals, @mutable body.layout, locals.member_count) -> {},
+        !|field_layout|::parameter_memberships(bytes, qualifications, locals, @mutable body.layout, @mutable record_rows[..]) -> {},
         !|formations|::read_formations_with_exits_slices(bytes, @mutable cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
         !|row_fields|::empty_lists(bytes, @mutable cursor_position, 3) -> {},
-        !|contracts|::entry_requirements(bytes, contract.requirements, locals, body) -> {},
+        !|contracts|::entry_requirements(entry_rows, bytes, contract.requirements, locals, body) -> {},
         _ ->
             read_body_blocks_core_with_flow(
                 bytes,
@@ -2796,7 +2965,8 @@ public machine read_with_records_and_exits_reusing_with_scratch(
                 true,
                 body
             )
-    }
+    };
+    body.ok = body.ok && |contracts|::additional_entries_typed(@parameters[..], body, @entry_rows[..]);
 }
 
 machine read_body_blocks_core(
@@ -3001,7 +3171,8 @@ machine read_body_blocks_core_with_flow(
         !|policies|::resolve(bytes, identities, qualifications, machine_id, bindings) -> {},
         !|value_checks|::check_values_with_scratch(bindings, bytes, locals, table, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @block_transfers[..], body, parameters, operations, arguments, native_admission, definitions, 0) -> {},
         !|policies|::complete(bindings) -> {},
-        !|contracts|::normal_clauses(locals, table, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], @block_transfers[..], arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], bytes, cursor_position, body) -> {},
+        !|frames|::check_forwarded_writes(locals, body, @block_rows[..], record_rows, @operations[..body.operation_count]) -> {},
+        !|contracts|::normal_clauses(locals, table, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], @block_transfers[..], arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], bytes, cursor_position, body, flow_stack) -> {},
         !|row_fields|::count_is(bytes, cursor_position, 0) -> {},
         tail_count != 0 && body.layout.parameters.span.count != 0 && !|local_records|::cyclic_safe_locals(locals) -> {},
         body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> {},
@@ -3116,6 +3287,54 @@ public machine call_at_with_pools(
     )
 }
 
+public machine call_at_with_scratch(
+    callee_requirements: @[|conditions|::Comparison],
+    parameter_facts: @[|conditions|::Comparison],
+    changes: @mutable [|predicates|::Field],
+    bindings: @mutable [|predicates|::Field],
+    bytes: @[u8],
+    caller: @ScalarBodyResult,
+    callee: @ScalarBodyResult,
+    table: @ScalarBlocks,
+    block_rows: @[ScalarBlock],
+    block_params: @[ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    selection_rows: @[|callbacks|::Selection],
+    route_rows: @[|crash_routes|::RoutePredicates],
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
+    expected: @[ScalarValue],
+    arguments: @[u64],
+    op_index: u64,
+    recursive: bool8
+) -> bool8 {
+    |call_linking|::call_at_with_scratch(
+        callee_requirements,
+        parameter_facts,
+        changes,
+        bindings,
+        bytes,
+        caller,
+        callee,
+        table,
+        block_rows,
+        block_params,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        selection_rows,
+        route_rows,
+        params,
+        ops,
+        expected,
+        arguments,
+        op_index,
+        recursive
+    )
+}
+
 // The reader has checked SSA identity and dominance. Propagate only
 // unconditional facts. A block argument needs evidence from every edge.
 public machine result_interval(
@@ -3132,7 +3351,44 @@ public machine result_interval(
     prior: @[ScalarOperation],
     operation: ScalarOperation
 ) -> |ranges|::ScalarInterval {
-    |range_evidence|::result_interval(bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, arguments, params, prior, operation)
+    |range_evidence|::result_interval(bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, arguments, params, prior, prior, operation)
+}
+
+// Keep the full checked control flow for predecessor guards. Only
+// the prefix before this use has an evaluated result interval.
+public machine result_interval_at(
+    bytes: @[u8],
+    body: @ScalarBodyResult,
+    table: @ScalarBlocks,
+    block_rows: @[ScalarBlock],
+    block_params: @[ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    arguments: @[u64],
+    params: @[ScalarValue],
+    operations: @[ScalarOperation],
+    index: u64
+) -> |ranges|::ScalarInterval {
+    transition index < operations.length {
+        true ->
+            |range_evidence|::result_interval(
+                bytes,
+                body,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                arguments,
+                params,
+                operations,
+                @operations[..index],
+                operations[index]
+            ),
+        false -> |ranges|::ScalarInterval { .. }
+    }
 }
 
 public machine literal_range(

@@ -1726,7 +1726,12 @@ public machine test_scalar_entry_closure()
         @edges[..],
         @descriptors[..0]
     ));
-    require_true(|scalar_scope|::select_closure(
+    // Publication has already used the marks. Both retries must discard them.
+    let semantic: [u8; 0] = [];
+    mutable seen: [bool8; 4] = [true, true, true, true];
+    mutable queue: [u64; 2];
+    require_true(!|scalar_scope|::select_closure_in_slices(
+        @semantic[..],
         @mutable graph,
         @mutable graph_rows[..],
         @sites[..],
@@ -1735,7 +1740,24 @@ public machine test_scalar_entry_closure()
         @checked[..],
         @machines[..],
         @edges[..],
-        @descriptors[..0]
+        @descriptors[..0],
+        @mutable queue[..1],
+        @mutable seen[..]
+    ));
+    require_true(graph.count == 4);
+    require_true(|scalar_scope|::select_closure_in_slices(
+        @semantic[..],
+        @mutable graph,
+        @mutable graph_rows[..],
+        @sites[..],
+        4,
+        @evidence[..],
+        @checked[..],
+        @machines[..],
+        @edges[..],
+        @descriptors[..0],
+        @mutable queue[..],
+        @mutable seen[..]
     ));
     require_true(graph.count == 2 && graph.obligation_owner_count == 0 && graph.has_entry_requirements);
     require_true(graph_rows[0].entry_requires && !graph_rows[1].entry_requires);

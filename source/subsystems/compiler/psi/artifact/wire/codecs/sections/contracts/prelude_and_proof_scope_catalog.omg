@@ -41,6 +41,9 @@ public data SectionCountResult [copy] {
 // projection of plain integer domains and singleton sets for native use.
 // Keys are wire IDs, never ordinal positions in either table.
 public data IntegerDomain [copy] {
+    semantic_domain: u64;
+    primitive_domain: u64;
+    primitive_storage: u64;
     id: u64;
     identity: u32;
     carrier: |places|::ScalarTypeWire;

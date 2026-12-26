@@ -1,3 +1,8 @@
+use {compiler_foundation}/numerics/float_semantics.omg as semantics;
+use {compiler_foundation}/numerics/float_projection.omg as projection;
+use {psi_artifact_wire}/codecs/sections/contracts/float_contracts.omg as catalogue;
+use {omega}/language/core/collections/slice.omg as slices;
+use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/slab_stream.omg;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
@@ -138,6 +143,66 @@ machine require_ok(
         true -> {},
         false -> {
             crash Trap;
+        }
+    }
+}
+
+// The pure wire reader validates commitments without depending on the
+// compiler. Compare every published identity with its canonical producer.
+public machine test_wire_float_catalogue_matches_all_fixed_contracts(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable encoder: |de|::DomainDigestEncoder;
+    require_ok(|semantics|::FLOAT_SEMANTIC_FIXED_OP_COUNT == |catalogue|::FIXED_OPERATIONS);
+    require_ok(|catalogue|::fixed(|catalogue|::FIXED_OPERATIONS).result == 0);
+    require_ok(|catalogue|::projection(0).format == 0);
+    check_projection(@mutable encoder, |projection|::FLOAT_PROJ_MEANING32);
+    check_projection(@mutable encoder, |projection|::FLOAT_PROJ_MEANING64);
+    check_operations(@mutable encoder, |catalogue|::FIXED_OPERATIONS);
+
+    machine check_projection(
+        encoder: @mutable |de|::DomainDigestEncoder,
+        format: u8
+    )
+        crashes? Trap {
+        let expected: |projection|::FloatProjectionContractIdentity = |projection|::float_proj_contract_identity(encoder, format);
+        let row: |catalogue|::Projection = |catalogue|::projection(format);
+        require_ok(expected.catalog_version == |catalogue|::PROJECTION_VERSION && expected.format == row.format);
+        require_ok(expected.operation == row.operation && expected.declaration == row.operation);
+        require_ok(|slices|::bytes_equal(@expected.commitment[..], @row.commitment[..]));
+    }
+
+    machine check_operations(
+        encoder: @mutable |de|::DomainDigestEncoder,
+        remaining: u8
+    )
+        crashes? Trap
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                let index: u8 = remaining - 1;
+                let operation: |semantics|::FloatSemanticOpIdentity = |semantics|::FloatSemanticOpIdentity {
+                    tag: |semantics|::OP_ID_FIXED,
+                    fixed_row: index,
+                    ..
+                };
+                let expected: |semantics|::FloatSemanticContractIdentity = |semantics|::float_semantic_contract_identity(encoder, operation);
+                let signature: |semantics|::FloatSemanticSignature = |semantics|::fixed_operation_signature(index);
+                let row: |catalogue|::Operation = |catalogue|::fixed(index);
+                let formatted: bool8 = signature.p0.tag == |semantics|::VALUE_KIND_FORMAT;
+                let arguments: u8 = match formatted {
+                    true -> signature.param_count -| 1,
+                    false -> signature.param_count
+                };
+                require_ok(row.formatted == formatted && row.operands == arguments && row.result == signature.result.tag);
+                require_ok(expected.catalog_version == |catalogue|::SEMANTIC_VERSION);
+                require_ok(|slices|::bytes_equal(@expected.commitment[..], @row.commitment[..]));
+                check_operations(encoder, index)
+            }
         }
     }
 }
@@ -929,6 +994,64 @@ public machine test_field_runtime_index_record_array_write_and_read(
     mutable empty_record_rows: [|record_inputs|::Input; 0];
     let empty_args: [u64; 1] = [0u64];
 
+    // A borrowed pair of {word: u64, flag: u8} has a 16-byte stride.
+    // Refuse a partial row and a different type in the second row.
+    locals.layout.place_count = 5;
+    locals.layout.first[4] = 11;
+    locals.layout.field_count = 15;
+    locals.layout.fields[11] = u64_ty;
+    locals.layout.fields[12] = u8_ty;
+    locals.layout.fields[13] = u8_ty;
+    locals.layout.fields[14] = u8_ty;
+    locals.layout.parameters.span = |record_inputs|::Span { count: 1, fields: 4, .. };
+    let records: |record_inputs|::Table = |record_inputs|::Table { count: 1 };
+    mutable inputs: [|record_inputs|::Input; 1];
+    inputs[0] = |record_inputs|::Input {
+        place: 5,
+        storage: 7,
+        count: 4,
+        element_fields: 3,
+        access: |selectors|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let no_blocks: [|record_inputs|::BlockInputs; 0] = [];
+    require_ok(!|record_fields|::bind_parameters(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        @records,
+        @inputs[..],
+        @no_blocks[..]
+    ));
+    inputs[0].element_fields = 2;
+    require_ok(!|record_fields|::bind_parameters(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        @records,
+        @inputs[..],
+        @no_blocks[..]
+    ));
+    locals.layout.fields[13] = u64_ty;
+    require_ok(|record_fields|::bind_parameters(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        @records,
+        @inputs[..],
+        @no_blocks[..]
+    ));
+    require_ok(homes_buf[4].address == 1 && homes_buf[4].alignment == 8 && fields_buf[13].byte_offset == 16 && fields_buf[14].byte_offset == 24);
+    locals.layout.parameters.span = |record_inputs|::Span { .. };
+    locals.layout.place_count = 4;
+    locals.layout.field_count = 11;
+
     // Establish container (place 1) with materialized address in vreg 1, and source item (place 2) in vreg 2.
     homes_buf[0u64] = |record_fields|::RecordHome {
         reference: true,
@@ -1021,6 +1144,56 @@ public machine test_field_runtime_index_record_array_write_and_read(
         @mutable bufs.ad_ops[..]
     );
     require_ok(read_step.ok && read_step.next_dest > write_step.next_dest && homes_buf[2u64].count == 2u64);
+
+    // The u8 tag repeats every 16 bytes, including alignment of the
+    // neighboring u64. Multiplying by its scalar size would alias padding.
+    mutable tag_index: |scalar_body|::RuntimeIndex = rt_idx;
+    tag_index.element_fields = 2;
+    let tag_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        left: 1,
+        right: 4,
+        result: |scalar_body|::ScalarValue { id: 0, scalar_type: unit_ty },
+        ..
+    };
+    let tag_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        tag_store,
+        tag_index,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(tag_step.ok && bufs.ad_ops[0].has_immediate && bufs.ad_ops[0].immediate_magnitude == 16);
+    tag_index.extent = 3;
+    let oversized: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        tag_store,
+        tag_index,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!oversized.ok);
 
     // Negative twin 1: field range exceeds container (`field: 5` + `extent: 2 * 2 = 4` > 5).
     mutable bad_range_idx: |scalar_body|::RuntimeIndex = rt_idx;
@@ -1705,6 +1878,7 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
             ));
             require_ok(tables.place_count == 0u64 && tables.field_count == 0u64 && tables.key_segment_count == 0u64 && tables.domain_count == 0u64);
 
+            require_ok(tables.shortage in |retained|::Shortage::Places);
             // Positive twin: geometric growth expands all 9 buffers (1 -> 2 -> 4 -> 8)
             // and retains + restores the layout cleanly in the grown DynamicBuffers.
             require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dyn_bufs));
@@ -1741,7 +1915,60 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
                 @mutable restored
             ));
             require_ok(restored.place_count == 1u64 && restored.first[0] == 7u16);
+            require_ok(tables.shortage in |retained|::Shortage::None);
+            |retained|::reset(@mutable tables);
+            layout.first[0] = 0;
+            layout.field_count = 2;
+            layout.field_keys[0].depth = 5;
+            layout.field_keys[0].ids[4] = 11;
+            layout.field_keys[0].element = 1;
+            layout.field_keys[1].depth = 5;
+            layout.field_keys[1].ids[4] = 12;
+            layout.field_keys[1].element = 2;
+            layout.element_sources[0] = 1;
+            layout.element_sources[1] = 2;
+            require_ok(!retain_test_layout(@mutable tables, @mutable dyn_bufs, @layout, @mutable span));
+            require_ok(tables.shortage in |retained|::Shortage::Segments);
+            require_ok(tables.place_count == 0 && tables.field_count == 0 && tables.key_segment_count == 0);
+            require_ok(|hosted|::grow_missing_layout(@mutable dyn_bufs, tables.shortage));
+            require_ok(|dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments).length == 16);
+            require_ok(|dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields).length == 8);
+            require_ok(retain_test_layout(@mutable tables, @mutable dyn_bufs, @layout, @mutable span));
+            require_ok(tables.key_segment_count == 10 && tables.shortage in |retained|::Shortage::None);
+            require_ok(|retained|::restore(
+                @tables,
+                |dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places),
+                |dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields),
+                |dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments),
+                |dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains),
+                @span,
+                @mutable restored
+            ));
+            require_ok(restored.field_keys[0].ids[4] == 11 && restored.field_keys[0].element == 1 && restored.element_sources[0] == 1);
+            require_ok(restored.field_keys[1].ids[4] == 12 && restored.field_keys[1].element == 2 && restored.element_sources[1] == 2);
+            layout.field_keys[0].depth = layout.field_keys[0].ids.length + 1;
+            require_ok(!retain_test_layout(@mutable tables, @mutable dyn_bufs, @layout, @mutable span));
+            require_ok(tables.shortage in |retained|::Shortage::None);
+            require_ok(!|hosted|::grow_missing_layout(@mutable dyn_bufs, tables.shortage));
+            require_ok(tables.field_count == 2 && tables.key_segment_count == 10);
             |hosted|::release_dynamic_inspection_buffers(move dyn_bufs);
         }
     }
+}
+
+machine retain_test_layout(
+    tables: @mutable |retained|::Tables,
+    buffers: @mutable |hosted|::DynamicInspectionBuffers,
+    layout: @|scalar_body|::FieldLayout,
+    span: @mutable |retained|::Span
+) -> bool8 {
+    |retained|::retain(
+        tables,
+        |dyn|::as_mut_slice::<|retained|::Place>(@mutable buffers.rl_places),
+        |dyn|::as_mut_slice::<|retained|::Field>(@mutable buffers.rl_fields),
+        |dyn|::as_mut_slice::<u64>(@mutable buffers.rl_key_segments),
+        |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable buffers.rl_domains),
+        layout,
+        span
+    )
 }

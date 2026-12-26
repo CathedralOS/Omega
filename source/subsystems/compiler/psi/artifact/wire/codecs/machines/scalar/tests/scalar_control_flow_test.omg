@@ -1,9 +1,14 @@
+use {psi_declaration_encoding}/terms/integer_term_leaves.omg as integer_terms;
+use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as result_wire;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use codecs/machines/scalar/rows/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/values/semantic_prefix.omg as names;
 use codecs/machines/scalar_machine_body.omg as body;
+use codecs/machines/scalar/admission/scalar_crash_guards.omg as arrivals;
 use codecs/machines/scalar/admission/scalar_flow_analysis.omg as flow;
 use codecs/machines/records/closed_callbacks.omg as callbacks;
 use codecs/machines/records/edge_predicates.omg as guarantees;
@@ -18,6 +23,9 @@ use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/machines/scalar/tests/scalar_machine_body_test.omg as fixtures;
+
+use codecs/machines/scalar/rows/scalar_operation_rows.omg as operation_rows;
+use codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
 
 public trait ScalarControlFlowTests {
     machine run()
@@ -473,6 +481,36 @@ public machine test_literal_arrival()
         @ops[..],
         @arguments[..]
     ));
+    mutable local_places: |homes|::Locals;
+    mutable written: u64;
+    mutable facts: [|conditions|::Comparison; 1];
+    |fixtures|::require_true(|arrivals|::collect_parameter_facts(
+        @proof[4..],
+        @local_places,
+        @rows_rows[..2],
+        @rows_params[..1],
+        @mutable facts[..],
+        @mutable written,
+        2
+    ));
+    |fixtures|::require_true(written == 1 && facts[0].relation == |proposition|::LESS && |conditions|::value_id(facts[0].left) == 2 && |conditions|::same(
+        facts[0].right,
+        |conditions|::Term::Constant { bits: 4 }
+    ));
+    // A different block parameter cannot acquire this fact by position.
+    written = 0;
+    rows_params[0].id = 7;
+    |fixtures|::require_true(|arrivals|::collect_parameter_facts(
+        @proof[4..],
+        @local_places,
+        @rows_rows[..2],
+        @rows_params[..1],
+        @mutable facts[..],
+        @mutable written,
+        2
+    ));
+    |fixtures|::require_true(written == 0);
+    rows_params[0].id = 2;
     ops[0].constant = 4;
     |fixtures|::require_true(!|body|::proves_dispatch_arrival(
         @proof[..],
@@ -1946,6 +1984,62 @@ public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins
     ));
     |fixtures|::require_true(|body|::has_proved_invariant_header(@proof[..], @spans[..], 1, 3));
 
+    // The closer branch only establishes v1 < 5. The earlier comparison
+    // still bounds the exact value transferred to parameter 2.
+    mutable guarded: [|body|::ScalarOperation; 4];
+    guarded[0] = ops[0];
+    guarded[1] = ops[1];
+    guarded[2] = |body|::ScalarOperation {
+        id: 3,
+        result: |body|::ScalarValue { id: 12, scalar_type: ty },
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 5,
+        ..
+    };
+    guarded[3] = |body|::ScalarOperation {
+        id: 4,
+        result: |body|::ScalarValue { id: 13, scalar_type: |body|::boolean_type() },
+        kind: |body|::INTEGER_LESS_THAN,
+        left: 1,
+        right: 12,
+        ..
+    };
+    let original: |body|::ScalarBlock = rows_rows[1];
+    rows_rows[1].op_count = 2;
+    rows_rows[1].exit = |body|::ScalarExit::Conditional {
+        condition: 13,
+        when_true: |body|::ScalarSuccessor { edge: 3, target: 3, argument_count: 1, .. },
+        when_false: |body|::ScalarSuccessor { edge: 4, target: 4, .. }
+    };
+    checked.operation_count = 4;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_rt_rows[..],
+        @checked,
+        @guarded[..],
+        @arguments[..]
+    ));
+    guarded[1].left = 6;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_rt_rows[..],
+        @checked,
+        @guarded[..],
+        @arguments[..]
+    ));
+    rows_rows[1] = original;
+    checked.operation_count = 2;
+
     // Negative twin 1: unknown header id is refused by has_proved_invariant_header.
     |fixtures|::require_true(!|body|::has_proved_invariant_header(@proof[..], @spans[..], 1, 99));
 
@@ -2222,4 +2316,2928 @@ public machine test_unbounded_block_slot_and_flow_scratch_twins()
             }
         }
     }
+}
+
+// A branch on a record field can reach its declared header through a
+// parameterless block. The field is relative to the forwarded place.
+public machine test_record_field_arrival()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    mutable proof: [u8; 99];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    ).ok);
+    let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+    let carrier: |body|::ScalarType = |body|::signed_type(32);
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.total = 4;
+    locals.parameter_fields = 2;
+    locals.slots[0] = |homes|::Place { storage: 9, count: 2, .. };
+    locals.slots[1] = |homes|::Place { storage: 9, first: 2, count: 2, .. };
+    locals.member_count = 2;
+    locals.members[0] = |homes|::Member { id: 1, first: 2, width: 1, next: 1, .. };
+    locals.members[1] = |homes|::Member { id: 2, first: 3, width: 1, next: 2, .. };
+    locals.scalars[2] = |body|::scalar_type_to_wire(carrier);
+    locals.scalars[3] = |body|::scalar_type_to_wire(carrier);
+    mutable records: [|inputs|::Input; 2] = [
+        |inputs|::Input { place: 1, storage: 9, count: 2, .. },
+        |inputs|::Input { place: 2, storage: 9, count: 2, .. }
+    ];
+    mutable table: |body|::ScalarBlocks;
+    table.count = 4;
+    table.records.count = 2;
+    mutable blocks: [|body|::ScalarBlock; 5];
+    blocks[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 3,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 4, .. }
+        },
+        ..
+    };
+    blocks[1] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 3,
+        op_count: 1,
+        transfers: |inputs|::BlockInputs { taken: |inputs|::Span { count: 1,.. }, .. },
+        exit: |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 3, target: 3,.. } },
+        ..
+    };
+    blocks[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 4,
+        has_transfer_parameters: true,
+        transfers: |inputs|::BlockInputs { parameters: |inputs|::Span { first: 1, count: 1,.. }, .. },
+        exit: |body|::ScalarExit::ReturnUnit { edge: 4 },
+        ..
+    };
+    blocks[3] = |body|::ScalarBlock {
+        id: 4,
+        first_op: 4,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
+        ..
+    };
+    mutable operations: [|body|::ScalarOperation; 4];
+    operations[0] = |body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1,
+        constant: 1,
+        result: |body|::ScalarValue { id: 1, scalar_type: carrier },
+        ..
+    };
+    operations[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 2,
+        result: |body|::ScalarValue { id: 2, scalar_type: carrier },
+        ..
+    };
+    operations[2] = |body|::ScalarOperation {
+        id: 3,
+        kind: |body|::INTEGER_LESS_THAN,
+        left: 1,
+        right: 2,
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_type() },
+        ..
+    };
+    operations[3] = |body|::ScalarOperation {
+        id: 4,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 1,
+        result: |body|::ScalarValue { id: 4, scalar_type: carrier },
+        ..
+    };
+    let parameters: [|body|::ScalarValue; 0] = [];
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    let arguments: [u64; 0] = [];
+    let checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 4,
+        operation_count: 4,
+        ..
+    };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    // A second edge returns the same record to the header. It may
+    // rely on the receiver's invariant only until that field is written.
+    mutable loop_proof: [u8; 115];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable loop_proof[..], 0, @proof[..]).ok);
+    loop_proof[79] = 2;
+    loop_proof[99] = 4;
+    loop_proof[107] = 2;
+    let loop_spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: loop_proof.length }];
+    mutable loop_body: |body|::ScalarBodyResult = checked;
+    loop_body.cyclic = true;
+    let original_header: |body|::ScalarBlock = blocks[2];
+    let original_predecessor: |body|::ScalarBlock = blocks[1];
+    let original_operation: |body|::ScalarOperation = operations[3];
+    blocks[1].op_count = 0;
+    blocks[2].first_op = 3;
+    blocks[2].op_count = 1;
+    blocks[2].transfers.taken = original_header.transfers.parameters;
+    blocks[2].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 4, target: 3,.. } };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_records(
+        @loop_proof[..],
+        @loop_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @loop_body,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[3] = |body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 2,
+        right: 2,
+        constant: 1,
+        ..
+    };
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @loop_proof[..],
+        @loop_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @loop_body,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[3] = original_operation;
+    blocks[2] = original_header;
+    blocks[1] = original_predecessor;
+    // A case on a disjoint local can stand between the guard and
+    // the record transfer. The dispatched place itself is excluded.
+    mutable case_body: |body|::ScalarBodyResult = checked;
+    case_body.block_count = 5;
+    table.count = 5;
+    table.cases.count = 1;
+    table.cases.arms[0] = |cases|::Arm { edge: 6, target: 5, .. };
+    let forwarded: |body|::ScalarBlock = blocks[1];
+    blocks[4] = |body|::ScalarBlock {
+        id: 5,
+        first_op: 4,
+        exit: forwarded.exit,
+        transfers: forwarded.transfers,
+        ..
+    };
+    blocks[1].transfers = |inputs|::BlockInputs { .. };
+    blocks[1].exit = |body|::ScalarExit::StructuralCase { dispatch: |cases|::Dispatch { source: 3, count: 1,.. } };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @case_body,
+        @operations[..],
+        @arguments[..]
+    ));
+    blocks[1].exit = |body|::ScalarExit::StructuralCase { dispatch: |cases|::Dispatch { source: 1, count: 1,.. } };
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @case_body,
+        @operations[..],
+        @arguments[..]
+    ));
+    blocks[1] = forwarded;
+    table.count = 4;
+    table.cases.count = 0;
+    // The false edge of field == i32::MAX proves field < i32::MAX.
+    // Excluding its predecessor instead still permits the maximum.
+    let first_exit: |body|::ScalarExit = blocks[0].exit;
+    blocks[0].exit = |body|::ScalarExit::Conditional {
+        condition: 3,
+        when_true: |body|::ScalarSuccessor { edge: 2, target: 4, .. },
+        when_false: |body|::ScalarSuccessor { edge: 1, target: 2, .. }
+    };
+    operations[2].kind = |body|::INTEGER_EQUAL;
+    operations[1].constant = 2147483647;
+    proof[63] = 255;
+    proof[64] = 255;
+    proof[65] = 255;
+    proof[66] = 127;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[1].constant = 2147483646;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    blocks[0].exit = first_exit;
+    operations[2].kind = |body|::INTEGER_LESS_THAN;
+    operations[1].constant = 2;
+    proof[63] = 2;
+    proof[64] = 0;
+    proof[65] = 0;
+    proof[66] = 0;
+    operations[0].constant = 0;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    // The comparison now tests a different field. A constraint on
+    // parameter 1 can still reach forwarded place 2. Its bytes live in
+    // the module outside the span containing the arrival predicate.
+    mutable semantic: [u8; 162];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable semantic[..], 0, @proof[..]).ok);
+    semantic[99] = 1;
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable semantic[..], 103, @proof[20..79]).ok);
+    semantic[113] = 1;
+    records[0].requirements = |inputs|::RequirementSpan { start: 99, end: semantic.length };
+    records[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    mutable declared: |body|::ScalarBodyResult = checked;
+    declared.layout.parameters.span.count = 1;
+    declared.layout.field_count = 2;
+    declared.layout.field_keys[0] = |homes|::direct_field(1);
+    declared.layout.field_keys[1] = |homes|::direct_field(2);
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_records(
+        @semantic[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @declared,
+        @operations[..],
+        @arguments[..]
+    ));
+    semantic[113] = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @semantic[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @declared,
+        @operations[..],
+        @arguments[..]
+    ));
+    records[0].requirements = |inputs|::RequirementSpan { .. };
+    records[0].access = 0;
+    operations[0].constant = 1;
+    records[0].projection.position = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    records[0].projection.position = 0;
+    operations[3].kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+    operations[3].left = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    // A later read can use the incoming comparison across a sibling
+    // store. Updating the compared field itself discards that bound.
+    records[1].access = |tags|::ACCESS_MUTABLE_BORROW;
+    operations[3].constant = 0;
+    blocks[2].op_count = 1;
+    blocks[3].first_op = 5;
+    let results: [|inputs|::RecordResult; 0] = [];
+    let read: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 5,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 2,
+        constant: 1,
+        result: |body|::ScalarValue { id: 5, scalar_type: carrier },
+        ..
+    };
+    let sibling: |ranges|::ScalarInterval = |body|::result_interval(
+        @proof[..],
+        @checked,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @operations[..],
+        read
+    );
+    |fixtures|::require_true(sibling.valid && sibling.hi == 1);
+    // The second arm also passes place 1. Its value can be 2, even
+    // though the first arm entered under the stricter < 2 comparison.
+    let fallback: |body|::ScalarBlock = blocks[3];
+    declared.operation_count = 5;
+    blocks[3].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 5, target: 3,.. } };
+    blocks[3].transfers.taken = blocks[1].transfers.taken;
+    semantic[113] = 1;
+    semantic[146] = 3;
+    records[0].requirements = |inputs|::RequirementSpan { start: 99, end: semantic.length };
+    records[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    let joined: |ranges|::ScalarInterval = |body|::result_interval(
+        @semantic[..],
+        @declared,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @operations[..],
+        read
+    );
+    |fixtures|::require_true(joined.valid && joined.hi == 2);
+    // Reading after a scalar-only jump must see both incoming records.
+    let receiving: |body|::ScalarBlock = blocks[2];
+    blocks[2].op_count = 0;
+    blocks[2].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 6, target: 5,.. } };
+    blocks[4] = |body|::ScalarBlock {
+        id: 5,
+        first_op: 4,
+        op_count: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 4 },
+        ..
+    };
+    declared.block_count = 5;
+    table.count = 5;
+    let after_jump: |ranges|::ScalarInterval = |body|::result_interval(
+        @semantic[..],
+        @declared,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @operations[..],
+        read
+    );
+    |fixtures|::require_true(after_jump.valid && after_jump.hi == 2);
+    records[0].requirements = |inputs|::RequirementSpan { .. };
+    let after_unknown: |ranges|::ScalarInterval = |body|::result_interval(
+        @semantic[..],
+        @declared,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @operations[..],
+        read
+    );
+    |fixtures|::require_true(after_unknown.valid && after_unknown.hi > 2);
+    // A receiving declaration still constrains the field even when
+    // neither predecessor supplied an independent upper bound.
+    records[1].requirements = |inputs|::RequirementSpan { start: 99, end: semantic.length };
+    declared.layout.first[1] = 2;
+    declared.layout.field_count = 4;
+    declared.layout.field_keys[3] = |homes|::direct_field(2);
+    let from_declaration: |ranges|::ScalarInterval = |body|::result_interval(
+        @semantic[..],
+        @declared,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @operations[..],
+        read
+    );
+    |fixtures|::require_true(from_declaration.valid && from_declaration.hi == 2);
+    records[1].requirements = |inputs|::RequirementSpan { .. };
+    declared.layout.field_count = 2;
+    blocks[2] = receiving;
+    declared.block_count = 4;
+    table.count = 4;
+    records[0].requirements = |inputs|::RequirementSpan { .. };
+    records[0].access = 0;
+    let unbounded: |ranges|::ScalarInterval = |body|::result_interval(
+        @semantic[..],
+        @declared,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @operations[..],
+        read
+    );
+    |fixtures|::require_true(unbounded.valid && unbounded.hi > 2);
+    blocks[3] = fallback;
+    operations[3].constant = 1;
+    let overwritten: |ranges|::ScalarInterval = |body|::result_interval(
+        @proof[..],
+        @checked,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @operations[..],
+        read
+    );
+    |fixtures|::require_true(overwritten.valid && overwritten.hi > 1);
+    // A store replaces the branch fact with its own result. Reusing
+    // the scratch for another machine must not retain that result.
+    blocks[2].op_count = 0;
+    blocks[3].first_op = 4;
+    operations[3].right = 2;
+    operations[3].result = |body|::ScalarValue { .. };
+    operations[1].constant = 1;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_ranges(
+        @parameters[..],
+        @results[..],
+        @proof[..],
+        @spans[..],
+        1,
+        @mutable table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[1].constant = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_ranges(
+        @parameters[..],
+        @results[..],
+        @proof[..],
+        @spans[..],
+        1,
+        @mutable table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[1].constant = 1;
+    operations[3].runtime_index_slot = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_ranges(
+        @parameters[..],
+        @results[..],
+        @proof[..],
+        @spans[..],
+        1,
+        @mutable table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    // Block serialization order does not determine execution order.
+    // The guarded access precedes the comparison in the operation table.
+    let reordered: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 4,
+        operation_count: 5,
+        ..
+    };
+    blocks[0].first_op = 2;
+    blocks[1].first_op = 0;
+    blocks[1].op_count = 0;
+    blocks[2].first_op = 0;
+    blocks[2].op_count = 2;
+    blocks[3].first_op = 5;
+    let indexed: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        left: 2,
+        right: 2,
+        runtime_index_slot: 1,
+        ..
+    };
+    let sequence: [|body|::ScalarOperation; 5] = [indexed, read, operations[0], operations[1], operations[2]];
+    table.runtime_indices.count = 1;
+    mutable projections: [|body|::RuntimeIndex; 1];
+    projections[0] = |body|::RuntimeIndex { value: 1, obligation: 1, field: 1, extent: 1, .. };
+    let outside: |ranges|::ScalarInterval = |body|::result_interval_at(
+        @proof[..],
+        @reordered,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @projections[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @sequence[..],
+        1
+    );
+    |fixtures|::require_true(outside.valid && outside.hi == 0);
+    projections[0].extent = 2;
+    let inside: |ranges|::ScalarInterval = |body|::result_interval_at(
+        @proof[..],
+        @reordered,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @projections[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @sequence[..],
+        1
+    );
+    |fixtures|::require_true(inside.valid && inside.hi > 0);
+    projections[0].outer_value = 2;
+    projections[0].outer_extent = 2;
+    projections[0].inner_extent = 1;
+    projections[0].extent = 1;
+    let second_row: |ranges|::ScalarInterval = |body|::result_interval_at(
+        @proof[..],
+        @reordered,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @projections[..],
+        @results[..],
+        @arguments[..],
+        @parameters[..],
+        @sequence[..],
+        1
+    );
+    |fixtures|::require_true(second_row.valid && second_row.hi > 0);
+}
+
+// A loop index enters with index <= 12 and returns via a forwarding jump
+// under index < 12. The strict guard is necessary for the increment.
+public machine test_signed_remainder_arrival()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    // The receiving block requires 0 <= value 6. Both signs are
+    // possible after a signed remainder unless the dividend is bounded.
+    mutable proof: [u8; 87];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x01\x20\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0"
+    ).ok);
+    let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+    let carrier: |body|::ScalarType = |body|::signed_type(32);
+    mutable table: |body|::ScalarBlocks;
+    table.count = 2;
+    table.param_count = 1;
+    let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 6, scalar_type: carrier }];
+    let blocks: [|body|::ScalarBlock; 2] = [
+        |body|::ScalarBlock {
+            id: 1,
+            op_count: 3,
+            exit: |body|::ScalarExit::Jump {
+                successor: |body|::ScalarSuccessor { edge: 1, target: 2, argument_count: 1, .. }
+            },
+            ..
+        },
+        |body|::ScalarBlock {
+            id: 2,
+            first_op: 3,
+            param_count: 1,
+            exit: |body|::ScalarExit::ReturnUnit { edge: 2 },
+            ..
+        }
+    ];
+    let operations: [|body|::ScalarOperation; 3] = [
+        |body|::ScalarOperation {
+            id: 1,
+            kind: |structural|::OP_EXACT_INTEGER_MULTIPLY,
+            left: 1,
+            right: 2,
+            obligation: 1,
+            result: |body|::ScalarValue { id: 3, scalar_type: carrier },
+            ..
+        },
+        |body|::ScalarOperation {
+            id: 2,
+            kind: |body|::INTEGER_CONSTANT,
+            constant: 10,
+            result: |body|::ScalarValue { id: 4, scalar_type: carrier },
+            ..
+        },
+        |body|::ScalarOperation {
+            id: 3,
+            kind: |structural|::OP_EXACT_INTEGER_REMAINDER,
+            left: 3,
+            right: 4,
+            obligation: 2,
+            result: |body|::ScalarValue { id: 5, scalar_type: carrier },
+            ..
+        }
+    ];
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    let arguments: [u64; 1] = [5];
+    mutable checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        parameter_count: 2,
+        block_count: 2,
+        operation_count: 3,
+        argument_end: 1,
+        has_safety_obligations: true,
+        ..
+    };
+    checked.requirements.count = 4;
+    checked.requirements.rows[0] = |conditions|::Comparison {
+        relation: |proposition|::LESS_OR_EQUAL,
+        ty: carrier,
+        left: |conditions|::Term::Constant { bits: 0 },
+        right: |conditions|::Term::Value { id: 1 }
+    };
+    checked.requirements.rows[1] = |conditions|::Comparison {
+        relation: |proposition|::LESS_OR_EQUAL,
+        ty: carrier,
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Constant { bits: 12 }
+    };
+    checked.requirements.rows[2] = checked.requirements.rows[1];
+    checked.requirements.rows[2].left = |conditions|::Term::Value { id: 2 };
+    checked.requirements.rows[3] = checked.requirements.rows[0];
+    checked.requirements.rows[3].right = |conditions|::Term::Value { id: 2 };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    checked.requirements.rows[3].left = |conditions|::Term::Constant { bits: 18446744073709551615u64 };
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+}
+
+public machine test_literal_loop_arrivals()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    mutable proof: [u8; 103];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x0c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0"
+    ).ok);
+    let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+    let carrier: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable table: |body|::ScalarBlocks;
+    table.count = 5;
+    table.param_count = 2;
+    let parameters: [|body|::ScalarValue; 3] = [
+        |body|::ScalarValue { id: 2, scalar_type: carrier },
+        |body|::ScalarValue { id: 3, scalar_type: carrier },
+        |body|::ScalarValue { id: 8, scalar_type: carrier }
+    ];
+    mutable blocks: [|body|::ScalarBlock; 6];
+    blocks[0] = |body|::ScalarBlock {
+        id: 1,
+        exit: |body|::ScalarExit::Jump {
+            successor: |body|::ScalarSuccessor { edge: 1, target: 2, argument_count: 1, .. }
+        },
+        ..
+    };
+    blocks[1] = |body|::ScalarBlock {
+        id: 2,
+        param_count: 1,
+        op_count: 2,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 5,
+            when_true: |body|::ScalarSuccessor { edge: 2, target: 4, .. },
+            when_false: |body|::ScalarSuccessor { edge: 3, target: 5, .. }
+        },
+        ..
+    };
+    blocks[2] = |body|::ScalarBlock {
+        id: 3,
+        first_param: 1,
+        param_count: 1,
+        first_op: 2,
+        op_count: 2,
+        exit: |body|::ScalarExit::Jump {
+            successor: |body|::ScalarSuccessor { edge: 6, target: 2, argument_start: 2, argument_count: 1, .. }
+        },
+        ..
+    };
+    blocks[3] = |body|::ScalarBlock {
+        id: 4,
+        first_op: 4,
+        exit: |body|::ScalarExit::Jump {
+            successor: |body|::ScalarSuccessor { edge: 4, target: 3, argument_start: 1, argument_count: 1, .. }
+        },
+        ..
+    };
+    blocks[4] = |body|::ScalarBlock {
+        id: 5,
+        first_op: 4,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
+        ..
+    };
+    mutable operations: [|body|::ScalarOperation; 4];
+    operations[0] = |body|::ScalarOperation {
+        id: 1,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 12,
+        result: |body|::ScalarValue { id: 4, scalar_type: carrier },
+        ..
+    };
+    operations[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |body|::INTEGER_LESS_THAN,
+        left: 2,
+        right: 4,
+        result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() },
+        ..
+    };
+    operations[2] = |body|::ScalarOperation {
+        id: 3,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 1,
+        result: |body|::ScalarValue { id: 6, scalar_type: carrier },
+        ..
+    };
+    operations[3] = |body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_EXACT_INTEGER_ADD,
+        left: 3,
+        right: 6,
+        obligation: 1,
+        result: |body|::ScalarValue { id: 7, scalar_type: carrier },
+        ..
+    };
+    mutable arguments: [u64; 3] = [1, 2, 7];
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    mutable checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        cyclic: true,
+        entry_block: 1,
+        block_count: 5,
+        operation_count: 4,
+        argument_end: 3,
+        has_safety_obligations: true,
+        ..
+    };
+    checked.requirements.count = 1;
+    checked.requirements.rows[0] = |conditions|::Comparison {
+        relation: |proposition|::LESS_OR_EQUAL,
+        ty: carrier,
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Constant { bits: 12 }
+    };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    // A literal factor scales the range on the true edge. For
+    // value < 7, the next value 2 * value is at most 12.
+    operations[0].constant = 7;
+    operations[2].constant = 2;
+    operations[3].kind = |structural|::OP_EXACT_INTEGER_MULTIPLY;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].constant = 8;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].constant = 7;
+    operations[3].left = 6;
+    operations[3].right = 3;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[3].obligation = 0;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[3].obligation = 1;
+    operations[3].left = 3;
+    operations[3].right = 6;
+    operations[3].kind = |structural|::OP_EXACT_INTEGER_ADD;
+    operations[2].constant = 1;
+    operations[0].constant = 12;
+    // The other operand of the guard has its own entry bound.
+    // The increment is safe only up to the receiving header's limit.
+    checked.requirements.count = 2;
+    checked.requirements.rows[1] = checked.requirements.rows[0];
+    checked.requirements.rows[1].left = |conditions|::Term::Value { id: 9 };
+    operations[1].right = 9;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    checked.requirements.rows[1].right = |conditions|::Term::Constant { bits: 13 };
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[1].right = 4;
+    checked.requirements.count = 1;
+    // Leaving on equality with the upper endpoint is equivalent to
+    // continuing below it. Excluding an interior value is insufficient.
+    let original: |body|::ScalarExit = blocks[1].exit;
+    blocks[1].exit = |body|::ScalarExit::Conditional {
+        condition: 5,
+        when_true: |body|::ScalarSuccessor { edge: 3, target: 5, .. },
+        when_false: |body|::ScalarSuccessor { edge: 2, target: 4, .. }
+    };
+    operations[1].kind = |body|::INTEGER_EQUAL;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].constant = 11;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].constant = 12;
+    operations[1].kind = |body|::INTEGER_LESS_THAN;
+    blocks[1].exit = original;
+    // A case between the comparison and the increment binds value 8.
+    // Forwarding the earlier value 2 keeps its bound, but forwarding
+    // the unrestricted payload must fail.
+    table.count = 6;
+    checked.block_count = 6;
+    table.param_count = 3;
+    table.cases.count = 1;
+    table.cases.used = 1;
+    table.cases.arms[0] = |cases|::Arm { edge: 7, target: 6, first: 0, count: 1, .. };
+    blocks[5] = |body|::ScalarBlock {
+        id: 6,
+        first_op: 4,
+        first_param: 2,
+        param_count: 1,
+        exit: blocks[3].exit,
+        ..
+    };
+    blocks[3].exit = |body|::ScalarExit::StructuralCase { dispatch: |cases|::Dispatch { first: 0, count: 1,.. } };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[1] = 8;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[1] = 2;
+    blocks[3].exit = blocks[5].exit;
+    table.count = 5;
+    checked.block_count = 5;
+    table.param_count = 2;
+    table.cases.count = 0;
+    table.cases.used = 0;
+    operations[2].constant = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[2].constant = 1;
+    operations[1].kind = |body|::INTEGER_LESS_OR_EQUAL;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[1].kind = |body|::INTEGER_LESS_THAN;
+    checked.requirements.rows[0].right = |conditions|::Term::Constant { bits: 13 };
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    checked.requirements.rows[0].right = |conditions|::Term::Constant { bits: 12 };
+    arguments[1] = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[1] = 2;
+    proof[95] = 2u8;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[95] = 3u8;
+    proof[87] = 1u8;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+
+    // The lower bound is inductive. The upper bound needs the strict
+    // guard on the intervening branch as well as the checked increment.
+    mutable signed_proof: [u8; 159];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable signed_proof[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\x06\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x0c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x06\x01\0\0\0\x03\x01\x20\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x07\x02\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0"
+    ).ok);
+    let signed_spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: signed_proof.length }];
+    let signed_type: |body|::ScalarType = |body|::signed_type(32);
+    let signed_params: [|body|::ScalarValue; 2] = [
+        |body|::ScalarValue { id: 2, scalar_type: signed_type },
+        |body|::ScalarValue { id: 3, scalar_type: signed_type }
+    ];
+    operations[0].result.scalar_type = signed_type;
+    operations[2].result.scalar_type = signed_type;
+    operations[3].result.scalar_type = signed_type;
+    checked.requirements.rows[0].ty = signed_type;
+    checked.requirements.count = 2;
+    checked.requirements.rows[1] = |conditions|::Comparison {
+        relation: |proposition|::LESS_OR_EQUAL,
+        ty: signed_type,
+        left: |conditions|::Term::Constant { bits: 0 },
+        right: |conditions|::Term::Value { id: 1 }
+    };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    checked.requirements.count = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    checked.requirements.count = 2;
+    operations[3].kind = |structural|::OP_EXACT_INTEGER_SUBTRACT;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[3].kind = |structural|::OP_EXACT_INTEGER_ADD;
+    operations[1].kind = |body|::INTEGER_LESS_OR_EQUAL;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+
+    // The back edge passes the quotient through a renamed parameter.
+    // A divisor of ten preserves the lower bound of one only when the
+    // branch excludes every numerator smaller than ten.
+    signed_proof[77] = 1u8;
+    checked.requirements.rows[1].left = |conditions|::Term::Constant { bits: 1 };
+    operations[0].constant = 10;
+    operations[1].left = 4;
+    operations[1].right = 2;
+    operations[2].constant = 10;
+    operations[3].kind = |structural|::OP_EXACT_INTEGER_DIVIDE;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].constant = 9;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[3].kind = |structural|::OP_WRAPPING_INTEGER_DIVIDE;
+    operations[0].constant = 10;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[2].constant = 0;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].constant = 12;
+    operations[1].left = 2;
+    operations[1].right = 4;
+    operations[2].constant = 1;
+    operations[3].kind = |structural|::OP_EXACT_INTEGER_ADD;
+    checked.requirements.rows[1].left = |conditions|::Term::Constant { bits: 0 };
+    signed_proof[77] = 0u8;
+
+    // A separate exact addition on the same operand can supply a guard.
+    // A larger increment on the back edge can escape the tested bound.
+    mutable recomputed: [|body|::ScalarOperation; 6] = [
+        operations[0],
+        operations[2],
+        operations[3],
+        operations[1],
+        operations[2],
+        operations[3]
+    ];
+    recomputed[1].id = 2;
+    recomputed[1].result.id = 8;
+    recomputed[2].id = 3;
+    recomputed[2].left = 2;
+    recomputed[2].right = 8;
+    recomputed[2].result.id = 9;
+    recomputed[3].id = 4;
+    recomputed[3].left = 9;
+    recomputed[4].id = 5;
+    recomputed[5].id = 6;
+    recomputed[5].obligation = 2;
+    signed_proof[135] = 3u8;
+    signed_proof[151] = 4u8;
+    blocks[1].op_count = 4;
+    blocks[2].first_op = 4;
+    blocks[3].first_op = 6;
+    blocks[4].first_op = 6;
+    checked.operation_count = 6;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @recomputed[..],
+        @arguments[..]
+    ));
+    recomputed[4].constant = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @recomputed[..],
+        @arguments[..]
+    ));
+    signed_proof[135] = 2u8;
+    signed_proof[151] = 3u8;
+    checked.operation_count = 4;
+    blocks[3].first_op = 4;
+    blocks[4].first_op = 4;
+
+    // Compute the increment before branching. The back edge forwards the
+    // result through two jumps and the branch limits the result itself.
+    blocks[1].op_count = 4;
+    blocks[2].first_op = 4;
+    blocks[2].op_count = 0;
+    let guard: |body|::ScalarOperation = operations[1];
+    operations[1] = operations[2];
+    operations[1].id = 2;
+    operations[2] = operations[3];
+    operations[2].id = 3;
+    operations[2].left = 2;
+    operations[3] = guard;
+    operations[3].id = 4;
+    operations[3].left = 7;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    blocks[1].exit = |body|::ScalarExit::Conditional {
+        condition: 5,
+        when_true: |body|::ScalarSuccessor { edge: 3, target: 5, .. },
+        when_false: |body|::ScalarSuccessor { edge: 2, target: 4, .. }
+    };
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @signed_proof[..],
+        @signed_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @signed_params[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+}
+
+public machine test_call_requirement_runs_follow_ids_across_block_order()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    mutable summary: |body|::ScalarBodyResult;
+    mutable calls: [|body|::ScalarOperation; 3];
+    calls[0].requirements = |conditions|::Obligations { first: 9, count: 3 };
+    calls[1].requirements = |conditions|::Obligations { first: 2, count: 2 };
+    calls[2].requirements = |conditions|::Obligations { first: 5, count: 2 };
+    |fixtures|::require_true(|operation_rows|::claim_call_requirements(@mutable summary, @calls[..0], calls[0].requirements));
+    |fixtures|::require_true(|operation_rows|::claim_call_requirements(@mutable summary, @calls[..1], calls[1].requirements));
+    |fixtures|::require_true(|operation_rows|::claim_call_requirements(@mutable summary, @calls[..2], calls[2].requirements));
+    summary.operation_count = calls.length;
+    |fixtures|::require_true(summary.first_call_obligation == 2 && summary.last_call_obligation == 11);
+    |fixtures|::require_true(|value_checks|::reserved_obligation(@summary, @calls[..], 10));
+    |fixtures|::require_true(!|value_checks|::reserved_obligation(@summary, @calls[..], 8));
+    |fixtures|::require_true(!|operation_rows|::claim_call_requirements(@mutable summary, @calls[..], calls[1].requirements));
+    |fixtures|::require_true(!|operation_rows|::claim_call_requirements(@mutable summary, @calls[..], |conditions|::Obligations { first: 8, count: 2 }));
+    |fixtures|::require_true(!|operation_rows|::claim_call_requirements(@mutable summary, @calls[..], |conditions|::Obligations { first: 3, count: 6 }));
+    |fixtures|::require_true(!|operation_rows|::claim_call_requirements(@mutable summary, @calls[..], |conditions|::Obligations { first: 0, count: 1 }));
+    |fixtures|::require_true(!|operation_rows|::claim_call_requirements(
+        @mutable summary,
+        @calls[..],
+        |conditions|::Obligations { first: 18446744073709551615u64, count: 2 }
+    ));
+    |fixtures|::require_true(summary.first_call_obligation == 2 && summary.last_call_obligation == 11);
+}
+
+// The false edge of signed equality at zero proves the two-way strict
+// comparison across the full carrier. Neither half alone is sufficient.
+public machine test_disequality_covers_both_signed_intervals()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    mutable proof: [u8; 103];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        0,
+        "\x03\0\0\0\x05\x01\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\x01\0\0\0\x03\x01\x20\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x01\x20\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0"
+    ).ok);
+    mutable locals: |homes|::Locals;
+    mutable position: |cursor|::Cursor;
+    mutable witness: |guarantees|::Witness = |guarantees|::Witness {
+        parameter: 6,
+        carrier: |body|::signed_type(32),
+        has_bound: true,
+        excludes_literal: true,
+        bound_relation: |proposition|::EQUAL,
+        bound_constant: |conditions|::Term::Constant { bits: 0 },
+        ..
+    };
+    |fixtures|::require_true(|guarantees|::predicate(@proof[..], @locals, @mutable position, witness));
+    |fixtures|::require_true(position.offset == proof.length);
+    position.offset = 0;
+    witness.bound_constant = |conditions|::Term::Constant { bits: 1 };
+    |fixtures|::require_true(!|guarantees|::predicate(@proof[..], @locals, @mutable position, witness));
+    |fixtures|::require_true(position.offset == 0);
+    witness.bound_constant = |conditions|::Term::Constant { bits: 0 };
+    witness.parameter = 5;
+    |fixtures|::require_true(!|guarantees|::predicate(@proof[..], @locals, @mutable position, witness));
+    witness.parameter = 6;
+    proof[90] = |proposition|::CONJUNCTION;
+    |fixtures|::require_true(!|guarantees|::predicate(@proof[..], @locals, @mutable position, witness));
+    proof[90] = |proposition|::DISJUNCTION;
+    |fixtures|::require_true(!|guarantees|::predicate(@proof[..102], @locals, @mutable position, witness));
+}
+
+public machine test_array_record_fields_keep_their_own_qualifications()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    mutable rows: |prelude|::QualificationRows;
+    rows.field_count = 1;
+    rows.fields[0] = |prelude|::QualifiedField { id: 11, set: 4, carrier: |body|::scalar_type_to_wire(word) };
+    mutable locals: |homes|::Locals;
+    locals.member_count = 3;
+    locals.members[0] = |homes|::Member {
+        id: 8,
+        first: 0,
+        width: 4,
+        storage: 2,
+        nested: true,
+        element_storage: 3,
+        array_rank: 1,
+        ..
+    };
+    locals.members[0].array_dims[0] = 2;
+    locals.members[1] = |homes|::Member { id: 10, first: 0, width: 1, .. };
+    locals.members[2] = |homes|::Member { id: 11, first: 1, width: 1, .. };
+    mutable layout: |body|::FieldLayout;
+    layout.field_count = 4;
+    layout.fields[0] = word;
+    layout.fields[1] = word;
+    layout.fields[2] = word;
+    layout.fields[3] = word;
+    |fixtures|::require_true(|field_layout|::field_memberships(@rows, @locals, @mutable layout, 3));
+    |fixtures|::require_true(layout.fields[0].qualifications == 0 && layout.fields[2].qualifications == 0);
+    |fixtures|::require_true(layout.fields[1].qualifications == 4 && layout.fields[3].qualifications == 4);
+    layout.fields[3] = |body|::unsigned_type(32);
+    |fixtures|::require_true(!|field_layout|::field_memberships(@rows, @locals, @mutable layout, 3));
+}
+
+public machine test_qualified_array_requires_exact_element_projection()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 17];
+    bytes[0] = 1;
+    bytes[4] = 1;
+    bytes[8] = |places|::SEG_ALL_ELEMENTS;
+    bytes[9] = 19;
+    mutable rows: |prelude|::QualificationRows;
+    let ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 32,
+        ..
+    };
+    rows.domain_count = 1;
+    rows.domains[0] = |prelude|::IntegerDomain {
+        id: 9,
+        semantic_domain: 8,
+        primitive_domain: 19,
+        primitive_storage: 7,
+        carrier: ty,
+        ..
+    };
+    rows.set_count = 1;
+    rows.sets[0] = |prelude|::Singleton { id: 4, domain: 9 };
+    mutable home: |homes|::Locals;
+    home.count = 1;
+    home.slots[0] = |homes|::Place {
+        storage: 13,
+        element_storage: 7,
+        element: ty,
+        extent: 3,
+        live: true,
+        ..
+    };
+    mutable result: |result_wire|::DecodeOperationResult;
+    result.prefix.slot_id = 1;
+    result.prefix.structural_type = 13;
+    result.projected_qualifications = |result_wire|::ResultList { start: 0, end: bytes.length, count: 1 };
+    mutable layout: |body|::FieldLayout;
+    layout.array_elements[0] = |body|::signed_type(32);
+    |fixtures|::require_true(|field_layout|::qualify_array(@bytes[..], @rows, @mutable home, @mutable layout, @result));
+    |fixtures|::require_true(layout.array_elements[0].qualifications == 4);
+    layout.array_elements[0].qualifications = 0;
+    bytes[9] = 18;
+    |fixtures|::require_true(!|field_layout|::qualify_array(@bytes[..], @rows, @mutable home, @mutable layout, @result));
+    bytes[9] = 19;
+    home.slots[0].element_storage = 8;
+    |fixtures|::require_true(!|field_layout|::qualify_array(@bytes[..], @rows, @mutable home, @mutable layout, @result));
+    home.slots[0].element_storage = 7;
+    rows.domain_count = 2;
+    rows.domains[1] = rows.domains[0];
+    |fixtures|::require_true(!|field_layout|::qualify_array(@bytes[..], @rows, @mutable home, @mutable layout, @result));
+    rows.domain_count = 1;
+    bytes[8] = |places|::SEG_REFERENT;
+    |fixtures|::require_true(!|field_layout|::qualify_array(@bytes[..], @rows, @mutable home, @mutable layout, @result));
+    |fixtures|::require_true(layout.array_elements[0].qualifications == 0);
+
+    // A formal may project through a record field. Only the selected
+    // array's leaves inherit its qualified carrier.
+    mutable field_bytes: [u8; 22];
+    field_bytes[0] = 1;
+    field_bytes[4] = 2;
+    field_bytes[8] = |places|::SEG_FIELD;
+    field_bytes[9] = 5;
+    field_bytes[13] = |places|::SEG_ALL_ELEMENTS;
+    field_bytes[14] = 19;
+    mutable parameters: [|inputs|::Input; 1];
+    parameters[0].place = 1;
+    parameters[0].storage = 13;
+    parameters[0].projected_domains.end = field_bytes.length;
+    layout.parameters.span.count = 1;
+    layout.field_count = 3;
+    layout.fields[0] = |body|::signed_type(32);
+    layout.fields[1] = |body|::signed_type(32);
+    layout.fields[2] = |body|::signed_type(32);
+    home.total = 3;
+    home.slots[0].extent = 0;
+    home.slots[0].element_storage = 0;
+    home.slots[0].count = 3;
+    home.member_count = 1;
+    home.members[0] = |homes|::Member {
+        id: 3,
+        identity: 5,
+        storage: 8,
+        element_storage: 7,
+        first: 1,
+        width: 2,
+        next: 1,
+        array_rank: 1,
+        ..
+    };
+    home.members[0].array_dims[0] = 2;
+    field_bytes[9] = 3;
+    |fixtures|::require_true(!|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    field_bytes[9] = 5;
+    home.members[0].element_storage = 8;
+    |fixtures|::require_true(!|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    home.members[0].element_storage = 7;
+    |fixtures|::require_true(|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    |fixtures|::require_true(layout.fields[0].qualifications == 0 && layout.fields[1].qualifications == 4 && layout.fields[2].qualifications == 4);
+    |fixtures|::require_true(!|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    layout.fields[1].qualifications = 0;
+    layout.fields[2].qualifications = 0;
+    home.members[0].array_rank = 2;
+    home.members[0].array_dims[1] = 1;
+    |fixtures|::require_true(!|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    mutable matrix: [u8; 23];
+    matrix[0] = 1;
+    matrix[4] = 3;
+    matrix[8] = |places|::SEG_FIELD;
+    matrix[9] = 5;
+    matrix[13] = |places|::SEG_ALL_ELEMENTS;
+    matrix[14] = |places|::SEG_ALL_ELEMENTS;
+    matrix[15] = 19;
+    parameters[0].projected_domains.end = matrix.length;
+    |fixtures|::require_true(|field_layout|::parameter_memberships(@matrix[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    |fixtures|::require_true(layout.fields[0].qualifications == 0 && layout.fields[1].qualifications == 4 && layout.fields[2].qualifications == 4);
+
+    // A whole-array qualification cannot assign a scalar qualification.
+    home.members[0].array_rank = 1;
+    home.members[0].byte_domains.valid_utf8 = 31;
+    home.members[0].byte_domains.ascii_only = 32;
+    layout.fields[1] = |body|::unsigned_type(8);
+    layout.fields[2] = |body|::unsigned_type(8);
+    field_bytes[4] = 1;
+    field_bytes[13] = 19;
+    field_bytes[14] = 0;
+    parameters[0].projected_domains.end = 21;
+    |fixtures|::require_true(!|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    field_bytes[13] = 31;
+    |fixtures|::require_true(|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    |fixtures|::require_true(layout.fields[1].qualifications == 0 && layout.fields[2].qualifications == 0);
+    field_bytes[13] = 32;
+    |fixtures|::require_true(|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    |fixtures|::require_true(layout.field_keys[0].byte_predicates == 0 && layout.field_keys[1].byte_predicates == 5 && layout.field_keys[2].byte_predicates == 5);
+    |fixtures|::require_true(!|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+
+    home.slots[0].byte_view = true;
+    home.slots[0].view_element = ty;
+    home.slots[0].element_storage = 7;
+    home.slots[0].count = 2;
+    parameters[0].projected_domains.end = bytes.length;
+    bytes[8] = |places|::SEG_ALL_ELEMENTS;
+    |fixtures|::require_true(|field_layout|::parameter_memberships(@bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+    |fixtures|::require_true(home.slots[0].view_qualifications == 4 && parameters[0].element.qualifications == 4);
+    |fixtures|::require_true(|field_layout|::view_result_matches(@bytes[..], @rows, @mutable home, @mutable layout, @result));
+    home.slots[0].view_qualifications = 0;
+    |fixtures|::require_true(!|field_layout|::view_result_matches(@bytes[..], @rows, @mutable home, @mutable layout, @result));
+    home.slots[0].view_qualifications = 4;
+    mutable transfers: [|inputs|::Input; 2];
+    transfers[0] = parameters[0];
+    transfers[1] = parameters[0];
+    mutable table: |inputs|::Table;
+    table.count = 2;
+    let source: |inputs|::Span = |inputs|::Span { count: 1, .. };
+    let target: |inputs|::Span = |inputs|::Span { first: 1, count: 1, .. };
+    |fixtures|::require_true(|inputs|::matches(@table, @transfers[..], source, target));
+    transfers[0].element.qualifications = 0;
+    |fixtures|::require_true(!|inputs|::matches(@table, @transfers[..], source, target));
+    |fixtures|::require_true(!|field_layout|::parameter_memberships(@bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
+}
+
+public machine test_unconditional_arrival_has_an_exact_edge_and_obligation()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    mutable proof: [u8; 45];
+    proof[4] = 1;
+    proof[12] = 2;
+    proof[20] = 1;
+    proof[24] = |proposition|::TRUTH;
+    proof[25] = 1;
+    proof[29] = 1;
+    proof[37] = 1;
+    let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+    mutable table: |body|::ScalarBlocks;
+    table.count = 2;
+    mutable blocks: [|body|::ScalarBlock; 2];
+    blocks[0] = |body|::ScalarBlock {
+        id: 1,
+        exit: |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 1, target: 2,.. } },
+        ..
+    };
+    blocks[1] = |body|::ScalarBlock { id: 2, exit: |body|::ScalarExit::ReturnUnit { edge: 2 }, .. };
+    let parameters: [|body|::ScalarValue; 0] = [];
+    let operations: [|body|::ScalarOperation; 0] = [];
+    let arguments: [u64; 0] = [];
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    let checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, entry_block: 1, block_count: 2, .. };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    // This clause owns its published ID and the check on the
+    // normal return, even though the branch precedes that return.
+    mutable guaranteed: |body|::ScalarBodyResult;
+    guaranteed.ok = true;
+    guaranteed.block_count = 2;
+    guaranteed.entry_block = 1;
+    guaranteed.result_bound.present = true;
+    guaranteed.result_bound.count = 1;
+    proof[37] = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @guaranteed,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[37] = 3;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @guaranteed,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[37] = 1;
+    // A fixed view forms a loan but its field offset is not an
+    // indexed read. The following arrival owns the second obligation.
+    mutable descriptor: [|body|::RuntimeIndex; 1] = [|body|::RuntimeIndex { field: 3,.. }];
+    mutable view: [|body|::ScalarOperation; 1] = [|body|::ScalarOperation { id: 1, kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW, left: 2, right: 1, constant: 4, runtime_index_slot: 1,.. }];
+    let with_view: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 2,
+        operation_count: 1,
+        reference_obligation_count: 1,
+        ..
+    };
+    table.runtime_indices.count = 1;
+    blocks[0].op_count = 1;
+    blocks[1].first_op = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @descriptor[..],
+        @with_view,
+        @view[..],
+        @arguments[..]
+    ));
+    proof[37] = 2;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @descriptor[..],
+        @with_view,
+        @view[..],
+        @arguments[..]
+    ));
+    view[0].kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @descriptor[..],
+        @with_view,
+        @view[..],
+        @arguments[..]
+    ));
+    descriptor[0].value = 7;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @descriptor[..],
+        @with_view,
+        @view[..],
+        @arguments[..]
+    ));
+    table.runtime_indices.count = 0;
+    blocks[0].op_count = 0;
+    blocks[1].first_op = 0;
+    proof[37] = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[37] = 1;
+    proof[29] = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[29] = 1;
+    proof[24] = |proposition|::FALSEHOOD;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+}
+
+public machine test_strict_index_arrival_requires_the_guarded_descriptor()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    // Incoming value 2 must be below the length of the first formal view.
+    mutable proof: [u8; 82];
+    proof[4] = 1;
+    proof[12] = 2;
+    proof[20] = 1;
+    proof[24] = |proposition|::LESS;
+    proof[25] = 1;
+    proof[29] = 1;
+    proof[30] = 2;
+    proof[38] = |places|::SCALAR_INTEGER;
+    proof[39] = |places|::INT_WIRE_UNSIGNED;
+    proof[40] = 64;
+    proof[42] = 1;
+    proof[46] = |integer_terms|::VIEW_EXTENT;
+    proof[47] = 1;
+    proof[59] = |places|::INT_WIRE_UNSIGNED;
+    proof[60] = 64;
+    proof[62] = 1;
+    proof[66] = 1;
+    proof[74] = 1;
+    let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+    let carrier: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable table: |body|::ScalarBlocks;
+    table.count = 3;
+    table.param_count = 1;
+    mutable blocks: [|body|::ScalarBlock; 3];
+    blocks[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 4,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, argument_count: 1, .. },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 3, .. }
+        },
+        ..
+    };
+    blocks[1] = |body|::ScalarBlock {
+        id: 2,
+        param_count: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 3 },
+        ..
+    };
+    blocks[2] = |body|::ScalarBlock { id: 3, exit: |body|::ScalarExit::ReturnUnit { edge: 4 }, .. };
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.slots[0].count = 2;
+    locals.slots[1].count = 2;
+    locals.slots[0].byte_view = true;
+    locals.slots[1].byte_view = true;
+    mutable checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        block_count: 3,
+        entry_block: 1,
+        operation_count: 2,
+        argument_end: 1,
+        ..
+    };
+    checked.layout.parameters.span.count = 2;
+    mutable operations: [|body|::ScalarOperation; 2];
+    operations[0] = |body|::ScalarOperation {
+        id: 1,
+        result: |body|::ScalarValue { id: 3, scalar_type: carrier },
+        kind: |structural|::OP_ELEMENT_VIEW_LENGTH,
+        left: 1,
+        ..
+    };
+    operations[1] = |body|::ScalarOperation {
+        id: 2,
+        result: |body|::ScalarValue { id: 4, scalar_type: |body|::boolean_type() },
+        kind: |body|::INTEGER_LESS_THAN,
+        left: 1,
+        right: 3,
+        ..
+    };
+    let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 2, scalar_type: carrier }];
+    let records: [|inputs|::Input; 0] = [];
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    let arguments: [u64; 1] = [1];
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].left = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].left = 1;
+    operations[1].kind = |body|::INTEGER_LESS_OR_EQUAL;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+}
+
+public machine test_nonempty_view_follows_only_the_transferred_whole_copy()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    // On the unequal arm of length(view 1) == 0, edge 3 transfers
+    // a whole copy in place 4 to the destination's view 3.
+    mutable proof: [u8; 90];
+    proof[4] = 1;
+    proof[12] = 3;
+    proof[20] = 1;
+    proof[24] = |proposition|::LESS;
+    proof[25] = 1;
+    proof[29] = 3;
+    proof[30] = |places|::INT_WIRE_UNSIGNED;
+    proof[31] = 64;
+    proof[33] = |places|::INT_WIRE_UNSIGNED;
+    proof[50] = 1;
+    proof[54] = |integer_terms|::VIEW_EXTENT;
+    proof[55] = 3;
+    proof[67] = |places|::INT_WIRE_UNSIGNED;
+    proof[68] = 64;
+    proof[70] = 1;
+    proof[74] = 3;
+    proof[82] = 1;
+    let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+    let carrier: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable locals: |homes|::Locals;
+    locals.count = 4;
+    locals.total = 8;
+    locals.parameter_fields = 4;
+    locals.slots[0] = |homes|::Place { byte_view: true, count: 2, .. };
+    locals.slots[1] = |homes|::Place { byte_view: true, first: 2, count: 2, .. };
+    locals.slots[2] = |homes|::Place { byte_view: true, first: 4, count: 2, block: 3, .. };
+    locals.slots[3] = |homes|::Place { byte_view: true, first: 6, count: 2, .. };
+    mutable records: [|inputs|::Input; 2] = [
+        |inputs|::Input { place: 4, count: 2, .. },
+        |inputs|::Input { place: 3, count: 2, .. }
+    ];
+    mutable table: |body|::ScalarBlocks;
+    table.count = 4;
+    table.records.count = 2;
+    mutable blocks: [|body|::ScalarBlock; 5];
+    blocks[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 3,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 4, .. },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 2, .. }
+        },
+        ..
+    };
+    blocks[1] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 3,
+        op_count: 1,
+        transfers: |inputs|::BlockInputs { taken: |inputs|::Span { count: 1,.. }, .. },
+        exit: |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 3, target: 3,.. } },
+        ..
+    };
+    blocks[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 4,
+        has_transfer_parameters: true,
+        transfers: |inputs|::BlockInputs { parameters: |inputs|::Span { first: 1, count: 1,.. }, .. },
+        exit: |body|::ScalarExit::ReturnUnit { edge: 4 },
+        ..
+    };
+    blocks[3] = |body|::ScalarBlock {
+        id: 4,
+        first_op: 4,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
+        ..
+    };
+    mutable operations: [|body|::ScalarOperation; 4];
+    operations[0] = |body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1,
+        constant: 1,
+        result: |body|::ScalarValue { id: 1, scalar_type: carrier },
+        ..
+    };
+    operations[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 0,
+        result: |body|::ScalarValue { id: 2, scalar_type: carrier },
+        ..
+    };
+    operations[2] = |body|::ScalarOperation {
+        id: 3,
+        kind: |body|::INTEGER_EQUAL,
+        left: 1,
+        right: 2,
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_type() },
+        ..
+    };
+    operations[3] = |body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 4,
+        right: 1,
+        constant: 2,
+        ..
+    };
+    let parameters: [|body|::ScalarValue; 0] = [];
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    let arguments: [u64; 0] = [];
+    let checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 4,
+        operation_count: 4,
+        ..
+    };
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[24] = |proposition|::EQUAL;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    let original_exit: |body|::ScalarExit = blocks[0].exit;
+    blocks[0].exit = |body|::ScalarExit::Conditional {
+        condition: 3,
+        when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
+        when_false: |body|::ScalarSuccessor { edge: 2, target: 4, .. }
+    };
+    operations[1].constant = 24;
+    proof[34] = 24;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[34] = 25;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[34] = 0;
+    operations[1].constant = 0;
+    proof[24] = |proposition|::LESS;
+    blocks[0].exit = original_exit;
+    operations[3].right = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[3].right = 1;
+    operations[3].constant = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[3].constant = 2;
+    operations[1].constant = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[1].constant = 0;
+    blocks[0].exit = |body|::ScalarExit::Conditional {
+        condition: 3,
+        when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
+        when_false: |body|::ScalarSuccessor { edge: 2, target: 4, .. }
+    };
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_records(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @records[..],
+        @indices[..],
+        @locals,
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+}
+
+public machine test_joint_arrival_substitutes_each_destination_parameter()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    // Block two expects both value 3 < 4 and value 4 < 7.
+    mutable proof: [u8; 143];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\x05\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x07\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    ).ok);
+    let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+    let carrier: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable table: |body|::ScalarBlocks;
+    table.count = 2;
+    table.param_count = 2;
+    mutable blocks: [|body|::ScalarBlock; 2];
+    blocks[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |body|::ScalarExit::Jump {
+            successor: |body|::ScalarSuccessor { edge: 1, target: 2, argument_count: 2, .. }
+        },
+        ..
+    };
+    blocks[1] = |body|::ScalarBlock {
+        id: 2,
+        param_count: 2,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 2 },
+        ..
+    };
+    let checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        block_count: 2,
+        entry_block: 1,
+        operation_count: 2,
+        argument_end: 2,
+        ..
+    };
+    mutable operations: [|body|::ScalarOperation; 2];
+    operations[0] = |body|::ScalarOperation {
+        id: 1,
+        result: |body|::ScalarValue { id: 1, scalar_type: carrier },
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 3,
+        ..
+    };
+    operations[1] = |body|::ScalarOperation {
+        id: 2,
+        result: |body|::ScalarValue { id: 2, scalar_type: carrier },
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 6,
+        ..
+    };
+    let parameters: [|body|::ScalarValue; 2] = [
+        |body|::ScalarValue { id: 3, scalar_type: carrier },
+        |body|::ScalarValue { id: 4, scalar_type: carrier }
+    ];
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    mutable arguments: [u64; 2] = [1, 2];
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[0] = 2;
+    arguments[1] = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[0] = 1;
+    arguments[1] = 2;
+    operations[1].constant = 7;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+
+    // A disjunction needs one true child. Every operand and child handle
+    // must still be valid even when the other child proves the root.
+    proof[110] = |proposition|::DISJUNCTION;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[73] = 9;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[73] = 4;
+    proof[119] = 0;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[119] = 1;
+    operations[0].constant = 4;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[1].constant = 6;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[110] = |proposition|::CONJUNCTION;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].constant = 3;
+
+    // Compare the incoming values to each other on this exact edge.
+    mutable relation: [u8; 79];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable relation[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    ).ok);
+    let relation_spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: relation.length }];
+    operations[1].constant = 3;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[1].constant = 4;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    relation[24] = 5u8;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[0] = 2;
+    arguments[1] = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+
+    // The two inputs have overlapping ranges. The order follows from
+    // the selected arm and survives forwarding through block three.
+    mutable frame: |body|::ScalarBodyResult = checked;
+    frame.parameter_count = 2;
+    frame.operation_count = 3;
+    frame.block_count = 4;
+    table.count = 4;
+    mutable ordered: [|body|::ScalarBlock; 4];
+    ordered[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 5,
+            when_true: |body|::ScalarSuccessor { edge: 4, target: 3, .. },
+            when_false: |body|::ScalarSuccessor { edge: 3, target: 4, .. }
+        },
+        ..
+    };
+    ordered[1] = blocks[1];
+    ordered[1].first_op = 3;
+    ordered[2] = blocks[0];
+    ordered[2].id = 3;
+    ordered[2].first_op = 1;
+    ordered[3] = |body|::ScalarBlock {
+        id: 4,
+        first_op: 3,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
+        ..
+    };
+    mutable steps: [|body|::ScalarOperation; 3];
+    steps[0] = |body|::ScalarOperation {
+        id: 1,
+        kind: |body|::INTEGER_LESS_THAN,
+        left: 1,
+        right: 2,
+        result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() },
+        ..
+    };
+    steps[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 1,
+        result: |body|::ScalarValue { id: 6, scalar_type: carrier },
+        ..
+    };
+    steps[2] = |body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_EXACT_INTEGER_ADD,
+        obligation: 1,
+        left: 1,
+        right: 6,
+        result: |body|::ScalarValue { id: 7, scalar_type: carrier },
+        ..
+    };
+    frame.has_safety_obligations = true;
+    relation[71] = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @ordered[..],
+        @parameters[..],
+        @indices[..],
+        @frame,
+        @steps[..],
+        @arguments[..]
+    ));
+    arguments[0] = 1;
+    arguments[1] = 2;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @ordered[..],
+        @parameters[..],
+        @indices[..],
+        @frame,
+        @steps[..],
+        @arguments[..]
+    ));
+    arguments[0] = 7;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @ordered[..],
+        @parameters[..],
+        @indices[..],
+        @frame,
+        @steps[..],
+        @arguments[..]
+    ));
+    relation[24] = 6;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @ordered[..],
+        @parameters[..],
+        @indices[..],
+        @frame,
+        @steps[..],
+        @arguments[..]
+    ));
+    steps[0].kind = |body|::INTEGER_LESS_OR_EQUAL;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @ordered[..],
+        @parameters[..],
+        @indices[..],
+        @frame,
+        @steps[..],
+        @arguments[..]
+    ));
+    steps[0].kind = |body|::INTEGER_LESS_THAN;
+    steps[2].obligation = 0;
+    frame.has_safety_obligations = false;
+    relation[71] = 1;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @relation[..],
+        @relation_spans[..],
+        1,
+        @table,
+        @ordered[..],
+        @parameters[..],
+        @indices[..],
+        @frame,
+        @steps[..],
+        @arguments[..]
+    ));
+
+    table.count = 2;
+    // Binary32 covers 2^24 exactly. Its successor requires binary64.
+    mutable conversion: [u8; 63];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable conversion[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x16\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\x01\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    ).ok);
+    let conversion_spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: conversion.length }];
+    arguments[0] = 1;
+    arguments[1] = 2;
+    operations[0].constant = 16777216;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @conversion[..],
+        @conversion_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    operations[0].constant = 16777217;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @conversion[..],
+        @conversion_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    conversion[42] = 2u8;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @conversion[..],
+        @conversion_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    conversion[30] = 5u8;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @conversion[..],
+        @conversion_spans[..],
+        1,
+        @table,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+}
+
+// On the false path the first comparison supplies false to the join.
+// Taking the true arm after that join therefore forces both comparisons.
+public machine test_short_circuit_arrival_checks_the_rejected_argument()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    mutable proof: [u8; 143];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x03\0\0\0\x05\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x07\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x03\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0"
+    ).ok);
+    let spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+    let carrier: |body|::ScalarType = |body|::unsigned_type(64);
+    let flag: |body|::ScalarType = |body|::boolean_type();
+    mutable rows: |body|::ScalarBlocks;
+    rows.count = 4;
+    rows.param_count = 2;
+    let parameters: [|body|::ScalarValue; 2] = [
+        |body|::ScalarValue { id: 14, scalar_type: flag },
+        |body|::ScalarValue { id: 2, scalar_type: carrier }
+    ];
+    mutable blocks: [|body|::ScalarBlock; 5];
+    blocks[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 4,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 11,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, argument_count: 1, .. },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 2, argument_start: 1, argument_count: 1, .. }
+        },
+        ..
+    };
+    blocks[1] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 4,
+        param_count: 1,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 14,
+            when_true: |body|::ScalarSuccessor { edge: 3, target: 3, argument_start: 2, argument_count: 1, .. },
+            when_false: |body|::ScalarSuccessor { edge: 4, target: 4, .. }
+        },
+        ..
+    };
+    blocks[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 4,
+        first_param: 1,
+        param_count: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
+        ..
+    };
+    blocks[3] = |body|::ScalarBlock {
+        id: 4,
+        first_op: 4,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 6 },
+        ..
+    };
+    mutable operations: [|body|::ScalarOperation; 4];
+    operations[0] = |body|::ScalarOperation {
+        id: 1,
+        result: |body|::ScalarValue { id: 10, scalar_type: carrier },
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 2,
+        ..
+    };
+    operations[1] = |body|::ScalarOperation {
+        id: 2,
+        result: |body|::ScalarValue { id: 11, scalar_type: flag },
+        kind: |body|::INTEGER_LESS_OR_EQUAL,
+        left: 10,
+        right: 1,
+        ..
+    };
+    operations[2] = |body|::ScalarOperation {
+        id: 3,
+        result: |body|::ScalarValue { id: 12, scalar_type: carrier },
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 4,
+        ..
+    };
+    operations[3] = |body|::ScalarOperation {
+        id: 4,
+        result: |body|::ScalarValue { id: 13, scalar_type: flag },
+        kind: |body|::INTEGER_LESS_THAN,
+        left: 1,
+        right: 12,
+        ..
+    };
+    mutable checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 4,
+        operation_count: 4,
+        argument_end: 3,
+        ..
+    };
+    let indices: [|body|::RuntimeIndex; 0] = [];
+    mutable arguments: [u64; 3] = [13, 11, 1];
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[1] = 13;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[1] = 11;
+    arguments[0] = 11;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[0] = 13;
+    operations[3].left = 6;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+
+    // The same condition also reaches the join through two distinct
+    // predecessor blocks. Only one can supply a true value to block 2.
+    operations[3].left = 1;
+    rows.count = 5;
+    checked.block_count = 5;
+    blocks[0].exit = |body|::ScalarExit::Conditional {
+        condition: 11,
+        when_true: |body|::ScalarSuccessor { edge: 1, target: 5, .. },
+        when_false: |body|::ScalarSuccessor { edge: 2, target: 2, argument_start: 1, argument_count: 1, .. }
+    };
+    blocks[4] = |body|::ScalarBlock {
+        id: 5,
+        first_op: 4,
+        exit: |body|::ScalarExit::Jump {
+            successor: |body|::ScalarSuccessor { edge: 7, target: 2, argument_count: 1, .. }
+        },
+        ..
+    };
+    // Edge 1 now carries no arguments. Edge 3 owns the second
+    // arrival obligation, and the old third obligation is invalid.
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    proof[135] = 2;
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
+    arguments[1] = 13;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @blocks[..],
+        @parameters[..],
+        @indices[..],
+        @checked,
+        @operations[..],
+        @arguments[..]
+    ));
 }

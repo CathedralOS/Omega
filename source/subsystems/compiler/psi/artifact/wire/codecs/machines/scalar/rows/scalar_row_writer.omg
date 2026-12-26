@@ -376,7 +376,7 @@ public machine write_call_tail(
     let empty: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     transition {
         !prefix.ok -> prefix,
-        ids.count > |conditions|::LIMIT -> |codec_bytes|::WriteResult { ok: false, next_pos: prefix.next_pos },
+        ids.count > 4294967295 -> |codec_bytes|::WriteResult { ok: false, next_pos: prefix.next_pos },
         _ -> {
             let lists: |codec_bytes|::WriteResult = match unit_call {
                 true -> |codec_bytes|::write_bytes(out, prefix.next_pos, @empty[..]),

@@ -1,7 +1,9 @@
-// A precise write frame is a set of parameter leaves. Native records have
-// at most 64 leaves in total. A missing frame permits writes to any field
-// of a writable parameter. An explicitly empty frame permits none.
+// The first word covers small signatures directly. Later leaves keep their
+// membership in the caller's existing field layout, including through
+// retention and restoration. A missing frame permits writes to any writable
+// parameter. A precise empty frame permits none.
 use {wire}/cursor.omg;
+use codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/layout/record_inputs.omg as inputs;
@@ -13,48 +15,65 @@ public data Frame [copy] {
     fields: u64;
     // Callback substitution distinguishes a whole formal from a set
     // of field paths even if the flattened leaves happen to coincide.
-    roots: u64;
-    beyond_64_roots: u64;
+    roots: |sets|::PlaceSet;
     has_paths: bool8;
 }
 
-data FieldMask [copy] {
-    valid: bool8;
-    bits: u64;
-    beyond_64: bool8;
-}
-
-machine range_mask(
-    start: u64,
-    count: u64
-) -> u64 {
-    transition {
-        count == 0 || start >= 64 || count > 64 -| start -> 0,
-        count == 64 -> 18446744073709551615u64,
-        _ -> ((1u64 <<% count) -| 1) <<% start
-    }
+data FieldRange [copy] {
+    first: u64;
+    count: u64;
 }
 
 public machine read(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
+    keys: @mutable [|homes|::FieldKey],
     frame: @mutable Frame
 ) -> bool8 {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     frame.writable = !|sets|::empty(locals.writable_parameters);
     frame.precise = tag.value == 1;
     frame.fields = 0;
-    frame.roots = 0;
-    frame.beyond_64_roots = 0;
+    frame.roots = |sets|::PlaceSet { .. };
     frame.has_paths = false;
     transition {
-        !tag.ok || tag.value > 1 -> false,
+        !tag.ok || tag.value > 1 || locals.parameter_fields > keys.length || locals.parameter_fields > locals.keys.length -> false,
         tag.value == 0 -> true,
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
-            count.ok && count.value <= 64 && !locals.written_beyond_64 && read_paths(bytes, cursor_position, locals, frame, count.value as u64)
-                && (frame.fields & locals.written_parameters) == locals.written_parameters && ((frame.roots | frame.beyond_64_roots) & locals.written_beyond_64_roots) == locals.written_beyond_64_roots
+            clear_tail(keys, locals.parameter_fields);
+            count.ok && read_paths(bytes, cursor_position, locals, keys, frame, count.value as u64) && (frame.fields & locals.written_parameters) == locals.written_parameters
+                && tail_covered(@locals.keys[..], @keys[..], locals.parameter_fields)
+        }
+    }
+
+    machine clear_tail(
+        keys: @mutable [|homes|::FieldKey],
+        left: u64
+    )
+        requires left <= keys.length
+        terminates by left {
+        transition left > 64 {
+            true -> {
+                keys[left - 1].in_write_frame = false;
+                clear_tail(keys, left - 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine tail_covered(
+        written: @[|homes|::FieldKey],
+        allowed: @[|homes|::FieldKey],
+        left: u64
+    ) -> bool8
+        terminates by left {
+        transition {
+            left <= 64 -> true,
+            left > written.length || left > allowed.length -> false,
+            written[left - 1].written && !allowed[left - 1].in_write_frame -> false,
+            _ -> tail_covered(written, allowed, left - 1)
         }
     }
 }
@@ -63,6 +82,7 @@ machine read_paths(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
+    keys: @mutable [|homes|::FieldKey],
     frame: @mutable Frame,
     remaining: u64
 ) -> bool8
@@ -74,45 +94,61 @@ machine read_paths(
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
             let place: u64 = (formal.value as u64) + 1;
             transition {
-                !formal.ok || formal.value >= 64 || !count.ok || place > locals.slots.length || !|sets|::contains (locals.writable_parameters, place) -> false,
+                !formal.ok || !count.ok || place > locals.slots.length || !|sets|::contains (locals.writable_parameters, place) -> false,
+                |sets|::contains (frame.roots, place) -> false,
                 _ -> {
                     let home: |homes|::Place = locals.slots[place - 1];
                     mutable path: |homes|::FieldPath;
-                    let whole_formal: bool8 = count.value == 0;
-                    let root_bit: u64 = 1u64 <<% (formal.value as u64);
-                    let mask: FieldMask = match whole_formal {
-                        true -> FieldMask {
-                                valid: true,
-                                bits: range_mask(home.first, home.count),
-                                beyond_64: false
-                            },
+                    let whole: bool8 = count.value == 0;
+                    let fields: FieldRange = match whole {
+                        true -> FieldRange { first: home.first, count: |homes|::field_span(home) },
                         false -> read_field(bytes, cursor_position, locals, place, @mutable path, count.value as u64)
                     };
-                    let fields: u64 = mask.bits;
-                    let whole_ok: bool8 = whole_formal && (home.count != 0 || home.extent != 0) && (frame.roots & root_bit) == 0 && (fields & frame.fields) == 0;
-                    let path_ok: bool8 = !whole_formal && mask.valid && (fields & frame.fields) == 0;
-                    transition !whole_ok && !path_ok {
-                        true -> false,
-                        false -> {
-                            match whole_formal {
+                    transition {
+                        fields.count == 0 && (!whole || home.extent == 0) -> false,
+                        fields.count != 0 && (fields.first > locals.parameter_fields || fields.count > locals.parameter_fields - fields.first) -> false,
+                        !claim_fields(keys, frame, fields.first, fields.count) -> false,
+                        _ -> {
+                            match whole {
                                 true -> {
-                                    frame.roots = frame.roots | root_bit;
+                                    frame.roots = |sets|::set(frame.roots, place, true);
                                 },
                                 false -> {
                                     frame.has_paths = true;
-                                    match mask.beyond_64 {
-                                        true -> {
-                                            frame.beyond_64_roots = frame.beyond_64_roots | root_bit;
-                                        },
-                                        false -> {}
-                                    };
                                 }
                             };
-                            frame.fields = frame.fields | fields;
-                            read_paths(bytes, cursor_position, locals, frame, remaining - 1)
+                            read_paths(bytes, cursor_position, locals, keys, frame, remaining - 1)
                         }
                     }
                 }
+            }
+        }
+    }
+
+    machine claim_fields(
+        keys: @mutable [|homes|::FieldKey],
+        frame: @mutable Frame,
+        first: u64,
+        left: u64
+    ) -> bool8
+        terminates by left {
+        transition {
+            left == 0 -> true,
+            first >= keys.length -> false,
+            first < 64 -> {
+                let bit: u64 = 1u64 << first;
+                transition (frame.fields & bit) != 0 {
+                    true -> false,
+                    false -> {
+                        frame.fields = frame.fields | bit;
+                        claim_fields(keys, frame, first + 1, left - 1)
+                    }
+                }
+            },
+            keys[first].in_write_frame -> false,
+            _ -> {
+                keys[first].in_write_frame = true;
+                claim_fields(keys, frame, first + 1, left - 1)
             }
         }
     }
@@ -125,53 +161,264 @@ machine read_field(
     place: u64,
     path: @mutable |homes|::FieldPath,
     remaining: u64
-) -> FieldMask
+) -> FieldRange
     terminates by remaining {
     let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     let depth: u64 = path.len;
     transition {
-        !field.ok || remaining == 0 || place == 0 || place > locals.slots.length -> FieldMask { .. },
+        !field.ok || remaining == 0 || place == 0 || place > locals.slots.length -> FieldRange { .. },
         remaining == 1 -> {
             let home_first: u64 = locals.slots[place - 1].first;
             let member: |homes|::Member = |homes|::parameter_member(locals, place, path, field.value);
-            match member.id != 0 && member.width != 0 {
-                true -> {
-                    let start: u64 = home_first +| member.first;
-                    let beyond: bool8 = start >= 64 || member.width > 64 -| start;
-                    FieldMask {
-                        valid: true,
-                        bits: match beyond {
-                            true -> 0u64,
-                            false -> range_mask(start, member.width)
-                        },
-                        beyond_64: beyond
-                    }
-                },
+            transition member.id != 0 && member.width != 0 {
+                true -> FieldRange { first: home_first +| member.first, count: member.width },
                 false -> {
                     let index: u64 = |homes|::field_position(locals, place, path, field.value, false);
-                    match index < locals.scalars.length {
-                        false -> FieldMask { .. },
-                        true -> {
-                            let start: u64 = home_first +| index;
-                            let beyond: bool8 = start >= 64;
-                            FieldMask {
-                                valid: true,
-                                bits: match beyond {
-                                    true -> 0u64,
-                                    false -> range_mask(start, 1)
-                                },
-                                beyond_64: beyond
-                            }
-                        }
+                    transition index < locals.slots[place - 1].count && index < locals.scalars.length {
+                        true -> FieldRange { first: home_first +| index, count: 1 },
+                        false -> FieldRange { .. }
                     }
                 }
             }
         },
-        depth >= path.segments.length -> FieldMask { .. },
+        depth >= path.segments.length -> FieldRange { .. },
         _ -> {
             path.segments[depth] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIELD, value: field.value };
             path.len = depth + 1;
             read_field(bytes, cursor_position, locals, place, path, remaining - 1)
+        }
+    }
+}
+
+// Whole mutable borrows can pass through several jumps before a
+// store or call. Solve reachability for each original formal. A join
+// can represent more than one owner, and each must authorize the write.
+public machine check_forwarded_writes(
+    locals: @|homes|::Locals,
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @[|scalar|::ScalarBlock],
+    rows: @mutable [|inputs|::Input],
+    operations: @[|scalar|::ScalarOperation]
+) -> bool8 {
+    let count: u64 = body.layout.parameters.span.count as u64;
+    !body.frame.precise || |sets|::empty(locals.forwarded_loans) || (count <= locals.count && locals.count <= locals.slots.length && owners(
+        locals,
+        body,
+        blocks,
+        rows,
+        operations,
+        count
+    ))
+
+    machine owners(
+        locals: @|homes|::Locals,
+        body: @|scalar|::ScalarBodyResult,
+        blocks: @[|scalar|::ScalarBlock],
+        rows: @mutable [|inputs|::Input],
+        operations: @[|scalar|::ScalarOperation],
+        formal: u64
+    ) -> bool8
+        terminates by formal {
+        transition {
+            formal == 0 -> true,
+            formal > locals.slots.length -> false,
+            !|sets|::contains (locals.forwarded_loans, formal) || |sets|::contains (body.frame.roots, formal) ->
+                owners(locals, body, blocks, rows, operations, formal - 1),
+            _ -> {
+                let home: |homes|::Place = locals.slots[formal - 1];
+                mutable reached: |sets|::PlaceSet = |sets|::single(formal);
+                transition home.live && home.block == 0 && |sets|::contains (locals.writable_parameters, formal) && closure(
+                        body,
+                        blocks,
+                        @rows[..],
+                        @mutable reached,
+                        locals.count
+                    ) && uses(body, operations, rows, reached, formal, home.first, |homes|::field_span(home), operations.length) {
+                    false -> false,
+                    true -> owners(locals, body, blocks, rows, operations, formal - 1)
+                }
+            }
+        }
+    }
+
+    // Each changing pass adds at least one previously unseen place.
+    machine closure(
+        body: @|scalar|::ScalarBodyResult,
+        blocks: @[|scalar|::ScalarBlock],
+        rows: @[|inputs|::Input],
+        reached: @mutable |sets|::PlaceSet,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let before: |sets|::PlaceSet = $reached;
+        transition {
+            remaining == 0 || !scan(body, blocks, rows, reached, body.block_count) -> false,
+            |sets|::equal(before, $reached) -> true,
+            _ -> closure(body, blocks, rows, reached, remaining - 1)
+        }
+    }
+
+    machine scan(
+        body: @|scalar|::ScalarBodyResult,
+        blocks: @[|scalar|::ScalarBlock],
+        rows: @[|inputs|::Input],
+        reached: @mutable |sets|::PlaceSet,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let slot: u64 = body.first_block +| (remaining -| 1);
+        transition {
+            remaining == 0 -> true,
+            slot >= blocks.length -> false,
+            _ -> {
+                let block: |scalar|::ScalarBlock = blocks[slot];
+                let ok: bool8 = match block.exit {
+                    |scalar|::ScalarExit::Jump { successor } -> edge(body, blocks, rows, reached, successor.target, block.transfers.taken),
+                    |scalar|::ScalarExit::Conditional { when_true, when_false,.. } ->
+                        edge(body, blocks, rows, reached, when_true.target, block.transfers.taken) && edge(
+                            body,
+                            blocks,
+                            rows,
+                            reached,
+                            when_false.target,
+                            block.transfers.other
+                        ),
+                    |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                    |scalar|::ScalarExit::Return { .. } -> true,
+                    |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                    |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                    |scalar|::ScalarExit::Crash { .. } -> true,
+                    |scalar|::ScalarExit::ExternalCompletion { .. } -> true
+                };
+                transition ok {
+                    false -> false,
+                    true -> scan(body, blocks, rows, reached, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine edge(
+        body: @|scalar|::ScalarBodyResult,
+        blocks: @[|scalar|::ScalarBlock],
+        rows: @[|inputs|::Input],
+        reached: @mutable |sets|::PlaceSet,
+        target: u64,
+        actual: |inputs|::Span
+    ) -> bool8 {
+        transition actual.count == 0 {
+            true -> true,
+            false -> {
+                let slot: u64 = |scalar|::block_index(blocks, body, target, body.block_count);
+                transition slot < blocks.length {
+                    false -> false,
+                    true -> {
+                        let params: |inputs|::Span = blocks[slot].transfers.parameters;
+                        params.count == actual.count && propagate(rows, reached, actual.first as u64, params.first as u64, actual.count as u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine propagate(
+        rows: @[|inputs|::Input],
+        reached: @mutable |sets|::PlaceSet,
+        source: u64,
+        destination: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            source >= rows.length || destination >= rows.length -> false,
+            _ -> {
+                let actual: |inputs|::Input = rows[source];
+                let formal: |inputs|::Input = rows[destination];
+                let follows: bool8 = |inputs|::writable(actual.access) && |sets|::contains ($reached, actual.place);
+                transition {
+                    follows && (actual.projection.position != 0 || actual.element.index != 0 || actual.storage != formal.storage || formal.place == 0 || formal.place > |sets|::CAPACITY || !|inputs|::writable(formal.access)) ->
+                        false,
+                    _ -> {
+                        match follows {
+                            true -> {
+                                $reached = |sets|::set($reached, formal.place, true);
+                            },
+                            false -> {}
+                        };
+                        propagate(rows, reached, source + 1, destination + 1, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine uses(
+        body: @|scalar|::ScalarBodyResult,
+        operations: @[|scalar|::ScalarOperation],
+        rows: @mutable [|inputs|::Input],
+        reached: |sets|::PlaceSet,
+        formal: u64,
+        first: u64,
+        width: u64,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= operations.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let write: |homes|::BorrowedWrite = operations[remaining - 1].borrowed_write;
+                let place: u64 = write.place as u64;
+                let args: |inputs|::Span = operations[remaining - 1].record_arguments;
+                transition {
+                    place != 0 && |sets|::contains (reached, place) && ((write.last as u64) >= width || !permitted_range(body.frame, @body.layout.field_keys[..], first, write.first as u64, write.last as u64, write.stride as u64)) ->
+                        false,
+                    !remember(rows, reached, formal, args.first as u64, args.count as u64) -> false,
+                    _ -> uses(body, operations, rows, reached, formal, first, width, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine permitted_range(
+        frame: Frame,
+        keys: @[|homes|::FieldKey],
+        first: u64,
+        low: u64,
+        high: u64,
+        stride: u64
+    ) -> bool8
+        terminates by high {
+        transition {
+            low > high || !permitted(frame, keys, first +| high) -> false,
+            low == high -> true,
+            stride == 0 || stride > high -> false,
+            _ -> permitted_range(frame, keys, first, low, high - stride, stride)
+        }
+    }
+
+    // The callee's frame is available only at link time.
+    machine remember(
+        rows: @mutable [|inputs|::Input],
+        reached: |sets|::PlaceSet,
+        formal: u64,
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            index >= rows.length -> false,
+            _ -> {
+                match |inputs|::writable(rows[index].access) && rows[index].place != formal && |sets|::contains (reached, rows[index].place) {
+                    true -> {
+                        rows[index].write_sources = |sets|::set(rows[index].write_sources, formal, true);
+                    },
+                    false -> {}
+                };
+                remember(rows, reached, formal, index + 1, remaining - 1)
+            }
         }
     }
 }
@@ -185,6 +432,8 @@ public machine covers_call(
     parameters: |inputs|::Span,
     caller: Frame,
     callee: Frame,
+    caller_keys: @[|homes|::FieldKey],
+    callee_keys: @[|homes|::FieldKey],
     starts: @[u16]
 ) -> bool8 {
     !caller.precise || !caller.writable || !callee.writable || walk(
@@ -194,8 +443,11 @@ public machine covers_call(
         parameters,
         caller,
         callee,
+        caller_keys,
+        callee_keys,
         starts,
         0,
+        1,
         actual.count as u64
     )
 
@@ -206,8 +458,11 @@ public machine covers_call(
         parameters: |inputs|::Span,
         caller: Frame,
         callee: Frame,
+        caller_keys: @[|homes|::FieldKey],
+        callee_keys: @[|homes|::FieldKey],
         starts: @[u16],
         first: u64,
+        formal: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining {
@@ -217,8 +472,22 @@ public machine covers_call(
             _ -> {
                 let row: |inputs|::Input = record_rows[index];
                 transition {
-                    !covers_argument(table, record_rows, parameters, row, caller, callee, first, starts) -> false,
-                    _ -> walk(table, record_rows, index + 1, parameters, caller, callee, starts, first +| row.count, remaining - 1)
+                    !covers_argument(table, record_rows, parameters, row, caller, callee, first, formal, caller_keys, callee_keys, starts) -> false,
+                    _ ->
+                        walk(
+                            table,
+                            record_rows,
+                            index + 1,
+                            parameters,
+                            caller,
+                            callee,
+                            caller_keys,
+                            callee_keys,
+                            starts,
+                            first +| row.count,
+                            formal +| 1,
+                            remaining - 1
+                        )
                 }
             }
         }
@@ -232,37 +501,131 @@ public machine covers_call(
         caller: Frame,
         callee: Frame,
         first: u64,
+        formal: u64,
+        caller_keys: @[|homes|::FieldKey],
+        callee_keys: @[|homes|::FieldKey],
         starts: @[u16]
     ) -> bool8 {
-        let place: u64 = row.place;
+        transition {
+            !|inputs|::writable(row.access) -> true,
+            row.place == 0 -> false,
+            row.place <= parameters.count as u64 ->
+                covers_formal(table, record_rows, parameters, row, caller, callee, first, formal, caller_keys, callee_keys, starts, row.place),
+            |sets|::empty(row.write_sources) -> true,
+            _ ->
+                through_parameters(
+                    table,
+                    record_rows,
+                    parameters,
+                    row,
+                    caller,
+                    callee,
+                    first,
+                    formal,
+                    caller_keys,
+                    callee_keys,
+                    starts,
+                    parameters.count as u64
+                )
+        }
+    }
+
+    machine through_parameters(
+        table: @|inputs|::Table,
+        record_rows: @[|inputs|::Input],
+        parameters: |inputs|::Span,
+        row: |inputs|::Input,
+        caller: Frame,
+        callee: Frame,
+        first: u64,
+        formal: u64,
+        caller_keys: @[|homes|::FieldKey],
+        callee_keys: @[|homes|::FieldKey],
+        starts: @[u16],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            |sets|::contains (row.write_sources, remaining) && !covers_formal(table, record_rows, parameters, row, caller, callee, first, formal, caller_keys, callee_keys, starts, remaining) ->
+                false,
+            _ -> through_parameters(table, record_rows, parameters, row, caller, callee, first, formal, caller_keys, callee_keys, starts, remaining - 1)
+        }
+    }
+
+    machine covers_formal(
+        table: @|inputs|::Table,
+        record_rows: @[|inputs|::Input],
+        parameters: |inputs|::Span,
+        row: |inputs|::Input,
+        caller: Frame,
+        callee: Frame,
+        first: u64,
+        formal: u64,
+        caller_keys: @[|homes|::FieldKey],
+        callee_keys: @[|homes|::FieldKey],
+        starts: @[u16],
+        place: u64
+    ) -> bool8 {
         let slot: u64 = (parameters.first as u64) +| (place -| 1);
         transition {
-            !|inputs|::writable(row.access) || place >(parameters.count as u64) -> true,
             place == 0 || place > starts.length || slot >= table.count || slot >= record_rows.length -> false,
             !|inputs|::writable(record_rows[slot].access) -> true,
-            place <= 64 && (caller.roots & (1u64 <<% (place - 1))) != 0 -> true,
-            row.count == 0 || first >= 64 || row.count > 64 -| first -> false,
-            _ -> covered(caller, callee, first, (starts[place - 1] as u64) +| (row.projection.position -| 1), row.count)
+            |sets|::contains (caller.roots, place) -> true,
+            // Scalar arrays have no flattened leaves in the callee. A
+            // precise frame can only name the entire array by its formal.
+            row.count == 0 -> {
+                let offset: u64 = row.projection.position -| 1;
+                let owner: u64 = record_rows[slot].count;
+                transition {
+                    row.array_extent == 0 || formal == 0 || formal > |sets|::CAPACITY -> false,
+                    callee.precise && !|sets|::contains (callee.roots, formal) -> true,
+                    !|inputs|::projected_array(row) || offset >= owner || row.array_extent > owner - offset -> false,
+                    _ -> covered(caller, callee, caller_keys, callee_keys, first, (starts[place - 1] as u64) +| offset, row.array_extent, true)
+                }
+            },
+            _ ->
+                covered(
+                    caller,
+                    callee,
+                    caller_keys,
+                    callee_keys,
+                    first,
+                    (starts[place - 1] as u64) +| (row.projection.position -| 1),
+                    row.count,
+                    !callee.precise
+                )
         }
     }
 
     machine covered(
         caller: Frame,
         callee: Frame,
+        caller_keys: @[|homes|::FieldKey],
+        callee_keys: @[|homes|::FieldKey],
         first: u64,
         start: u64,
-        count: u64
-    ) -> bool8 {
-        let mask: u64 = range_mask(0, count);
+        count: u64,
+        writes_all: bool8
+    ) -> bool8
+        terminates by count {
         transition {
-            mask == 0 || first >= 64 || start >= 64 || count > 64 -| start -> false,
-            _ -> {
-                let written: u64 = match callee.precise {
-                    true -> (callee.fields >>% first) & mask,
-                    false -> mask
-                };
-                (written & (caller.fields >>% start)) == written
-            }
+            count == 0 -> true,
+            start >= caller_keys.length || (!writes_all && first >= callee_keys.length) -> false,
+            (writes_all || permitted(callee, callee_keys, first)) && !permitted(caller, caller_keys, start) -> false,
+            _ -> covered(caller, callee, caller_keys, callee_keys, first +| 1, start + 1, count - 1, writes_all)
         }
+    }
+}
+
+machine permitted(
+    frame: Frame,
+    keys: @[|homes|::FieldKey],
+    index: u64
+) -> bool8 {
+    transition {
+        index < 64 -> (frame.fields & (1u64 << index)) != 0,
+        index >= keys.length -> false,
+        _ -> keys[index].in_write_frame
     }
 }

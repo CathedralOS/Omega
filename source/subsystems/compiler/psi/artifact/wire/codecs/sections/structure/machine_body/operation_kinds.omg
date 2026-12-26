@@ -1384,9 +1384,31 @@ machine decode_restricted_primitive_store(
         true -> |mb_leaf|::read_structural_path(reader, bytes, keys, sites, psi_operation, goals),
         false -> destination_status
     };
-    match path_status == |codec|::CODEC_OK {
-        true -> read_safety_operands_with_goals(reader, bytes, keys, sites, psi_operation, goals, 1),
-        false -> path_status
+    transition path_status == |codec|::CODEC_OK {
+        false -> path_status,
+        true -> {
+            let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            transition value.status == |codec|::CODEC_OK {
+                false -> value.status,
+                true -> {
+                    let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match obligation.status == |codec|::CODEC_OK {
+                        true -> {
+                            let slot: u64 = |evidence|::match_index(keys, sites, obligation.value);
+                            match psi_operation != 0 && slot < keys.length && slot < goals.length {
+                                true -> {
+                                    goals[slot].psi_operation = psi_operation;
+                                    goals[slot].receiving_value = value.value;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    obligation.status
+                }
+            }
+        }
     }
 }
 
@@ -1744,8 +1766,9 @@ public machine bind_projection(
     obligation: u64
 ) {
     let entry_index: u64 = |evidence|::match_index(keys, sites, obligation);
-    match operation != 0 && entry_index < keys.length && entry_index < goals.length {
+    match (operation != 0) != (sites.terminating_block != 0) && entry_index < keys.length && entry_index < goals.length {
         true -> {
+            goals[entry_index].psi_block = sites.terminating_block;
             goals[entry_index].psi_operation = operation;
             goals[entry_index].projection_index = index;
         },

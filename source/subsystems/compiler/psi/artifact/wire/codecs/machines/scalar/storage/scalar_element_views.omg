@@ -14,7 +14,11 @@ public machine view_scalar_type(
     home: |local_records|::Place
 ) -> |scalar|::ScalarType {
     match home.view_element.tag != 0 {
-        true -> |scalar|::admitted_type(home.view_element),
+        true -> {
+            mutable carrier: |scalar|::ScalarType = |scalar|::admitted_type(home.view_element);
+            carrier.qualifications = home.view_qualifications;
+            carrier
+        },
         false -> |scalar|::unsigned_type(8)
     }
 }
@@ -118,9 +122,9 @@ public machine read_collection(
                         false -> |scalar|::unsigned_type(8)
                     };
                     transition {
-                        !home.byte_view || home.count != 2 || home.view_field_count != 0 || view_stride(expected) == 0 || !|scalar|::same_type(operation.result.scalar_type, expected) ->
+                        !home.byte_view || home.count != 2 || home.view_field_count != 0 || view_stride(expected) == 0 || !|scalar|::same_qualified_type(operation.result.scalar_type, expected) ->
                             false,
-                        !element_view_read && !|scalar|::same_type(view_scalar_type(home), |scalar|::unsigned_type(8)) -> false,
+                        !element_view_read && !|scalar|::same_qualified_type(view_scalar_type(home), |scalar|::unsigned_type(8)) -> false,
                         index.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
                             false,
                         _ -> {

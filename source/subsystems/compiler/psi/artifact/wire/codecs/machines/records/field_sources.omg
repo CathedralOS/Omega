@@ -5,11 +5,58 @@
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/records/operand_ranges.omg;
+use codecs/machines/scalar/admission/scalar_crash_guards.omg as guards;
 use codecs/layout/record_inputs.omg as inputs;
 use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/place_set.omg as sets;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+
+// A linked empty write frame protects the inputs but never the result
+// destination. Before linking, disjoint explicit arguments can establish
+// the same property. A missing record result cannot prove disjointness.
+public machine preserves_field(
+    records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
+    results: @|scalar|::RecordResultPool,
+    rr_rows: @[|inputs|::RecordResult],
+    operation: @|scalar|::ScalarOperation,
+    place: u64,
+    field: u64
+) -> bool8 {
+    transition {
+        place == 0 || field == 18446744073709551615u64 -> false,
+        // Establishing a local names the new place on the left and
+        // its storage type on the right. A move consumes a source place.
+        operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY ->
+            operation.left != 0 && operation.left != place,
+        operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || operation.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE ->
+            operation.left != 0 && operation.left != place && operation.right != 0 && operation.right != place,
+        !|scalar|::invocation(operation.kind) -> false,
+        _ -> {
+            let destination: |inputs|::RecordResult = |scalar|::get_record_result(results, rr_rows, operation.record_result_slot);
+            match {
+                operation.record_result_slot != 0 && (destination.place == 0 || destination.place == place) -> false,
+                operation.preserves_inputs -> true,
+                // Before the callee frame is available, a resolved local
+                // call without record operands cannot write caller storage.
+                operation.record_arguments.count == 0 && operation.has_binding -> false,
+                operation.record_arguments.count == 0 ->
+                    match operation.external {
+                        |scalar|::ExternalCall::None -> operation.callee != 0,
+                        |scalar|::ExternalCall::FloatBuiltin { .. } ->
+                            operation.kind == |scalar|::SCALAR_CALL && operation.callee == 0 && operation.argument_count != 0,
+                        |scalar|::ExternalCall::NumericFloat { sub_op } ->
+                            operation.kind == |scalar|::SCALAR_CALL && operation.callee == 0 && sub_op < 20 && operation.argument_count == 2,
+                        |scalar|::ExternalCall::Import { .. } -> false,
+                        |scalar|::ExternalCall::AlphaReadByte -> false,
+                        |scalar|::ExternalCall::AlphaWriteByte -> false
+                    },
+                _ -> !|inputs|::may_replace_at(records, record_rows, operation.record_arguments, place, field +| 1)
+            }
+        }
+    }
+}
 
 public machine source(
     table: @|scalar|::ScalarBlocks,
@@ -141,9 +188,15 @@ machine walk(
                 _ -> {
                     let row: |scalar|::ScalarBlock = block_rows[prior];
                     let stop: u64 = row.first_op +| row.op_count;
-                    transition stop <= end {
+                    let parameters: |inputs|::Span = block_rows[block].transfers.parameters;
+                    let source: u64 = match {
+                        parameters.count == 0 -> place,
+                        table.records.count > record_rows.length -> 0,
+                        _ -> transferred_place(@record_rows[..table.records.count], parameters, @row, target, place, field)
+                    };
+                    transition stop <= end && source != 0 {
                         false -> invalid,
-                        true -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, prior, stop, remaining - 1)
+                        true -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, source, field, prior, stop, remaining - 1)
                     }
                 }
             }
@@ -151,7 +204,15 @@ machine walk(
         _ -> {
             let write: |scalar|::ScalarOperation = ops[end - 1];
             transition {
-                write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place && write.constant == field -> value(write.right),
+                write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place -> {
+                    // A fixed store replaces just one scalar in this home.
+                    // An indexed store can alias the requested cell.
+                    transition {
+                        write.runtime_index_slot != 0 -> invalid,
+                        write.constant == field -> value(write.right),
+                        _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1)
+                    }
+                },
                 write.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
                     transition {
                         write.left != place ->
@@ -166,6 +227,10 @@ machine walk(
                 write.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL && write.left == place && field == 1 ->
                     |conditions|::Term::Constant { bits: write.constant_high },
                 write.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW && write.right == place -> invalid,
+                write.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE && write.left == place && field == 1 ->
+                    subslice_length(ops, end - 1, write.right, |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, write.runtime_index_slot)),
+                write.left != 0 && write.left != place && (write.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || write.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || write.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || write.kind == |structural|::OP_RELEASE_REFERENCE) ->
+                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
                 // Zero initialization writes each scalar in the new home.
                 // A record carries its field count, an array its extent.
                 write.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
@@ -274,14 +339,69 @@ machine walk(
                     walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, write.right, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).place == place && field < write.returned.count && field < |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).count ->
                     |conditions|::Term::Returned { index: write.returned.first +| field },
-                |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).place != place && (write.preserves_inputs || (write.record_arguments.count != 0 && !|inputs|::may_replace(@table.records, record_rows, write.record_arguments, place))) ->
+                preserves_field(@table.records, record_rows, @table.record_results, rr_rows, @ops[end - 1], place, field) ->
                     walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
-                |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && write.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD) ->
+                |scalar|::invocation(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && write.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD) ->
                     invalid,
                 _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1)
             }
         }
     }
+}
+
+// A subslice has its own length. Keep a literal difference only for
+// the checked start and end of the measured descriptor.
+machine subslice_length(
+    ops: @[|scalar|::ScalarOperation],
+    before: u64,
+    source: u64,
+    slice: |scalar|::RuntimeIndex
+) -> |conditions|::Term {
+    let first: u64 = |guards|::producer(ops, before, slice.value);
+    let last: u64 = |guards|::producer(ops, before, slice.end);
+    let length: u64 = |guards|::producer(ops, before, slice.measurement);
+    let word: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    transition {
+        before > ops.length || source == 0 || slice.obligation == 0 || slice.value == 0 || slice.end == 0 || slice.measurement == 0 ->
+            |conditions|::Term::Invalid,
+        first >= before || last >= before || length >= before -> |conditions|::Term::Invalid,
+        ops[length].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || ops[length].left != source || ops[length].constant != 1 || ops[length].runtime_index_slot != 0 ->
+            |conditions|::Term::Invalid,
+        ops[first].kind != |scalar|::INTEGER_CONSTANT || ops[last].kind != |scalar|::INTEGER_CONSTANT -> |conditions|::Term::Invalid,
+        !|scalar|::same_type(ops[first].result.scalar_type, word) || !|scalar|::same_type(ops[last].result.scalar_type, word) || !|scalar|::same_type(ops[length].result.scalar_type, word) ->
+            |conditions|::Term::Invalid,
+        ops[first].constant_high != 0 || ops[last].constant_high != 0 || ops[first].constant > ops[last].constant -> |conditions|::Term::Invalid,
+        _ -> |conditions|::Term::Constant { bits: ops[last].constant - ops[first].constant }
+    }
+}
+
+// Resolve the edge which supplied this parameter before walking into
+// the predecessor. A conditional can transfer different values on its
+// two arms even when both enter the same successor.
+machine transferred_place(
+    records: @[|inputs|::Input],
+    parameters: |inputs|::Span,
+    row: @|scalar|::ScalarBlock,
+    target: u64,
+    place: u64,
+    field: u64
+) -> u64 {
+    let missing: |inputs|::Span = |inputs|::Span { .. };
+    let arguments: |inputs|::Span = match row.exit {
+        |scalar|::ScalarExit::Jump { successor } ->
+            match successor.target == target {
+                true -> row.transfers.taken,
+                false -> missing
+            },
+        |scalar|::ScalarExit::Conditional { when_true, when_false,.. } ->
+            match {
+                when_true.target == target && when_false.target != target -> row.transfers.taken,
+                when_false.target == target && when_true.target != target -> row.transfers.other,
+                _ -> missing
+            },
+        _ -> missing
+    };
+    |inputs|::source_place(records, parameters, arguments, place, field, true, parameters.count as u64)
 }
 
 machine parameter(
