@@ -824,8 +824,8 @@ machine exec_op_payload(
         // 153: PackedFloatUnary (F16<->F32 & Hmin/Hmax via ieee_binary16)
         153u8 -> |scalar_ops|::exec_packed_float_unary(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 84, 85: StructuralLeafCopy / StructuralCaseLeafCopy
-        84u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, false, has_pres, pres_id, pres_ty),
-        85u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, true, has_pres, pres_id, pres_ty),
+        84u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, false, has_pres, pres_id, pres_ty, multiplicity),
+        85u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, true, has_pres, pres_id, pres_ty, multiplicity),
         // 112: ElementViewLength
         112u8 -> |elem_ops|::exec_collection_length(reader, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         // 93: AtomicAccess, 131: restricted AtomicAccess

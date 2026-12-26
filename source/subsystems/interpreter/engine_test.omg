@@ -3093,7 +3093,7 @@ machine run_reference_array(
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2);
     let blocks: u64 = writer.offset;
-    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 5);
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 6);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 1, 1, scalar_i64_type(), 42, 0);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 2, 1, 34);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 117);
@@ -3104,15 +3104,20 @@ machine run_reference_array(
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 69);
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_SHARED_BORROW);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 4, 3, 37);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 4, 3, 36);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 5, 4, 37);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 107);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_OWNED);
-    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, requested);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 3, requested);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 5, 2, scalar_i64_type());
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 6, 2, scalar_i64_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 89);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: index, .. });
     _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT, .. });
@@ -3131,7 +3136,8 @@ public machine test_array_keeps_shared_reference_identity(
     require_ok(is_complete_unit(run_reference_array(bufs, 36, |tags|::ACCESS_OWNED, 1)));
     require_ok(vm_scalar(@bufs.vm, 1).lo == 42);
     let home: u64 = vm_place(@bufs.vm, 0).root_id;
-    let container: u64 = vm_place(@bufs.vm, 2).root_id;
+    require_ok(vm_place(@bufs.vm, 2).root_id == home && vm_place(@bufs.vm, 2).type_id == 36);
+    let container: u64 = vm_place(@bufs.vm, 3).root_id;
     require_ok(home != 0 && home != container);
     let first: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, container, |st|::single_seg_path(|st|::SEG_KIND_INDEX, 0));
     let second: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, container, |st|::single_seg_path(|st|::SEG_KIND_INDEX, 1));
@@ -3141,6 +3147,49 @@ public machine test_array_keeps_shared_reference_identity(
     require_ok(is_malformed(run_reference_array(bufs, 36, |tags|::ACCESS_OWNED, 2)));
     require_ok(is_malformed(run_reference_array(bufs, 34, |tags|::ACCESS_OWNED, 1)));
     require_ok(is_malformed(run_reference_array(bufs, 36, |tags|::ACCESS_MUTABLE_BORROW, 1)));
+}
+
+public machine test_mutable_view_moves_into_one_member(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    bufs.vm.frame_depth = 1;
+    set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { .. });
+    let owner: u64 = |st|::fresh_root_id(@mutable bufs.vm);
+    let backing: u64 = |st|::fresh_root_id(@mutable bufs.vm);
+    let path: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_FIELD, 9);
+    mutable types: [|structural|::StructuralRow; 1];
+    types[0].header.type_id = 32;
+    types[0].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
+    types[0].target_type = 34;
+    types[0].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    mutable view: |st|::PlaceBinding = |st|::PlaceBinding {
+        kind: |st|::PLACE_ELEM_VIEW, root_id: backing, type_id: 34, access: |tags|::ACCESS_MUTABLE_BORROW,
+        offset: 2, len: 4, cap: 4, layout: |st|::plain_layout(), ..
+    };
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_OWNED);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    let bytes: @[u8] = @bufs.semantic[..13];
+    require_ok(|st|::frame_set_place(@mutable bufs.vm, 1, view));
+    require_ok(!|struct_ops|::construct_member(@mutable reader, bytes, @types[..], @mutable bufs.vm, owner, path, 32));
+    view.owned_multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    require_ok(|st|::frame_set_place(@mutable bufs.vm, 1, view));
+    reader.offset = 0;
+    types[0].target_type = 35;
+    require_ok(!|struct_ops|::construct_member(@mutable reader, bytes, @types[..], @mutable bufs.vm, owner, path, 32));
+    require_ok(!|st|::byte_field_get(@bufs.vm, owner, path).found && |st|::frame_get_place(@bufs.vm, 1).found);
+    types[0].target_type = 34;
+    reader.offset = 0;
+    require_ok(|struct_ops|::construct_member(@mutable reader, bytes, @types[..], @mutable bufs.vm, owner, path, 32));
+    let captured: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, owner, path);
+    require_ok(captured.found && captured.binding.root_id == backing && captured.binding.access == |tags|::ACCESS_MUTABLE_BORROW);
+    require_ok(captured.binding.offset == 2 && captured.binding.len == 4 && !|st|::frame_get_place(@bufs.vm, 1).found);
+    reader.offset = 0;
+    require_ok(!|struct_ops|::construct_member(@mutable reader, bytes, @types[..], @mutable bufs.vm, owner, path, 32));
 }
 
 machine run_stored_reference(
