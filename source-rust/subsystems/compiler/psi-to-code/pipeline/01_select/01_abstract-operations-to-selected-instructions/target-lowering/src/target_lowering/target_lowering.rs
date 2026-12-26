@@ -153,18 +153,19 @@ pub(crate) mod optimized {
         };
         let reusable_reference_graph = lowering_facts.take_reusable_reference_graph();
         let lower = || {
-            let mut program =
-                super::coordination::lower_to_target_operations_with_settlements_and_installation(
-                    optimized.plan(),
-                    unit,
-                    target,
-                    &bindings,
-                    installation.as_ref(),
-                    lowering_facts.native_callbacks().callbacks(),
-                    Some(&lowering_facts),
+            let mut program = super::coordination::lower_to_target_operations(
+                optimized.plan(),
+                unit,
+                target,
+                super::coordination::TargetLoweringOptions {
+                    settlement_bindings: &bindings,
+                    installation: installation.as_ref(),
+                    native_callbacks: lowering_facts.native_callbacks().callbacks(),
+                    verified_input: Some(&lowering_facts),
                     allow_scalar_cleanup,
-                )
-                .map_err(|error| error.with_boundary_context(optimized.plan()))?;
+                },
+            )
+            .map_err(|error| error.with_boundary_context(optimized.plan()))?;
             let types = crate::preparation::accepted_types(
                 lowering_facts.closed_module(),
                 program.psi,

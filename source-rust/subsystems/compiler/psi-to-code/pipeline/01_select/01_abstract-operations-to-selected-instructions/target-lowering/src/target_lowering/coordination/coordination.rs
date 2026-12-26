@@ -1,13 +1,12 @@
-// Whole-plan target lowering starts here in
-// `lower_to_target_operations_with_settlements_and_installation`. We verify
-// deployment profile geometry, derive fixed scalar and mixed structural-scalar
-// ABIs for every function, index and validate boundary settlements, installed
-// provider calls, and native callback arguments, and build the plan-wide
-// borrowed-source and stored-effect reference catalogs before lowering each
-// function into a `TargetFunction`. When multiple worker threads are available
-// and the plan has at least two functions, we fan out per-function lowering
-// with per-thread `StructuralTypeLookup` instances, then attach retained
-// function contracts and call-result origins to the resulting
+// Whole-plan target lowering starts here in `lower_to_target_operations`. We
+// verify deployment profile geometry, derive fixed scalar and mixed
+// structural-scalar ABIs for every function, index and validate boundary
+// settlements, installed provider calls, and native callback arguments, and
+// build the plan-wide borrowed-source and stored-effect reference catalogs
+// before lowering each function into a `TargetFunction`. When multiple worker
+// threads are available and the plan has at least two functions, we fan out
+// per-function lowering with per-thread `StructuralTypeLookup` instances, then
+// attach retained function contracts and call-result origins to the resulting
 // `TargetOperationPlan`.
 
 // This module coordinates plan-wide admission and fan-out, and stops at the
@@ -33,16 +32,28 @@ mod installed_provider_calls;
 pub(crate) mod native_callbacks;
 mod settlement_roster;
 
-pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
+#[derive(Default)]
+pub(crate) struct TargetLoweringOptions<'a> {
+    pub(crate) settlement_bindings: &'a [BoundarySettlementBinding],
+    pub(crate) installation: Option<&'a AdmittedProviderInstallation>,
+    pub(crate) native_callbacks: &'a [crate::target_lowering::AdmittedNativeCallbackArgument],
+    pub(crate) verified_input: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
+    pub(crate) allow_scalar_cleanup: bool,
+}
+
+pub(crate) fn lower_to_target_operations(
     plan: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
     target: NativeTarget,
-    settlement_bindings: &[BoundarySettlementBinding],
-    installation: Option<&AdmittedProviderInstallation>,
-    native_callbacks: &[crate::target_lowering::AdmittedNativeCallbackArgument],
-    verified_input: Option<&verified_optimization_input::AdmittedLoweringFacts>,
-    allow_scalar_cleanup: bool,
+    options: TargetLoweringOptions<'_>,
 ) -> Result<TargetOperationPlan, LoweringError> {
+    let TargetLoweringOptions {
+        settlement_bindings,
+        installation,
+        native_callbacks,
+        verified_input,
+        allow_scalar_cleanup,
+    } = options;
     let profile = verified_input
         .and_then(|input| input.target_context())
         .map(|selections| target::TargetProfile::from_canonical_target_name(selections.target()))
@@ -346,17 +357,7 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
     )
     .unwrap();
     let lower = |_workers| {
-        lower_to_target_operations_with_settlements_and_installation(
-            &plan,
-            &unit,
-            HOST(),
-            &[],
-            None,
-            &[],
-            None,
-            false,
-        )
-        .unwrap()
+        lower_to_target_operations(&plan, &unit, HOST(), TargetLoweringOptions::default()).unwrap()
     };
     let serial = lower(1);
     assert!(serial.functions[0].scalar_abi.is_some());
