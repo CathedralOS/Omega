@@ -1414,9 +1414,10 @@ fn specialized_protocol(
         owner,
         method,
         handle,
-        &type_args,
-        None,
-        None,
+        super::declarations::BoundaryTraitMethodOptions {
+            type_args: &type_args,
+            ..super::declarations::BoundaryTraitMethodOptions::default()
+        },
     );
     context.boundary_method = previous;
     let boundary_id = boundary?;

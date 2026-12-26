@@ -58,7 +58,8 @@ mod reachability;
 mod signatures;
 
 pub(super) use self::boundary_methods::{
-    register_boundary_trait_method, register_boundary_trait_method_with_owner, written_lifetimes,
+    BoundaryTraitMethodOptions, BoundaryTraitMethodOwner, register_boundary_trait_method,
+    written_lifetimes,
 };
 pub(super) use self::data_and_indexing::{
     NominalSource, NominalSourceOwner, needs_static_arguments, qualify_cleanup_owners,
@@ -1064,20 +1065,22 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                 {
                     continue;
                 }
-                let boundary = register_boundary_trait_method_with_owner(
+                let boundary = register_boundary_trait_method(
                     context,
                     bootstrap_machine,
                     trait_name,
                     method_name,
                     method.sig_handle,
-                    &[],
-                    method.installed_request,
-                    description,
-                    Some((
-                        trait_entry.handle,
-                        trait_entry.has_overloads,
-                        Some(method.installed_protocol),
-                    )),
+                    BoundaryTraitMethodOptions {
+                        request: method.installed_request,
+                        description,
+                        owner_trait: Some(BoundaryTraitMethodOwner {
+                            handle: trait_entry.handle,
+                            has_overloads: trait_entry.has_overloads,
+                            installed_protocol: Some(method.installed_protocol),
+                        }),
+                        ..BoundaryTraitMethodOptions::default()
+                    },
                 );
                 if let Some(boundary) = boundary
                     && let Some(owner) = trait_entry.owner_symbol
@@ -1295,16 +1298,22 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
             } else {
                 None
             };
-            let boundary = register_boundary_trait_method_with_owner(
+            let boundary = register_boundary_trait_method(
                 context,
                 bootstrap_machine,
                 trait_name,
                 method_name,
                 sig_handle,
-                &[],
-                request,
-                description,
-                Some((*item_handle, trait_has_overloads, None)),
+                BoundaryTraitMethodOptions {
+                    request,
+                    description,
+                    owner_trait: Some(BoundaryTraitMethodOwner {
+                        handle: *item_handle,
+                        has_overloads: trait_has_overloads,
+                        installed_protocol: None,
+                    }),
+                    ..BoundaryTraitMethodOptions::default()
+                },
             );
             if let Some(boundary) = boundary
                 && let Some(owner) = context
@@ -1403,9 +1412,10 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                     trait_name,
                     &method_name,
                     sig_handle,
-                    &parent_type_args,
-                    None,
-                    None,
+                    BoundaryTraitMethodOptions {
+                        type_args: &parent_type_args,
+                        ..BoundaryTraitMethodOptions::default()
+                    },
                 );
                 if let Some(boundary) = boundary {
                     let service =
@@ -2267,9 +2277,10 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
             &trait_name,
             &method_name,
             spec.requirement.signature,
-            &type_args,
-            None,
-            None,
+            BoundaryTraitMethodOptions {
+                type_args: &type_args,
+                ..BoundaryTraitMethodOptions::default()
+            },
         );
         context.boundary_method = None;
         context.active_type_parameters = prev_type_parameters;
