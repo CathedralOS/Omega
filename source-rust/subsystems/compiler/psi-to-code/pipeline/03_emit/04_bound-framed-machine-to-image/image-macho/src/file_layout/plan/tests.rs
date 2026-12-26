@@ -1,6 +1,6 @@
 // Unit tests for `plan_macho_container` segment, BSS, and `__LINKEDIT` offsets.
 
-use super::plan_macho_container;
+use super::{MachoLinkeditSizes, plan_macho_container};
 use crate::file_layout::constants::MACHO_EXECUTABLE_BASE;
 use crate::isa::MachoIsa;
 use image::FinalImage;
@@ -21,16 +21,15 @@ fn plans_macho_data_bss_and_linkedit_layout() {
 
     let plan = plan_macho_container(
         &image,
-        1,
-        0,
-        12,
+        MachoLinkeditSizes {
+            import_count: 1,
+            bind_size: 12,
+            ..Default::default()
+        },
         &[crate::dyld_linking::load_commands::MachoDylib::LIBSYSTEM],
         "omega-program",
         MachoIsa::Aarch64,
         None,
-        0,
-        0,
-        0,
     )
     .expect("valid Mach-O plan");
 
@@ -64,16 +63,14 @@ fn rebase_only_image_keeps_distinct_linkedit_offsets() {
 
     let plan = plan_macho_container(
         &image,
-        0,
-        5,
-        0,
+        MachoLinkeditSizes {
+            rebase_size: 5,
+            ..Default::default()
+        },
         &[crate::dyld_linking::load_commands::MachoDylib::LIBSYSTEM],
         "omega-program",
         MachoIsa::Aarch64,
         None,
-        0,
-        0,
-        0,
     )
     .expect("valid rebase-only Mach-O plan");
 
@@ -98,16 +95,14 @@ fn text_only_image_aligns_linkedit_vmaddr_to_linkedit_offset_even_with_rebases()
 
     let plan = plan_macho_container(
         &image,
-        0,
-        16,
-        0,
+        MachoLinkeditSizes {
+            rebase_size: 16,
+            ..Default::default()
+        },
         &[crate::dyld_linking::load_commands::MachoDylib::LIBSYSTEM],
         "omega-program",
         MachoIsa::Aarch64,
         None,
-        0,
-        0,
-        0,
     )
     .expect("valid text-only Mach-O plan");
 
@@ -134,16 +129,11 @@ fn plan_macho_container_rejects_overflowing_bss_and_linkedit_sizes() {
     );
     let err = plan_macho_container(
         &overflow_bss,
-        0,
-        0,
-        0,
+        MachoLinkeditSizes::default(),
         &[crate::dyld_linking::load_commands::MachoDylib::LIBSYSTEM],
         "omega-program",
         MachoIsa::Aarch64,
         None,
-        0,
-        0,
-        0,
     )
     .err()
     .expect("usize::MAX BSS size must return Diagnostic instead of panicking");
@@ -158,16 +148,14 @@ fn plan_macho_container_rejects_overflowing_bss_and_linkedit_sizes() {
     );
     let err = plan_macho_container(
         &small,
-        0,
-        0,
-        0,
+        MachoLinkeditSizes {
+            strtab_size: usize::MAX,
+            ..Default::default()
+        },
         &[crate::dyld_linking::load_commands::MachoDylib::LIBSYSTEM],
         "omega-program",
         MachoIsa::Aarch64,
         None,
-        0,
-        0,
-        usize::MAX,
     )
     .err()
     .expect("usize::MAX strtab size must return Diagnostic instead of panicking");
