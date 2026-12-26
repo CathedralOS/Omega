@@ -1105,6 +1105,8 @@ public machine test_release_of_view_copy_keeps_original_borrow_live()
     };
     locals.slots[0] = view;
     locals.slots[1] = view;
+    // Closed blocks reject copying an uncopied non-parameter local view.
+    locals.closed = true;
     |fixtures|::require_true(!|homes|::bind_copy(@mutable locals, 1, 2, view));
     locals.readable_parameters = |sets|::set(locals.readable_parameters, 1, true);
     locals.slots[0].byte_view = false;
@@ -1122,6 +1124,7 @@ public machine test_release_of_view_copy_keeps_original_borrow_live()
     |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 3, true));
     |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 3, false));
     |fixtures|::require_true(|homes|::is_open_view(@locals, 2) && !|homes|::is_open_view(@locals, 3) && locals.slots[1].live && !locals.slots[2].live);
+    locals.closed = false;
     |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 2, false));
     |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, false));
     |fixtures|::require_true(locals.slots[0].live && !locals.slots[1].live && !|homes|::has_open_views(@locals));
@@ -1185,7 +1188,37 @@ public machine test_only_shared_view_lengths_survive_unrelated_operations()
         0,
         0
     ) in |conditions|::Term::Invalid);
+    // A mutable byte-view's length (`field == 1`) is also immutable for the whole invocation,
+    // while its pointer (`field == 0`) and write-only borrows remain rejected.
     table_records_rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    let mut_length: |conditions|::Term = |sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        1,
+        0
+    );
+    |fixtures|::require_true(|conditions|::same(mut_length, |conditions|::Term::Field { place: 1, slot: 1 }));
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        0,
+        0
+    ) in |conditions|::Term::Invalid);
+    table_records_rows[0].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
     |fixtures|::require_true(|sources|::source(
         @table,
         @table_rows[..],
