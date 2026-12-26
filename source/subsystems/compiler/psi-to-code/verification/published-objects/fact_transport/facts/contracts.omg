@@ -492,27 +492,25 @@ machine insert_bound_slots_sorted(
 ) -> u64
     requires count < slots.length
     ensures result == count + 1u64 {
-    shift_right(slots, count, value_id, range)
+    shift_right(slots, count, value_id, range);
+    count + 1u64
 
     machine shift_right(
         buf: @mutable [ContractBoundSlot],
         pos: u64,
         vid: u64,
         rng: ContractRange128
-    ) -> u64
+    )
         requires pos < buf.length
-        ensures result == pos + 1u64
         terminates by pos {
         transition pos == 0u64 || buf[pos - 1u64].value_id <= vid {
             true -> {
                 buf[pos] = ContractBoundSlot { value_id: vid, present: true, range: rng };
-                pos + 1u64
             },
             false -> {
                 let prev: ContractBoundSlot = buf[pos - 1u64];
                 buf[pos] = prev;
-                let _prev_pos: u64 = shift_right(buf, pos - 1u64, vid, rng);
-                pos + 1u64
+                shift_right(buf, pos - 1u64, vid, rng)
             }
         }
     }

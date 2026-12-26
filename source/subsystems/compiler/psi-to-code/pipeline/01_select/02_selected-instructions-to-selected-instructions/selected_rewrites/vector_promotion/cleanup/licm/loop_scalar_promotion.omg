@@ -607,15 +607,24 @@ public machine lsp_propagate_ptr_origins(
     edges: @[LspPtrEdge],
     origins: @mutable [LspPtrOrigin],
     max_passes: u64
-) -> u64
-    terminates by max_passes {
-    transition max_passes == 0u64 {
-        true -> 0u64,
-        false -> {
-            let added: u64 = sweep_edges(edges, origins, 0u64, 0u64);
-            match added == 0u64 {
-                true -> 0u64,
-                false -> added +| lsp_propagate_ptr_origins(edges, origins, max_passes - 1u64)
+) -> u64 {
+    propagate_passes(edges, origins, max_passes, 0u64)
+
+    machine propagate_passes(
+        edges: @[LspPtrEdge],
+        origins: @mutable [LspPtrOrigin],
+        remaining: u64,
+        total_added: u64
+    ) -> u64
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> total_added,
+            false -> {
+                let added: u64 = sweep_edges(edges, origins, 0u64, 0u64);
+                match added == 0u64 {
+                    true -> total_added,
+                    false -> propagate_passes(edges, origins, remaining - 1u64, total_added +| added)
+                }
             }
         }
     }
