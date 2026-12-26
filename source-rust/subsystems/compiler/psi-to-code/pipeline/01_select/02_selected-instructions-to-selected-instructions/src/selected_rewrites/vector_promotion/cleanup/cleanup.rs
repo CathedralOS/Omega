@@ -422,7 +422,8 @@ pub(super) fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
 /// to dense function-local `u32` content IDs without `HashMap` or `BTreeMap`.
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion) struct LiteralContentInterner<'publication> {
-    entries: Vec<(u64, &'publication [u8])>,
+    entries: FlatMap<(u64, &'publication [u8]), u32>,
+    next_id: u32,
 }
 
 impl<'publication> LiteralContentInterner<'publication> {
@@ -435,13 +436,11 @@ impl<'publication> LiteralContentInterner<'publication> {
             digest ^= u64::from(octet);
             digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        for (content_index, &(existing_digest, existing_bytes)) in self.entries.iter().enumerate() {
-            if existing_digest == digest && existing_bytes == bytes {
-                return content_index as u32;
-            }
+        if let Some(existing_id) = self.entries.lookup_or_insert((digest, bytes), self.next_id) {
+            return existing_id;
         }
-        let content_id = self.entries.len() as u32;
-        self.entries.push((digest, bytes));
+        let content_id = self.next_id;
+        self.next_id += 1;
         content_id
     }
 }
