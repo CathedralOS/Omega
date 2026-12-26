@@ -133,13 +133,18 @@ pub(super) struct PreparedPlacementTables<'a> {
     pub(super) conflicts: &'a PreparedConflicts,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct DomainPlacementMetrics {
+    pub(super) degree: u32,
+    pub(super) viable_count: u32,
+}
+
 pub(super) struct BitmaskPlacementState<'a> {
     pub(super) viable_masks: &'a mut [RegisterMask],
-    pub(super) degrees: &'a mut [usize],
-    pub(super) active: &'a mut Vec<bool>,
-    pub(super) homes: &'a mut Vec<Option<RegisterViewId>>,
-    pub(super) assigned_partner_mask: &'a mut Vec<RegisterMask>,
-    pub(super) viable_counts: &'a mut Vec<u32>,
+    pub(super) metrics: &'a mut [DomainPlacementMetrics],
+    pub(super) active: &'a mut [bool],
+    pub(super) homes: &'a mut [Option<RegisterViewId>],
+    pub(super) assigned_partner_mask: &'a mut [RegisterMask],
 }
 
 pub(super) struct PlacementReadState<'a> {
@@ -164,14 +169,13 @@ pub(crate) struct PlacementScratch {
     two_address: PreparedTwoAddressPreferences,
     viable_pool: ViableViewPool,
     viable_masks: Vec<RegisterMask>,
-    degrees: Vec<usize>,
+    domain_metrics: Vec<DomainPlacementMetrics>,
     static_keys_u64: RegAllocPlan<u64>,
     static_keys_u128: RegAllocPlan<u128>,
     selection_tree_slice: PackedSelectionTree<SelectionKey>,
     active: Vec<bool>,
     homes: Vec<Option<RegisterViewId>>,
     assigned_partner_mask: Vec<RegisterMask>,
-    viable_counts: Vec<u32>,
     selection_tree_u64: PackedSelectionTree<u64>,
     selection_tree_u128: PackedSelectionTree<u128>,
     used_preserved: Vec<bool>,
@@ -350,16 +354,19 @@ pub(super) fn assign_with_scratch(
         .used_preserved
         .resize(physical.model().views.len(), false);
     scratch.viable_pool.reset(&domains);
-    scratch.degrees.clear();
-    scratch
-        .degrees
-        .extend((0..domains.len()).map(|domain_index| scratch.conflicts.degree(domain_index)));
+    scratch.domain_metrics.clear();
+    scratch.domain_metrics.extend(
+        (0..domains.len()).map(|domain_index| DomainPlacementMetrics {
+            degree: scratch.conflicts.degree(domain_index) as u32,
+            viable_count: 0,
+        }),
+    );
     let unassigned = &mut scratch.selection_tree_slice;
     unassigned.reset_from_fn(domains.len(), |domain_index| {
         selection_key(
             domain_index,
             &scratch.viable_pool,
-            &scratch.degrees,
+            &scratch.domain_metrics,
             &domains,
         )
     });
@@ -392,10 +399,15 @@ pub(super) fn assign_with_scratch(
             unplaced.record(function, &domains, domain_index)?;
             for remaining in scratch.conflicts.get_constrained_neighbors(domain_index) {
                 if scratch.active[remaining] {
-                    scratch.degrees[remaining] -= 1;
+                    scratch.domain_metrics[remaining].degree -= 1;
                     unassigned.set_key(
                         remaining,
-                        selection_key(remaining, &scratch.viable_pool, &scratch.degrees, &domains),
+                        selection_key(
+                            remaining,
+                            &scratch.viable_pool,
+                            &scratch.domain_metrics,
+                            &domains,
+                        ),
                     );
                 }
             }
@@ -413,7 +425,7 @@ pub(super) fn assign_with_scratch(
             if !scratch.active[remaining] {
                 continue;
             }
-            scratch.degrees[remaining] -= 1;
+            scratch.domain_metrics[remaining].degree -= 1;
             let rev_pair = pair.reversed();
             scratch
                 .viable_pool
@@ -424,7 +436,12 @@ pub(super) fn assign_with_scratch(
                 });
             unassigned.set_key(
                 remaining,
-                selection_key(remaining, &scratch.viable_pool, &scratch.degrees, &domains),
+                selection_key(
+                    remaining,
+                    &scratch.viable_pool,
+                    &scratch.domain_metrics,
+                    &domains,
+                ),
             );
         }
     }
@@ -580,5 +597,4 @@ pub(super) struct PreparedConsecutiveTuples {
     pub(super) tuples: Vec<ConsecutiveTupleDomains>,
     pub(super) offsets: Vec<u32>,
     pub(super) entries: Vec<DomainConsecutiveRef>,
-    pub(super) cursors: Vec<u32>,
 }
