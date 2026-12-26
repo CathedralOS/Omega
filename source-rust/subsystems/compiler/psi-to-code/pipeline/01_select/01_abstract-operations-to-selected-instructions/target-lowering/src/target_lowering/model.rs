@@ -22,7 +22,7 @@ pub enum LoweringError {
     },
     /// The target operations lowered, but the execution plan could not be
     /// prepared from them: a required fact, type or installation is missing.
-    Preparation(Box<crate::preparation::TargetOperationAuditError>),
+    Preparation(Arc<crate::preparation::TargetOperationAuditError>),
     InstructionMetadata {
         machine: MachineId,
         block: semantic_vocabulary::BlockId,

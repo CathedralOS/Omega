@@ -6,7 +6,7 @@ use semantic_vocabulary::ValueId;
 /// and spend at most eight 16-bit handles per row on direct lookup.
 #[derive(Default)]
 pub(super) struct ValueSlots {
-    handles: Box<[u16]>,
+    handles: std::sync::Arc<[u16]>,
 }
 
 impl ValueSlots {
@@ -17,12 +17,14 @@ impl ValueSlots {
         let Some(last) = dense.last() else {
             return Self::default();
         };
-        let mut handles = vec![0; value_of(last).get() as usize].into_boxed_slice();
+        let mut handles = vec![0; value_of(last).get() as usize];
         for (slot, row) in dense.iter().enumerate() {
             // IDs start at one, so the slot handle cannot exceed the ID.
             handles[value_of(row).get() as usize - 1] = (slot + 1) as u16;
         }
-        Self { handles }
+        Self {
+            handles: std::sync::Arc::from(handles),
+        }
     }
 
     #[inline]

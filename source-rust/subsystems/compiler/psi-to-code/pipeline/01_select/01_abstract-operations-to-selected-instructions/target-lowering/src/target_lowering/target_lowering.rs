@@ -309,7 +309,7 @@ pub(crate) mod optimized {
     }
 
     fn preparation_error(error: crate::preparation::TargetOperationAuditError) -> LoweringError {
-        LoweringError::Preparation(Box::new(error))
+        LoweringError::Preparation(std::sync::Arc::new(error))
     }
 
     pub fn require_lowering_context(

@@ -27,7 +27,7 @@ pub(super) enum TargetPlanningRefusal {
     Incomplete {
         target: target::TargetProfile,
         missing: Vec<semantic_vocabulary::BoundaryMachineId>,
-        rows: Box<crate::SelectedProviderRealization>,
+        rows: std::sync::Arc<crate::SelectedProviderRealization>,
         review: Option<std::sync::Arc<crate::package_review::PackageTargetReview>>,
     },
 }
@@ -294,7 +294,7 @@ fn plan_identified_target_execution(
             return Err(TargetPlanningRefusal::Incomplete {
                 target,
                 missing,
-                rows: Box::new(rows),
+                rows: std::sync::Arc::new(rows),
                 review: None,
             });
         }
