@@ -220,7 +220,8 @@ machine enqueue_missing_operand(
                     let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
                     let root_end: u64 = root.start +| root.len;
                     transition {
-                        root.len == 0 || path.len <= 4 || selected_header.used > selected_paths.length -> true,
+                        selected_header.used > selected_paths.length -> false,
+                        root.len == 0 || path.len <= 4 -> true,
                         root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
                             false,
                         root.start > root_end || root_end > selected_paths.length -> false,
