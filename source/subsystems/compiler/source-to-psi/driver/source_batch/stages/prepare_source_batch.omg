@@ -80,17 +80,17 @@ public machine prepare_file_headers(
                     |parser|::Root::Data { item } ->
                         match item {
                             |records|::DataItem::Definition { definition } -> {
-                                let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
+                                let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_DATA);
                                 |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared);
                             },
                             |records|::DataItem::Alias { .. } -> {}
                         },
                     |parser|::Root::Measure { declaration } -> {
-                        let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MEASURE);
+                        let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_MEASURE);
                         |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
                     },
                     |parser|::Root::Domain { declaration } -> {
-                        let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
+                        let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_DOMAIN);
                         |stage04_prepare|::prepare_predicates(
                             sym,
                             @roots.tables,
@@ -261,7 +261,7 @@ machine prepare_page(
                 let root: |parser|::Root = |parser|::root_items_get(roots, index);
                 match root {
                     |parser|::Root::Constant { declaration } -> {
-                        let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
+                        let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_CONSTANT);
                         constants[count] = |stage04_prepare|::ConstDeclEntry { const_symbol: symbol, initializer: declaration.initializer };
                         collect_constants(roots, resolved, symbols, index + 1, constants, count + 1)
                     },
@@ -292,9 +292,10 @@ machine prepare_roots(
                 _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
                 _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
-                    let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
+                    let sym: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
                     match {
                         |rside|::body_deferred(resolved, sym) -> {},
+                        index > 4294967295u64 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, sym),
                         declarations -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
                         !take_body(resolved, sym, phase, prepared) -> {},
                         _ -> {
@@ -305,7 +306,7 @@ machine prepare_roots(
                     }
                 },
                 |parser|::Root::Conformance { declaration } -> {
-                    let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONFORMANCE, prepared);
+                    let owner: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_CONFORMANCE, prepared);
                     match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
                         true -> prepare_conformance_members(roots, resolved, typed, declaration.members, owner, phase, 0, prepared),
                         false -> {}
@@ -315,7 +316,7 @@ machine prepare_roots(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
-                            let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
+                            let sym: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_DATA, prepared);
                             match declarations || phase in Pass::Records {
                                 true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared),
                                 false -> {}
@@ -331,7 +332,7 @@ machine prepare_roots(
                     // Bind computed calls after every machine header is available.
                     match !declarations {
                         true -> {
-                            let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
+                            let symbol: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
                             |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
                         },
                         false -> {}
@@ -342,7 +343,7 @@ machine prepare_roots(
                         true -> {},
                         false ->
                             |stage04_prepare|::prepare_predicates(
-                                lookup(resolved, symbols, index, |rside|::KIND_DOMAIN, prepared),
+                                lookup(roots, resolved, symbols, index, |rside|::KIND_DOMAIN, prepared),
                                 @roots.tables,
                                 resolved,
                                 typed,
@@ -352,7 +353,7 @@ machine prepare_roots(
                             )
                     },
                 |parser|::Root::Trait { declaration } -> {
-                    let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
+                    let owner: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
                     match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
                         true -> prepare_requirements(roots, resolved, typed, declaration.machines, owner, declaration.is_boundary, phase, 0u32, prepared),
                         false -> {}
@@ -369,14 +370,15 @@ machine prepare_roots(
     }
 
     machine lookup(
+        roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         symbols: @[u32],
         index: u64,
         kind: u8,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> u32
-        requires index < |parser|::ROOT_ITEM_CAPACITY {
-        let sym: u32 = |typing|::lookup_root(resolved, symbols, index, kind);
+        requires index < roots.items.length {
+        let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, kind);
         match sym == |rside|::SYMBOL_NONE {
             true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
             false -> {}
@@ -2077,18 +2079,55 @@ machine scan_const_strings(
     transition index >= roots.count {
         true -> ModuleResult::Complete,
         false -> {
-            let ok: bool8 = match |parser|::root_items_get(roots, index) {
-                |parser|::Root::Constant { .. } -> {
-                    let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
+            let ok: bool8 = match |parser|::root_items_get(roots, index) in |parser|::Root::Constant {
+                true -> {
+                    let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_CONSTANT);
                     materialize_one_string_const(roots, decoded, decoded_len, sym, prepared)
                 },
-                _ -> true
+                false -> true
             };
             transition ok {
                 false -> ModuleResult::Capacity,
                 true -> scan_const_strings(roots, decoded, decoded_len, symbols, resolved, index + 1u64, prepared)
             }
         }
+    }
+}
+
+// Both preparation and lowering need the decoded range of a literal.
+// A non-string aggregate and an empty string have different meanings.
+public data StringInitializer [copy] {
+    case Literal(byte_start: u32, byte_end: u32);
+    case Other;
+}
+
+public machine string_initializer(
+    expression: |exprs|::ExpressionNode
+) -> StringInitializer {
+    match expression {
+        |exprs|::ExpressionNode::String { byte_start, byte_end } -> StringInitializer::Literal { byte_start: byte_start, byte_end: byte_end },
+        |exprs|::ExpressionNode::ZeroValue { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::TypeExpression { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Match { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::SavedSubject { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Block { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Float { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Integer { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Name { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Call { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::StructLiteral { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Member { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Boolean { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::ArrayLiteral { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Indexed { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Range { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::RequirementBinding { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Membership { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Cast { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Borrow { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Unary { .. } -> StringInitializer::Other,
+        |exprs|::ExpressionNode::Binary { .. } -> StringInitializer::Other
     }
 }
 
@@ -2109,10 +2148,10 @@ machine materialize_one_string_const(
             transition cv.kind != |pside|::CONST_AGGREGATE || cv.u64_val != 0u64 || expr_id == 0u64 || expr_id > roots.tables.expressions.nodes.length {
                 true -> true,
                 false ->
-                    match |exprs|::expr_nodes_get(@roots.tables.expressions, expr_id - 1u64) {
-                        |exprs|::ExpressionNode::String { byte_start, byte_end } ->
+                    match string_initializer(|exprs|::expr_nodes_get(@roots.tables.expressions, expr_id - 1u64)) {
+                        StringInitializer::Literal { byte_start, byte_end } ->
                             commit_string_const_row(decoded, decoded_len, byte_start as u64, byte_end as u64, sym_slot, cv, prepared),
-                        _ -> true
+                        StringInitializer::Other -> true
                     }
             }
         }

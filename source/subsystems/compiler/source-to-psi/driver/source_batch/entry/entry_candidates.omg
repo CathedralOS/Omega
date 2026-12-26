@@ -271,7 +271,7 @@ machine index_traits(
     terminates by roots.count - index {
     transition {
         index == roots.count -> count,
-        index >= roots.items.length -> 0,
+        index >= roots.items.length || index > 4294967295u64 -> 0,
         _ -> {
             let item: |parser|::Root = |parser|::root_items_get(roots, index);
             match item {

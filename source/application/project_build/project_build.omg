@@ -2318,7 +2318,7 @@ machine check_lowered_product_with_prior(
     };
     match accepted(checked) && loaded in |plan_core|::SourceCheck::Pending {
         true -> {
-            unused_imports(source, logical_path, @workspace.parsed.roots, 0);
+            unused_imports(source, logical_path, @workspace.parsed.roots);
             warn_pages(inputs, slabs, 1);
         },
         false -> {}
@@ -2365,7 +2365,7 @@ machine check_lowered_product(
     let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(loaded, source, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, workspace);
     match accepted(checked) && loaded in |plan_core|::SourceCheck::Pending {
         true -> {
-            unused_imports(source, logical_path, @workspace.parsed.roots, 0);
+            unused_imports(source, logical_path, @workspace.parsed.roots);
             warn_pages(inputs, slabs, 1);
         },
         false -> {}
@@ -2435,16 +2435,30 @@ machine check_in_fresh_scratch_with_policy(
 machine unused_imports(
     source: @[u8],
     path: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    roots: @|parser|::ParsedRootItems
+)
+    reaches |process|::StandardError {
+    let imports: @[|import_paths|::Row] = |parser|::root_imports_slice(roots);
+    let count: u64 = roots.import_count;
+    match count <= imports.length {
+        true -> warn_unused_imports(source, path, @imports[..count], 0),
+        false -> {}
+    }
+}
+
+machine warn_unused_imports(
+    source: @[u8],
+    path: @[u8],
+    imports: @[|import_paths|::Row],
     index: u64
 )
-    requires index <= roots.imports.length
+    requires index <= imports.length
     reaches |process|::StandardError
-    terminates by roots.imports.length - index {
-    transition index < roots.import_count && index < roots.imports.length {
+    terminates by imports.length - index {
+    transition index < imports.length {
         false -> {},
         true -> {
-            let import_route: |import_paths|::Route = |import_paths|::route(|parser|::root_imports_get(roots, index));
+            let import_route: |import_paths|::Route = |import_paths|::route(imports[index]);
             let start: u64 = import_route.alias_start;
             let end: u64 = import_route.alias_end;
             let at: u64 = import_route.declaration_start;
@@ -2464,7 +2478,7 @@ machine unused_imports(
                 },
                 false -> {}
             };
-            unused_imports(source, path, roots, index + 1)
+            warn_unused_imports(source, path, imports, index + 1)
         }
     }
 }
@@ -2502,7 +2516,7 @@ machine warn_pages_loop<'a>(
             let path: |custody|::TextSpan = inputs.files[index].path;
             let body: |custody|::TextSpan = inputs.files[index].source;
             match body.start <= inputs_pool.length && body.len <= inputs_pool.length - body.start && path.start <= inputs_pool.length && path.len <= inputs_pool.length - path.start {
-                true -> unused_imports(@inputs_pool[body.start..body.start + body.len], @inputs_pool[path.start..path.start + path.len], @restored.roots, 0),
+                true -> unused_imports(@inputs_pool[body.start..body.start + body.len], @inputs_pool[path.start..path.start + path.len], @restored.roots),
                 false -> {}
             };
             warn_pages_loop(restored, inputs, inputs_pool, additional, index + 1)
@@ -7202,7 +7216,7 @@ machine finish_bound_member(
     match result in |bound|::Preparation::Ready && loaded in |plan_core|::SourceCheck::Pending && used <= bound_pool.length && body.start < used
             && body.len <= used - body.start && path.start <= body.start {
         true -> {
-            unused_imports(@bound_pool[body.start..body.start + body.len], @bound_pool[path.start..body.start], @product_checked.parsed.roots, 0);
+            unused_imports(@bound_pool[body.start..body.start + body.len], @bound_pool[path.start..body.start], @product_checked.parsed.roots);
             warn_pages(pages, page_slabs, 1);
         },
         false -> {}

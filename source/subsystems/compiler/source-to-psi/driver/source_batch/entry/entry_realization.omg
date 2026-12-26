@@ -59,7 +59,8 @@ machine select(
 ) -> Realization {
     let missing: Realization = Realization { .. };
     transition {
-        owner >= roots.count || owner >= roots.items.length || member >= roots.conformances.used as u64 || member >= roots.conformances.items.length -> missing,
+        owner >= roots.count || owner >= roots.items.length || owner > 4294967295u64 -> missing,
+        member >= roots.conformances.used as u64 || member >= roots.conformances.items.length -> missing,
         _ -> {
             let root: |parser|::Root = |parser|::root_items_get(roots, owner);
             let conform: |machines|::ConformanceItem = match root {
@@ -102,8 +103,9 @@ machine materialize(
     let root: u64 = roots.count;
     let slot: u64 = roots.used as u64;
     transition {
-        root >= roots.items.length || slot >= roots.members.length -> missing,
+        root >= roots.items.length || root > 4294967295u64 || slot >= roots.members.length || slot >= 4294967295u64 -> missing,
         _ -> {
+            let member_index: u32 = (slot + 1) as u32;
             let parts: [|ids|::Identifier; 2] = [conform.alias, entry];
             mutable name: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable roots.tables.type_references.generated_names, @parts[..], "::");
             transition name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len > 0 {
@@ -113,7 +115,7 @@ machine materialize(
                     mutable machine_row: |machines|::Machine = declaration;
                     machine_row.is_public = conform.is_public;
                     machine_row.path = |rel|::PageHandleSpan {
-                        start: |rel|::PageHandle { generation: generation, arena_index: (slot + 1) as u32 },
+                        start: |rel|::PageHandle { generation: generation, arena_index: member_index },
                         count: 1
                     };
                     |parser|::root_members_set(roots, slot, name);
@@ -133,7 +135,7 @@ machine materialize(
                         false -> missing,
                         true -> {
                             |parser|::root_items_set(roots, root, |parser|::Root::Machine { declaration: machine_row });
-                            roots.used = (slot + 1) as u32;
+                            roots.used = member_index;
                             roots.count = root + 1;
                             Realization {
                                 generation: generation,

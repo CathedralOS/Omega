@@ -140,18 +140,23 @@ public machine retain_requirements(
     let at: u64 = start + (offset as u64);
     transition {
         offset == span.count || !|ir|::is_ok(program) -> {},
-        start == 0 || at == 0 || at > signatures.items.length || at > signatures.used as u64 ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+        start == 0 || at == 0 || at > signatures.used as u64 -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         _ -> {
-            let index: u64 = at -| 1;
-            match index < signatures.items.length && |machines|::mach_items_get(signatures, index).service_reaches.count != 0 {
-                true -> {
-                    let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
-                    retain_one_requirement(types, resolved, typed, |machines|::mach_items_get(signatures, index).service_reaches, owner, member, program);
-                },
-                false -> {}
-            };
-            retain_requirements(types, resolved, typed, signatures, span, owner, program, offset + 1)
+            let index: u64 = at - 1;
+            transition {
+                index >= signatures.items.length || index > 4294967295u64 -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                _ -> {
+                    let service_reaches: |rel|::PageHandleSpan = |machines|::mach_items_get(signatures, index).service_reaches;
+                    match service_reaches.count != 0 {
+                        true -> {
+                            let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
+                            retain_one_requirement(types, resolved, typed, service_reaches, owner, member, program);
+                        },
+                        false -> {}
+                    };
+                    retain_requirements(types, resolved, typed, signatures, span, owner, program, offset + 1)
+                }
+            }
         }
     }
 }
