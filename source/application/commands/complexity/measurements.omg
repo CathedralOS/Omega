@@ -247,13 +247,132 @@ machine summarize(
                 written: comparison.written,
                 review: comparison.review
             },
+        false -> refuse_comparison_error(comparison.error, comparison.error_line)
+    }
+}
+
+machine write_u64_reversed(
+    output: @mutable [u8],
+    position: u64,
+    value: u64
+) -> u64
+    requires position <= output.length
+    ensures result >= position, result <= output.length
+    terminates by value {
+    transition value == 0u64 || position == output.length {
+        true -> position,
         false -> {
-            transition comparison.error {
-                |measure|::MeasurementErrorKind::BaselineBinaryDigestMismatch -> refuse("baseline native binary BLAKE3 digest differs"),
-                |measure|::MeasurementErrorKind::CandidateBinaryDigestMismatch -> refuse("candidate native binary BLAKE3 digest differs"),
-                _ -> refuse("header or data mismatch")
+            output[position] = (48u64 + (value % 10u64)) as u8;
+            write_u64_reversed(output, position + 1u64, value / 10u64)
+        }
+    }
+}
+
+machine reverse_bytes_in_place(
+    output: @mutable [u8],
+    left: u64,
+    right: u64
+)
+    requires left <= right, right < output.length
+    terminates by right - left {
+    transition left < right {
+        false -> {},
+        true -> {
+            let saved: u8 = output[left];
+            output[left] = output[right];
+            output[right] = saved;
+            transition left + 1u64 < right - 1u64 {
+                true -> reverse_bytes_in_place(output, left + 1u64, right - 1u64),
+                false -> {}
             }
         }
+    }
+}
+
+machine format_u64_decimal(
+    output: @mutable [u8],
+    value: u64
+) -> u64
+    ensures result <= output.length {
+    transition {
+        output.length == 0u64 -> 0u64,
+        value == 0u64 -> {
+            output[0u64] = 48u8;
+            1u64
+        },
+        _ -> {
+            let count: u64 = write_u64_reversed(output, 0u64, value);
+            match count > 1u64 {
+                true -> reverse_bytes_in_place(output, 0u64, count - 1u64),
+                false -> {}
+            };
+            count
+        }
+    }
+}
+
+machine measurement_error_message(
+    error: |measure|::MeasurementErrorKind
+) -> @[u8] {
+    match error {
+        |measure|::MeasurementErrorKind::None -> "measurement comparison failed",
+        |measure|::MeasurementErrorKind::FileTooLarge -> "measurement file exceeds 4 MiB",
+        |measure|::MeasurementErrorKind::MissingHeader -> "missing measurement header; expected format\tomega-complexity-measurements-v2",
+        |measure|::MeasurementErrorKind::LegacyPairHeader -> "legacy pair header is unsupported; use format\tomega-complexity-measurements-v2 identity headers",
+        |measure|::MeasurementErrorKind::UnsupportedFormatHeader -> "unsupported measurement format header; expected format\tomega-complexity-measurements-v2",
+        |measure|::MeasurementErrorKind::TargetMismatch -> "target identity differs",
+        |measure|::MeasurementErrorKind::CompilerMismatch -> "compiler identity differs",
+        |measure|::MeasurementErrorKind::SelectionMismatch -> "selected entry or helper identity differs",
+        |measure|::MeasurementErrorKind::PsiMismatch -> "Psi program fingerprints differ",
+        |measure|::MeasurementErrorKind::OptimizationsMismatch -> "effective optimization configuration differs",
+        |measure|::MeasurementErrorKind::MissingBinariesHeader -> "missing binaries header line",
+        |measure|::MeasurementErrorKind::ExpectedBinariesHeader -> "expected binaries header line",
+        |measure|::MeasurementErrorKind::MissingBaselineDigest -> "missing baseline native binary digest",
+        |measure|::MeasurementErrorKind::MissingCandidateDigest -> "missing candidate native binary digest",
+        |measure|::MeasurementErrorKind::ExtraBinariesField -> "unexpected extra field on binaries header line",
+        |measure|::MeasurementErrorKind::InvalidBaselineDigestHex -> "baseline native binary digest must be 64 lowercase hex characters",
+        |measure|::MeasurementErrorKind::ZeroBaselineDigest -> "baseline native binary digest must be non-zero",
+        |measure|::MeasurementErrorKind::InvalidCandidateDigestHex -> "candidate native binary digest must be 64 lowercase hex characters",
+        |measure|::MeasurementErrorKind::ZeroCandidateDigest -> "candidate native binary digest must be non-zero",
+        |measure|::MeasurementErrorKind::BaselineBinaryDigestMismatch -> "baseline native binary BLAKE3 digest differs",
+        |measure|::MeasurementErrorKind::CandidateBinaryDigestMismatch -> "candidate native binary BLAKE3 digest differs",
+        |measure|::MeasurementErrorKind::InvalidDeclaredHardware -> "invalid declared_hardware header line",
+        |measure|::MeasurementErrorKind::InvalidDeclaredEnvironment -> "invalid declared_environment header line",
+        |measure|::MeasurementErrorKind::ColumnsMismatch ->
+            "expected columns case\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns",
+        |measure|::MeasurementErrorKind::InvalidMeasurementRow -> "invalid measurement row",
+        |measure|::MeasurementErrorKind::DuplicateOrEmptyCases -> "expected distinct nonempty case names",
+        |measure|::MeasurementErrorKind::BufferOverflow -> "measurement summary exceeds output buffer",
+        |measure|::MeasurementErrorKind::ScratchOverflow -> "measurement case table exceeded scratch capacity"
+    }
+}
+
+machine refuse_invalid_row(
+    error_line: u64
+) -> Outcome
+    ensures result.written == 0u64
+    reaches |process|::StandardError {
+    transition error_line == 0u64 {
+        true -> refuse("invalid measurement row"),
+        false -> {
+            mutable digits: [u8; 20];
+            let length: u64 = format_u64_decimal(@mutable digits[..], error_line);
+            |err|::ErrorConsole::write("cannot compare measurements: invalid measurement on line ");
+            |err|::ErrorConsole::write_line(@digits[..length]);
+            Outcome { ok: false, written: 0u64, review: false }
+        }
+    }
+}
+
+machine refuse_comparison_error(
+    error: |measure|::MeasurementErrorKind,
+    error_line: u64
+) -> Outcome
+    ensures result.written == 0u64
+    reaches |process|::StandardError {
+    match error {
+        |measure|::MeasurementErrorKind::InvalidMeasurementRow -> refuse_invalid_row(error_line),
+        other -> refuse(measurement_error_message(other))
     }
 }
 

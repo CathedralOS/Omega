@@ -4505,7 +4505,8 @@ machine decode_sparse_access_op(
             let kind: u8 = match {
                 tag == 89u8 -> |access_rule|::ACCESS_OP_PRIMITIVE_SCALAR_READ,
                 is_field_store -> |access_rule|::ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE,
-                _ -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
+                tag == 90u8 || tag == 116u8 -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE,
+                _ -> |access_rule|::ACCESS_OP_STORAGE_OTHER
             };
             mutable right_value: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
             let rp: |wire|::ReadU64Result = |wire|::read_id(@mutable right_value, semantic);
