@@ -397,7 +397,11 @@ machine execute(
         |args|::Invocation::RunSource { length, options, tests } -> {
             transition length <= work.argument.length {
                 false -> |process_exit|::ProcessExit::exit_process(1),
-                true -> blocks? |run_cmd|::run_source(@work.inputs, @work.argument[..length], options, tests)
+                true -> {
+                    mutable runtime: |run_cmd|::ProductRun = |run_cmd|::take_product(options, @mutable arguments.product_directories);
+                    blocks? |run_cmd|::run_source(@work.inputs, @work.argument[..length], @mutable runtime, tests);
+                    |run_cmd|::release_product(move runtime);
+                }
             }
         },
         |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options } -> {
@@ -407,7 +411,9 @@ machine execute(
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
-                    blocks? |run_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options);
+                    mutable runtime: |run_cmd|::ProductRun = |run_cmd|::take_product(options, @mutable arguments.product_directories);
+                    blocks? |run_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, @mutable runtime);
+                    |run_cmd|::release_product(move runtime);
                 }
             }
         },

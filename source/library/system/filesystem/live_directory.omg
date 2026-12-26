@@ -1,0 +1,56 @@
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+
+// Only the host owns these descriptors. Guest descriptor numbers are
+// allocated separately and must never be used as native descriptors.
+public boundary trait DirectoryHost {
+    machine anchor(path: @[u8]) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
+    machine open(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
+    machine inspect(root: i32, relative: @[u8]) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
+    machine read(fd: i32, bytes: @mutable [u8]) -> i64
+        blocks?
+        reaches |auth|::FilesystemContentRead;
+    machine write(fd: i32, bytes: @[u8]) -> i64
+        blocks?
+        reaches |auth|::FilesystemContentWrite;
+    machine close(fd: i32) -> i32
+        reaches none;
+}
+
+// Refuse installation on targets without a confined resolution primitive.
+public Unavailable satisfies DirectoryHost {
+    machine anchor(path: @[u8]) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        (-95)
+    }
+    machine open(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        (-95)
+    }
+    machine inspect(root: i32, relative: @[u8]) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        (-95)
+    }
+    machine read(fd: i32, bytes: @mutable [u8]) -> i64
+        blocks?
+        reaches |auth|::FilesystemContentRead {
+        (-95)
+    }
+    machine write(fd: i32, bytes: @[u8]) -> i64
+        blocks?
+        reaches |auth|::FilesystemContentWrite {
+        (-95)
+    }
+    machine close(fd: i32) -> i32
+        reaches none {
+        (-95)
+    }
+ }

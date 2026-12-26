@@ -1,3 +1,6 @@
+use commands/run/directories.omg as roots;
+use commands/run/files.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/time/time_host.omg;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -11,20 +14,48 @@ use {system}/virtual_memory/virtual_memory.omg as vmem;
 // Each transfer borrows only the active buffer. Read on demand so prompts
 // appear before input blocks and no read consumes the next guest request.
 public machine finish(
+    active: @|roots|::Installation,
     event: |engine|::RunEvent,
     artifact: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
     catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
-    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost
+    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    mutable table: |files|::Table = |files|::empty();
+    let result: |engine|::RunEvent = blocks? drive(active, @mutable table, event, artifact, tables, catalog_bufs, vm);
+    |files|::release(move table);
+    result
+}
+
+machine drive(
+    active: @|roots|::Installation,
+    table: @mutable |files|::Table,
+    event: |engine|::RunEvent,
+    artifact: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RunEvent
+    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     transition event {
+        |engine|::RunEvent::Filesystem -> {
+            transition blocks? |files|::answer(active, table, artifact, vm) {
+                false -> |engine|::RunEvent::SynchronizationRefused,
+                true -> {
+                    let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
+                    blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
+                }
+            }
+        },
         |engine|::RunEvent::WaitTimer { milliseconds } -> {
             blocks? |time_host|::TimeHost::sleep(milliseconds);
             let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
-            blocks? finish(next, artifact, tables, catalog_bufs, vm)
+            blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
         },
         |engine|::RunEvent::ReadStdin { length } -> {
             // One scalar carrier is at most 128 bits.
@@ -39,7 +70,7 @@ public machine finish(
                                 false -> |engine|::RunEvent::SynchronizationRefused,
                                 true -> {
                                     let next: |engine|::RunEvent = |engine|::resume_stream(artifact, @buffer[..count], tables, catalog_bufs, vm);
-                                    blocks? finish(next, artifact, tables, catalog_bufs, vm)
+                                    blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
                                 }
                             }
                         }
@@ -49,11 +80,11 @@ public machine finish(
         },
         |engine|::RunEvent::WriteStdout { length } -> {
             let next: |engine|::RunEvent = drain(length, true, artifact, tables, catalog_bufs, vm);
-            blocks? finish(next, artifact, tables, catalog_bufs, vm)
+            blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
         },
         |engine|::RunEvent::WriteStderr { length } -> {
             let next: |engine|::RunEvent = drain(length, false, artifact, tables, catalog_bufs, vm);
-            blocks? finish(next, artifact, tables, catalog_bufs, vm)
+            blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
         },
         _ -> event
     }

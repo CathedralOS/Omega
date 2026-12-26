@@ -1,3 +1,4 @@
+use engine/filesystem_io.omg as file_io;
 use engine/argument_memberships.omg as domains;
 use {compiler_build_model}/native_bindings.omg as native;
 use descriptor_bindings.omg as hosted;
@@ -76,6 +77,7 @@ public data RunEvent [copy] {
     case NoTargetEntry;
     case ManifestMismatch;
     case SynchronizationRefused;
+    case Filesystem;
     case WaitTimer(milliseconds: u32);
     case ReadStdin(length: u64);
     case WriteStdout(length: u64);
@@ -98,10 +100,8 @@ public data CapturedExecution [copy] {
     can_exit: bool8;
 }
 
-public const OP_OUTCOME_PRIVATE_FS_BOUNDARY: u8 = 3u8;
-
 public data OpOutcome [copy] {
-    // 0=continue, 1=pushed_call (do not overwrite active frame), 2=yield_event, 3=private_fs_boundary
+    // 0=continue, 1=pushed_call (do not overwrite active frame), 2=yield_event
     kind: u8;
     event: RunEvent;
 }
@@ -146,14 +146,6 @@ machine yield_op(
 machine pushed_op(
 ) -> OpOutcome {
     OpOutcome { kind: 1u8, event: RunEvent::CompleteUnit }
-}
-
-machine private_fs_boundary_op(
-) -> OpOutcome {
-    OpOutcome {
-        kind: OP_OUTCOME_PRIVATE_FS_BOUNDARY,
-        event: RunEvent::SynchronizationRefused
-    }
 }
 
 // ============================================================================
@@ -1017,6 +1009,7 @@ machine retire_entry(
 ) {
     vm.waiting.call.available = false;
     vm.waiting.process_stream = false;
+    vm.pending_file.host_kind = 0;
     vm.pending_read.count = 0;
     vm.prepared_record.machine_id = 0;
     vm.entry_result = |st|::EntryResult::Absent;
@@ -1125,9 +1118,10 @@ machine index_entry(
     vm.decomposed_count = 0u64;
     |meter|::meter_init_budget_only(@mutable vm.work, work_budget);
     vm.next_root_id = 0u64;
+    let files_ready: bool8 = |file_io|::begin(vm);
     let mcount: u64 = summary.counts.machine_count;
     let stcount: u64 = summary.counts.structural_type_count;
-    transition mcount <= |st|::catalog_machines(catalog_bufs).length && stcount <= |st|::catalog_structural_types(catalog_bufs).length {
+    transition files_ready && mcount <= |st|::catalog_machines(catalog_bufs).length && stcount <= |st|::catalog_structural_types(catalog_bufs).length {
         false -> INIT_ERR_MALFORMED,
         true -> {
             let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines_prefix(catalog_bufs, mcount);
@@ -1862,11 +1856,17 @@ machine exec_boundary_call_op(
                                                 }
                                             }
                                         },
-                                        |bounds|::is_private_fs_host_kind(host_kind) ->
-                                            match vm.private_fs_active {
+                                        host_kind == |bounds|::HOST_BOUNDARY_FS_ERRNO ->
+                                            match counts.scalars == 0 && counts.structural == 0 && !has_sres && has_pres
+                                                && |file_io|::borrow_errno(vm, pres_id, |paths|::shared_referent(stypes, row.result_structural_type)) {
+                                                true -> cont_op(),
+                                                false -> yield_op(RunEvent::SynchronizationRefused)
+                                            },
+                                        |bounds|::is_filesystem_host_kind(host_kind) ->
+                                            match !(vm.filesystem in |st|::FilesystemMode::Disabled) && vm.pending_file.host_kind == 0 {
                                                 false -> yield_op(RunEvent::SynchronizationRefused),
                                                 true -> {
-                                                    vm.pending_private_fs = |st|::PendingPrivateFsBoundary {
+                                                    vm.pending_file = |st|::PendingFilesystem {
                                                         host_kind: host_kind,
                                                         scalar_count: counts.scalars,
                                                         structural_count: counts.structural,
@@ -1874,7 +1874,7 @@ machine exec_boundary_call_op(
                                                         sres_id: sres_id,
                                                         sres_ty: sres_ty
                                                     };
-                                                    private_fs_boundary_op()
+                                                    yield_op(RunEvent::Filesystem)
                                                 }
                                             },
                                         host_kind == |bounds|::HOST_BOUNDARY_PROVIDER_LOAD ->
@@ -4309,7 +4309,7 @@ machine execute_selected(
 }
 
 machine stream_event(event: RunEvent) -> bool8 {
-    event in RunEvent::WaitTimer || event in RunEvent::ReadStdin || event in RunEvent::WriteStdout || event in RunEvent::WriteStderr
+    event in RunEvent::Filesystem || event in RunEvent::WaitTimer || event in RunEvent::ReadStdin || event in RunEvent::WriteStdout || event in RunEvent::WriteStderr
 }
 
 // Keep the same artifact, catalog and activation alive across transfers.
@@ -4328,7 +4328,7 @@ public machine resume_stream(
     let start: u64 = summary.sections.semantic_start;
     let length: u64 = summary.sections.semantic_len;
     transition {
-        !ready || vm.waiting.call.available -> RunEvent::SynchronizationRefused,
+        !ready || vm.waiting.call.available || vm.pending_file.host_kind != 0 -> RunEvent::SynchronizationRefused,
         start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
         vm.pending_read.count == 0 && input.length != 0 -> RunEvent::SynchronizationRefused,
         vm.pending_read.count != 0 && !|descriptor|::supply_input(vm, input) -> RunEvent::SynchronizationRefused,

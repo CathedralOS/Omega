@@ -1,3 +1,4 @@
+use engine/filesystem_io.omg as file_io;
 use descriptor_bindings.omg as hosted;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as products;
 use {compiler_build_model}/native_bindings.omg as native;
@@ -8857,6 +8858,36 @@ public machine test_published_descriptor_uses_its_exact_boundary(
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
     check_install(bufs, @items[..], false);
 
+    // A close requires both the independently installed Product roots and
+    // a declared one-argument descriptor signature, including its result.
+    row.parameter_count = 1;
+    row.scalar_parameter_count = 1;
+    row.parameter_order_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    row.scalar_parameters_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_i32_type());
+    row.result_start = writer.offset;
+    row.result_tag = |tags|::CALL_RESULT_SCALAR;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], row.result_tag);
+    let close_result: u64 = writer.offset;
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_i32_type());
+    let close_rows: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    close_rows[0] = row;
+    items[0].parameter_count = 1;
+    items[0].provider = |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 3 } };
+    check_install(bufs, @items[..], false);
+    bufs.vm.filesystem = |st|::FilesystemMode::Product;
+    check_install(bufs, @items[..], true);
+    items[0].parameter_count = 3;
+    check_install(bufs, @items[..], false);
+    items[0].parameter_count = 1;
+    writer.offset = close_result;
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
+    check_install(bufs, @items[..], false);
+    bufs.vm.filesystem = |st|::FilesystemMode::Disabled;
+
     machine check_install(
         bufs: @mutable EngineTestBufs,
         items: @[|native|::Published],
@@ -8867,5 +8898,173 @@ public machine test_published_descriptor_uses_its_exact_boundary(
         let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { structural_type_count: 2, boundary_machine_count: 1, .. };
         let ok: bool8 = |hosted|::install_published(@bufs.semantic[..], @counts, @bufs.catalog_bufs, "linux_x86_64", "", items, @mutable bufs.vm);
         require_ok(ok == expected && |st|::find_host_boundary_slot(@bufs.vm, 37).found == expected);
+    }
+}
+
+public machine test_file_read_commits_only_the_returned_prefix(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    exercise(@mutable bufs.vm);
+
+    machine exercise(vm: @mutable |st|::InterpreterState)
+        crashes? Trap {
+        |st|::reset_interpreter_state(vm);
+        vm.frame_depth = 1;
+        set_vm_frame(vm, 0, |st|::CallFrame { .. });
+        let root: u64 = |st|::fresh_root_id(vm);
+        let place: |st|::PlaceBinding = |st|::PlaceBinding {
+            root_id: root, kind: |st|::PLACE_ELEM_VIEW, offset: 1, len: 2,
+            access: |tags|::ACCESS_MUTABLE_BORROW, ..
+        };
+        require_ok(|st|::write_place_byte_at(vm, place, 0, 11));
+        require_ok(|st|::write_place_byte_at(vm, place, 1, 22));
+        set_vm_tmp_place(vm, 0, place);
+        require_ok(|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1));
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 0, |vals|::int_val_from_type(scalar_i32_type(), 3, 0)));
+        vm.waiting.process_stream = true;
+        let request: |st|::PendingFilesystem = |st|::PendingFilesystem {
+            host_kind: |bounds|::HOST_BOUNDARY_FS_READ, scalar_count: 1, structural_count: 1,
+            has_sres: true, sres_id: 9, sres_ty: scalar_i64_type()
+        };
+        vm.pending_file = request;
+        require_ok(|file_io|::prepare("", vm) in |file_io|::Operation::Refused);
+        vm.filesystem = |st|::FilesystemMode::Product;
+        match |file_io|::prepare("", vm) {
+            |file_io|::Operation::Read { fd, length } -> require_ok(fd == 3 && length == 2),
+            _ -> { crash Trap; }
+        };
+        require_ok(|st|::opt_set_at::<u8>(@mutable vm.out_buf, 0, 65));
+        require_ok(|st|::opt_set_at::<u8>(@mutable vm.out_buf, 1, 66));
+        require_ok(|file_io|::complete(vm, 1));
+        require_ok(!|file_io|::complete(vm, 2));
+        require_ok(|st|::read_place_byte_at("", vm, place, 0).val.lo == 65);
+        require_ok(|st|::read_place_byte_at("", vm, place, 1).val.lo == 22);
+        require_ok(|st|::frame_get_scalar(vm, 9).val.lo == 1);
+        vm.pending_file = request;
+        require_ok(!|file_io|::complete(vm, 3));
+        require_ok(|st|::read_place_byte_at("", vm, place, 1).val.lo == 22);
+        mutable array: |st|::PlaceBinding = place;
+        array.kind = |st|::PLACE_HOME;
+        array.offset = 0;
+        set_vm_tmp_place(vm, 0, array);
+        vm.pending_file = request;
+        vm.pending_file.scalar_count = 2;
+        require_ok(|st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 2));
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1, |vals|::u64_val(3)));
+        require_ok(|file_io|::prepare("", vm) in |file_io|::Operation::Refused);
+        require_ok(|st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, 1, |vals|::u64_val(1)));
+        match |file_io|::prepare("", vm) {
+            |file_io|::Operation::Read { length, .. } -> require_ok(length == 1),
+            _ -> { crash Trap; }
+        };
+        require_ok(!|file_io|::complete(vm, 2));
+        |st|::reset_interpreter_state(vm);
+        require_ok(vm.pending_file.host_kind == 0 && vm.filesystem in |st|::FilesystemMode::Disabled);
+    }
+}
+
+public machine test_realpath_errors_update_one_guest_cell(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    exercise(@mutable bufs.vm);
+
+    machine exercise(vm: @mutable |st|::InterpreterState)
+        crashes? Trap {
+        |st|::reset_interpreter_state(vm);
+        vm.filesystem = |st|::FilesystemMode::Product;
+        require_ok(|file_io|::begin(vm));
+        vm.frame_depth = 1;
+        set_vm_frame(vm, 0, |st|::CallFrame { .. });
+        vm.waiting.process_stream = true;
+        require_ok(|file_io|::borrow_errno(vm, 1, 42));
+        let slot: |st|::PlaceLookupResult = |st|::frame_get_place(vm, 1);
+        require_ok(slot.found && slot.binding.access == |tags|::ACCESS_SHARED_BORROW);
+        let root: u64 = slot.binding.root_id;
+        require_ok(root != 0 && |st|::cell_get(vm, root, |st|::empty_path()).val.lo == 0);
+        let request: |st|::PendingFilesystem = |st|::PendingFilesystem {
+            host_kind: |bounds|::HOST_BOUNDARY_FS_REALPATH, scalar_count: 0, structural_count: 2,
+            has_sres: true, sres_id: 9, sres_ty: scalar_u64_type()
+        };
+        vm.pending_file = request;
+        require_ok(|file_io|::complete(vm, -2));
+        require_ok(|st|::frame_get_scalar(vm, 9).val.lo == 0);
+        require_ok(|st|::cell_get(vm, root, |st|::empty_path()).val.lo == 2);
+        require_ok(|file_io|::borrow_errno(vm, 2, 42));
+        require_ok(|st|::frame_get_place(vm, 2).binding.root_id == root);
+        vm.pending_file = request;
+        require_ok(|file_io|::complete(vm, -13));
+        require_ok(|st|::cell_get(vm, root, |st|::empty_path()).val.lo == 13);
+        require_ok(!|file_io|::complete(vm, -2));
+        |st|::reset_interpreter_state(vm);
+        require_ok(vm.posix_errno_root == 0 && !|file_io|::borrow_errno(vm, 1, 42));
+    }
+}
+
+// Each platform implementation calls its own import. Validate the entire
+// selected chain before execution, even when it is recursive.
+public machine test_provider_coverage_follows_only_installed_bodies(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap {
+    |st|::reset_interpreter_state(@mutable bufs.vm);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let start: u64 = writer.offset;
+    body(@mutable writer, @mutable bufs.semantic[..], 800);
+    let second: u64 = writer.offset;
+    body(@mutable writer, @mutable bufs.semantic[..], 801);
+    let third: u64 = writer.offset;
+    body(@mutable writer, @mutable bufs.semantic[..], 802);
+    let end: u64 = writer.offset;
+    require_ok(end <= 4096);
+    register_entry_machine(bufs, 0, start, second);
+    let rows: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    rows[1] = rows[0];
+    rows[1].body.machine_id = 2;
+    rows[1].body.blocks_start = second;
+    rows[1].body.blocks_end = third;
+    rows[2] = rows[0];
+    rows[2].body.machine_id = 3;
+    rows[2].body.blocks_start = third;
+    rows[2].body.blocks_end = end;
+    register_boundary(bufs, 0, 800, 0);
+    register_boundary(bufs, 1, 801, 1);
+    register_boundary(bufs, 2, 802, 2);
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(3, 3);
+    summary.counts.machine_count = 3;
+    require_ok(|eng|::init(@bufs.semantic[..end], @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm) == |eng|::INIT_OK);
+    require_ok(|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.provider_machines, 3));
+    require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 0, 2));
+    require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 1, 1));
+    require_ok(|providers|::confirm_calls(@bufs.semantic[..end], @summary.counts, @bufs.catalog_bufs, @mutable bufs.vm));
+    require_ok(bufs.vm.indexed_op_total == 2);
+    // Selecting the previously dormant machine makes its import mandatory.
+    require_ok(|st|::opt_set_at::<u64>(@mutable bufs.vm.provider_machines, 1, 3));
+    require_ok(!|providers|::confirm_calls(@bufs.semantic[..end], @summary.counts, @bufs.catalog_bufs, @mutable bufs.vm));
+    require_ok(bufs.vm.indexed_op_total == 3);
+    require_ok(|st|::install_host_boundary_slot(@mutable bufs.vm, 802, |bounds|::HOST_BOUNDARY_FS_CLOSE, true));
+    require_ok(|providers|::confirm_calls(@bufs.semantic[..end], @summary.counts, @bufs.catalog_bufs, @mutable bufs.vm));
+    require_ok(|st|::install_host_boundary_slot(@mutable bufs.vm, 801, |bounds|::HOST_BOUNDARY_FS_CLOSE, true));
+    require_ok(!|providers|::confirm_calls(@bufs.semantic[..end], @summary.counts, @bufs.catalog_bufs, @mutable bufs.vm));
+
+    machine body(out: @mutable |wire|::WireWriter, bytes: @mutable [u8], id: u64) {
+        write_block_prefix(out, bytes, 10, 1);
+        write_op_header_unit(out, bytes, 1);
+        _ = |wire|::write_u8(out, bytes, 35);
+        _ = |wire|::write_id(out, bytes, id);
+        _ = |wire|::write_u32(out, bytes, 0);
+        _ = |wire|::write_u32(out, bytes, 0);
+        _ = |wire|::write_u32(out, bytes, 0);
+        _ = |wire|::write_u32(out, bytes, 0);
+        write_op_trailer(out, bytes);
+        write_return_unit_terminator(out, bytes, 901);
     }
 }

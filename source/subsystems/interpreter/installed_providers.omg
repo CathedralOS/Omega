@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body_wire;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/indexing.omg as idx;
 use engine.omg as eng;
 use numeric_boundaries.omg as numeric;
@@ -335,79 +337,200 @@ machine valid_exit_pair(
     }
 }
 
-// Declarations include all methods of a selected service. Only methods with
-// actual call sites need an implementation. Index just those bodies, using
-// the same operation records dispatch will consume. Validate every site
-// before the first guest instruction can publish an effect.
+// The entry machine has already been indexed. Follow its direct calls and
+// selected provider bodies, expanding the callable catalog at the first
+// indirect call. A dormant implementation can import a different target's
+// services. It must never grant authority or block this invocation.
 machine confirm_calls(
     semantic: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     buffers: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
-) -> bool8 {
+) -> bool8
+    terminates? {
     let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(buffers);
     let rows: @[|calling|::BoundaryMachineRow] = |st|::catalog_boundary_machines(buffers);
+    let descriptors: @[|contracts|::MachineDescriptorRow] = |st|::catalog_callable_descriptors(buffers);
     transition {
         counts.machine_count > machines.length || counts.boundary_machine_count > rows.length -> false,
-        !index_callers(semantic, @machines[..counts.machine_count], vm, 0) -> false,
-        _ -> {
-            let sites: @[|st|::IndexedOp] = |st|::opt_slice_prefix::<|st|::IndexedOp>(@vm.indexed_ops, vm.indexed_op_total);
-            let bodies: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
-            let count: u64 = vm.indexed_op_total;
-            transition count == sites.length {
-                false -> false,
-                true -> covered(semantic, @rows[..counts.boundary_machine_count], bodies, sites, vm, 0)
-            }
-        }
+        counts.callable_descriptor_count > descriptors.length || vm.frame_depth == 0 || !vm.all_machines_indexed -> false,
+        _ -> follow(semantic, @machines[..counts.machine_count], @rows[..counts.boundary_machine_count],
+            @descriptors[..counts.callable_descriptor_count], vm, 0, 0, false)
     }
 }
 
-machine index_callers(
+// Indexing a body appends its operations exactly once. The unvisited suffix
+// is the work list, even for recursive calls. Copy one operation before any
+// expansion, since the index itself can grow and move.
+machine follow(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    vm: @mutable |st|::InterpreterState,
-    index: u64
-) -> bool8
-    requires index <= machines.length
-    terminates by machines.length - index {
-    transition {
-        index == machines.length -> true,
-        machines[index].body.sync.populated && machines[index].body.sync.boundary_calls == 0 -> index_callers(semantic, machines, vm, index + 1),
-        |idx|::ensure_machine_indexed(semantic, machines, index, vm) != |eng|::INIT_OK -> false,
-        _ -> index_callers(semantic, machines, vm, index + 1)
-    }
-}
-
-machine covered(
-    semantic: @[u8],
     rows: @[|calling|::BoundaryMachineRow],
-    bodies: @[u64],
-    sites: @[|st|::IndexedOp],
-    vm: @|st|::InterpreterState,
-    index: u64
+    descriptors: @[|contracts|::MachineDescriptorRow],
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    block: u64,
+    expanded: bool8
 ) -> bool8
-    requires index <= sites.length
-    terminates by sites.length - index {
+    terminates? {
     transition {
-        index == sites.length -> true,
-        sites[index].op.tag != 35u8 -> covered(semantic, rows, bodies, sites, vm, index + 1),
-        _ -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: sites[index].op.payload_start };
-            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-            let slot: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(rows, id.value);
+        index == vm.indexed_op_total && block == vm.block_total -> true,
+        index == vm.indexed_op_total -> {
+            let blocks: @[|st|::IndexedBlock] = |st|::opt_as_slice::<|st|::IndexedBlock>(@vm.blocks);
             transition {
-                id.status != |codec|::CODEC_OK || reader.offset > sites[index].op.payload_end -> false,
-                !slot.found || slot.index >= rows.length || slot.index >= bodies.length -> false,
+                block >= vm.block_total || block >= blocks.length -> false,
                 _ -> {
-                    let internal: bool8 = bodies[slot.index] != 0 || rows[slot.index].execution.tag == |execution|::NUMERIC_PRIMITIVE;
-                    let adapter: bool8 = |st|::find_host_boundary_slot(vm, id.value).found;
-                    transition internal != adapter {
+                    let meta: |st|::BlockMeta = blocks[block].meta;
+                    transition follow_terminator(semantic, machines, rows, vm, meta.term_offset, meta.term_tag) {
                         false -> false,
-                        true -> covered(semantic, rows, bodies, sites, vm, index + 1)
+                        true -> follow(semantic, machines, rows, descriptors, vm, index, block + 1, expanded)
+                    }
+                }
+            }
+        },
+        index > vm.indexed_op_total -> false,
+        _ -> {
+            let ops: @[|st|::IndexedOp] = |st|::opt_as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
+            transition index < ops.length {
+                false -> false,
+                true -> {
+                    let site: |st|::IndexedOp = ops[index];
+                    let catalog_call: bool8 = site.op.tag == 139u8;
+                    let valid: bool8 = match {
+                        catalog_call -> expanded || expand_catalog(semantic, machines, descriptors, vm, 0),
+                        site.op.tag == 35u8 || |idx|::direct_operation(site.op.tag) ->
+                            follow_call(semantic, machines, rows, vm, site),
+                        _ -> site.op.tag == 122u8 || |idx|::local_operation(site.op.tag)
+                    };
+                    transition valid {
+                        false -> false,
+                        true -> follow(semantic, machines, rows, descriptors, vm, index + 1, block, expanded || catalog_call)
                     }
                 }
             }
         }
+    }
+}
+
+machine follow_call(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    rows: @[|calling|::BoundaryMachineRow],
+    vm: @mutable |st|::InterpreterState,
+    site: |st|::IndexedOp
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.op.payload_start };
+    let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+    transition {
+        id.status != |codec|::CODEC_OK || reader.offset > site.op.payload_end -> false,
+        site.op.tag != 35u8 -> expand(semantic, machines, vm, id.value),
+        _ -> {
+            let slot: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(rows, id.value);
+            let bodies: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
+            transition {
+                !slot.found || slot.index >= rows.length || slot.index >= bodies.length -> false,
+                _ -> {
+                    let body: u64 = bodies[slot.index];
+                    let internal: bool8 = body != 0 || rows[slot.index].execution.tag == |execution|::NUMERIC_PRIMITIVE;
+                    let adapter: bool8 = |st|::find_host_boundary_slot(vm, id.value).found;
+                    transition {
+                        internal == adapter -> false,
+                        body == 0 -> true,
+                        _ -> expand(semantic, machines, vm, body)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    vm: @mutable |st|::InterpreterState,
+    id: u64
+) -> bool8 {
+    let slot: |st|::IndexLookupResult = |st|::find_machine_index(machines, id);
+    slot.found && |idx|::ensure_machine_indexed(semantic, machines, slot.index, vm) == |eng|::INIT_OK
+}
+
+machine follow_terminator(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    rows: @[|calling|::BoundaryMachineRow],
+    vm: @mutable |st|::InterpreterState,
+    offset: u64,
+    tag: u8
+) -> bool8 {
+    transition {
+        offset >= semantic.length -> false,
+        tag == 17 -> {
+            // A public exit may invoke a selected provider before the primitive.
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset + 1 };
+            let edge: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            let slot: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(rows, boundary.value);
+            let bodies: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
+            transition {
+                edge.status != |codec|::CODEC_OK || boundary.status != |codec|::CODEC_OK -> false,
+                !slot.found || slot.index >= rows.length || slot.index >= bodies.length -> false,
+                _ -> {
+                    let id: u64 = bodies[slot.index];
+                    id == 0 || expand(semantic, machines, vm, id)
+                }
+            }
+        },
+        _ -> {
+            mutable small: [u64; 4];
+            let count: |wire|::ReadU64Result = |body_wire|::terminator_callees(semantic, offset, tag, @mutable small[..]);
+            transition {
+                count.status != |codec|::CODEC_OK -> false,
+                count.value <= small.length -> expand_all(semantic, machines, vm, @small[..count.value], 0),
+                _ -> {
+                    transition |dyn|::allocate_zeroed::<u64>(count.value) {
+                        |dyn|::CreateOutcome::Failed -> false,
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable owned: |dyn|::DynamicBuffer<u64> = move buffer;
+                            let all: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable owned);
+                            let read: |wire|::ReadU64Result = |body_wire|::terminator_callees(semantic, offset, tag, all);
+                            let valid: bool8 = read.status == |codec|::CODEC_OK && read.value == count.value && count.value <= all.length
+                                && expand_all(semantic, machines, vm, @all[..count.value], 0);
+                            |dyn|::release::<u64>(move owned);
+                            valid
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_all(
+    semantic: @[u8], machines: @[|catalog|::MachineEntryRow], vm: @mutable |st|::InterpreterState, ids: @[u64], index: u64
+) -> bool8
+    requires index <= ids.length
+    terminates by ids.length - index {
+    transition {
+        index == ids.length -> true,
+        !expand(semantic, machines, vm, ids[index]) -> false,
+        _ -> expand_all(semantic, machines, vm, ids, index + 1)
+    }
+}
+
+machine expand_catalog(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    descriptors: @[|contracts|::MachineDescriptorRow],
+    vm: @mutable |st|::InterpreterState,
+    index: u64
+) -> bool8
+    requires index <= descriptors.length
+    terminates by descriptors.length - index {
+    transition {
+        descriptors.length == 0 -> false,
+        index == descriptors.length -> true,
+        !expand(semantic, machines, vm, descriptors[index].machine_id) -> false,
+        _ -> expand_catalog(semantic, machines, descriptors, vm, index + 1)
     }
 }
 

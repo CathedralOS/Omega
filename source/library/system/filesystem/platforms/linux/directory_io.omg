@@ -1,0 +1,142 @@
+// openat2(2) resolves the complete name beneath the held directory, even
+// when another process renames entries. Never retry as an ambient open.
+use filesystem/platforms/posix/filesystem_host.omg as posix;
+use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as calls;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+
+public domain[u8; 4096]::Terminated requires self [4095] == 0;
+
+public boundary trait OpenBeneath {
+    machine open(
+        root: i32,
+        path: @[u8; 4096] in Terminated,
+        flags: u32,
+        mode: u32
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+}
+
+// Linux open_how v0 uses three consecutive u64s. Force RESOLVE_BENEATH
+// and RESOLVE_NO_SYMLINKS (including magic links), and never let a guest file survive exec.
+machine options(
+    flags: u32,
+    mode: u32
+) -> [u64; 3] {
+    [(flags as u64) | 524288u64, mode as u64, 14u64]
+}
+
+boundary trait X86Calls: |abi|::Calling<|calls|::LinuxX86ByteViewCalling> {
+    machine openat2(
+        root: i32,
+        path: @[u8; 4096] in Terminated,
+        how: @[u64; 3],
+        size: u64
+    ) -> i32
+        requires size == 24
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+}
+
+public X86 satisfies OpenBeneath {
+    machine open(
+        root: i32,
+        path: @[u8; 4096] in Terminated,
+        flags: u32,
+        mode: u32
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        let how: [u64; 3] = options(flags, mode);
+        blocks? X86Calls::openat2(root, path, @how, 24)
+    }
+}
+
+boundary trait Arm64Calls: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
+    machine openat2(
+        root: i32,
+        path: @[u8; 4096] in Terminated,
+        how: @[u64; 3],
+        size: u64
+    ) -> i32
+        requires size == 24
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+}
+
+public Arm64 satisfies OpenBeneath {
+    machine open(
+        root: i32,
+        path: @[u8; 4096] in Terminated,
+        flags: u32,
+        mode: u32
+    ) -> i32
+        blocks?
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        let how: [u64; 3] = options(flags, mode);
+        blocks? Arm64Calls::openat2(root, path, @how, 24)
+    }
+}
+
+// Only regular files and directories may enter the mapped namespace.
+public machine check_pinned(fd: i32, flags: u32) -> i32
+    reaches |auth|::FilesystemMetadataQuery {
+    mutable context: |adapter|::PosixFilesystem;
+    let status: i32 = |posix|::PosixFilesystemHost::read_file_metadata(fd, @mutable context.stat_buf);
+    transition {
+        status < 0 -> status,
+        fd < 0 || flags > 2147483647 -> (-22),
+        _ -> {
+            let kind: |adapter|::PosixDirectoryKind = |posix|::PosixFilesystemTarget::decode_directory_kind(@mutable context);
+            transition {
+                kind in |adapter|::PosixDirectoryKind::Other -> (-13),
+                (flags & 65536u32) != 0 && !(kind in |adapter|::PosixDirectoryKind::Directory) -> (-20),
+                _ -> 0
+            }
+        }
+    }
+}
+
+// Inspect the held object before any potentially blocking open or truncation.
+// Reopen the checked descriptor through procfs, never the guest's name.
+public machine reopen_checked(fd: i32, flags: u32) -> i32
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+    let status: i32 = check_pinned(fd, flags);
+    transition status < 0 || fd < 0 || flags > 2147483647 {
+        true -> status,
+        false -> {
+            let directory: i32 = |posix|::PosixFilesystemHost::open("/proc/self/fd", 2686976);
+            transition directory < 0 {
+                true -> directory,
+                false -> {
+                    mutable name: [u8; 10];
+                    let end: u64 = name.length;
+                    let start: u64 = decimal(@mutable name[..], fd as u32, end);
+                    let result: i32 = match start < name.length {
+                        false -> (-22),
+                        true -> |posix|::PosixFilesystemHost::open_at(directory, @name[start..], flags as i32)
+                    };
+                    _ = |posix|::PosixFilesystemHost::close(directory);
+                    result
+                }
+            }
+        }
+    }
+}
+
+machine decimal(name: @mutable [u8], value: u32, end: u64) -> u64
+    requires end <= name.length
+    terminates by end {
+    transition end == 0 {
+        true -> 0,
+        false -> {
+            name[end - 1] = 48u8 + ((value % 10u32) as u8);
+            match value < 10 {
+                true -> end - 1,
+                false -> decimal(name, value / 10u32, end - 1)
+            }
+        }
+    }
+}

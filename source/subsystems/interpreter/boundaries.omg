@@ -58,8 +58,9 @@ public const HOST_BOUNDARY_FS_REALPATH: u8 = 35u8;
 public const HOST_BOUNDARY_PROVIDER_LOAD: u8 = 36u8;
 public const HOST_BOUNDARY_POSIX_READ_FD: u8 = 37u8;
 public const HOST_BOUNDARY_TIMER_WAIT: u8 = 38u8;
+public const HOST_BOUNDARY_FS_ERRNO: u8 = 39u8;
 
-public machine is_private_fs_host_kind(
+public machine is_filesystem_host_kind(
     host_kind: u8
 ) -> bool8
     reaches none {

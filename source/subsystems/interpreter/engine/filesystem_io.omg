@@ -1,0 +1,320 @@
+// Filesystem operands live in the interpreter's existing boundary scratch.
+// The host selects exactly one filesystem for the lifetime of a guest.
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+use boundaries.omg as bounds;
+use engine.omg as eng;
+use memory/storage.omg as st;
+use instructions/values.omg as vals;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+
+machine scalar_lo(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> u64
+    reaches none {
+    let items: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+    match index < items.length {
+        true -> items[index].lo,
+        false -> 0u64
+    }
+}
+
+machine u64_as_i64_bits(
+    bits: u64
+) -> i64
+    reaches none {
+    match bits <= 9223372036854775807u64 {
+        true -> bits as i64,
+        false -> 0i64 - ((18446744073709551615u64 - bits) as i64) - 1i64
+    }
+}
+
+public machine scalar_i64(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> i64
+    reaches none {
+    u64_as_i64_bits(scalar_lo(vm, index))
+}
+
+public machine scalar_i32(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> i32
+    reaches none {
+    let raw: u64 = scalar_lo(vm, index) & 4294967295u64;
+    match raw <= 2147483647u64 {
+        true -> raw as i32,
+        false -> 0i32 - ((4294967295u64 - raw) as i32) - 1i32
+    }
+}
+
+public machine place_at(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |st|::PlaceBinding
+    reaches none {
+    let items: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+    match index < items.length {
+        true -> items[index],
+        false -> |st|::empty_place()
+    }
+}
+
+public machine place_id_at(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> u64
+    reaches none {
+    let items: @[u64] = |st|::opt_as_slice::<u64>(@vm.tmp_ids);
+    match index < items.length {
+        true -> items[index],
+        false -> 0u64
+    }
+}
+
+public machine place_capacity(
+    binding: |st|::PlaceBinding
+) -> u64
+    reaches none {
+    match binding.cap > 0u64 {
+        true -> binding.cap,
+        false -> binding.len
+    }
+}
+
+machine i64_to_u64_bits(
+    value: i64
+) -> u64
+    reaches none {
+    transition value >= 0i64 {
+        true -> value as u64,
+        false -> {
+            transition value == -9223372036854775808i64 {
+                true -> 9223372036854775808u64,
+                false -> {
+                    let magnitude: i64 = 0i64 - value;
+                    0u64 -% (magnitude as u64)
+                }
+            }
+        }
+    }
+}
+
+public machine store_fs_result(
+    vm: @mutable |st|::InterpreterState,
+    has_sres: bool8,
+    sres_id: u64,
+    sres_ty: |places|::ScalarTypeWire,
+    value: i64
+) -> |eng|::OpOutcome
+    reaches |vmem|::OsPageMemory {
+    match !has_sres {
+        true -> |eng|::cont_op(),
+        false -> {
+            let is_neg: bool8 = value < 0i64;
+            let bits: u64 = i64_to_u64_bits(value);
+            let encoded: |vals|::ScalarVal = match sres_ty.tag == |places|::SCALAR_INTEGER && sres_ty.width_bits == 32u16 {
+                true -> {
+                    let narrow_bits: u64 = match value >= -2147483648i64 && value <= 2147483647i64 {
+                        true -> bits,
+                        false -> 0xffffffffffffffeau64 // -EINVAL
+                    };
+                    let narrow_neg: bool8 = match value >= -2147483648i64 && value <= 2147483647i64 {
+                        true -> is_neg,
+                        false -> true
+                    };
+                    let base: |vals|::ScalarVal = |vals|::i64_val(narrow_bits, narrow_neg);
+                    |vals|::ScalarVal {
+                        tag: base.tag,
+                        sign: base.sign,
+                        width_bits: 32u16,
+                        lo: base.lo,
+                        hi: base.hi,
+                        qualifications: base.qualifications
+                    }
+                },
+                false -> |vals|::i64_val(bits, is_neg)
+            };
+            match |st|::frame_set_scalar(vm, sres_id, encoded) {
+                true -> |eng|::cont_op(),
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 110u8 })
+            }
+        }
+    }
+}
+
+// The host never receives a native handle from a guest. Open paths and
+// writes use out_buf. Reads fill the same scratch and commit only the
+// returned prefix into the borrowed destination.
+public data Operation [copy] {
+    case Refused;
+    case Open(directory: i32, flags: u32, mode: u32);
+    case Realpath;
+    case Close(fd: i32);
+    case Read(fd: i32, length: u64);
+    case Write(fd: i32);
+}
+
+// An errno reference can outlive the frame that asked for it. Allocate
+// its one cell before the first frame establishes its storage watermark.
+public machine begin(vm: @mutable |st|::InterpreterState) -> bool8
+    reaches |vmem|::OsPageMemory {
+    vm.posix_errno_root = 0;
+    transition vm.filesystem in |st|::FilesystemMode::Product {
+        false -> true,
+        true -> {
+            let root: u64 = |st|::fresh_root_id(vm);
+            vm.posix_errno_root = root;
+            set_errno(vm, 0)
+        }
+    }
+}
+
+machine set_errno(vm: @mutable |st|::InterpreterState, code: u64) -> bool8
+    reaches |vmem|::OsPageMemory {
+    mutable value: |vals|::ScalarVal = |vals|::i64_val(code, false);
+    value.width_bits = 32;
+    let root: u64 = vm.posix_errno_root;
+    root != 0 && code <= 2147483647 && |st|::cell_set(vm, root, |st|::empty_path(), value)
+}
+
+public machine borrow_errno(vm: @mutable |st|::InterpreterState, id: u64, target: u64) -> bool8
+    reaches |vmem|::OsPageMemory {
+    mutable place: |st|::PlaceBinding = |st|::empty_place();
+    place.kind = |st|::PLACE_HOME;
+    place.access = |tags|::ACCESS_SHARED_BORROW;
+    place.type_id = target;
+    place.root_id = vm.posix_errno_root;
+    vm.filesystem in |st|::FilesystemMode::Product && target != 0 && place.root_id != 0 && |st|::frame_set_place(vm, id, place)
+}
+
+// A fixed array carries its extent on the declaration. A byte slice
+// already carries the caller's window, even if the underlying array is larger.
+machine bytes_at(vm: @|st|::InterpreterState, index: u64) -> |st|::PlaceBinding {
+    mutable place: |st|::PlaceBinding = place_at(vm, index);
+    match place.kind == |st|::PLACE_HOME && place.len == 0 {
+        true -> {
+            place.len = |st|::lookup_array_extent(vm, place.type_id);
+        },
+        false -> {}
+    };
+    place
+}
+
+machine transfer_place(
+    vm: @|st|::InterpreterState,
+    pending: |st|::PendingFilesystem
+) -> |st|::PlaceBinding {
+    mutable place: |st|::PlaceBinding = bytes_at(vm, 0);
+    transition pending.scalar_count == 2 {
+        true -> {
+            let count: u64 = scalar_lo(vm, 1);
+            transition count <= place.len {
+                false -> |st|::empty_place(),
+                true -> {
+                    place.len = count;
+                    place
+                }
+            }
+        },
+        false -> place
+    }
+}
+
+public machine prepare(
+    artifact: @[u8],
+    vm: @mutable |st|::InterpreterState
+) -> Operation
+    reaches |vmem|::OsPageMemory {
+    let pending: |st|::PendingFilesystem = vm.pending_file;
+    let start: u64 = vm.waiting.summary.sections.semantic_start;
+    let length: u64 = vm.waiting.summary.sections.semantic_len;
+    let fd: i32 = scalar_i32(vm, 0);
+    let place: |st|::PlaceBinding = transfer_place(vm, pending);
+    let kind: u8 = pending.host_kind;
+    transition {
+        !(vm.filesystem in |st|::FilesystemMode::Product) || !vm.waiting.process_stream -> Operation::Refused,
+        start > artifact.length || length > artifact.length - start -> Operation::Refused,
+        kind == |bounds|::HOST_BOUNDARY_FS_CLOSE && pending.scalar_count == 1 && pending.structural_count == 0 -> Operation::Close { fd: fd },
+        kind == |bounds|::HOST_BOUNDARY_FS_REALPATH && pending.structural_count == 2 && pending.scalar_count == 0 -> {
+            let dest: |st|::PlaceBinding = bytes_at(vm, 1);
+            match place.kind == |st|::PLACE_HOME && dest.kind == |st|::PLACE_HOME && dest.access == |tags|::ACCESS_MUTABLE_BORROW
+                && |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) {
+                true -> Operation::Realpath,
+                false -> Operation::Refused
+            }
+        },
+        pending.structural_count != 1 -> Operation::Refused,
+        kind == |bounds|::HOST_BOUNDARY_FS_OPENAT && pending.scalar_count == 3 -> {
+            transition |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) {
+                false -> Operation::Refused,
+                true -> Operation::Open {
+                        directory: fd,
+                        flags: (scalar_lo(vm, 1) & 4294967295u64) as u32,
+                        mode: (scalar_lo(vm, 2) & 4294967295u64) as u32
+                    }
+            }
+        },
+        pending.scalar_count != 1 && pending.scalar_count != 2 -> Operation::Refused,
+        pending.scalar_count == 2 && place.kind != |st|::PLACE_HOME -> Operation::Refused,
+        kind == |bounds|::HOST_BOUNDARY_FS_WRITE && |st|::stage_place_bytes_to_out(@artifact[start..start + length], vm, place, false) ->
+            Operation::Write { fd: fd },
+        kind != |bounds|::HOST_BOUNDARY_FS_READ || place.access != |tags|::ACCESS_MUTABLE_BORROW -> Operation::Refused,
+        place.kind != |st|::PLACE_BYTES_ARENA && place.kind != |st|::PLACE_ELEM_VIEW && place.kind != |st|::PLACE_HOME -> Operation::Refused,
+        place.layout.backing_bytes != 0 || !|st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, place.len) -> Operation::Refused,
+        _ -> Operation::Read { fd: fd, length: place.len }
+    }
+}
+
+public machine complete(
+    vm: @mutable |st|::InterpreterState,
+    result: i64
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let pending: |st|::PendingFilesystem = vm.pending_file;
+    let destination: |st|::PlaceBinding = transfer_place(vm, pending);
+    vm.pending_file.host_kind = 0;
+    transition {
+        pending.host_kind == 0 || !(vm.filesystem in |st|::FilesystemMode::Product) || !vm.waiting.process_stream -> false,
+        pending.host_kind == |bounds|::HOST_BOUNDARY_FS_REALPATH -> {
+            let output: |st|::PlaceBinding = bytes_at(vm, 1);
+            transition {
+                result == 0 || result < -2147483647 -> false,
+                result < 0 -> set_errno(vm, (0i64 - result) as u64)
+                    && (!pending.has_sres || |st|::frame_set_scalar(vm, pending.sres_id, |vals|::u64_val(0))),
+                result as u64 > output.len -> set_errno(vm, 36)
+                    && (!pending.has_sres || |st|::frame_set_scalar(vm, pending.sres_id, |vals|::u64_val(0))),
+                _ -> commit_bytes(vm, output, result as u64, 0)
+                    && (!pending.has_sres || |st|::frame_set_scalar(vm, pending.sres_id, |vals|::u64_val(1)))
+            }
+        },
+        pending.host_kind == |bounds|::HOST_BOUNDARY_FS_READ && result > 0 && !commit_bytes(vm, destination, result as u64, 0) -> false,
+        pending.host_kind == |bounds|::HOST_BOUNDARY_FS_WRITE && result > 0 && result as u64 > vm.out_len -> false,
+        _ -> store_fs_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, result).kind == 0
+    }
+}
+
+machine commit_bytes(
+    vm: @mutable |st|::InterpreterState,
+    destination: |st|::PlaceBinding,
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    reaches |vmem|::OsPageMemory
+    terminates by count - index {
+    let bytes: @[u8] = |st|::opt_as_slice::<u8>(@vm.out_buf);
+    transition {
+        index == count -> true,
+        count > destination.len || count > bytes.length -> false,
+        _ -> {
+            let byte: u8 = bytes[index];
+            transition |st|::write_place_byte_at(vm, destination, index, byte) {
+                false -> false,
+                true -> commit_bytes(vm, destination, count, index + 1)
+            }
+        }
+    }
+}

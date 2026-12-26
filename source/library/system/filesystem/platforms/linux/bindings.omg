@@ -1,3 +1,4 @@
+use filesystem/platforms/linux/directory_io.omg as beneath;
 use filesystem/platforms/posix/posix_libc_io.omg;
 use filesystem/platforms/linux/arm64/posix_filesystem_io.omg as linux_arm64_fs_io;
 use filesystem/platforms/linux/x86_64/posix_filesystem_io.omg as linux_x86_fs_io;
@@ -14,6 +15,10 @@ use filesystem/platforms/linux/x86_64/posix_filesystem.omg as linux_x86_64_posix
 machine configure(
     builder: @mutable BuildPlan
 ) {
+    Build::select_provider::<|beneath|::OpenBeneath, |beneath|::X86>(builder, linux_x86_64);
+    Build::select_provider::<|beneath|::OpenBeneath, |beneath|::Arm64>(builder, linux_arm64);
+    Build::bind_native::<|beneath|::X86Calls::openat2>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 437 });
+    Build::bind_native::<|beneath|::Arm64Calls::openat2>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 437 });
     Build::select_provider::<|filesystem|::Filesystem, |posix_filesystem_adapter|::FilesystemPosixProvider>(builder, linux_x86_64);
     Build::select_provider::<|filesystem|::Filesystem, |posix_filesystem_adapter|::FilesystemPosixProvider>(builder, linux_arm64);
     Build::select_provider::<|posix_filesystem_host|::PosixFilesystemHost, |linux_x86_64_posix_filesystem|::LinuxX8664PosixFilesystem>(builder, linux_x86_64);
