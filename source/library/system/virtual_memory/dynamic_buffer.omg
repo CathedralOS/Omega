@@ -245,24 +245,39 @@ public machine copy_bytes_range(
     |slice_ops|::copy_bytes_range(input, output, input_offset, output_offset, byte_count)
 }
 
-// Allocates a growable buffer starting at one 4 KiB OS page (or `initial_capacity`
-// rounded up to fill its page). Never allocates giant upfront arrays.
+// Allocates a growable buffer. `initial_capacity == 0` starts unmapped with
+// zero OS page syscalls and allocates its first 4 KiB page on first growth;
+// nonzero requests start at one 4 KiB OS page (or `initial_capacity` rounded
+// up to fill its page). Never allocates giant upfront arrays.
 public machine allocate<T [copy]>(
     initial_capacity: u64
 ) -> CreateOutcome<T>
     ensures result in CreateOutcome::Failed || result.buffer.length == 0u64
     reaches |vm|::OsPageMemory {
-    let stride: u64 = size_of::<T>();
-    let target_capacity: u64 = compute_initial_capacity(initial_capacity, stride);
-    transition target_capacity == 0u64 {
-        true -> CreateOutcome::<T>::Failed,
-        false -> {
-            transition |pages|::allocate_zeroed::<T>(target_capacity) {
+    transition initial_capacity == 0u64 {
+        true -> {
+            transition |pages|::allocate_empty_zeroed::<T>() {
                 |pages|::ZeroedAllocation::Failed -> CreateOutcome::<T>::Failed,
                 |pages|::ZeroedAllocation::Ready { storage } ->
                     CreateOutcome::<T>::Ok {
                         buffer: DynamicBuffer::<T> { run: move storage, length: 0u64, high_water: 0u64 }
                     }
+            }
+        },
+        false -> {
+            let stride: u64 = size_of::<T>();
+            let target_capacity: u64 = compute_initial_capacity(initial_capacity, stride);
+            transition target_capacity == 0u64 {
+                true -> CreateOutcome::<T>::Failed,
+                false -> {
+                    transition |pages|::allocate_zeroed::<T>(target_capacity) {
+                        |pages|::ZeroedAllocation::Failed -> CreateOutcome::<T>::Failed,
+                        |pages|::ZeroedAllocation::Ready { storage } ->
+                            CreateOutcome::<T>::Ok {
+                                buffer: DynamicBuffer::<T> { run: move storage, length: 0u64, high_water: 0u64 }
+                            }
+                    }
+                }
             }
         }
     }
