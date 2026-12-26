@@ -271,6 +271,7 @@ machine write_compile_report(
                     let failure_reason: @[u8] = match {
                         halt_code == |command_policies|::COMPILER_HALT_INCOMPLETE -> "compilation incomplete",
                         halt_code == |command_policies|::COMPILER_HALT_INTERNAL_FAILURE -> "internal compilation failure",
+                        halt_code == |command_policies|::COMPILER_HALT_REJECT -> "compilation failed",
                         _ -> "compilation failed"
                     };
                     _ = blocks? |report|::write_failure(report_arg_index, failed_target, failure_reason, windows);
