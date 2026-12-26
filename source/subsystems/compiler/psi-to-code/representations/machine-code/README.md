@@ -7,9 +7,9 @@ The encoding and layout modules share that package.
 
 | Follow an instruction | Records | Next step |
 | --- | --- | --- |
-| Encode | [Image addresses and entry fixups](core/encoding/encoding_records.omg), [branches](core/encoding/branch_encoding.omg) and [imports](core/encoding/import_code.omg) | [Encoded program](encoded/encoded.omg) |
+| Encode | [Image addresses and entry fixups](core/encoding/encoding_records.omg), [branches](core/encoding/branch_encoding.omg) and [imports](core/encoding/import_code.omg) | [Encoding admission](encoding-admission) |
 | Locate within a function | [Relative layout](core/layout/layout.omg) and [relaxation policy](core/layout/relaxation_policy.omg) | [Layout requirements](core/layout/layout_requirements.omg) |
-| Place in the image | [Fragments](core/fragments.omg) and [text offsets](core/layout/text_section.omg) | [Placed code](placed/placed.omg) |
+| Place in the image | [Fragments](core/fragments.omg) and [text offsets](core/layout/text_section.omg) | [Object plans](../object-file/object_plan.omg) |
 
 For a call, read [arguments and fixups](core/calls.omg), [frame storage](core/storage_frames.omg)
 and [boundary records](core/boundary.omg) together.

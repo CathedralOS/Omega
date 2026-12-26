@@ -404,7 +404,6 @@
 88 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/graph/seed_construction.omg
 80 source/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/private_entries.omg
 80 source/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/verified_optimization_input.omg
-88 source/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/provider-demand/provider_demand.omg
 72 source/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/exit_requirements/exit_requirements.omg
 76 source/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/frame_address.omg
 64 source/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/frame_protocol/frame_protocol.omg
@@ -415,11 +414,9 @@
 56 source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission/frame_admission.omg
 76 source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission/lifetimes/address_uses.omg
 60 source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission/lifetimes/local_lifetimes.omg
-88 source/subsystems/compiler/psi-to-code/representations/machine-code/placed/placed.omg
 64 source/subsystems/compiler/psi-to-code/representations/machine-code/stack-demand/model/hosted_frames_and_intern.omg
 72 source/subsystems/compiler/psi-to-code/representations/machine-code/stack-demand/stack_demand.omg
 72 source/subsystems/compiler/psi-to-code/representations/post-allocation-machine/program.omg
-80 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/storage_binding.omg
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/admission/allocation_legality.omg
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/precolored/split-requirements/split_requirements.omg
 84 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg

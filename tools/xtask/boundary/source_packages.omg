@@ -494,25 +494,23 @@ public machine forbidden_path(
     ) || |runtime|::under(provider, package_manager_root))) || (!|runtime|::under(consumer, psi_root) && |runtime|::under(consumer, native) && (|runtime|::under(
         provider,
         source_subsystem
-    ) || |runtime|::under(provider, frontend) || |runtime|::under(provider, interpreter_root) || |runtime|::under(provider, package_manager_root))
-        && !|source_packages_contracts|::provider_handoff(current, provider)) || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(consumer, native)
-        && |runtime|::under(consumer, frontend) && (|runtime|::under(provider, native) || |runtime|::under(provider, interpreter_root) || |runtime|::under(
+    ) || |runtime|::under(provider, frontend) || |runtime|::under(provider, interpreter_root) || |runtime|::under(provider, package_manager_root)))
+        || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(consumer, native) && |runtime|::under(consumer, frontend) && (|runtime|::under(
         provider,
-        package_manager_root
-    ))) || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(consumer, native) && !|runtime|::under(consumer, frontend) && |runtime|::under(
+        native
+    ) || |runtime|::under(provider, interpreter_root) || |runtime|::under(provider, package_manager_root))) || (!|runtime|::under(consumer, psi_root)
+        && !|runtime|::under(consumer, native) && !|runtime|::under(consumer, frontend) && |runtime|::under(consumer, source_subsystem) && !|runtime|::under(
+        provider,
+        source_subsystem
+    )) || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(consumer, native) && !|runtime|::under(consumer, frontend) && !|runtime|::under(
         consumer,
         source_subsystem
-    ) && !|runtime|::under(provider, source_subsystem)) || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(consumer, native) && !|runtime|::under(
+    ) && |runtime|::under(consumer, package_manager_root) && (|runtime|::under(provider, source_subsystem) || |runtime|::under(provider, frontend)
+        || |runtime|::under(provider, native) || |runtime|::under(provider, interpreter_root))) || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(
         consumer,
-        frontend
-    ) && !|runtime|::under(consumer, source_subsystem) && |runtime|::under(consumer, package_manager_root) && (|runtime|::under(provider, source_subsystem)
-        || |runtime|::under(provider, frontend) || |runtime|::under(provider, native) || |runtime|::under(provider, interpreter_root))) || (!|runtime|::under(
-        consumer,
-        psi_root
-    ) && !|runtime|::under(consumer, native) && !|runtime|::under(consumer, frontend) && !|runtime|::under(consumer, source_subsystem) && !|runtime|::under(
-        consumer,
-        package_manager_root
-    ) && |runtime|::under(consumer, interpreter_root) && (|runtime|::under(provider, source_subsystem) || |runtime|::under(provider, frontend)
+        native
+    ) && !|runtime|::under(consumer, frontend) && !|runtime|::under(consumer, source_subsystem) && !|runtime|::under(consumer, package_manager_root)
+        && |runtime|::under(consumer, interpreter_root) && (|runtime|::under(provider, source_subsystem) || |runtime|::under(provider, frontend)
         || |runtime|::under(provider, native))))
 }
 

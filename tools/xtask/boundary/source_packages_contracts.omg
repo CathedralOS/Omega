@@ -70,39 +70,6 @@ machine publish_path(
     "source-to-psi/pipeline/03_check/07_checked-program-to-psi"
 }
 
-machine provider_demand_path(
-) -> @[u8]
-    reaches none {
-    "psi-to-code/representations/admitted-native-inputs/provider-demand"
-}
-
-machine published_providers_path(
-) -> @[u8]
-    reaches none {
-    "source-to-psi/representations/published-target-providers"
-}
-
-public machine provider_handoff(
-    owner: @[u8],
-    provider: @[u8]
-) -> bool8
-    reaches none {
-    let compiler_prefix: @[u8] = compiler_prefix_path();
-    owner.length >= compiler_prefix.length && |byte_buffers|::starts_with(owner, compiler_prefix) && |byte_buffers|::slice_equal(
-        @owner[compiler_prefix.length..owner.length],
-        provider_demand_path()
-    ) && provider.length >= compiler_prefix.length && |byte_buffers|::starts_with(provider, compiler_prefix) && |byte_buffers|::slice_equal(
-        @provider[compiler_prefix.length..provider.length],
-        published_providers_path()
-    )
-}
-
-machine host_providers_path(
-) -> @[u8]
-    reaches none {
-    "psi-to-code/representations/admitted-native-inputs/host-providers"
-}
-
 machine native_path(
 ) -> @[u8]
     reaches none {
@@ -968,10 +935,7 @@ machine permits_compiler_pair_part_two(
         "canonical_native_pipeline.omg",
         "psiart_to_canonical_native.omg"
     )) || (|byte_buffers|::slice_equal(consumer, native_path()) && |byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/machines/block_wire")
-        && fixture_one(file, has_imported, imported, "block_wire.omg")) || (|byte_buffers|::slice_equal(consumer, host_providers_path()) && |byte_buffers|::slice_equal(
-        input,
-        "psi/artifact/authorization"
-    ) && reads_one(has_imported, imported, "authorization.omg")) || (|byte_buffers|::slice_equal(consumer, pure_call_path()) && ((|byte_buffers|::slice_equal(
+        && fixture_one(file, has_imported, imported, "block_wire.omg")) || (|byte_buffers|::slice_equal(consumer, pure_call_path()) && ((|byte_buffers|::slice_equal(
         input,
         "build/model"
     ) && (reads_two(has_imported, imported, "contracts.omg", "accounting/accounting.omg") || reads_from(
@@ -1045,32 +1009,19 @@ public machine permits(
                                         false -> permits_non_compiler_provider(consumer, owner, provider, file, has_imported, imported),
                                         true -> {
                                             let input: @[u8] = @provider[compiler_prefix.length..provider.length];
-                                            match provider_handoff(owner, provider) {
-                                                true ->
-                                                    reads_from(owner, file, has_imported, imported, "/provider_demand.omg", "publication.omg")
-                                                        || reads_from(owner, file, has_imported, imported, "/provider_demand_test.omg", "publication.omg"),
+                                            match |byte_buffers|::slice_equal(input, "foundation/checked-output") {
+                                                true -> counts_output(consumer) && reads_one(has_imported, imported, "counts.omg"),
                                                 false ->
-                                                    match |byte_buffers|::slice_equal(input, "foundation/checked-output") {
-                                                        true -> counts_output(consumer) && reads_one(has_imported, imported, "counts.omg"),
-                                                        false ->
-                                                            permits_compiler_pair_part_one(
-                                                                consumer,
-                                                                input,
-                                                                owner,
-                                                                file,
-                                                                has_imported,
-                                                                imported,
-                                                                publication_input
-                                                            ) || permits_compiler_pair_part_two(
-                                                                consumer,
-                                                                input,
-                                                                owner,
-                                                                file,
-                                                                has_imported,
-                                                                imported,
-                                                                publication_input
-                                                            )
-                                                    }
+                                                    permits_compiler_pair_part_one(consumer, input, owner, file, has_imported, imported, publication_input)
+                                                        || permits_compiler_pair_part_two(
+                                                        consumer,
+                                                        input,
+                                                        owner,
+                                                        file,
+                                                        has_imported,
+                                                        imported,
+                                                        publication_input
+                                                    )
                                             }
                                         }
                                     }
