@@ -816,9 +816,9 @@ fn constant_structural_array_with_zeroed_and_bounded_record_joins_literal_pool()
                         id: field_a,
                         identity: field_a_ident,
                         relevance: language_core::BindingRelevance::Relevant,
-                        field_type: terminal_psi::StructuralFieldType::BoundedInteger(Box::new(
-                            bounded_u8,
-                        )),
+                        field_type: terminal_psi::StructuralFieldType::BoundedInteger(
+                            std::sync::Arc::new(bounded_u8),
+                        ),
                         inline_carrier: None,
                         storage: None,
                     },

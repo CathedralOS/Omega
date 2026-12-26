@@ -175,8 +175,8 @@ fn entry_integer_bytes_must_satisfy_the_field_range_and_refinement() {
     .unwrap();
     let module = record(
         &[
-            StructuralFieldType::BoundedInteger(Box::new(bounded)),
-            StructuralFieldType::RefinedScalar(Box::new(exact)),
+            StructuralFieldType::BoundedInteger(std::sync::Arc::new(bounded)),
+            StructuralFieldType::RefinedScalar(std::sync::Arc::new(exact)),
         ],
         vec![],
     );

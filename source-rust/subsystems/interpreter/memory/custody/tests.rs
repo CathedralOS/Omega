@@ -278,7 +278,7 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
     let moved = |qualifications, projected_qualifications| {
         Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: destination,
                 structural_type: input.structural_type,
                 multiplicity: input.multiplicity,
@@ -858,7 +858,7 @@ fn a_linear_move_consumes_an_empty_case_but_requires_the_selected_payload() {
     let destination = place(3);
     let operation = Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: destination,
             structural_type: input.structural_type,
             multiplicity: input.multiplicity,

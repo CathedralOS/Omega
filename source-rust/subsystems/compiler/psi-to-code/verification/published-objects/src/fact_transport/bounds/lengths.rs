@@ -835,7 +835,7 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
     };
     let mut copy = header.operations[0].clone();
     copy.id = OperationId::new(3).unwrap();
-    copy.result = OperationResult::Structural(Box::new(result.clone()));
+    copy.result = OperationResult::Structural(std::sync::Arc::new(result.clone()));
     copy.kind = OperationKind::StructuralLeafCopy {
         source: header.structural_parameters[0].place,
         path: vec![],

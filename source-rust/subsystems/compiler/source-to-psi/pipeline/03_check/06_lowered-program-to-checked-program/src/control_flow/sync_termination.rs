@@ -1208,7 +1208,7 @@ mod tests {
             .operations
             .push(Operation::unsuspended(
                 id::<OperationId>(4),
-                OperationResult::Structural(Box::new(StructuralOperationResult {
+                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place: outcome_place,
                     structural_type: outcome_ty,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1351,7 +1351,7 @@ mod tests {
             when_false: empty_edge(2, 3),
         };
         let plain_res = |place: PlaceId| {
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place,
                 structural_type: outcome_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,

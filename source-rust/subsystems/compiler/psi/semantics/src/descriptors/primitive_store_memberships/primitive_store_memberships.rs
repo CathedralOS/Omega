@@ -116,7 +116,7 @@ impl IntrinsicMemberships {
                 continue;
             };
             let carrier = required.carrier();
-            let required = StructuralFieldType::RefinedScalar(Box::new(required));
+            let required = StructuralFieldType::RefinedScalar(std::sync::Arc::new(required));
             let start = restrictions.partition_point(|&(entry_carrier, _)| entry_carrier < carrier);
             let entailed_by = restrictions[start..]
                 .iter()
@@ -220,14 +220,16 @@ pub fn primitive_store_restriction<'types, 'domain>(
     if scalar.is_some() {
         return None;
     }
-    Some(Some(StructuralFieldType::BoundedInteger(Box::new(
-        BoundedIntegerType::new(
-            IntegerType::new(IntegerSign::Unsigned, 8).ok()?,
-            IntegerValue::Unsigned(if nonzero { 1 } else { 0 }),
-            IntegerValue::Unsigned(if ascii { 127 } else { 255 }),
-        )
-        .ok()?,
-    ))))
+    Some(Some(StructuralFieldType::BoundedInteger(
+        std::sync::Arc::new(
+            BoundedIntegerType::new(
+                IntegerType::new(IntegerSign::Unsigned, 8).ok()?,
+                IntegerValue::Unsigned(if nonzero { 1 } else { 0 }),
+                IntegerValue::Unsigned(if ascii { 127 } else { 255 }),
+            )
+            .ok()?,
+        ),
+    )))
 }
 
 fn enclosing_byte_predicates<'types, 'domain>(
@@ -568,7 +570,7 @@ mod target_sum_tests {
         let target_sum_id = StructuralTypeId::new(2).unwrap();
         let domain_id = StructuralDomainId::new(1).unwrap();
         let field_identity = TerminalIdentityIndex(10);
-        let positive = StructuralFieldType::BoundedInteger(Box::new(
+        let positive = StructuralFieldType::BoundedInteger(std::sync::Arc::new(
             BoundedIntegerType::new(
                 u8_type,
                 IntegerValue::Unsigned(1),

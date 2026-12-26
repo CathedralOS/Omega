@@ -211,7 +211,7 @@ fn assert_transferred_claim(module: &terminal_psi::TerminalModule) {
         .flat_map(|block| &mut block.operations)
         .find(|operation| operation.id == take)
         .unwrap();
-    let terminal_psi::OperationResult::Structural(result) = &mut operation.result else {
+    let Some(result) = operation.result.structural_mut() else {
         panic!("the take returns a token")
     };
     result.claims[0].claim = original.claim;

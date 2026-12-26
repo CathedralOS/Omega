@@ -4,15 +4,15 @@ use super::{StructuralTypeDeclaration, StructuralTypeShape};
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::{IeeeFloatFormat, ScalarType, StructuralTypeId};
 
-// Bounded/refined variants are boxed so `StructuralFieldType` stays <= 40 bytes
+// Bounded/refined variants are stored behind `Arc` so `StructuralFieldType` stays <= 40 bytes
 // (enforced by `size_tests::structural_field_type_stays_compact`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StructuralFieldType {
     Scalar(ScalarType),
     Atomic(ScalarType),
-    AtomicBoundedInteger(Box<semantic_vocabulary::BoundedIntegerType>),
-    BoundedInteger(Box<semantic_vocabulary::BoundedIntegerType>),
-    RefinedScalar(Box<semantic_vocabulary::ScalarRefinement>),
+    AtomicBoundedInteger(std::sync::Arc<semantic_vocabulary::BoundedIntegerType>),
+    BoundedInteger(std::sync::Arc<semantic_vocabulary::BoundedIntegerType>),
+    RefinedScalar(std::sync::Arc<semantic_vocabulary::ScalarRefinement>),
     IeeeFloat(IeeeFloatFormat),
     ByteSequence(ByteSequenceCarrier),
     PredicateByteSequence {
@@ -29,7 +29,7 @@ pub enum StructuralFieldType {
 impl From<semantic_vocabulary::AtomicCellType> for StructuralFieldType {
     fn from(cell: semantic_vocabulary::AtomicCellType) -> Self {
         if let semantic_vocabulary::AtomicCellType::BoundedInteger(bounds) = cell {
-            Self::AtomicBoundedInteger(Box::new(bounds))
+            Self::AtomicBoundedInteger(std::sync::Arc::new(bounds))
         } else {
             Self::Atomic(cell.scalar_type())
         }

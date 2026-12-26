@@ -297,7 +297,7 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
         );
         caller_entry.operations = vec![Operation::unsuspended(
             op_call,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: p_res,
                 structural_type: view_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,

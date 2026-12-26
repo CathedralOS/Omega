@@ -290,7 +290,9 @@ fn reference_referent_compatible_enforces_scalar_invariants_directionally() {
 
     let plain = primitive(1, u32_scalar);
     let mut bounded_decl = primitive(2, u32_scalar);
-    bounded_decl.scalar_restriction = Some(StructuralFieldType::BoundedInteger(Box::new(bounded)));
+    bounded_decl.scalar_restriction = Some(StructuralFieldType::BoundedInteger(
+        std::sync::Arc::new(bounded),
+    ));
     let mut requires_decl = primitive(3, u32_scalar);
     requires_decl.requires.push(Proposition::Truth);
     let mut linear_decl = primitive(4, u32_scalar);

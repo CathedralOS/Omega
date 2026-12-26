@@ -98,7 +98,7 @@ fn a_prepared_plan_answers_declared_restriction_memberships_without_reproving() 
     let scalar = StructuralTypeId::new(1).unwrap();
     let record = StructuralTypeId::new(2).unwrap();
     let bounded = |maximum| {
-        StructuralFieldType::BoundedInteger(Box::new(
+        StructuralFieldType::BoundedInteger(std::sync::Arc::new(
             BoundedIntegerType::new(
                 byte,
                 IntegerValue::Unsigned(0),
@@ -185,7 +185,7 @@ fn a_prepared_plan_answers_declared_restriction_memberships_without_reproving() 
         StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(byte)),
     )];
     let required = scalar::refinement(carrier_only.iter(), &small).unwrap();
-    let types = types_with(StructuralFieldType::RefinedScalar(Box::new(
+    let types = types_with(StructuralFieldType::RefinedScalar(std::sync::Arc::new(
         required.clone(),
     )));
     let path = |identity| {
@@ -196,7 +196,7 @@ fn a_prepared_plan_answers_declared_restriction_memberships_without_reproving() 
     let plan = IntrinsicMemberships::prepare(types.iter(), std::iter::once(&small));
     let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     // The plan answers exactly as proving the declared restriction again.
-    let required = StructuralFieldType::RefinedScalar(Box::new(required));
+    let required = StructuralFieldType::RefinedScalar(std::sync::Arc::new(required));
     assert!(!crate::scalar_field_entails(&bounded(200), &required));
     for (field, expected) in [(4, true), (5, false), (6, false)] {
         assert_eq!(

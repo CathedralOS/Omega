@@ -175,16 +175,18 @@ fn sequence_capture_module() -> TerminalModule {
 fn sequence_result(id: u64, place: u64, ty: StructuralTypeId, kind: OperationKind) -> Operation {
     Operation::unsuspended(
         OperationId::new(id).unwrap(),
-        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
-            place: PlaceId::new(place).unwrap(),
-            structural_type: ty,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
-        })),
+        OperationResult::Structural(std::sync::Arc::new(
+            terminal_psi::StructuralOperationResult {
+                place: PlaceId::new(place).unwrap(),
+                structural_type: ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            },
+        )),
         kind,
     )
 }
@@ -663,7 +665,7 @@ fn borrowing_a_carrier_slot_does_not_copy_its_existing_permission() {
             storage: None,
         },
     );
-    let OperationResult::Structural(result) = &mut formation.result else {
+    let Some(result) = formation.result.structural_mut() else {
         unreachable!()
     };
     result.multiplicity = StructuralMultiplicity::Affine;
@@ -708,7 +710,7 @@ fn projected_release_retires_only_its_reference_leaf() {
             source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
         },
     );
-    let OperationResult::Structural(result) = &mut moved.result else {
+    let Some(result) = moved.result.structural_mut() else {
         unreachable!();
     };
     result.multiplicity = StructuralMultiplicity::Affine;
@@ -863,7 +865,7 @@ fn constructing_with_fresh_permission_uses_its_retained_custody() {
         ),
     ];
     for operation in &mut body.blocks[0].operations {
-        let OperationResult::Structural(result) = &mut operation.result else {
+        let Some(result) = operation.result.structural_mut() else {
             unreachable!();
         };
         result.multiplicity = StructuralMultiplicity::Affine;
@@ -1975,7 +1977,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         unreachable!()
     };
     *structural_type = outer;
-    let OperationResult::Structural(result) = &mut receiver.blocks[0].operations[0].result else {
+    let Some(result) = receiver.blocks[0].operations[0].result.structural_mut() else {
         unreachable!()
     };
     result.structural_type = outer;
@@ -2306,16 +2308,18 @@ fn moving_sequence_values_does_not_write_their_backing() {
         ] {
             body.blocks[0].operations = vec![Operation::unsuspended(
                 operation,
-                OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
-                    place: destination,
-                    structural_type: sequence,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
-                })),
+                OperationResult::Structural(std::sync::Arc::new(
+                    terminal_psi::StructuralOperationResult {
+                        place: destination,
+                        structural_type: sequence,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                        qualification_establishments: Vec::new(),
+                        claims: Vec::new(),
+                    },
+                )),
                 kind,
             )];
             module.machines = vec![body.clone()];

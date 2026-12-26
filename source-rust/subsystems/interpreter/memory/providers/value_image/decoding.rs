@@ -517,7 +517,7 @@ mod tests {
     fn restore_structure_enforces_scalar_and_field_restrictions_across_scalars_arrays_and_records()
     {
         let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-        let bounded = StructuralFieldType::BoundedInteger(Box::new(
+        let bounded = StructuralFieldType::BoundedInteger(std::sync::Arc::new(
             BoundedIntegerType::new(
                 u8_type,
                 IntegerValue::Unsigned(1),

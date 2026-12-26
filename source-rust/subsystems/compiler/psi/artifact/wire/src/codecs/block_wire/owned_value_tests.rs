@@ -225,7 +225,7 @@ fn owned_value_wire_preserves_projected_source_and_claim_identity() {
                 access: StructuralAccess::Owned,
             },
         },
-        result: OperationResult::Structural(Box::new(StructuralOperationResult {
+        result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: PlaceId::new(3).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Linear,

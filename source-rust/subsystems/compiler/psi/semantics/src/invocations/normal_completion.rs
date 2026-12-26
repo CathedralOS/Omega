@@ -556,7 +556,7 @@ mod tests {
             .operations
             .push(terminal_psi::Operation::unsuspended(
                 operation,
-                terminal_psi::OperationResult::Structural(Box::new(
+                terminal_psi::OperationResult::Structural(std::sync::Arc::new(
                     terminal_psi::StructuralOperationResult {
                         place: fresh,
                         structural_type: id(3),

@@ -400,7 +400,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
     assert_eq!(
         reference_field_representation_width(
             module.types.structural_types.iter(),
-            &StructuralFieldType::BoundedInteger(Box::new(bounded))
+            &StructuralFieldType::BoundedInteger(std::sync::Arc::new(bounded))
         ),
         Some(32),
     );
@@ -924,7 +924,7 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
 #[test]
 fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded() {
     let unsigned = |width| IntegerType::new(IntegerSign::Unsigned, width).expect("integer width");
-    let bounded = StructuralFieldType::BoundedInteger(Box::new(
+    let bounded = StructuralFieldType::BoundedInteger(std::sync::Arc::new(
         semantic_vocabulary::BoundedIntegerType::new(
             unsigned(8),
             semantic_vocabulary::IntegerValue::Unsigned(0),

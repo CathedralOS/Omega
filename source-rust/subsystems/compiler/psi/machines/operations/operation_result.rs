@@ -9,7 +9,7 @@ use semantic_vocabulary::{ClaimId, PlaceId, StructuralDomainId, StructuralTypeId
 pub enum OperationResult {
     Unit,
     Scalar(ValueDeclaration),
-    Structural(Box<StructuralOperationResult>), // Boxed so every `Operation` stays compact (<= 48 bytes; guarded by `size_tests`).
+    Structural(std::sync::Arc<StructuralOperationResult>), // Stored behind `Arc` so every `Operation` stays compact (<= 48 bytes; guarded by `size_tests`).
 }
 
 impl OperationResult {
@@ -18,6 +18,13 @@ impl OperationResult {
             return None;
         };
         Some(structural)
+    }
+
+    pub fn structural_mut(&mut self) -> Option<&mut StructuralOperationResult> {
+        let OperationResult::Structural(structural) = self else {
+            return None;
+        };
+        Some(std::sync::Arc::make_mut(structural))
     }
 
     pub const fn as_scalar(&self) -> Option<ValueDeclaration> {

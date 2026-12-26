@@ -1203,7 +1203,7 @@ mod tests {
             ),
             Operation::unsuspended(
                 OperationId::new(3).unwrap(),
-                OperationResult::Structural(Box::new(StructuralOperationResult {
+                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place: p_array,
                     structural_type: StructuralTypeId::new(2).unwrap(),
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1219,7 +1219,7 @@ mod tests {
             ),
             Operation::unsuspended(
                 OperationId::new(4).unwrap(),
-                OperationResult::Structural(Box::new(StructuralOperationResult {
+                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place: p_view,
                     structural_type: StructuralTypeId::new(3).unwrap(),
                     multiplicity: StructuralMultiplicity::Unrestricted,

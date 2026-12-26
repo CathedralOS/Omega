@@ -885,7 +885,7 @@ impl<'a> Lowering<'a> {
             )?;
             self.draft()?.operations.push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(Box::new(owned_result(
+                OperationResult::Structural(std::sync::Arc::new(owned_result(
                     root,
                     before_record,
                     StructuralMultiplicity::Affine,

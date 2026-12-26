@@ -240,7 +240,7 @@ mod tests {
             .push(BoundaryParameterKind::Structural);
         machine.blocks[0].operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: moved,
                 structural_type: carrier,
                 multiplicity: StructuralMultiplicity::Affine,

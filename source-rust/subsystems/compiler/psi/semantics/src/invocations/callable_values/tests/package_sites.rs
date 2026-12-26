@@ -556,7 +556,7 @@ fn add_two_constructions(program: &mut TerminalModule) {
         let operation = operation_id(3 + i as u64);
         m.blocks[0].operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: place(5 + i as u64),
                 structural_type: ty(7),
                 multiplicity: StructuralMultiplicity::Affine,
@@ -724,7 +724,7 @@ fn shared_pair_projections() -> TerminalModule {
 
 fn result(slot: u64, ty: StructuralTypeId) -> OperationResult {
     use terminal_psi::StructuralOperationResult;
-    OperationResult::Structural(Box::new(StructuralOperationResult {
+    OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
         place: place(slot),
         structural_type: ty,
         multiplicity: StructuralMultiplicity::Unrestricted,
@@ -908,7 +908,7 @@ fn package_sites_repack_only_references_from_the_same_live_opening() {
     if let O::StructuralLeafCopy { source, .. } = &mut op.kind {
         *source = place(2);
     }
-    if let OperationResult::Structural(result) = &mut op.result {
+    if let Some(result) = op.result.structural_mut() {
         result.structural_type = ty(9);
     }
     program.machines[0].structural_places[3].kind = StructuralPlaceKind::OperationResult {
@@ -1035,8 +1035,9 @@ fn dependent_store_requires_a_projected_reference_from_its_destination_opening()
         unreachable!()
     };
     *source = place(2);
-    if let OperationResult::Structural(output) =
-        &mut wrong.machines[0].blocks[0].operations[1].result
+    if let Some(output) = wrong.machines[0].blocks[0].operations[1]
+        .result
+        .structural_mut()
     {
         output.structural_type = ty(9);
     }

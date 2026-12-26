@@ -115,7 +115,7 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
         required_contract: None,
         static_reach_binding: None,
         suspension_crossing: None,
-        result: OperationResult::Structural(Box::new(StructuralOperationResult {
+        result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: PlaceId::new(2).unwrap(),
             structural_type: result_ty,
             multiplicity,
@@ -327,7 +327,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         static_reach_binding: None,
         required_contract: None,
         suspension_crossing: None,
-        result: OperationResult::Structural(Box::new(StructuralOperationResult {
+        result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: PlaceId::new(2).unwrap(),
             structural_type: ty(5),
             multiplicity: StructuralMultiplicity::Affine,
@@ -364,7 +364,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
             let next = body.blocks[0].operations.len() as u64 + 1;
             let place = PlaceId::new(next + 1).unwrap();
             op.id = OperationId::new(next).unwrap();
-            let OperationResult::Structural(result) = &mut op.result else {
+            let Some(result) = op.result.structural_mut() else {
                 unreachable!()
             };
             result.place = place;
@@ -499,7 +499,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     // The source producer marks shared references as copyable. The
     // importer must retain that permission without granting it to
     // an exclusive reference or inventing a linear claim.
-    let OperationResult::Structural(result) = &mut formation.result else {
+    let Some(result) = formation.result.structural_mut() else {
         unreachable!()
     };
     result.multiplicity = StructuralMultiplicity::Unrestricted;
@@ -533,7 +533,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     };
     source.access = StructuralAccess::SharedBorrow;
     machine.structural_parameters[0].access = StructuralAccess::SharedBorrow;
-    let OperationResult::Structural(result) = &mut formation.result else {
+    let Some(result) = formation.result.structural_mut() else {
         unreachable!()
     };
     result.multiplicity = StructuralMultiplicity::Linear;
@@ -543,7 +543,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
             "reference establishment has inconsistent carrier ownership or access"
         ))
     );
-    let OperationResult::Structural(result) = &mut formation.result else {
+    let Some(result) = formation.result.structural_mut() else {
         unreachable!()
     };
     result.multiplicity = StructuralMultiplicity::Affine;

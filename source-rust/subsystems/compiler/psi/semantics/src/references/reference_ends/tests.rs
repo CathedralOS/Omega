@@ -306,7 +306,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
     let reborrow = |id: OperationId, src: PlaceId, dst: PlaceId| {
         Operation::unsuspended(
             id,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: dst,
                 structural_type: ref_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -751,7 +751,7 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
     // dead only at ordinal 1 (the terminator).
     entry_block.operations = vec![Operation::unsuspended(
         op_read_3,
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: p_copy,
             structural_type: ref_ty,
             multiplicity: StructuralMultiplicity::Unrestricted,

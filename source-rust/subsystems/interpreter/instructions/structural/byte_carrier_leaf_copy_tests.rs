@@ -60,7 +60,7 @@ fn copy(
     qualifications: Vec<StructuralDomainId>,
     configure: impl FnOnce(&mut terminal_psi::TerminalModule),
 ) -> Result<(ScalarCell, ScalarCell), TerminalInterpretError> {
-    let digit = StructuralFieldType::BoundedInteger(Box::new(
+    let digit = StructuralFieldType::BoundedInteger(std::sync::Arc::new(
         BoundedIntegerType::new(
             byte_type(),
             IntegerValue::Unsigned(0),
@@ -141,7 +141,7 @@ fn copy(
     let destination = result.place;
     let operation = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
-        terminal_psi::OperationResult::Structural(Box::new(result)),
+        terminal_psi::OperationResult::Structural(std::sync::Arc::new(result)),
         OperationKind::StructuralLeafCopy {
             source,
             path: vec![StructuralPathSegment::FixedIndex(start)],
@@ -422,7 +422,7 @@ fn shared_byte_view_reborrow_from_structural_mutable_descriptor_succeeds() {
     };
     let operation = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
-        terminal_psi::OperationResult::Structural(Box::new(result)),
+        terminal_psi::OperationResult::Structural(std::sync::Arc::new(result)),
         OperationKind::StructuralLeafCopy {
             source: source_place,
             path: Vec::new(),
@@ -531,7 +531,7 @@ fn record_leaf_copy_still_refuses_nested_mutable_byte_descriptor() {
     };
     let operation = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
-        terminal_psi::OperationResult::Structural(Box::new(result)),
+        terminal_psi::OperationResult::Structural(std::sync::Arc::new(result)),
         OperationKind::StructuralLeafCopy {
             source: holder_place,
             path: Vec::new(),

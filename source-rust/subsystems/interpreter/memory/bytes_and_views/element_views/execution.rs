@@ -1964,14 +1964,15 @@ mod element_view_hardening_tests {
         assert!(!is_unrestricted_unsigned_byte(&signed));
 
         let mut bounded = plain.clone();
-        bounded.scalar_restriction = Some(StructuralFieldType::BoundedInteger(Box::new(
-            semantic_vocabulary::BoundedIntegerType::new(
-                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
-                IntegerValue::Unsigned(0),
-                IntegerValue::Unsigned(127),
-            )
-            .unwrap(),
-        )));
+        bounded.scalar_restriction =
+            Some(StructuralFieldType::BoundedInteger(std::sync::Arc::new(
+                semantic_vocabulary::BoundedIntegerType::new(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                    IntegerValue::Unsigned(0),
+                    IntegerValue::Unsigned(127),
+                )
+                .unwrap(),
+            )));
         assert!(!is_unrestricted_unsigned_byte(&bounded));
 
         let mut linear = plain.clone();

@@ -1957,7 +1957,7 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
     let make_op = |multiplicity: StructuralMultiplicity| {
         Operation::unsuspended(
             op_id,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: dst_place,
                 structural_type: ref_ty,
                 multiplicity,
@@ -2182,7 +2182,7 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
     };
     let establish = Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: ref_place,
             structural_type: ref_ty,
             multiplicity: StructuralMultiplicity::Affine,

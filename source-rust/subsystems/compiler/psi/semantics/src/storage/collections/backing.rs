@@ -244,8 +244,9 @@ mod tests {
 
         let plain_u8 = decl(1, StructuralTypeShape::PrimitiveScalar(u8_scalar));
         let mut bounded_u8 = decl(2, StructuralTypeShape::PrimitiveScalar(u8_scalar));
-        bounded_u8.scalar_restriction =
-            Some(StructuralFieldType::BoundedInteger(Box::new(nonzero_u8)));
+        bounded_u8.scalar_restriction = Some(StructuralFieldType::BoundedInteger(
+            std::sync::Arc::new(nonzero_u8),
+        ));
         let mut requires_u8 = decl(3, StructuralTypeShape::PrimitiveScalar(u8_scalar));
         requires_u8.requires.push(Proposition::Truth);
         let mut linear_u8 = decl(4, StructuralTypeShape::PrimitiveScalar(u8_scalar));
