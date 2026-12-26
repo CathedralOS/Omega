@@ -9,3 +9,10 @@ fn an_inlined_helper_returns_from_either_arm_when_interpreted_and_built() {
     program::assert_fixture_silent_return(&fixture);
     program::assert_selected_fixture_silent_return(&fixture, &["SelectedAcyclicCallInlining"]);
 }
+
+#[test]
+fn retain_build_releases_only_the_selected_origins_references() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/calls/run/retain_build");
+    program::assert_selected_fixture_silent_return(&fixture, &["SelectedAcyclicCallInlining"]);
+}

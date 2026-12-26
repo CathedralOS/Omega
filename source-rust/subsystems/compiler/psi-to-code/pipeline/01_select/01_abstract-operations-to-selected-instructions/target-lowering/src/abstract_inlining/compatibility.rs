@@ -284,6 +284,19 @@ pub(super) fn callee_is_sound_to_inline(
                         return false;
                     }
                 }
+                AbstractOperation::ReleaseReference { path, .. } => {
+                    // Entry seeds descriptors for every possible payload. After
+                    // substitution a constructor (or a copy of it) supplies only
+                    // the active case, but the splice retains every case edge.
+                    // Keep the call until we can prove the released path is live
+                    // on each retained edge, including through nested inlining.
+                    if path
+                        .iter()
+                        .any(|segment| matches!(segment, StructuralPathSegment::Case(_)))
+                    {
+                        return false;
+                    }
+                }
                 AbstractOperation::MachineAddress { .. }
                 | AbstractOperation::ObserveStorageLocation { .. }
                 | AbstractOperation::EstablishScalarArray { .. }
@@ -366,7 +379,6 @@ pub(super) fn callee_is_sound_to_inline(
                 | AbstractOperation::EstablishAccessReference { .. }
                 | AbstractOperation::UpgradeMutability { .. }
                 | AbstractOperation::EstablishReference { .. }
-                | AbstractOperation::ReleaseReference { .. }
                 | AbstractOperation::EliminateEmpty { .. } => {}
             }
         }

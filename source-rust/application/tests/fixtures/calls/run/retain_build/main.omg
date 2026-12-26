@@ -1,0 +1,96 @@
+data Stage [copy] {
+    case Build;
+    case Product;
+}
+// Only Bound carries a reference. The caller supplies Unbound, while
+// source_origin must be able to dispose the payload on its Bound edge.
+data Origin<'stage> [copy] {
+    case Unbound(stage: Stage);
+    case Bound(inputs: @'stage Workspace);
+}
+data Pool {
+    bytes: [u8; 2];
+}
+data PageStorage {
+    product_pool: Pool;
+    successor_pool: Pool;
+}
+data Workspace {
+    refused: bool8;
+}
+data BatchResult [copy] {
+    case Complete;
+    case Refused(source_id: u64, error: u64);
+}
+
+machine source_origin<'stage>(
+    origin: Origin<'stage>
+) -> Stage {
+    match origin {
+        Origin::Unbound { stage } -> stage,
+        Origin::Bound { .. } -> Stage::Product
+    }
+}
+
+machine retain<'stage>(
+    inputs: @mutable Workspace,
+    slabs: @mutable PageStorage,
+    origin: Origin<'stage>
+) -> BatchResult
+    blocks? {
+    transition source_origin(origin) in Stage::Build {
+        true -> BatchResult::Refused { source_id: 1, error: 2 },
+        false -> BatchResult::Complete {}
+    }
+}
+
+machine slice_bytes<'pages>(
+    buffer: @'pages Pool
+) -> @'pages [u8] {
+    @buffer.bytes[..]
+}
+
+machine report_build_input_error(
+    source_id: u64,
+    error: u64,
+    inputs: @Workspace,
+    inputs_pool: @[u8],
+    successor_pool: @[u8],
+    product_text: @[u8]
+)
+    crashes? Trap {
+    match inputs.refused && inputs_pool.length == error && successor_pool.length > source_id && product_text.length == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine retain_build(
+    inputs: @mutable Workspace,
+    slabs: @mutable PageStorage
+) -> bool8
+    blocks?
+    crashes? Trap {
+    transition blocks? retain(inputs, slabs, Origin::Unbound { stage: Stage::Build }) {
+        BatchResult::Complete -> true,
+        BatchResult::Refused { source_id, error } -> {
+            report_build_input_error(source_id, error, inputs, slice_bytes(@slabs.product_pool), slice_bytes(@slabs.successor_pool), "");
+            false
+        }
+    }
+}
+
+machine main()
+    blocks?
+    crashes? Trap {
+    mutable inputs: Workspace = Workspace { refused: true };
+    mutable slabs: PageStorage;
+    transition blocks? retain_build(@mutable inputs, @mutable slabs) {
+        false -> {},
+        true -> {
+            crash Trap;
+        }
+    }
+}
