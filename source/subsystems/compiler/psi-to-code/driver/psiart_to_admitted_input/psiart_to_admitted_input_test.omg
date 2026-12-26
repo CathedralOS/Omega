@@ -1427,6 +1427,84 @@ public machine test_zeroed_record_fields_float_twins(
     require_ok(fields_buf[0u64].byte_offset == 0u32 && fields_buf[0u64].byte_size == 4u32);
     require_ok(fields_buf[1u64].byte_offset == 8u32 && fields_buf[1u64].byte_size == 8u32);
 
+    // Reading the local value must preserve its f32 payload without an integer extension.
+    let write_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1u64,
+        right: 3u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let saved: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        write_op,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(saved.ok && saved.next_dest == 0u64);
+    let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: f32_ty },
+        ..
+    };
+    let forwarded: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        read_op,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_F32,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(forwarded.ok && forwarded.next_dest == 1u64);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && bufs.ad_ops[0u64].left_value_id == 3u64);
+    require_ok(bufs.ad_ops[0u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_F32 && bufs.ad_ops[0u64].result_value_id == 4u64);
+
+    // An address takes precedence over the tracked value. Read just four bytes.
+    homes_buf[0u64].address = 7u64;
+    let addressed: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        read_op,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_F32,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(addressed.ok && addressed.next_dest == 1u64);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && bufs.ad_ops[0u64].left_value_id == 7u64);
+    require_ok(bufs.ad_ops[0u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_F32 && bufs.ad_ops[0u64].storage_access_bytes == 4u8);
+
     // Negative twin: unknown scalar field type fails closed.
     locals.layout.first[1u64] = 2u16;
     locals.layout.fields[2u64] = |scalar_body|::unknown_type();

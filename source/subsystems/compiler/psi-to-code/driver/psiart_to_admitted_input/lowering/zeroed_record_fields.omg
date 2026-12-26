@@ -1731,7 +1731,9 @@ machine emit_read(
     transition dest < operations.length {
         false -> FieldStep { ok: false, next_dest: dest },
         true -> {
-            let extend: bool8 = forwarded && scalar.width > 0 && scalar.width < 64;
+            // IEEE field values already carry their exact payload bits.
+            // Integer extension would give the admission stage a float result.
+            let extend: bool8 = forwarded && !|body|::is_float(scalar) && scalar.width > 0 && scalar.width < 64;
             operations[dest] = |ir|::AdmittedOpInput {
                 operation_kind: match {
                     !forwarded && result_type == |ir|::SCALAR_TYPE_BOOL -> |ir|::ADMIT_OP_CONST_BOOL,
@@ -2972,7 +2974,7 @@ machine read_address(
         && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let scratch: u64 = locals.next_register;
     transition {
-        scalar.width == 64 || |body|::is_boolean(scalar) -> access_field(operations, dest, field, 0, result, ty),
+        scalar.width == 64 || |body|::is_boolean(scalar) || |body|::is_float(scalar) -> access_field(operations, dest, field, 0, result, ty),
         scratch == 0 || scratch >= |ir|::MAX_ABSTRACT_VREGS -> FieldStep { next_dest: dest, .. },
         _ -> {
             let step: FieldStep = access_field(operations, dest, field, 0, scratch, |ir|::SCALAR_TYPE_U64);
