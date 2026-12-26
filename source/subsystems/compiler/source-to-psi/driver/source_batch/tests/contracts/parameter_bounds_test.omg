@@ -311,6 +311,94 @@ public machine test_boolean_parameter_guarantees_need_every_normal_return()
     };
 }
 
+public machine test_conditional_order_needs_the_flag_or_bound_on_every_edge()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "machine clear_slots(buffer: @mutable [u64]) {} machine step(entries: @[u8], digests: @mutable [[u8; 32]], lengths: @mutable [u64], use_index: bool8, slots: @mutable [u64], offset: u64) requires offset <= entries.length requires entries.length <= digests.length requires entries.length <= lengths.length requires !use_index || entries.length <= slots.length {} machine check(entries: @[u8], scratch_digests: @mutable [[u8; 32]], scratch_lens: @mutable [u64], use_slots: bool8, scratch_slots: @mutable [u64]) { match entries.length > 100u64 { true -> {}, false -> match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (use_slots && scratch_slots.length < entries.length) { true -> {}, false -> { match use_slots { true -> clear_slots(scratch_slots), false -> {} }; step(entries, scratch_digests, scratch_lens, use_slots, scratch_slots, 0u64); } } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: @[u8], slots: @mutable [u64]) requires flag || entries.length <= slots.length {} machine check(flag: bool8, entries: @[u8], slots: @mutable [u64], other: bool8) { transition !flag && slots.length < entries.length { true -> {}, false -> { take(flag, entries, slots); } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: @[u8], slots: @mutable [u64]) requires !flag || entries.length < slots.length {} machine check(flag: bool8, entries: @[u8], slots: @mutable [u64], other: bool8) { transition flag && slots.length <= entries.length { true -> {}, false -> { take(flag, entries, slots); } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: @[u8], slots: @mutable [u64]) requires !flag || entries.length < slots.length {} machine check(flag: bool8, entries: @[u8], slots: @mutable [u64], other: bool8) { transition flag && slots.length < entries.length { true -> {}, false -> { take(flag, entries, slots); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine clear_slots(buffer: @mutable [u64]) {} machine step(entries: @[u8], digests: @mutable [[u8; 32]], lengths: @mutable [u64], use_index: bool8, slots: @mutable [u64], offset: u64) requires offset <= entries.length requires entries.length <= digests.length requires entries.length <= lengths.length requires !use_index || entries.length <= slots.length {} machine check(entries: @[u8], scratch_digests: @mutable [[u8; 32]], scratch_lens: @mutable [u64], use_slots: bool8, scratch_slots: @mutable [u64]) { match entries.length > 100u64 { true -> {}, false -> match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (use_slots && scratch_lens.length < entries.length) { true -> {}, false -> { match use_slots { true -> clear_slots(scratch_slots), false -> {} }; step(entries, scratch_digests, scratch_lens, use_slots, scratch_slots, 0u64); } } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: @[u8], slots: @mutable [u64]) requires !flag || entries.length <= slots.length {} machine check(flag: bool8, entries: @[u8], slots: @mutable [u64], other: bool8) { transition other || !flag || slots.length >= entries.length { false -> {}, true -> { take(flag, entries, slots); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: @[u8], slots: @mutable [u64]) requires !flag || entries.length <= slots.length {} machine check(flag: bool8, entries: @[u8], slots: @mutable [u64], other: bool8) { transition flag && slots.length < entries.length { true -> {}, false -> { mutable current: bool8 = flag; current = other; take(current, entries, slots); } } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
+public machine test_conditional_order_preserves_integer_offsets()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "machine take(flag: bool8, entries: u64, slots: u64) requires !flag || entries <= slots {} machine check(flag: bool8, entries: u64, slots: u64) requires entries > 0u64, slots > 0u64, entries < 64u64, slots < 64u64 { transition entries + 1u64 <= slots { true -> { take(flag, entries, slots); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: u64, slots: u64) requires !flag || entries <= slots {} machine check(flag: bool8, entries: u64, slots: u64) requires entries > 0u64, slots > 0u64, entries < 64u64, slots < 64u64 { transition !flag || entries + 1u64 <= slots { true -> { take(flag, entries, slots); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: u64, slots: u64) requires !flag || entries <= slots {} machine check(flag: bool8, entries: u64, slots: u64) requires entries > 0u64, slots > 0u64, entries < 64u64, slots < 64u64 { transition entries <= slots + 1u64 { true -> { take(flag, entries, slots); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: u64, slots: u64) requires !flag || entries <= slots {} machine check(flag: bool8, entries: u64, slots: u64) requires entries > 0u64, slots > 0u64, entries < 64u64, slots < 64u64 { transition entries - 1u64 <= slots { true -> { take(flag, entries, slots); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "machine take(flag: bool8, entries: u64, slots: u64) requires !flag || entries <= slots {} machine check(flag: bool8, entries: u64, slots: u64) requires entries > 0u64, slots > 0u64, entries < 64u64, slots < 64u64 { transition !flag || entries <= slots + 1u64 { true -> { take(flag, entries, slots); }, false -> {} } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_sized_boolean_requirements()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
