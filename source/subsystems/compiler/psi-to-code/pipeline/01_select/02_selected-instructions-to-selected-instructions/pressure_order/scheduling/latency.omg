@@ -785,53 +785,48 @@ public machine apply_latency_schedule_block(
                     false -> scan_windows(rows, row_count, start + 1u64, budget, distance, windows_changed),
                     true -> {
                         let end: u64 = find_pure_run_end(rows, row_count, start, start + 1u64);
-                        match end > start && end <= row_count && row_count - end < row_count - start && start <= rows.length && end - start <= rows.length - start {
-                            false -> LatencyApplyOutcome { windows_changed: windows_changed, next_budget: budget },
+                        let run_len: u64 = end - start;
+                        let win_len: u64 = schedulable_prefix_len(rows, start, run_len);
+                        match win_len >= 4u64 && win_len <= LATENCY_WIDTH && win_len <= rows.length - start && window_has_multicycle_op(
+                                rows,
+                                start,
+                                win_len,
+                                0u64
+                            ) {
+                            false -> scan_windows(rows, row_count, end, budget, distance, windows_changed),
                             true -> {
-                                let run_len: u64 = end - start;
-                                let win_len: u64 = schedulable_prefix_len(rows, start, run_len);
-                                match win_len >= 4u64 && win_len <= LATENCY_WIDTH && win_len <= rows.length - start && window_has_multicycle_op(
-                                        rows,
-                                        start,
-                                        win_len,
-                                        0u64
-                                    ) {
-                                    false -> scan_windows(rows, row_count, end, budget, distance, windows_changed),
-                                    true -> {
-                                        let work: u64 = win_len * win_len;
-                                        match work > budget.remaining_visits || work > budget.remaining_checks {
-                                            true -> LatencyApplyOutcome { windows_changed: windows_changed, next_budget: budget },
+                                let work: u64 = win_len * win_len;
+                                match work > budget.remaining_visits || work > budget.remaining_checks {
+                                    true -> LatencyApplyOutcome { windows_changed: windows_changed, next_budget: budget },
+                                    false -> {
+                                        let visits_after: u64 = budget.remaining_visits - work;
+                                        let candidates_after: u64 = budget.remaining_candidates - 1u64;
+                                        mutable order: [u64; 32];
+                                        let planned: LatencyPlanOutcome = plan_latency_window(rows, start, win_len, distance, @mutable order[..]);
+                                        match planned.changed && planned.order_len <= LATENCY_WIDTH {
                                             false -> {
-                                                let visits_after: u64 = budget.remaining_visits - work;
-                                                let candidates_after: u64 = budget.remaining_candidates - 1u64;
-                                                mutable order: [u64; 32];
-                                                let planned: LatencyPlanOutcome = plan_latency_window(rows, start, win_len, distance, @mutable order[..]);
-                                                match planned.changed && planned.order_len <= LATENCY_WIDTH {
-                                                    false -> {
-                                                        let next_b: LatencyBudget = LatencyBudget {
-                                                            remaining_visits: visits_after,
-                                                            remaining_checks: budget.remaining_checks,
-                                                            remaining_candidates: candidates_after,
-                                                            remaining_commits: budget.remaining_commits
-                                                        };
-                                                        scan_windows(rows, row_count, end, next_b, distance, windows_changed)
-                                                    },
+                                                let next_b: LatencyBudget = LatencyBudget {
+                                                    remaining_visits: visits_after,
+                                                    remaining_checks: budget.remaining_checks,
+                                                    remaining_candidates: candidates_after,
+                                                    remaining_commits: budget.remaining_commits
+                                                };
+                                                scan_windows(rows, row_count, end, next_b, distance, windows_changed)
+                                            },
+                                            true -> {
+                                                let checks_after: u64 = budget.remaining_checks - work;
+                                                let is_valid: bool8 = validate_latency_order(rows, start, win_len, @order[..], planned.order_len);
+                                                let next_b: LatencyBudget = LatencyBudget {
+                                                    remaining_visits: visits_after,
+                                                    remaining_checks: checks_after,
+                                                    remaining_candidates: candidates_after,
+                                                    remaining_commits: budget.remaining_commits
+                                                };
+                                                match is_valid {
+                                                    false -> scan_windows(rows, row_count, end, next_b, distance, windows_changed),
                                                     true -> {
-                                                        let checks_after: u64 = budget.remaining_checks - work;
-                                                        let is_valid: bool8 = validate_latency_order(rows, start, win_len, @order[..], planned.order_len);
-                                                        let next_b: LatencyBudget = LatencyBudget {
-                                                            remaining_visits: visits_after,
-                                                            remaining_checks: checks_after,
-                                                            remaining_candidates: candidates_after,
-                                                            remaining_commits: budget.remaining_commits
-                                                        };
-                                                        match is_valid {
-                                                            false -> scan_windows(rows, row_count, end, next_b, distance, windows_changed),
-                                                            true -> {
-                                                                permute_window_in_place(rows, start, win_len, @order[..], 0u64, 0u64);
-                                                                scan_windows(rows, row_count, end, next_b, distance, windows_changed + 1u64)
-                                                            }
-                                                        }
+                                                        permute_window_in_place(rows, start, win_len, @order[..], 0u64, 0u64);
+                                                        scan_windows(rows, row_count, end, next_b, distance, windows_changed + 1u64)
                                                     }
                                                 }
                                             }

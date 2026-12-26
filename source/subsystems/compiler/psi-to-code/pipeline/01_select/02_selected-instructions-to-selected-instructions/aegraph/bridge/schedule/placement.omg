@@ -2161,13 +2161,8 @@ machine append_producers_loop(
                                                     let new_slot: u64 = $work_len;
                                                     ws_has_slot[producer_idx] = true;
                                                     ws_slots[producer_idx] = new_slot as u32;
-                                                    match new_slot < ws_work_order.length && new_slot < ws_actions.length {
-                                                        true -> {
-                                                            ws_work_order[new_slot] = producer_id;
-                                                            ws_actions[new_slot] = outcome.action;
-                                                        },
-                                                        false -> {}
-                                                    };
+                                                    ws_work_order[new_slot] = producer_id;
+                                                    ws_actions[new_slot] = outcome.action;
                                                     $work_len = new_slot + 1u64;
                                                     append_producers_loop(
                                                         producer_count,

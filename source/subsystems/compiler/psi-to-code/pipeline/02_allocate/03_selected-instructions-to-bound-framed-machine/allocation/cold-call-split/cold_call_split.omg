@@ -969,7 +969,7 @@ public machine peak_pressure_into(
         transition index < len {
             true -> {
                 buf[index] = 0i64;
-                zero_scratch(buf, len, index + 1u64);
+                zero_scratch(buf, len, index + 1u64)
             },
             false -> {}
         }
@@ -1099,7 +1099,7 @@ public machine peak_pressure_into(
                     },
                     false -> {}
                 };
-                compute_peaks(bcnt, doms, offsets, buf, total_len, cap, over, index + 1u64);
+                compute_peaks(bcnt, doms, offsets, buf, total_len, cap, over, index + 1u64)
             }
         }
     }
@@ -1473,7 +1473,7 @@ public machine apply_cold_call_splits_batch(
             false -> {},
             true -> {
                 shift_event(ev, index, ev[index]);
-                sort_events(ev, len, index + 1u64);
+                sort_events(ev, len, index + 1u64)
             }
         }
     }
@@ -1488,7 +1488,7 @@ public machine apply_cold_call_splits_batch(
         transition pos > 0u64 && event_before(item, ev[pos - 1u64]) {
             true -> {
                 ev[pos] = ev[pos - 1u64];
-                shift_event(ev, pos - 1u64, item);
+                shift_event(ev, pos - 1u64, item)
             },
             false -> {
                 ev[pos] = item;

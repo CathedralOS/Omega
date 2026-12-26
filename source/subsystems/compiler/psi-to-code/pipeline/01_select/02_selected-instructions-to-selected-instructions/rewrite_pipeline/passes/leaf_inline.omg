@@ -735,10 +735,7 @@ machine splice_inlined_callee(
     let inserted: u64 = clen + extra_ret;
     let block_end: u64 = bstart + blen;
     let call_pos: u64 = bstart + call_offset;
-    let tail_start: u64 = match call_pos < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-        true -> call_pos + 1u64,
-        false -> |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    };
+    let tail_start: u64 = call_pos +| 1u64;
     let overlap: bool8 = cstart < block_end && bstart < cstart + clen;
     transition overlap || inst_count > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || tail_start > inst_count || $next_vreg > LEAF_INLINE_MAX_CALLER_VREG {
         true -> false,

@@ -1263,16 +1263,9 @@ machine check_call(
     let patch: u64 = find_nth_call_patch(@bufs.image_output[image.text_file_offset..], image.text_byte_length, caller, 0u64, 0u64);
     require_ok(patch >= 1u64 && patch <= image.text_byte_length - 4u64 && patch <= LAST_REL32 && image.text_file_offset <= LAST_REL32 - patch);
     let at: u64 = image.text_file_offset + patch;
-    transition at > LAST_REL32 || at + 4u64 > bufs.image_output.length {
-        true -> {
-            crash Trap;
-        },
-        false -> {
-            let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
-            let target: u64 = (patch +% 4 +% delta) & 4294967295u64;
-            require_ok(target < image.text_byte_length);
-        }
-    }
+    let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
+    let target: u64 = (patch +% 4 +% delta) & 4294967295u64;
+    require_ok(target < image.text_byte_length);
 }
 
 machine text_has_pair(
@@ -3274,15 +3267,8 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(arm_res.image_byte_length > 0u64);
-    match arm_res.image_byte_length > 0u64 {
-        true -> {
-            // Stage 02 folds the u16 extension into ADD Xd, Xn, Wm, UXTH #0.
-            // Option 001 occupies the high three bits of the encoded shift.
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    // Stage 02 folds the u16 extension into ADD Xd, Xn, Wm, UXTH #0.
+    // Option 001 occupies the high three bits of the encoded shift.
 
     // Negative twin: signed i8 widened directly to unsigned u64 must fail closed.
     bufs.publish_input.ops[2].result.scalar_type = u64_ty;

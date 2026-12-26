@@ -342,7 +342,7 @@ public machine match_consecutive_byte_reads(
                 },
             true -> {
                 let half_length: u64 = remaining_length / 2u64;
-                transition half_length < remaining_length && half_length < sorted_block_reads.length - low_index {
+                transition half_length < remaining_length && half_length <= 18446744073709551615u64 - low_index {
                     false -> ReadLookup {
                             found: false,
                             operation_id: 0u32,
