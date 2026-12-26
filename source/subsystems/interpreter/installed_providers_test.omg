@@ -150,9 +150,9 @@ public machine test_install_joins_the_selected_target_schema_and_body(
     |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @boundaries[..], @implementations[..], @mutable bodies[..]));
 }
 
-// A binary IEEE declaration is self-contained. It needs no provider candidate.
+// A checked IEEE declaration is self-contained. It needs no provider candidate.
 // Exercise the same schema join for valid calls and for inadmissible twins.
-machine test_install_binary_numeric_boundary(
+machine test_install_numeric_boundary(
     bufs: @mutable |fixtures|::EngineTestBufs
 )
     satisfies InstalledProviderTests::run
@@ -195,6 +195,35 @@ machine test_install_binary_numeric_boundary(
     row.has_attachment = false;
     row.execution.tag = |execution|::PROVIDER;
     |fixtures|::require_ok(!accepts(@bytes[..], row, bufs));
+
+    // Negation has one operand. Check the schema even for an unused slot.
+    row.execution.tag = |execution|::NUMERIC_PRIMITIVE;
+    row.parameter_count = 1;
+    row.scalar_parameter_count = 1;
+    row.result_start = 30;
+    mutable unary: [u8; 33] = [
+        3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 2, 1, 3, 2
+    ];
+    |fixtures|::require_ok(accepts(@unary[..], row, bufs));
+    row.has_crash_routes = true;
+    |fixtures|::require_ok(!accepts(@unary[..], row, bufs));
+    row.has_crash_routes = false;
+    unary[29] = 1;
+    |fixtures|::require_ok(!accepts(@unary[..], row, bufs));
+    unary[29] = 2;
+    unary[24] = 2;
+    |fixtures|::require_ok(!accepts(@unary[..], row, bufs));
+
+    // A fused multiply-add also checks its third operand.
+    row.parameter_count = 3;
+    row.scalar_parameter_count = 3;
+    row.result_start = 34;
+    mutable ternary: [u8; 37] = [
+        0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 3, 2, 3, 2, 3, 2, 1, 3, 2
+    ];
+    |fixtures|::require_ok(accepts(@ternary[..], row, bufs));
+    ternary[33] = 1;
+    |fixtures|::require_ok(!accepts(@ternary[..], row, bufs));
 
     machine accepts(
         bytes: @[u8],

@@ -62,7 +62,7 @@ machine bind(
             // A primitive has a checked signature but no callee machine.
             match |numeric|::bind(semantic, @boundary_machines[index]) {
                 |numeric|::Binding::Invalid -> false,
-                |numeric|::Binding::Binary { realization as _ } -> {
+                |numeric|::Binding::Bound { realization as _ } -> {
                     bodies[index] = 0;
                     bind(semantic, target, tables, boundary_machines, machine_rows, counts, bodies, index + 1)
                 }
