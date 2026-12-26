@@ -17,6 +17,7 @@ use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 use {psi_wire_call_operations}/call_operations.omg as call_ops;
 use publication/canonical_publish.omg as canon;
 use publication/machines/encoding/operand_paths.omg;
+use publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
 
 public const OP_PORT_WRITE: u8 = 36u8;
 public const OP_NEAREST_IEEE_FLOAT_FMA: u8 = 45u8;
@@ -55,6 +56,7 @@ public machine is_extended_struct_op_tag(
         || op_tag == OP_BYTE_SEQUENCE_STORE || op_tag == |bwire|::OP_SCALAR_REPR_VIEW_PLAIN || op_tag == |bwire|::OP_SCALAR_REPR_VIEW_LANDING
         || op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE || op_tag == OP_ATOMIC_FENCE || op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE
         || op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED || op_tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED || op_tag == |bwire|::OP_CPU_SUPPORTS
+        || |packed_desc|::is_packed_or_descriptor_op_tag(op_tag)
 }
 
 machine map_atomic_error(
@@ -735,6 +737,11 @@ public machine validate_extended_struct_op(
                 0u64
             )) && |operand_paths|::materialize_operand_path(input, sop.first_a as u64, sop.count_a as u64, false, @mutable op_path)
         },
+        |packed_desc|::is_packed_or_descriptor_op_tag(op_tag) ->
+            match input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS {
+                true -> |packed_desc|::validate_packed_or_descriptor_struct_op(input, sop),
+                false -> false
+            },
         _ -> false
     }
 }
@@ -750,6 +757,11 @@ public machine encode_struct_op_extended(
     transition {
         op_tag == |atomic_wire|::OP_ATOMIC_ACCESS || op_tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED -> encode_atomic_struct_op(input, out, writer, sop),
         op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE || op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED -> encode_register_struct_op(out, writer, sop),
+        |packed_desc|::is_packed_or_descriptor_op_tag(op_tag) ->
+            match input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS {
+                true -> |packed_desc|::encode_packed_or_descriptor_struct_op(input, out, writer, sop),
+                false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+            },
         byte_seq_field_trailing_count(op_tag) != 0u64 -> encode_byte_seq_field_op(input, out, writer, sop),
         _ -> encode_simple_extended_op(out, writer, sop)
     }

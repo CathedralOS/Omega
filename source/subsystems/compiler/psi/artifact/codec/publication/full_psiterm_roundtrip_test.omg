@@ -1,0 +1,700 @@
+// End-to-end canonical `PSITERM\0` semantic-module round-trip test combining
+// operations (#28723 + PSI-03 Slice A-2), prelude (#28700), middle slots 1-17
+// (#28708 + #28735), and access/tail sections (#28680/#28689) through
+// `encode_semantic_module_with_all_extensions` and `{psi_artifact_wire}` decoding.
+
+use codec_test.omg as fixture;
+use {wire}/codec_bytes.omg;
+use {wire}/cpu_feature_tags.omg as cpu_tags;
+use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
+use {psi_wire_block_wire}/block_wire.omg as bwire;
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as call_cat;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/body_fields.omg as mb_fields;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/operation_kinds.omg as op_decode;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as cat_root;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_wire_module_wire}/module_wire.omg as mod_wire;
+use publication/canonical_publish.omg as canon;
+use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+use publication/sections/tables/semantic_extension_tables_mid_contracts.omg as mid_con;
+use publication/sections/tables/semantic_extension_tables_prelude.omg as pre;
+use publication/sections/tables/semantic_sections.omg as sem_sec;
+
+public trait FullPsitermRoundtripTests {
+    machine run(
+        buffers: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill(@mutable out[..], seed, 0u64);
+    out
+
+    machine fill(
+        dst: @mutable [u8],
+        seed: u8,
+        index: u64
+    )
+        requires dst.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
+            true -> {},
+            false -> {
+                dst[index] = seed;
+                fill(dst, seed, index + 1u64)
+            }
+        }
+    }
+}
+
+machine write_zero_slots(
+    out: @mutable [u8],
+    slot_count: u64
+) -> u64 {
+    loop_write(out, 0u64, slot_count)
+
+    machine loop_write(
+        out: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> offset,
+            false -> {
+                let res: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, 0u32);
+                transition res.code != |ext|::EXT_OK {
+                    true -> 0u64,
+                    false -> loop_write(out, res.next_pos, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_minimal_module_input(
+    buffers: @mutable |fixture|::PublishTestBufs
+) -> bool8 {
+    |canon|::reset_publish_input(@mutable buffers.input);
+    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let main_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "main");
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 7u64,
+        ..
+    };
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: make_digest(34u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 4u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]);
+    pub_res.ok && pub_res.written > 0u64
+}
+
+machine make_empty_contract_body(
+    empty_u32: |ext|::ExtensionByteSpan
+) -> |mid_con|::DeclarationContractBody {
+    let scalar_u32: |decl_places|::ScalarTypeWire = |decl_places|::ScalarTypeWire {
+        tag: |decl_places|::SCALAR_INTEGER,
+        sub_tag: |decl_places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    };
+    |mid_con|::DeclarationContractBody {
+        has_declaration: false,
+        declaration_raw: empty_u32,
+        has_selected_application: false,
+        selected_application_raw: empty_u32,
+        parameters_raw: empty_u32,
+        parameter_order_raw: empty_u32,
+        structural_parameters_raw: empty_u32,
+        result_tag: |call_cat|::MACHINE_RESULT_SCALAR,
+        result_scalar_id: 42u64,
+        result_scalar: scalar_u32,
+        result_scalar_qualifications: 0u64,
+        result_structural_place_id: 0u64,
+        result_structural_type_id: 0u64,
+        result_structural_multiplicity: 1u8,
+        result_structural_qualifications_raw: empty_u32,
+        result_structural_projected_raw: empty_u32,
+        result_structural_sources_raw: empty_u32,
+        has_result_lifetimes: false,
+        result_lifetimes_raw: empty_u32,
+        entry_claims_raw: empty_u32,
+        has_declared_service_reach: false,
+        declared_service_reach_start: 0u64,
+        declared_service_reach_len: 0u64,
+        has_declared_synchronous_entries: false,
+        declared_sync_start: 0u64,
+        declared_sync_len: 0u64,
+        has_declared_crash_routes: false,
+        declared_crash_routes_raw: empty_u32,
+        has_declared_suspension: false,
+        declared_suspension: false,
+        has_declared_blocking: false,
+        declared_blocking: false,
+        declared_must_suspend: false,
+        declared_must_block: false,
+        declared_must_crash: false,
+        published_may_suspend: false,
+        published_may_block: false,
+        has_closed_reach_application: false,
+        closed_reach_application_raw: empty_u32,
+        published_service_ceiling_start: 0u64,
+        published_service_ceiling_len: 0u64,
+        published_sync_start: 0u64,
+        published_sync_len: 0u64,
+        has_published_writes: false,
+        published_writes_raw: empty_u32,
+        termination_tag: |call_cat|::TERMINATION_TERMINATES,
+        content_entry_claims_raw: empty_u32,
+        crash_routes_raw: empty_u32,
+        erased_scalar_formals_raw: empty_u32,
+        erased_proof_formals_raw: empty_u32,
+        membership_requires_raw: empty_u32,
+        membership_ensures_raw: empty_u32,
+        termination_premises_raw: empty_u32,
+        requires_raw: empty_u32,
+        source_checked_requires_raw: empty_u32,
+        ensures_raw: empty_u32,
+        outcome_specific_ensures_raw: empty_u32
+    }
+}
+
+machine encode_and_decode_op(
+    input: @|canon|::CanonicalPublishInput,
+    out: @mutable [u8],
+    writer: @mutable |decl_wire|::WireWriter,
+    sop: |canon|::PublishedStructOp
+) -> bool8 {
+    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS {
+        false -> false,
+        true -> {
+            let start: u64 = writer.offset;
+            let st: u8 = |ext_enc|::encode_struct_op_extended(input, out, writer, sop);
+            let end: u64 = writer.offset;
+            transition st == |decl_err|::CODEC_OK && end > start && end <= out.length {
+                false -> false,
+                true -> {
+                    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: start };
+                    mutable selected: |cat_root|::DescriptorSpan = |cat_root|::DescriptorSpan { .. };
+                    mutable edges: [u64; 1];
+                    let formals: [|call_cat|::CallableContractRow; 0] = [];
+                    let descriptors: [|call_cat|::MachineDescriptorRow; 0] = [];
+                    mutable values: [|evidence|::ValueSlot; 0] = [];
+                    let keys: [|prefix|::IdentitySlot; 0] = [];
+                    mutable sites: |evidence|::SiteMatches = |evidence|::SiteMatches { .. };
+                    mutable goals: [|evidence|::GoalLink; 0] = [];
+                    let result: |mb_fields|::OperationResult = |mb_fields|::OperationResult { .. };
+                    let dec_st: u8 = |op_decode|::decode_operation_kind(
+                        @mutable reader,
+                        @out[..end],
+                        @mutable selected,
+                        @mutable edges[..],
+                        |cat_root|::CallableScope::Detached,
+                        @formals[..],
+                        @descriptors[..],
+                        @mutable values[..],
+                        @keys[..],
+                        @mutable sites,
+                        1u64,
+                        @mutable goals[..],
+                        result
+                    );
+                    dec_st == |decl_err|::CODEC_OK && reader.offset == end
+                }
+            }
+        }
+    }
+}
+
+public machine test_full_psiterm_with_all_extensions_round_trip(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies FullPsitermRoundtripTests::run
+    crashes? Trap {
+    require_ok(build_minimal_module_input(buffers));
+
+    // Prelude pre-bytes: 18 empty list slots (72B).
+    mutable prelude_pre: [u8; 72];
+    require_ok(write_zero_slots(@mutable prelude_pre[..], 18u64) == 72u64);
+
+    // Folded constants + scalar applications (5 list slots + folded target flag/bytes).
+    let target_text: [u8; 12] = "linux_x86_64";
+    let empty_deps: [|pre|::FoldedDependencyEntry; 0] = [];
+    mutable folded_and_apps: [u8; 64];
+    let fc_res: |ext|::ExtensionWriteStatus = |pre|::encode_folded_constants_section(
+        @mutable folded_and_apps[..],
+        0u64,
+        true,
+        |ext|::ExtensionByteSpan { start: 0u64, len: 12u64 },
+        @empty_deps[..],
+        @target_text[..]
+    );
+    require_ok(fc_res.code == |ext|::EXT_OK);
+    let empty_decls: [|pre|::ScalarApplicationDeclEntry; 0] = [];
+    let empty_ranges: [|pre|::RangeConditionEntry; 0] = [];
+    let empty_steps: [|pre|::BoundStepEntry; 0] = [];
+    let empty_preds: [|pre|::PredicateConditionEntry; 0] = [];
+    let empty_pnodes: [|pre|::PredicateNodeEntry; 0] = [];
+    mutable empty_scratch: [bool8; 0] = [];
+    let empty_comps: [|pre|::CompletionConditionEntry; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_u8: [u8; 0] = [];
+    let apps_res: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+        @mutable folded_and_apps[..],
+        fc_res.next_pos,
+        @empty_decls[..],
+        @empty_ranges[..],
+        @empty_steps[..],
+        @empty_preds[..],
+        @empty_pnodes[..],
+        @mutable empty_scratch[..],
+        @empty_comps[..],
+        @empty_u64[..],
+        @empty_u8[..]
+    );
+    require_ok(apps_res.code == |ext|::EXT_OK);
+    let folded_len: u64 = apps_res.next_pos;
+    require_ok(folded_len <= folded_and_apps.length);
+
+    // Middle slots 1-11 (44B).
+    mutable mid_eleven: [u8; 44];
+    require_ok(write_zero_slots(@mutable mid_eleven[..], 11u64) == 44u64);
+
+    // Middle slots 12-17: slots 12-16 empty (20B) + real slot-17 declaration contract (#28735).
+    mutable empty_pool: [u8; 4];
+    let empty_u32: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 4u64 };
+    let body: |mid_con|::DeclarationContractBody = make_empty_contract_body(empty_u32);
+    mutable body_buf: [u8; 256];
+    let body_res: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contract_body(@mutable body_buf[..], 0u64, @body, @empty_u64[..], @empty_pool[..]);
+    require_ok(body_res.code == |ext|::EXT_OK && body_res.next_pos > 0u64 && body_res.next_pos <= body_buf.length);
+    let contract_entries: [|mid_con|::DeclarationContractEntry; 1] = [|mid_con|::DeclarationContractEntry { contract_id: 10u64, body_bytes: |ext|::ExtensionByteSpan { start: 0u64, len: body_res.next_pos } }];
+    mutable mid_tail_six: [u8; 512];
+    require_ok(write_zero_slots(@mutable mid_tail_six[..], 5u64) == 20u64);
+    let con_res: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contracts_section(
+        @mutable mid_tail_six[..],
+        20u64,
+        @contract_entries[..],
+        @body_buf[..body_res.next_pos]
+    );
+    require_ok(con_res.code == |ext|::EXT_OK);
+    let mid_tail_len: u64 = con_res.next_pos;
+    require_ok(mid_tail_len <= mid_tail_six.length);
+
+    // Access / qualification / calling / exports_opaque / tail extension sections (#28680/#28689).
+    mutable qual_changes: [u8; 4];
+    require_ok(write_zero_slots(@mutable qual_changes[..], 1u64) == 4u64);
+    mutable access_four: [u8; 16];
+    require_ok(write_zero_slots(@mutable access_four[..], 4u64) == 16u64);
+    mutable calling_sigs: [u8; 4];
+    require_ok(write_zero_slots(@mutable calling_sigs[..], 1u64) == 4u64);
+    mutable exports_opaque: [u8; 8];
+    require_ok(write_zero_slots(@mutable exports_opaque[..], 2u64) == 8u64);
+
+    // Tail 9 slots: real package schema + assembly linear disposal row.
+    let schemas: [|ext|::PackageSchemaRow; 1] = [|ext|::PackageSchemaRow { record_id: 10u64, witness_start: 0u64, witness_len: 1u64 }];
+    let witnesses: [u64; 1] = [9u64];
+    let disposals: [|mod_wire|::AssemblyLinearDisposalRow; 1] = [|mod_wire|::AssemblyLinearDisposalRow { machine_id: 1u64, parameter_id: 3u64 }];
+    let unsupported_zero: |ext|::SemanticUnsupportedCounts = |ext|::SemanticUnsupportedCounts { .. };
+    mutable tail_nine: [u8; 128];
+    let tail_res: |ext|::ExtensionWriteStatus = |ext|::write_tail_extension_sections(
+        @mutable tail_nine[..],
+        0u64,
+        unsupported_zero,
+        @schemas[..],
+        @witnesses[..],
+        @disposals[..]
+    );
+    require_ok(tail_res.code == |ext|::EXT_OK);
+    let tail_len: u64 = tail_res.next_pos;
+    require_ok(tail_len <= tail_nine.length);
+
+    // Encode complete canonical PSITERM\0 semantic module.
+    let encoded: |codec_bytes|::WriteResult = |sem_sec|::encode_semantic_module_with_all_extensions(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..],
+        unsupported_zero,
+        @prelude_pre[..],
+        @folded_and_apps[..folded_len],
+        @mid_eleven[..],
+        @mid_tail_six[..mid_tail_len],
+        @qual_changes[..],
+        @access_four[..],
+        @calling_sigs[..],
+        @exports_opaque[..],
+        @tail_nine[..tail_len]
+    );
+    require_ok(encoded.ok && encoded.next_pos > 0u64 && encoded.next_pos <= buffers.artifact.length);
+    let sem_len: u64 = encoded.next_pos;
+
+    // Full wire decode verification through `{psi_artifact_wire}`.
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: |fixture|::TestCatalogSlices;
+    let decoded: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(
+        @buffers.artifact[..sem_len],
+        @mutable buffers.scratch.identity_slots[..],
+        @mutable tables,
+        @mutable slices
+    );
+    require_ok(decoded.status == 0u8 && decoded.failed_section == |catalog|::SECTION_NONE && decoded.next == sem_len);
+    require_ok(slices.declaration_contracts[0u64].contract_id == 10u64);
+    require_ok(slices.declaration_contracts[0u64].result_tag == |call_cat|::MACHINE_RESULT_SCALAR);
+    require_ok(slices.declaration_contracts[0u64].result_scalar_id == 42u64);
+
+    // Negative twin A: truncated PSITERM\0 semantic stream fails closed.
+    mutable trunc_tables: |catalog|::ModuleCatalogTables;
+    mutable trunc_slices: |fixture|::TestCatalogSlices;
+    let trunc_dec: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(
+        @buffers.artifact[..sem_len - 1u64],
+        @mutable buffers.scratch.identity_slots[..],
+        @mutable trunc_tables,
+        @mutable trunc_slices
+    );
+    require_ok(trunc_dec.status != 0u8);
+
+    // Negative twin B: 23-byte mid_tail_six fails closed.
+    let bad_mid: |codec_bytes|::WriteResult = |sem_sec|::encode_semantic_module_with_all_extensions(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..],
+        unsupported_zero,
+        @prelude_pre[..],
+        @folded_and_apps[..folded_len],
+        @mid_eleven[..],
+        @mid_tail_six[..23u64],
+        @qual_changes[..],
+        @access_four[..],
+        @calling_sigs[..],
+        @exports_opaque[..],
+        @tail_nine[..tail_len]
+    );
+    require_ok(!bad_mid.ok);
+}
+
+public machine test_combined_extended_and_slice_a2_operation_stream(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies FullPsitermRoundtripTests::run
+    crashes? Trap {
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.struct_id_count = 2u64;
+    buffers.input.struct_ids[0] = 61u64;
+    buffers.input.struct_ids[1] = 62u64;
+    buffers.input.struct_args[0] = |canon|::PublishedStructArg {
+        place_id: 20u64,
+        access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    buffers.input.struct_args[1] = |canon|::PublishedStructArg {
+        place_id: 21u64,
+        access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    buffers.input.struct_args[2] = |canon|::PublishedStructArg {
+        place_id: 22u64,
+        access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: 0u32,
+        seg_count: 0u32
+    };
+    buffers.input.struct_arg_count = 3u64;
+
+    mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+    let out: @mutable [u8] = @mutable buffers.artifact[..];
+
+    // #28723 ops: CpuSupports (159), PortWrite (36), FMA (45), AtomicFence (119), RegisterAccess (126).
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |bwire|::OP_CPU_SUPPORTS,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: |cpu_tags|::X86_64,
+            id_a: 1u64,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |ext_enc|::OP_PORT_WRITE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: 0x20u8,
+            id_a: 3u64,
+            id_b: 0x3F8u64,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |ext_enc|::OP_NEAREST_IEEE_FLOAT_FMA,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            id_a: 1u64,
+            id_b: 2u64,
+            id_c: 3u64,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |ext_enc|::OP_ATOMIC_FENCE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: |atomic_wire|::TAG_FENCE_RECEIVE_PUBLISH,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            first_a: |call_ops|::TAG_CPU_PAUSE as u32,
+            ..
+        }
+    ));
+
+    // Slice A-2 ops: 95, 133, 134, 135, 136, 137, 154, 142, 143, 148, 149, 153, 156.
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: |packed_desc|::pack_byte_operand_tags(|packed_desc|::BYTE_OPERAND_FIELD, |packed_desc|::BYTE_OPERAND_WHOLE),
+            id_a: 10u64,
+            id_b: 11u64,
+            id_c: 12u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            first_b: 0u32,
+            count_b: 1u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: |packed_desc|::GDT_OP_STORE,
+            id_a: 7u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_ACTIVATE_TASK_REGISTER,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            id_a: 7u64,
+            id_b: 4u64,
+            id_c: 9u64,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_READ_TASK_REGISTER,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            id_a: 7u64,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: |packed_desc|::SEGMENT_RELOAD_CODE,
+            id_a: 7u64,
+            id_b: 4u64,
+            id_c: 9u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_READ_SEGMENT_SELECTOR,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: |packed_desc|::SEGMENT_REG_STACK,
+            id_a: 7u64,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_FX_STATE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: |packed_desc|::FX_STATE_SAVE,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 2u8,
+            id_a: 0x0706050403020100u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 36u8,
+            id_a: 4u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_BINARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 4u8,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_TERNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 3u8,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_FLOAT_UNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 7u8,
+            id_a: 0x1Bu64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    ));
+    require_ok(encode_and_decode_op(
+        @buffers.input,
+        out,
+        @mutable writer,
+        |canon|::PublishedStructOp {
+            op_tag: |packed_desc|::OP_PACKED_INTEGER_TERNARY,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: 6u8,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        }
+    ));
+    require_ok(writer.offset > 300u64);
+}
