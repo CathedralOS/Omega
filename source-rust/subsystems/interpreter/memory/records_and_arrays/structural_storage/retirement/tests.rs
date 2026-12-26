@@ -179,3 +179,51 @@ fn core_resident_cells_retain_structural_and_scalar_identities() {
         [(501, false)]
     );
 }
+
+#[test]
+fn final_owner_releases_a_chain_of_descriptor_loans_without_recursing() {
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::byte_sequences::binding::ByteOwnerHome;
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+
+    let mut execution =
+        TerminalExecution::start_with_program(empty_program(), &[], Default::default(), None, None)
+            .unwrap();
+    let value = |opaque_identity| TerminalStructuralValue {
+        structural_type: StructuralTypeId::new(1).unwrap(),
+        opaque_identity,
+        path: Vec::new(),
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+    };
+    let binding = PlaceId::new(1).unwrap();
+    let mut head = execution.local_structural_identities.allocate().unwrap();
+    for _ in 0..4096 {
+        let next = execution.local_structural_identities.allocate().unwrap();
+        execution
+            .structural_byte_descriptors
+            .insert(
+                place(next, &[]),
+                ByteSequenceBinding::MutableOwner {
+                    home: ByteOwnerHome::Storage(place(head, &[])),
+                    capacity: 1,
+                    referent: value(head),
+                    descriptor_home: None,
+                },
+            )
+            .unwrap();
+        head = next;
+    }
+    execution
+        .structural_values
+        .insert(binding, value(head))
+        .unwrap();
+    execution.settle_storage_transfers();
+    assert_eq!(execution.structural_byte_descriptors.len(), 4096);
+    assert_eq!(execution.storage_lifetimes.allocations.len(), 4097);
+    execution.structural_values.remove(&binding);
+    execution.settle_storage_transfers();
+    assert!(execution.structural_byte_descriptors.is_empty());
+    assert!(execution.storage_lifetimes.allocations.is_empty());
+    assert!(execution.storage_lifetimes.frames.is_empty());
+}

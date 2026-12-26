@@ -204,7 +204,6 @@ impl<'artifact> TerminalExecution<'artifact> {
             structural_primitive_entry_places: RuntimeRows::new_local(local_account.as_ref()),
             local_structural_identities,
             storage_lifetimes: Default::default(),
-            retired_descriptor_homes: Vec::new(),
             retired_storage_dirty: false,
             retired_on_block_entry: crate::SortedIdMap::new(),
             retired_structural_homes: Vec::new(),

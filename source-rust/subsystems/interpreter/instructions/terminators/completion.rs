@@ -74,23 +74,17 @@ impl TerminalExecution<'_> {
                 &action,
             )?;
             if let TerminalAffineCleanupAction::RetireHome(place) = &action {
-                let mut retired_any = false;
                 if let Some(retired) = retired {
-                    retired_any = true;
                     let origin = self
                         .reference_referents
                         .get(&crate::boundary::values::StructuralRuntimePlace::from(
                             &retired,
                         ))
                         .cloned();
-                    let descriptor_home = (&retired).into();
                     self.record_retired_structural_home(*place, retired, origin);
-                    self.queue_retired_descriptor_home(descriptor_home);
                 }
                 self.retire_home_companions(*place);
-                if retired_any || self.scalar_array_values.has_retired() {
-                    self.mark_retired_storage_dirty_if_needed();
-                }
+                self.mark_retired_storage_dirty_if_needed();
             }
         }
         if matches!(&continuation, CleanupContinuation::Return(_)) {
@@ -100,22 +94,9 @@ impl TerminalExecution<'_> {
                     claims: self.live_claims.keys().copied().collect(),
                 });
             }
-            if !self.structural_values.is_empty() || !self.linear_homes.is_empty() {
-                let retired: Vec<_> = self
-                    .structural_values
-                    .values()
-                    .chain(self.linear_homes.values())
-                    .map(Into::into)
-                    .collect();
-                self.retire_plain_locals();
-                self.structural_values.clear();
-                self.linear_homes.clear();
-                for root in retired {
-                    self.queue_retired_descriptor_home(root);
-                }
-            } else {
-                self.retire_plain_locals();
-            }
+            self.retire_plain_locals();
+            self.structural_values.clear();
+            self.linear_homes.clear();
             self.end_binding_lifetimes(Some(&continuation));
         }
         match continuation {
@@ -206,9 +187,7 @@ impl TerminalExecution<'_> {
         };
         let loan_completions = std::mem::take(&mut caller.loan_completions);
         let expected = self.restore_return_caller(caller);
-        if !self.retired_descriptor_homes.is_empty() || self.scalar_array_values.has_retired() {
-            self.retired_storage_dirty = true;
-        }
+        self.mark_retired_storage_dirty_if_needed();
         if let Err(error) = self.install_return(&mut completed, &expected, &loan_completions) {
             self.failed_return = Some(FailedReturn {
                 _completed: completed,

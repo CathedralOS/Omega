@@ -294,7 +294,6 @@ impl BlockBindings {
                 let home = crate::boundary::values::StructuralRuntimePlace::from(&previous);
                 let origin = execution.reference_referents.get(&home).cloned();
                 execution.record_retired_structural_home(*destination, previous, origin);
-                execution.queue_retired_descriptor_home(home);
             }
             execution.aggregate_argument_backings.remove(destination);
             execution.scalar_array_values.remove(destination);

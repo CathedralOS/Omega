@@ -87,7 +87,7 @@ public machine new_binding_header(
 }
 
 // Only the dense prefix belongs to the store. A retired row still owns
-// its payload and one binding cell until collection releases both.
+// its payload and one binding cell until the final borrow ends.
 data BindingScan [copy] {
     valid: bool8;
     index: u64;
@@ -298,7 +298,7 @@ data Retention [copy] {
 
 // Compact in place after validating the complete funding ledger. Only
 // rows past their final backing borrow give up the payload and row cells.
-machine collect_bindings(
+machine release_unborrowed_bindings(
     rows: @mutable [PackedBindingRow],
     retained: @[u64],
     read: u64,
@@ -315,15 +315,15 @@ machine collect_bindings(
             transition (row.live || row.cell_count >= funded || u64_slice_contains_step(retained, row.slot_id, 0u64)) {
                 true -> {
                     rows[write] = row;
-                    collect_bindings(rows, retained, read + 1u64, write + 1u64, funded)
+                    release_unborrowed_bindings(rows, retained, read + 1u64, write + 1u64, funded)
                 },
-                false -> collect_bindings(rows, retained, read + 1u64, write, funded - row.cell_count - 1u64)
+                false -> release_unborrowed_bindings(rows, retained, read + 1u64, write, funded - row.cell_count - 1u64)
             }
         }
     }
 }
 
-public machine sab_collect_retired(
+public machine sab_release_unborrowed(
     header: @mutable ScalarArrayBindingHeader,
     rows: @mutable [PackedBindingRow],
     retained_slots: @[u64]
@@ -332,7 +332,7 @@ public machine sab_collect_retired(
     transition (count > rows.length || header.live_count >= count || !binding_scan(header, @rows[..], 0u64).valid) {
         true -> 0u64,
         false -> {
-            let kept: Retention = collect_bindings(@mutable rows[0u64..count], retained_slots, 0u64, 0u64, header.live_cells);
+            let kept: Retention = release_unborrowed_bindings(@mutable rows[0u64..count], retained_slots, 0u64, 0u64, header.live_cells);
             header.row_count = kept.count;
             header.live_cells = kept.funded;
             count - kept.count

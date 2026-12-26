@@ -798,7 +798,6 @@ impl TerminalExecution<'_> {
                 entry_places
             };
         let machine = self.program.verified_machine(machine_id)?;
-        let mut retired = Vec::new();
         for &place in places.iter() {
             if self.live_affine_discard_at(place).is_some()
                 || crate::engine::custody::place_is_claimed(&self.live_claims, place)
@@ -810,21 +809,14 @@ impl TerminalExecution<'_> {
                 if local_type(machine, place).is_some() {
                     self.structural_primitive_storage.remove(&root);
                 }
-                retired.push(root);
             }
-            if let Some(home) = self.linear_homes.remove(&place) {
-                retired.push(StructuralRuntimePlace::from(&home));
-            }
+            self.linear_homes.remove(&place);
             self.aggregate_argument_backings.remove(&place);
             self.scalar_array_values.remove(&place);
             self.byte_sequence_values.remove(&place);
             self.primitive_loan_values.remove(&place);
             self.element_view_values.remove(&place);
         }
-        for root in retired {
-            self.queue_retired_descriptor_home(root);
-        }
-        self.mark_retired_storage_dirty_if_needed();
         Ok(())
     }
 

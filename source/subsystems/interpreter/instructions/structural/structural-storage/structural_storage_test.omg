@@ -1,5 +1,5 @@
 // Unit tests for interpreter structural storage, original allocation
-// resolution, and scalar array binding retirement/GC.
+// resolution, and scalar array binding retirement.
 
 use aggregate_view_regions.omg as avr;
 use runtime_structural_storage.omg as ss;
@@ -466,9 +466,9 @@ public machine test_retained_index_subsumption_and_deduplication()
         8u64,
         @first_index[..]
     ));
-    assert_true(!|rr|::retained_index_csr_should_skip_queued(@buckets[..], i2.state, |rr|::REGION_SUBTREE, 1u64, 7u64));
+    assert_true(!|rr|::retained_index_csr_is_whole_identity(@buckets[..], i2.state, 7u64));
 
-    // Insert whole identity 7 -> subsumes future subpaths/elements and marks queued subpaths skippable.
+    // Insert whole identity 7 -> subsumes future subpaths/elements.
     let i3: |rr|::RetainedInsertCsrResult = |rr|::retained_index_csr_insert(
         @mutable regions[..],
         @mutable root_pool[..],
@@ -484,8 +484,8 @@ public machine test_retained_index_subsumption_and_deduplication()
         @empty_proj[..]
     );
     assert_true(i3.status == |rr|::RETAINED_INSERTED && i3.state.region_count == 3u64);
-    assert_true(|rr|::retained_index_csr_should_skip_queued(@buckets[..], i3.state, |rr|::REGION_SUBTREE, 1u64, 7u64));
-    assert_true(!|rr|::retained_index_csr_should_skip_queued(@buckets[..], i3.state, |rr|::REGION_SUBTREE, 0u64, 7u64));
+    assert_true(|rr|::retained_index_csr_is_whole_identity(@buckets[..], i3.state, 7u64));
+    assert_true(!|rr|::retained_index_csr_is_whole_identity(@buckets[..], i3.state, 8u64));
 
     let i4: |rr|::RetainedInsertCsrResult = |rr|::retained_index_csr_insert(
         @mutable regions[..],

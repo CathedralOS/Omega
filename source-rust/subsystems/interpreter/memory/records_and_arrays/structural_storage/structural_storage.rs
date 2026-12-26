@@ -16,7 +16,7 @@ pub(crate) mod retirement;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use retirement::{StorageLoans, StorageLifetimes};
+pub(crate) use retirement::{StorageLifetimes, StorageLoans};
 
 pub(crate) trait StorageKey: Ord + Clone {
     fn identity_start(identity: u64) -> Self;
@@ -81,11 +81,7 @@ pub(crate) fn identity_cells<'a, K: StorageKey + 'a, V: 'a>(
     map: &'a impl std::borrow::Borrow<FlatOrderedMap<K, V>>,
     identity: u64,
 ) -> impl Iterator<Item = (&'a K, &'a V)> {
-    let lower = Included(K::identity_start(identity));
-    let upper = identity
-        .checked_add(1)
-        .map_or(Unbounded, |next| Excluded(K::identity_start(next)));
-    map.borrow().range((lower, upper))
+    map.borrow().range(identity_bounds(identity))
 }
 
 #[inline]
@@ -116,12 +112,7 @@ pub(crate) fn prune_rows<K: StorageKey, V>(
         return;
     }
     if root.path.is_empty() {
-        let lower = Included(K::subtree_start(root));
-        let upper = root
-            .opaque_identity
-            .checked_add(1)
-            .map_or(Unbounded, |identity| Excluded(K::identity_start(identity)));
-        map.remove_matching_in_range((lower, upper), |_, _| true);
+        map.remove_matching_in_range(identity_bounds(root.opaque_identity), |_, _| true);
         return;
     }
     let mut matching_cells = cells(map, root);
@@ -149,16 +140,11 @@ pub(crate) enum HostStructuralPayload {
     Modified, // Guest mutated a field under this home; original host identity can no longer be exported as-is.
 }
 
-fn identity_bounds(
-    identity: u64,
-) -> (
-    std::ops::Bound<StructuralRuntimePlace>,
-    std::ops::Bound<StructuralRuntimePlace>,
-) {
-    let lower = Included(StructuralRuntimePlace::identity_start(identity));
-    let upper = identity.checked_add(1).map_or(Unbounded, |next| {
-        Excluded(StructuralRuntimePlace::identity_start(next))
-    });
+fn identity_bounds<K: StorageKey>(identity: u64) -> impl std::ops::RangeBounds<K> {
+    let lower = Included(K::identity_start(identity));
+    let upper = identity
+        .checked_add(1)
+        .map_or(Unbounded, |next| Excluded(K::identity_start(next)));
     (lower, upper)
 }
 

@@ -84,8 +84,7 @@ pub struct TerminalExecution<'artifact> {
         RuntimeRows<StructuralRuntimePlace, OriginalStorageAllocation>,
     pub(crate) original_byte_cells: RuntimeRows<(u64, usize), OriginalByteCell>,
     pub(crate) reference_referents: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>,
-    pub(crate) retired_descriptor_homes: Vec<StructuralRuntimePlace>,
-    pub(crate) retired_storage_dirty: bool, // True when retired descriptor homes await collection; forces the slow step path until cleared.
+    pub(crate) retired_storage_dirty: bool, // Set when binding transfers need to be published before the next operation.
     pub(crate) retired_on_block_entry:
         crate::SortedIdMap<(MachineId, BlockId), std::sync::Arc<[PlaceId]>>,
     pub(crate) retired_structural_homes: Vec<(

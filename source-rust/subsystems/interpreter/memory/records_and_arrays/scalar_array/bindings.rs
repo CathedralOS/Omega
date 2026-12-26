@@ -1,5 +1,5 @@
 // Frame-local table of packed scalar arrays that keeps retired backings alive
-// without reallocating until reachability collection confirms no loan refers to them.
+// without reallocating until their final loan ends.
 
 use super::{PackedScalarArrayValue, TerminalScalarArrayValue};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -8,7 +8,7 @@ use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::PlaceId;
 
 struct PackedBinding {
-    live: bool, // False once removed from the frame; row stays allocated until `collect_retired` proves no loan retains it.
+    live: bool, // False once removed from the frame; row stays allocated until the final loan ends.
     value: PackedScalarArrayValue,
 }
 
@@ -104,7 +104,7 @@ impl ScalarArrayBindings {
         self.rows.get(place).is_some_and(|binding| !binding.live)
     }
 
-    pub(crate) fn collect_retired(&mut self, mut retained: impl FnMut(PlaceId) -> bool) {
+    pub(crate) fn release_unborrowed(&mut self, mut retained: impl FnMut(PlaceId) -> bool) {
         if !self.has_retired() {
             return;
         }
@@ -140,9 +140,9 @@ mod tests {
         assert!(arrays.get(&place).is_none());
         assert_eq!(arrays.backing(&place).unwrap().cells().as_ptr(), original);
         assert!(arrays.publish(place, payload()).is_err());
-        arrays.collect_retired(|retained| retained == place);
+        arrays.release_unborrowed(|retained| retained == place);
         assert!(arrays.backing(&place).is_some());
-        arrays.collect_retired(|_| false);
+        arrays.release_unborrowed(|_| false);
         assert!(arrays.backing(&place).is_none());
         arrays.publish(place, payload()).unwrap();
     }
@@ -196,7 +196,7 @@ mod tests {
             arrays.publish(place, alias).is_err(),
             "a captured home cannot be rebound"
         );
-        arrays.collect_retired(|retained| retained == place);
+        arrays.release_unborrowed(|retained| retained == place);
         assert_eq!(
             sponsor.live_storage_cells(),
             2,
@@ -209,12 +209,12 @@ mod tests {
             "the empty next frame keeps its account"
         );
         assert_eq!(sponsor.live_storage_cells(), 2);
-        saved.collect_retired(|_| false);
+        saved.release_unborrowed(|_| false);
         assert!(saved.backing(&place).is_none());
         assert_eq!(
             sponsor.live_storage_cells(),
             0,
-            "GC retires both row and payload leases"
+            "ending the final loan releases both row and payload leases"
         );
         drop(saved);
         drop(arrays);

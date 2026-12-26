@@ -69,8 +69,8 @@ impl<T> Frames<T> {
 
     // Loan sets stay attached to suspended and parked frames. Only a
     // changed slot needs to publish new bindings at the next transfer.
-    pub(crate) fn changed_slots(&mut self) -> impl Iterator<Item = usize> + '_ {
-        self.changed.drain(..)
+    pub(crate) fn take_changed_slot(&mut self) -> Option<usize> {
+        self.changed.pop_front()
     }
 
     pub(crate) fn current(&self) -> usize {

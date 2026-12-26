@@ -387,7 +387,7 @@ impl StorageLifetimes {
         self.acquire(&loans);
         let allocation = self.allocation(id);
         let previous = std::mem::replace(&mut allocation.fields, loans);
-        if allocation.ended() {
+        if allocation.owners == 0 {
             self.ended.push_back(id);
         }
         self.release(previous);
@@ -406,7 +406,7 @@ impl TerminalExecution<'_> {
 
     #[inline]
     pub(crate) fn mark_retired_storage_dirty_if_needed(&mut self) {
-        if !self.retired_descriptor_homes.is_empty() || self.scalar_array_values.has_retired() {
+        if self.scalar_array_values.has_retired() {
             self.retired_storage_dirty = true;
         }
     }
@@ -468,16 +468,6 @@ impl TerminalExecution<'_> {
         })
     }
 
-    pub(crate) fn queue_retired_descriptor_home(&mut self, root: StructuralRuntimePlace) {
-        if !self.is_permanently_retained_entry_root(&root)
-            && self.descriptor_cells_exist(&root)
-            && !self.retired_descriptor_homes.contains(&root)
-        {
-            self.retired_descriptor_homes.push(root);
-            self.retired_storage_dirty = true;
-        }
-    }
-
     pub(crate) fn end_binding_lifetimes(&mut self, continuation: Option<&CleanupContinuation>) {
         self.transfer_storage(continuation, None);
     }
@@ -531,15 +521,26 @@ impl TerminalExecution<'_> {
     }
 
     fn release_unborrowed_fields(&mut self, id: u64, allocation: &Allocation) {
-        let root = StructuralRuntimePlace::identity_start(id);
-        let next = id.checked_add(1).map_or(std::ops::Bound::Unbounded, |id| {
-            std::ops::Bound::Excluded(StructuralRuntimePlace::identity_start(id))
-        });
-        let bounds = (std::ops::Bound::Included(root), next);
         self.reference_referents
-            .remove_matching_in_range(bounds.clone(), |place, _| !allocation.covers(place, false));
+            .remove_matching_in_range(super::identity_bounds(id), |place, _| {
+                !allocation.covers(place, false)
+            });
         self.structural_element_view_fields
-            .remove_matching_in_range(bounds, |place, _| !allocation.covers(place, true));
+            .remove_matching_in_range(super::identity_bounds(id), |place, _| {
+                !allocation.covers(place, true)
+            });
+        self.structural_byte_descriptors
+            .remove_matching_in_range(super::identity_bounds(id), |place, _| {
+                !allocation.covers(place, false)
+            });
+        self.structural_byte_sequence_fields
+            .remove_matching_in_range(super::identity_bounds(id), |field, _| {
+                !allocation.borrowed.iter().any(|region| {
+                    // A byte field may be the backing of a deeper projection.
+                    region.root().path.starts_with(&field.parent.path)
+                        || region.selected_suffix(&field.parent).is_some()
+                })
+            });
     }
 
     fn transfer_storage(
@@ -584,10 +585,7 @@ impl TerminalExecution<'_> {
 
         let mut life = std::mem::take(&mut self.storage_lifetimes);
         let active = self.call_stack.current();
-        let mut changed: Vec<_> = self.call_stack.changed_slots().collect();
-        changed.sort_unstable();
-        changed.dedup();
-        for slot in changed {
+        while let Some(slot) = self.call_stack.take_changed_slot() {
             if slot == active {
                 continue;
             }
@@ -694,11 +692,6 @@ impl TerminalExecution<'_> {
             }
             life.issued = next;
         }
-        life.ended.extend(
-            self.retired_descriptor_homes
-                .drain(..)
-                .map(|home| home.opaque_identity),
-        );
         while let Some(id) = life.ended.pop_front() {
             if let Some(allocation) = life.allocations.get(&id)
                 && !allocation.ended()
@@ -719,7 +712,7 @@ impl TerminalExecution<'_> {
 
         if self.scalar_array_values.has_retired() {
             self.scalar_array_values
-                .collect_retired(|place| life.arrays.contains_key(&(active, place)));
+                .release_unborrowed(|place| life.arrays.contains_key(&(active, place)));
         }
         while let Some(slot) = life.released_arrays.pop_front() {
             if slot != active
@@ -727,7 +720,7 @@ impl TerminalExecution<'_> {
             {
                 frame
                     .scalar_array_values
-                    .collect_retired(|place| life.arrays.contains_key(&(slot, place)));
+                    .release_unborrowed(|place| life.arrays.contains_key(&(slot, place)));
             }
         }
         self.storage_lifetimes = life;

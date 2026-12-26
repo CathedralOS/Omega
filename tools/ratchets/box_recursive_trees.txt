@@ -188,5 +188,4 @@
 1 source-rust/subsystems/interpreter/instructions/execution/capabilities/capabilities.rs
 5 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
 1 source-rust/subsystems/interpreter/memory/mem_arena.rs
-3 source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/retirement.rs
 1 source-rust/subsystems/interpreter/memory/storage_access/storage_access.rs
