@@ -834,14 +834,13 @@ machine refused(
     require_true(storage.names.realization.machine == 0 && storage.names.policy_machine.length == 0 && storage.names.policy_entry.length == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
+    require_true(storage.shapes.types.ranges.length == 0u64);
     let shape_binding: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@storage.shapes.binding);
-    match storage.shapes.types.ranges.length > 0u64 && shape_binding.length > 0u64 {
+    match shape_binding.length > 0u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            require_true(|typed_pages|::page_at(@storage.shapes.types, 0u64).generation == 0 && |typed_pages|::page_at(@storage.shapes.types, 0u64).module_scope == 0
-                && |typed_pages|::page_at(@storage.shapes.types, 0u64).source_id == 0);
             require_true(shape_binding[0u64].generation == 0 && shape_binding[0u64].module_scope == 0 && storage.shapes.parsed.roots.count == 0);
         }
     };
@@ -1174,7 +1173,6 @@ machine retained_call(
     terminates by page.parsed.roots.tables.expressions.count - index {
     let nodes: @[|exprs|::ExpressionNode] = |exprs|::expr_nodes_slice(@page.parsed.roots.tables.expressions);
     let binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@page.binding);
-    let occ_syms: @[u32] = |symbols|::resolved_syntax_side_table_occurrence_symbols(table);
     transition {
         page.types.ranges.length == 0u64 || binding_slice.length == 0u64 -> false,
         index >= page.parsed.roots.tables.expressions.count || index >= nodes.length -> false,
@@ -1185,16 +1183,13 @@ machine retained_call(
                 |exprs|::ExpressionNode::Call { slot } -> |exprs|::call_at(@page.parsed.roots.tables.expressions, slot).callee.arena_index as u64,
                 _ -> 0u64
             };
-            let occ_count: u64 = binding_slice[0u64].occurrence_count;
-            let occ_start: u64 = binding_slice[0u64].occurrence_start;
-            let matches: bool8 = match head > 0 && head <= occ_count && occ_start < occ_syms.length && head <= occ_syms.length - occ_start {
-                true -> {
-                    let slot: u64 = occ_start + (head - 1);
-                    slot < occ_syms.length && occ_syms[slot] == target && |typed|::is_boolean_type(
+            let expr_syms: |resolved_pages|::SymbolSpan = binding_slice[0u64].expression_symbols;
+            let matches: bool8 = match head > 0 && head <= expr_syms.length {
+                true ->
+                    |resolved_pages|::symbol_at(table, expr_syms, head - 1) == target && |typed|::is_boolean_type(
                         @typed.pool,
                         typed_page_expr_type(@(|typed_pages|::page_at(@page.types, 0u64)), index)
-                    )
-                },
+                    ),
                 false -> false
             };
             transition matches {
@@ -1719,16 +1714,16 @@ public machine test_selected_sources_share_installed_pages(
     let linux: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     require_true(|selection|::select_entry_slot(@mutable entries, linux, false) == |selection|::SEED_OK);
     // Rust selects 28 Build files, the local body, 3 physical sources and 15 core/library closure files.
-    require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 47);
-    require_true(|selected_sources|::count(false, 28, 2, @imports, @entries) == 48);
+    require_true(|selected_sources|::count(false, 28, 1, @imports.edges[..], imports.count, @entries) == 47);
+    require_true(|selected_sources|::count(false, 28, 2, @imports.edges[..], imports.count, @entries) == 48);
     // Importing a unit already reached by the physical entry (indexing.omg) does not count it twice.
     imports.edges[0] = |authored|::Occurrence {
         target: |authored|::Target::Installed { slot: |authored|::PRELUDE_COUNT - 2 },
         ..
     };
     imports.count = 1;
-    require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 47);
-    require_true(|selected_sources|::count(true, 0, 1, @imports, @entries) == 84);
+    require_true(|selected_sources|::count(false, 28, 1, @imports.edges[..], imports.count, @entries) == 47);
+    require_true(|selected_sources|::count(true, 0, 1, @imports.edges[..], imports.count, @entries) == 84);
 }
 
 public trait PhysicalArrivalStorageTests {
