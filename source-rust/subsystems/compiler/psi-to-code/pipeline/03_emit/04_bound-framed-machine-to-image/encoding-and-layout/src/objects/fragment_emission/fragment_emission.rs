@@ -238,13 +238,12 @@ pub(super) fn emit_functions(
             None
         };
         let mut resolved_controls = if run_pgo_layout {
-            crate::pgo_layout::reorder_function_fragment_with_scratch(
+            pgo_scratch.reorder_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
                 source.target.architecture,
                 controls,
                 &pgo_profile,
-                pgo_scratch,
             )?
         } else {
             crate::pgo_layout::ResolvedControls::unchanged(controls)
@@ -275,7 +274,7 @@ pub(super) fn emit_functions(
                 abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
             });
         if run_post_alloc_peephole && !is_checked_assembly {
-            crate::post_alloc_opt::optimize_function_fragment_with_scratch(
+            scratch.optimize_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
                 source.target.architecture,
@@ -293,7 +292,6 @@ pub(super) fn emit_functions(
                     ipra_enabled: run_ipra,
                 }),
                 frame_layout,
-                scratch,
             )?;
         }
         let branch_origins = check_branches

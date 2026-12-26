@@ -23,7 +23,6 @@ use machine_code::{
     SelectedFormNormalizedForeignCallFixupKind, SelectedFormNormalizedForeignCallFixupState,
 };
 
-use register_model::ValidatedPhysicalRegisterModel;
 use target::Architecture;
 
 use crate::{
@@ -123,6 +122,49 @@ pub(crate) struct OrdinaryOrderScratch {
     blocks: Vec<OrderBlockState>,
 }
 
+pub(crate) struct OrdinaryLayoutInputs<'a> {
+    pub(crate) architecture: Architecture,
+    pub(crate) function: &'a EncodedLayoutFunction,
+    pub(crate) pre_rows: &'a InstructionRows<'a, SelectedFormEncodingRow>,
+    pub(crate) machine_rows: &'a InstructionRows<'a, selected_instructions::MachineAlternative>,
+    pub(crate) policy: SelectedFunctionLayoutPolicy,
+    pub(crate) encoded: &'a SelectedFormEncodedRowStore,
+}
+
+pub(crate) struct BranchInternTables<'a> {
+    pub(crate) effects: &'a mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
+    pub(crate) reads: &'a mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
+}
+
+struct RowResolutionContext<'a> {
+    architecture: Architecture,
+    block: &'a EncodedLayoutBlock,
+    instruction: &'a EncodedLayoutRow,
+    instruction_offset: u64,
+    block_offsets: &'a BlockTable<u64>,
+    branches: &'a BaselineBranchTargets,
+    machine: &'a selected_instructions::MachineAlternative,
+    widened: bool,
+}
+
+impl OrdinaryOrderScratch {
+    pub(crate) fn derive_order<'a>(
+        &mut self,
+        function: &'a EncodedLayoutFunction,
+        policy: SelectedFunctionLayoutPolicy,
+    ) -> Result<Vec<&'a EncodedLayoutBlock>, Error> {
+        derive_order_into(function, policy, self)
+    }
+
+    pub(crate) fn layout(
+        &mut self,
+        inputs: &OrdinaryLayoutInputs<'_>,
+        intern: &mut BranchInternTables<'_>,
+    ) -> Result<ResolvedSelectedFunctionLayout, Error> {
+        layout_into(inputs, self, intern)
+    }
+}
+
 fn intern_effects(
     branch_effects: &mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
     effects: &selected_instructions::MachineEncodedEffects,
@@ -160,11 +202,10 @@ pub(crate) fn derive_order(
     function: &EncodedLayoutFunction,
     policy: SelectedFunctionLayoutPolicy,
 ) -> Result<Vec<&EncodedLayoutBlock>, Error> {
-    let mut scratch = OrdinaryOrderScratch::default();
-    derive_order_with_scratch(function, policy, &mut scratch)
+    OrdinaryOrderScratch::default().derive_order(function, policy)
 }
 
-pub(crate) fn derive_order_with_scratch<'a>(
+fn derive_order_into<'a>(
     function: &'a EncodedLayoutFunction,
     policy: SelectedFunctionLayoutPolicy,
     scratch: &mut OrdinaryOrderScratch,
@@ -370,54 +411,20 @@ pub(crate) fn derive_order_with_scratch<'a>(
     Ok(order)
 }
 
-#[cfg(test)]
-pub(crate) fn layout(
-    architecture: Architecture,
-    function: &EncodedLayoutFunction,
-    pre_rows: &InstructionRows<SelectedFormEncodingRow>,
-    machine_rows: &InstructionRows<EncodedAlternativeRequirement>,
-    physical: &ValidatedPhysicalRegisterModel,
-    policy: SelectedFunctionLayoutPolicy,
-    encoded: &SelectedFormEncodedRowStore,
+fn layout_into(
+    inputs: &OrdinaryLayoutInputs<'_>,
+    order_scratch: &mut OrdinaryOrderScratch,
+    intern: &mut BranchInternTables<'_>,
 ) -> Result<ResolvedSelectedFunctionLayout, Error> {
-    let mut order_scratch = OrdinaryOrderScratch::default();
-    let mut branch_effects = Vec::new();
-    let mut branch_reads = Vec::new();
-    let alt_rows = InstructionRows::new(
-        machine_rows
-            .rows()
-            .iter()
-            .map(|(id, row)| (*id, &*row.alternative)),
-    )
-    .map_err(Error::DuplicateInstruction)?;
-    layout_with_scratch(
+    let OrdinaryLayoutInputs {
         architecture,
         function,
         pre_rows,
-        &alt_rows,
-        physical,
+        machine_rows,
         policy,
         encoded,
-        &mut order_scratch,
-        &mut branch_effects,
-        &mut branch_reads,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn layout_with_scratch(
-    architecture: Architecture,
-    function: &EncodedLayoutFunction,
-    pre_rows: &InstructionRows<SelectedFormEncodingRow>,
-    machine_rows: &InstructionRows<selected_instructions::MachineAlternative>,
-    physical: &ValidatedPhysicalRegisterModel,
-    policy: SelectedFunctionLayoutPolicy,
-    encoded: &SelectedFormEncodedRowStore,
-    order_scratch: &mut OrdinaryOrderScratch,
-    branch_effects: &mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
-    branch_reads: &mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
-) -> Result<ResolvedSelectedFunctionLayout, Error> {
-    let ordered = derive_order_with_scratch(function, policy, order_scratch)?;
+    } = *inputs;
+    let ordered = order_scratch.derive_order(function, policy)?;
     let layout = derive_plan(architecture, &ordered, pre_rows)?;
     let mut blocks = Vec::with_capacity(ordered.len());
     for block in ordered {
@@ -444,19 +451,19 @@ pub(crate) fn layout_with_scratch(
                 normalized_foreign_call_fixup,
                 image_address_fixup,
             ) = resolve_row(
-                architecture,
-                block,
-                instruction,
-                instruction_offset,
-                &layout.block_offsets,
-                &layout.branches,
-                machine,
+                &RowResolutionContext {
+                    architecture,
+                    block,
+                    instruction,
+                    instruction_offset,
+                    block_offsets: &layout.block_offsets,
+                    branches: &layout.branches,
+                    machine,
+                    widened: layout.widened_branches.contains(instruction.id),
+                },
                 pre,
-                physical,
-                layout.widened_branches.contains(instruction.id),
                 encoded,
-                branch_effects,
-                branch_reads,
+                intern,
             )?;
             let byte_count = u64::try_from(bytes.len()).map_err(|_| Error::OffsetOverflow)?;
             instructions.push(ResolvedSelectedFormRow {
@@ -498,21 +505,11 @@ pub(crate) fn layout_with_scratch(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_row(
-    architecture: Architecture,
-    block: &EncodedLayoutBlock,
-    instruction: &EncodedLayoutRow,
-    instruction_offset: u64,
-    block_offsets: &BlockTable<u64>,
-    branches: &BaselineBranchTargets,
-    machine: &selected_instructions::MachineAlternative,
+    context: &RowResolutionContext<'_>,
     pre: &SelectedFormEncodingRow,
-    _physical: &ValidatedPhysicalRegisterModel,
-    widened: bool,
     encoded: &SelectedFormEncodedRowStore,
-    branch_effects: &mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
-    branch_reads: &mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
+    intern: &mut BranchInternTables<'_>,
 ) -> Result<
     (
         machine_code::InstructionBytes,
@@ -523,6 +520,12 @@ fn resolve_row(
     ),
     Error,
 > {
+    let RowResolutionContext {
+        architecture,
+        instruction,
+        instruction_offset,
+        ..
+    } = *context;
     let bytes = encoded.bytes(pre.code);
     match (&pre.machine_disposition, &pre.state) {
         (SelectedFormMachineDisposition::RetainedV1, SelectedFormEncodingState::Encoded) => Ok((
@@ -581,20 +584,8 @@ fn resolve_row(
                 reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
                 alternatives,
             },
-        ) => resolve_branch(
-            architecture,
-            block,
-            instruction,
-            instruction_offset,
-            block_offsets,
-            branches,
-            machine,
-            alternatives,
-            widened,
-            branch_effects,
-            branch_reads,
-        )
-        .map(|(bytes, branch)| (bytes, branch, None, None, None)),
+        ) => resolve_branch(context, alternatives, intern)
+            .map(|(bytes, branch)| (bytes, branch, None, None, None)),
         _ => unexpected(instruction.id),
     }
 }
@@ -831,19 +822,10 @@ fn validate_callback_materializations(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_branch(
-    architecture: Architecture,
-    block: &EncodedLayoutBlock,
-    instruction: &EncodedLayoutRow,
-    instruction_offset: u64,
-    block_offsets: &BlockTable<u64>,
-    branches: &BaselineBranchTargets,
-    machine: &selected_instructions::MachineAlternative,
+    context: &RowResolutionContext<'_>,
     alternatives: &machine_code::EncodedControlAlternatives,
-    widened: bool,
-    branch_effects: &mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
-    branch_reads: &mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
+    intern: &mut BranchInternTables<'_>,
 ) -> Result<
     (
         machine_code::InstructionBytes,
@@ -851,6 +833,18 @@ fn resolve_branch(
     ),
     Error,
 > {
+    let RowResolutionContext {
+        architecture,
+        block,
+        instruction,
+        instruction_offset,
+        block_offsets,
+        branches,
+        machine,
+        widened,
+    } = *context;
+    let branch_effects = &mut *intern.effects;
+    let branch_reads = &mut *intern.reads;
     if let EncodedLayoutTerminator::Jump {
         instruction: jump,
         successor,
