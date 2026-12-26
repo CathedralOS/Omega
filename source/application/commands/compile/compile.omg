@@ -1121,6 +1121,10 @@ machine prepare_saved_snapshot_with_emission(
     }
 }
 
+const SUBJECT_END: u64 = |subject|::SUBJECT_BYTES_CAPACITY;
+const LIBRARY_END: u64 = SUBJECT_END + |bundled|::LIBRARY_BYTES_CAPACITY;
+const ARTIFACT_END: u64 = LIBRARY_END + |executable|::MAX_ARTIFACT_BYTES;
+
 machine compile_batch(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
@@ -1154,15 +1158,21 @@ machine compile_batch(
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
-                    transition |db|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
+                    // The four byte windows share the batch lifetime. Keep the
+                    // original capacities and allocate the last window only
+                    // when Psi must outlive the last target.
+                    let capacity: u64 = match request.mode in |compile|::ProjectBuildModeKind::EmitPsi {
+                        true -> ARTIFACT_END + |executable|::MAX_ARTIFACT_BYTES,
+                        false -> ARTIFACT_END
+                    };
+                    let outcome: |req_outcome|::CompilerRequestOutcome = match |db|::allocate_zeroed::<u8>(capacity) {
                         |db|::CreateOutcome::Failed -> {
-                            |frontend|::stage06_workspace_release(move stage06);
                             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
                             |req_outcome|::outcome_internal_failure()
                         },
                         |db|::CreateOutcome::Ok { buffer as sized } -> {
-                            mutable artifact_buf: |db|::DynamicBuffer<u8> = move sized;
-                            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_with_artifact(
+                            mutable storage: |db|::DynamicBuffer<u8> = move sized;
+                            let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
                                 artifact,
                                 ids,
                                 rows,
@@ -1173,95 +1183,17 @@ machine compile_batch(
                                 request,
                                 inputs,
                                 project,
+                                |db|::as_mut_slice::<u8>(@mutable storage),
                                 @mutable stage06,
                                 emission,
-                                |db|::as_mut_slice::<u8>(@mutable artifact_buf),
                                 slabs,
                                 buffers
                             );
-                            |db|::release::<u8>(move artifact_buf);
-                            |frontend|::stage06_workspace_release(move stage06);
-                            outcome
+                            |db|::release::<u8>(move storage);
+                            built
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine compile_batch_with_artifact(
-    artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
-    rows: @mutable [|output|::Directory],
-    batch: bool8,
-    result: |staged|::Preparation,
-    entry: @[u8],
-    path: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    inputs: @|capture|::Inventory,
-    project: @mutable |build|::Project,
-    workspace: @mutable |frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
-    artifact_buf: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    requires rows.length <= 15
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition request.mode in |compile|::ProjectBuildModeKind::EmitPsi {
-        false -> {
-            mutable unused_retained: [u8; 1];
-            blocks? compile_batch_with_workspaces(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                inputs,
-                project,
-                workspace,
-                emission,
-                artifact_buf,
-                @mutable unused_retained[..0],
-                slabs,
-                buffers
-            )
-        },
-        true -> {
-            transition |db|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
-                |db|::CreateOutcome::Failed -> {
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    |req_outcome|::outcome_internal_failure()
-                },
-                |db|::CreateOutcome::Ok { buffer as sized } -> {
-                    mutable retained_buf: |db|::DynamicBuffer<u8> = move sized;
-                    let outcome: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_with_workspaces(
-                        artifact,
-                        ids,
-                        rows,
-                        batch,
-                        result,
-                        entry,
-                        path,
-                        request,
-                        inputs,
-                        project,
-                        workspace,
-                        emission,
-                        artifact_buf,
-                        |db|::as_mut_slice::<u8>(@mutable retained_buf),
-                        slabs,
-                        buffers
-                    );
-                    |db|::release::<u8>(move retained_buf);
+                    };
+                    |frontend|::stage06_workspace_release(move stage06);
                     outcome
                 }
             }
@@ -1269,7 +1201,7 @@ machine compile_batch_with_artifact(
     }
 }
 
-machine compile_batch_with_workspaces(
+machine compile_batch_in_storage(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
@@ -1280,132 +1212,15 @@ machine compile_batch_with_workspaces(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    artifact_buf: @mutable [u8],
-    retained_bytes: @mutable [u8],
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
-    requires rows.length <= 15
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition |db|::allocate_zeroed::<u8>(|subject|::SUBJECT_BYTES_CAPACITY) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |req_outcome|::outcome_internal_failure()
-        },
-        |db|::CreateOutcome::Ok { buffer as sized } -> {
-            mutable subject_bytes: |db|::DynamicBuffer<u8> = move sized;
-            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_with_library_bytes(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                inputs,
-                project,
-                |db|::as_mut_slice::<u8>(@mutable subject_bytes),
-                workspace,
-                emission,
-                artifact_buf,
-                retained_bytes,
-                slabs,
-                buffers
-            );
-            |db|::release::<u8>(move subject_bytes);
-            outcome
-        }
-    }
-}
-
-machine compile_batch_with_library_bytes(
-    artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
-    rows: @mutable [|output|::Directory],
-    batch: bool8,
-    result: |staged|::Preparation,
-    entry: @[u8],
-    path: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    inputs: @|capture|::Inventory,
-    project: @mutable |build|::Project,
-    subject_bytes: @mutable [u8],
-    workspace: @mutable |frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
-    artifact_buf: @mutable [u8],
-    retained_bytes: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    requires rows.length <= 15
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition |db|::allocate_zeroed::<u8>(|bundled|::LIBRARY_BYTES_CAPACITY) {
-        |db|::CreateOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |req_outcome|::outcome_internal_failure()
-        },
-        |db|::CreateOutcome::Ok { buffer as sized } -> {
-            mutable library_bytes: |db|::DynamicBuffer<u8> = move sized;
-            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_with_subject(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                inputs,
-                project,
-                subject_bytes,
-                |db|::as_mut_slice::<u8>(@mutable library_bytes),
-                workspace,
-                emission,
-                artifact_buf,
-                retained_bytes,
-                slabs,
-                buffers
-            );
-            |db|::release::<u8>(move library_bytes);
-            outcome
-        }
-    }
-}
-
-machine compile_batch_with_subject(
-    artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
-    rows: @mutable [|output|::Directory],
-    batch: bool8,
-    result: |staged|::Preparation,
-    entry: @[u8],
-    path: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    inputs: @|capture|::Inventory,
-    project: @mutable |build|::Project,
-    subject_bytes: @mutable [u8],
-    library_bytes: @mutable [u8],
-    workspace: @mutable |frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
-    artifact_buf: @mutable [u8],
-    retained_bytes: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectStorage,
-    buffers: @mutable |build|::BuildBuffers
-) -> |req_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    requires rows.length <= 15
+    requires rows.length <= 15 && bytes.length >= ARTIFACT_END
     terminates?
     crashes? Trap
     crashes? Abort {
@@ -1433,7 +1248,7 @@ machine compile_batch_with_subject(
                                 "",
                                 |profile|::profile_target_name(rows[0].target),
                                 project,
-                                subject_bytes,
+                                @mutable bytes[..SUBJECT_END],
                                 workspace,
                                 @mutable slabs.root,
                                 buffers
@@ -1467,12 +1282,12 @@ machine compile_batch_with_subject(
         request,
         inputs,
         project,
-        subject_bytes,
-        library_bytes,
+        @mutable bytes[..SUBJECT_END],
+        @mutable bytes[SUBJECT_END..LIBRARY_END],
         workspace,
         emission,
-        artifact_buf,
-        retained_bytes,
+        @mutable bytes[LIBRARY_END..ARTIFACT_END],
+        @mutable bytes[ARTIFACT_END..],
         slabs,
         buffers,
         @mutable failed[..],
@@ -1493,7 +1308,7 @@ machine compile_batch_with_subject(
     transition {
         count > 0 -> |req_outcome|::outcome_reject(),
         request.mode in |compile|::ProjectBuildModeKind::EmitPsi ->
-            match blocks? |build|::save_portable(project, @retained_bytes[..], @rows[..], request.psi) {
+            match blocks? |build|::save_portable(project, @bytes[ARTIFACT_END..], @rows[..], request.psi) {
                 true -> |req_outcome|::outcome_complete(),
                 false -> |req_outcome|::outcome_reject()
             },
