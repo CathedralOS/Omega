@@ -16,7 +16,7 @@ use native_compiler::wasm::codec::{
 };
 use native_compiler::wasm::lower::activation::{
     LEASE_PTR_OFFSET, OUTCOME_PARKED, OUTCOME_RETURNED, REPLY_SLOT_OFFSET, STATE_DONE,
-    STATE_INITIAL, emit_establish_activation_claim, emit_fixed_activation_call,
+    STATE_INITIAL, SliceLocals, emit_establish_activation_claim, emit_fixed_activation_call,
     emit_merge_activation_claim, emit_split_activation_claim,
 };
 use native_compiler::wasm::lower::scalar::{
@@ -931,8 +931,21 @@ fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmti
     emit_establish_activation_claim(0, 128, 1, 2, 3, false, &mut act_body);
     // Split 64 at 32
     act_body.extend([Instruction::I32Const(32), Instruction::LocalSet(12)]);
-    emit_split_activation_claim(1, 2, 12, 4, 5, 6, 7, false, &mut act_body);
-    emit_merge_activation_claim(4, 5, 6, 7, 8, 9, false, &mut act_body);
+    emit_split_activation_claim(
+        SliceLocals { ptr: 1, len: 2 },
+        12,
+        SliceLocals { ptr: 4, len: 5 },
+        SliceLocals { ptr: 6, len: 7 },
+        false,
+        &mut act_body,
+    );
+    emit_merge_activation_claim(
+        SliceLocals { ptr: 4, len: 5 },
+        SliceLocals { ptr: 6, len: 7 },
+        SliceLocals { ptr: 8, len: 9 },
+        false,
+        &mut act_body,
+    );
     // Prepare state buffer at (8, 9)
     let dummy_call = |action: FixedActivationAction| FixedActivationCall {
         boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
