@@ -15,7 +15,7 @@ use crate::descriptor_lifetimes::{
 };
 use crate::descriptor_results::{
     DescriptorAnalysis, DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin,
-    FlatIdMap, FlatIdSet,
+    FlatIdMap, FlatIdSet, FlatIdSlices,
 };
 use crate::descriptors::row_source::DescriptorRowSource;
 use crate::module_analyses::DescriptorRows;
@@ -480,7 +480,10 @@ fn mix_invocation_owner(owner: crate::descriptor_results::DescriptorInvocationOw
 
 enum SeenInvocationOwners {
     Empty,
-    Small(Vec<crate::descriptor_results::DescriptorInvocationOwner>),
+    Small {
+        len: u8,
+        items: [Option<crate::descriptor_results::DescriptorInvocationOwner>; 8],
+    },
     Open(Vec<Option<crate::descriptor_results::DescriptorInvocationOwner>>),
 }
 
@@ -489,7 +492,10 @@ impl SeenInvocationOwners {
         if call_count <= 1 {
             Self::Empty
         } else if call_count <= 8 {
-            Self::Small(Vec::with_capacity(call_count))
+            Self::Small {
+                len: 0,
+                items: [None; 8],
+            }
         } else {
             let slot_count = (call_count * 2).next_power_of_two();
             Self::Open(vec![None; slot_count])
@@ -499,11 +505,13 @@ impl SeenInvocationOwners {
     fn insert(&mut self, owner: crate::descriptor_results::DescriptorInvocationOwner) -> bool {
         match self {
             Self::Empty => true,
-            Self::Small(seen) => {
-                if seen.contains(&owner) {
+            Self::Small { len, items } => {
+                let count = usize::from(*len);
+                if items[..count].contains(&Some(owner)) {
                     return false;
                 }
-                seen.push(owner);
+                items[count] = Some(owner);
+                *len += 1;
                 true
             }
             Self::Open(slots) => {
@@ -530,7 +538,7 @@ impl SeenInvocationOwners {
 /// parameters. Only called on the cyclic-ancestry error path.
 fn cyclic_birth_operation(
     machine: &terminal_psi::TerminalMachine,
-    retained_inputs: &[(DescriptorPosition, Vec<(DescriptorLocation, usize)>)],
+    retained_inputs: &FlatIdSlices<DescriptorPosition, (DescriptorLocation, usize)>,
     selected: &[(DescriptorLocation, Option<Candidate>)],
 ) -> Option<OperationId> {
     let is_selected = |target: &DescriptorLocation| {
@@ -559,7 +567,7 @@ fn cyclic_birth_operation(
     };
     retained_inputs
         .iter()
-        .find_map(|&(birth, ref inputs)| {
+        .find_map(|(&birth, inputs)| {
             inputs
                 .iter()
                 .any(|(parent, _)| is_selected(parent))
@@ -569,7 +577,7 @@ fn cyclic_birth_operation(
         .or_else(|| {
             retained_inputs
                 .iter()
-                .find_map(|&(birth, _)| operation_at(machine, birth))
+                .find_map(|(&birth, _)| operation_at(machine, birth))
         })
 }
 
@@ -656,26 +664,15 @@ struct BlockVisit {
 }
 
 struct MachineCandidatesScratch {
-    raw_dead_by_pos: Vec<(u32, DescriptorLocation)>,
+    dead_locations: Vec<(DescriptorPosition, DescriptorLocation)>,
     dead_or_dep: arena::EpochMarks,
-    overflow_dead: Vec<(DescriptorPosition, DescriptorLocation)>,
     live: PositionMap<Vec<DescriptorLocation>>,
     dependencies: PositionMap<Vec<(DescriptorLocation, DescriptorLocation)>>,
     lifetimes: Vec<crate::descriptor_lifetimes::DescriptorLifetime>,
-    shared_windows: Vec<(DescriptorPosition, DescriptorLocation, usize)>,
     compact_lifetimes: Vec<CompactLifetime>,
-    retained_inputs: Vec<(DescriptorPosition, Vec<(DescriptorLocation, usize)>)>,
-    deferred_live_retained: Vec<
-        Vec<(
-            DescriptorPosition,
-            crate::descriptor_results::FlatIdSet<DescriptorLocation>,
-        )>,
-    >,
-    overflow_dead_grouped: FlatLocationMap,
-    dead_entries: Vec<(DescriptorPosition, Vec<DescriptorLocation>)>,
+    retained_inputs: FlatIdSlices<DescriptorPosition, (DescriptorLocation, usize)>,
     selected: Vec<(DescriptorLocation, Option<Candidate>)>,
-    retained_by_pos: Vec<u32>,
-    retained_overflow: arena::FlatFnvMap<(u64, u64), u32>,
+    retained_by_pos: PositionMap<u32>,
     matched_child: arena::EpochMarks,
     live_parents: LiveParents,
     release_order: ReleaseOrder,
@@ -684,21 +681,15 @@ struct MachineCandidatesScratch {
 impl Default for MachineCandidatesScratch {
     fn default() -> Self {
         Self {
-            raw_dead_by_pos: Vec::new(),
+            dead_locations: Vec::new(),
             dead_or_dep: arena::EpochMarks::new(0),
-            overflow_dead: Vec::new(),
             live: PositionMap::default(),
             dependencies: PositionMap::default(),
             lifetimes: Vec::new(),
-            shared_windows: Vec::new(),
             compact_lifetimes: Vec::new(),
-            retained_inputs: Vec::new(),
-            deferred_live_retained: Vec::new(),
-            overflow_dead_grouped: FlatLocationMap::default(),
-            dead_entries: Vec::new(),
+            retained_inputs: FlatIdSlices::new(),
             selected: Vec::new(),
-            retained_by_pos: Vec::new(),
-            retained_overflow: arena::FlatFnvMap::new(),
+            retained_by_pos: PositionMap::default(),
             matched_child: arena::EpochMarks::new(0),
             live_parents: LiveParents::default(),
             release_order: ReleaseOrder::default(),
@@ -709,20 +700,14 @@ impl Default for MachineCandidatesScratch {
 impl MachineCandidatesScratch {
     #[inline]
     fn reset(&mut self, pos_count: usize) {
-        self.raw_dead_by_pos.clear();
+        self.dead_locations.clear();
         self.dead_or_dep.clear_and_resize(pos_count);
-        self.overflow_dead.clear();
         self.live.reset(pos_count);
         self.dependencies.reset(pos_count);
         self.lifetimes.clear();
-        self.shared_windows.clear();
         self.compact_lifetimes.clear();
         self.retained_inputs.clear();
-        self.deferred_live_retained.clear();
-        self.overflow_dead_grouped.clear();
-        self.dead_entries.clear();
         self.selected.clear();
-        self.retained_overflow.clear();
     }
 }
 
@@ -834,21 +819,29 @@ impl ReleaseOrder {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ResolvedSegmentEntry {
+    hash: u64,
+    key_start: u32,
+    key_len: u32,
+    value_start: u32,
+    value_len: u32,
+}
+
 /// Inline-first open-addressed lookup table mapping descriptor segment
 /// sequences to their resolved structural segment sequences per root type.
 #[derive(Default)]
 struct ResolvedSegmentTable {
-    entries: Vec<(
-        u64,
-        Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
-        Option<Vec<terminal_psi::StructuralPathSegment>>,
-    )>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<ResolvedSegmentEntry>,
+    key_segments: Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
+    value_segments: Vec<terminal_psi::StructuralPathSegment>,
+    slots: Vec<u32>,
 }
 
 impl ResolvedSegmentTable {
     const INLINE_LIMIT: usize = 16;
     const EMPTY_SLOT: u32 = u32::MAX;
+    const NONE_VALUE: u32 = u32::MAX;
 
     fn encode_slot(entry_index: usize) -> u32 {
         u32::try_from(entry_index)
@@ -862,120 +855,126 @@ impl ResolvedSegmentTable {
         arena::BuildIndexHasher.hash_one(segments)
     }
 
+    #[inline]
+    fn key_of(
+        &self,
+        entry: ResolvedSegmentEntry,
+    ) -> &[crate::descriptor_lifetimes::DescriptorPathSegment] {
+        let start = entry.key_start as usize;
+        &self.key_segments[start..start + entry.key_len as usize]
+    }
+
+    #[inline]
+    fn value_of(
+        &self,
+        entry: ResolvedSegmentEntry,
+    ) -> Option<&[terminal_psi::StructuralPathSegment]> {
+        if entry.value_start == Self::NONE_VALUE {
+            None
+        } else {
+            let start = entry.value_start as usize;
+            Some(&self.value_segments[start..start + entry.value_len as usize])
+        }
+    }
+
     fn get_or_try_insert_with<E>(
         &mut self,
         segments: &[crate::descriptor_lifetimes::DescriptorPathSegment],
         build: impl FnOnce() -> Result<Option<Vec<terminal_psi::StructuralPathSegment>>, E>,
     ) -> Result<Option<&[terminal_psi::StructuralPathSegment]>, E> {
         let hash = Self::hash_segments(segments);
-        if let Some(slots) = &self.slots {
-            let mask = slots.len() - 1;
+        if !self.slots.is_empty() {
+            let mask = self.slots.len() - 1;
             let mut slot_position = (hash as usize) & mask;
-            while slots[slot_position] != Self::EMPTY_SLOT {
-                let entry_index = slots[slot_position] as usize;
-                let (entry_hash, entry_segments, _) = &self.entries[entry_index];
-                if *entry_hash == hash && entry_segments.as_slice() == segments {
-                    return Ok(self.entries[entry_index].2.as_deref());
+            while self.slots[slot_position] != Self::EMPTY_SLOT {
+                let entry = self.entries[self.slots[slot_position] as usize];
+                if entry.hash == hash && self.key_of(entry) == segments {
+                    return Ok(self.value_of(entry));
                 }
                 slot_position = (slot_position + 1) & mask;
             }
-        } else if let Some(entry_index) =
-            self.entries
-                .iter()
-                .position(|(entry_hash, entry_segments, _)| {
-                    *entry_hash == hash && entry_segments.as_slice() == segments
-                })
+        } else if let Some(&entry) = self
+            .entries
+            .iter()
+            .find(|entry| entry.hash == hash && self.key_of(**entry) == segments)
         {
-            return Ok(self.entries[entry_index].2.as_deref());
+            return Ok(self.value_of(entry));
         }
 
         let resolved = build()?;
         let entry_index = self.entries.len();
-        self.entries.push((hash, segments.to_vec(), resolved));
-        if self.slots.is_none() {
+        let key_start =
+            u32::try_from(self.key_segments.len()).expect("segment key pool fits in u32");
+        let key_len = u32::try_from(segments.len()).expect("segment key len fits in u32");
+        self.key_segments.extend_from_slice(segments);
+        let (value_start, value_len) = match resolved {
+            Some(resolved_segments) => {
+                let start = u32::try_from(self.value_segments.len())
+                    .ok()
+                    .filter(|&offset| offset != Self::NONE_VALUE)
+                    .expect("segment value pool fits in u32");
+                let len =
+                    u32::try_from(resolved_segments.len()).expect("segment value len fits in u32");
+                self.value_segments.extend(resolved_segments);
+                (start, len)
+            }
+            None => (Self::NONE_VALUE, 0),
+        };
+        let entry = ResolvedSegmentEntry {
+            hash,
+            key_start,
+            key_len,
+            value_start,
+            value_len,
+        };
+        self.entries.push(entry);
+        if self.slots.is_empty() {
             if self.entries.len() > Self::INLINE_LIMIT {
                 self.rebuild_slots((Self::INLINE_LIMIT * 2).next_power_of_two() * 2);
             }
-        } else if let Some(slots) = &self.slots
-            && self.entries.len() * 10 > slots.len() * 7
-        {
-            self.rebuild_slots(slots.len() * 2);
-        } else if let Some(slots) = &mut self.slots {
-            let mask = slots.len() - 1;
+        } else if self.entries.len() * 10 > self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        } else {
+            let mask = self.slots.len() - 1;
             let mut slot_position = (hash as usize) & mask;
-            while slots[slot_position] != Self::EMPTY_SLOT {
+            while self.slots[slot_position] != Self::EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Self::encode_slot(entry_index);
+            self.slots[slot_position] = Self::encode_slot(entry_index);
         }
-        Ok(self.entries[entry_index].2.as_deref())
+        Ok(self.value_of(entry))
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![Self::EMPTY_SLOT; capacity].into_boxed_slice();
+        self.slots.clear();
+        self.slots.resize(capacity, Self::EMPTY_SLOT);
         let mask = capacity - 1;
-        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
-            let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position] != Self::EMPTY_SLOT {
+        for (entry_index, entry) in self.entries.iter().enumerate() {
+            let mut slot_position = (entry.hash as usize) & mask;
+            while self.slots[slot_position] != Self::EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Self::encode_slot(entry_index);
+            self.slots[slot_position] = Self::encode_slot(entry_index);
         }
-        self.slots = Some(slots);
     }
 }
 
 /// Direct-indexed dense + open-addressed overflow table keyed by `StructuralTypeId`.
 /// Dense IDs (`< 4096`) index directly into `dense` in O(1); sparse IDs spill
-/// into a packed open-addressed table (`0` = empty sentinel since
-/// `StructuralTypeId` wraps `NonZeroU64`).
+/// into a flat FNV table.
 struct StructuralTypeTable<V> {
     dense: Vec<Option<V>>,
-    overflow: Vec<(u64, Option<V>)>,
-    overflow_occupied: usize,
+    overflow: arena::FlatFnvMap<u64, V>,
 }
 
 impl<V> StructuralTypeTable<V> {
     const MAX_DENSE_LEN: usize = 4096;
-    const INITIAL_OVERFLOW_SLOTS: usize = 16;
 
     fn new() -> Self {
         Self {
             dense: Vec::new(),
-            overflow: Vec::new(),
-            overflow_occupied: 0,
+            overflow: arena::FlatFnvMap::new(),
         }
-    }
-
-    #[inline]
-    fn mix_type_id(raw_id: u64) -> usize {
-        let mut mixed = raw_id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        mixed ^= mixed >> 30;
-        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        (mixed ^ (mixed >> 27)) as usize
-    }
-
-    #[cold]
-    fn grow_overflow(&mut self) {
-        let next_slots = if self.overflow.is_empty() {
-            Self::INITIAL_OVERFLOW_SLOTS
-        } else {
-            self.overflow.len() * 2
-        };
-        let mask = next_slots - 1;
-        let mut next_overflow = Vec::with_capacity(next_slots);
-        next_overflow.resize_with(next_slots, || (0u64, None));
-        for (existing_key, existing_value) in self.overflow.drain(..) {
-            if existing_key == 0 {
-                continue;
-            }
-            let mut slot_index = Self::mix_type_id(existing_key) & mask;
-            while next_overflow[slot_index].0 != 0 {
-                slot_index = (slot_index + 1) & mask;
-            }
-            next_overflow[slot_index] = (existing_key, existing_value);
-        }
-        self.overflow = next_overflow;
     }
 
     fn get_or_insert_with(
@@ -991,29 +990,12 @@ impl<V> StructuralTypeTable<V> {
             }
             return self.dense[dense_index].get_or_insert_with(init);
         }
-        if (self.overflow_occupied + 1) * 4 > self.overflow.len() * 3 {
-            self.grow_overflow();
+        if !self.overflow.contains_key(raw_id) {
+            self.overflow.insert(raw_id, init());
         }
-        let mask = self.overflow.len() - 1;
-        let mut slot_index = Self::mix_type_id(raw_id) & mask;
-        loop {
-            let existing = self.overflow[slot_index].0;
-            if existing == raw_id {
-                return self.overflow[slot_index]
-                    .1
-                    .as_mut()
-                    .expect("structural type overflow slot initialized");
-            }
-            if existing == 0 {
-                self.overflow[slot_index] = (raw_id, Some(init()));
-                self.overflow_occupied += 1;
-                return self.overflow[slot_index]
-                    .1
-                    .as_mut()
-                    .expect("structural type overflow slot initialized");
-            }
-            slot_index = (slot_index + 1) & mask;
-        }
+        self.overflow
+            .get_mut(raw_id)
+            .expect("structural type overflow slot initialized")
     }
 
     fn get_or_try_insert_with<E>(
@@ -1034,30 +1016,13 @@ impl<V> StructuralTypeTable<V> {
                 .as_ref()
                 .expect("structural type dense slot initialized"));
         }
-        if (self.overflow_occupied + 1) * 4 > self.overflow.len() * 3 {
-            self.grow_overflow();
+        if !self.overflow.contains_key(raw_id) {
+            self.overflow.insert(raw_id, init()?);
         }
-        let mask = self.overflow.len() - 1;
-        let mut slot_index = Self::mix_type_id(raw_id) & mask;
-        loop {
-            let existing = self.overflow[slot_index].0;
-            if existing == raw_id {
-                return Ok(self.overflow[slot_index]
-                    .1
-                    .as_ref()
-                    .expect("structural type overflow slot initialized"));
-            }
-            if existing == 0 {
-                let value = init()?;
-                self.overflow[slot_index] = (raw_id, Some(value));
-                self.overflow_occupied += 1;
-                return Ok(self.overflow[slot_index]
-                    .1
-                    .as_ref()
-                    .expect("structural type overflow slot initialized"));
-            }
-            slot_index = (slot_index + 1) & mask;
-        }
+        Ok(self
+            .overflow
+            .get(raw_id)
+            .expect("structural type overflow slot initialized"))
     }
 }
 
@@ -1078,88 +1043,25 @@ fn grouped_slots_for_type<'a, 't>(
         .map(Vec::as_slice)
 }
 
-#[inline]
-fn mix_descriptor_position(position: DescriptorPosition) -> usize {
-    let mut mixed = position.0.get().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(position.1);
-    mixed ^= mixed >> 30;
-    mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    (mixed ^ (mixed >> 27)) as usize
-}
-
 struct PositionMap<T> {
     by_pos: Vec<T>, // Direct-indexed by `FlowPredecessors::position_index` for known flow cuts.
-    overflow: Vec<(Option<DescriptorPosition>, T)>, // Open-addressed table for positions outside `predecessors`.
-    overflow_occupied: usize, // Grows when load exceeds 75% (`(occupied + 1) * 4 > len * 3`).
+    overflow: FlatIdMap<DescriptorPosition, T>, // Sorted flat table for positions outside `predecessors`.
 }
 
 impl<T: Default> PositionMap<T> {
-    const INITIAL_OVERFLOW_SLOTS: usize = 16;
-
-    #[cold]
-    fn grow_overflow(&mut self) {
-        let next_slots = if self.overflow.is_empty() {
-            Self::INITIAL_OVERFLOW_SLOTS
-        } else {
-            self.overflow.len() * 2
-        };
-        let mask = next_slots - 1;
-        let mut next_overflow = Vec::with_capacity(next_slots);
-        next_overflow.resize_with(next_slots, || (None, T::default()));
-        for (existing_key, existing_value) in self.overflow.drain(..) {
-            let Some(position) = existing_key else {
-                continue;
-            };
-            let mut slot_index = mix_descriptor_position(position) & mask;
-            while next_overflow[slot_index].0.is_some() {
-                slot_index = (slot_index + 1) & mask;
-            }
-            next_overflow[slot_index] = (Some(position), existing_value);
-        }
-        self.overflow = next_overflow;
-    }
-
     fn entry_mut(&mut self, at: DescriptorPosition, predecessors: &FlowPredecessors<'_>) -> &mut T {
         if let Some(idx) = predecessors.position_index(at) {
             &mut self.by_pos[idx as usize]
         } else {
-            if (self.overflow_occupied + 1) * 4 > self.overflow.len() * 3 {
-                self.grow_overflow();
-            }
-            let mask = self.overflow.len() - 1;
-            let mut slot_index = mix_descriptor_position(at) & mask;
-            loop {
-                match self.overflow[slot_index].0 {
-                    Some(existing) if existing == at => {
-                        return &mut self.overflow[slot_index].1;
-                    }
-                    Some(_) => slot_index = (slot_index + 1) & mask,
-                    None => {
-                        self.overflow[slot_index].0 = Some(at);
-                        self.overflow_occupied += 1;
-                        return &mut self.overflow[slot_index].1;
-                    }
-                }
-            }
+            self.overflow.entry_or_default(at)
         }
     }
 
     fn get(&self, at: DescriptorPosition, predecessors: &FlowPredecessors<'_>) -> Option<&T> {
         if let Some(idx) = predecessors.position_index(at) {
             Some(&self.by_pos[idx as usize])
-        } else if self.overflow_occupied > 0 {
-            let mask = self.overflow.len() - 1;
-            let mut slot_index = mix_descriptor_position(at) & mask;
-            loop {
-                match self.overflow[slot_index].0 {
-                    Some(existing) if existing == at => {
-                        return Some(&self.overflow[slot_index].1);
-                    }
-                    Some(_) => slot_index = (slot_index + 1) & mask,
-                    None => return None,
-                }
-            }
         } else {
-            None
+            self.overflow.get(&at)
         }
     }
 
@@ -1173,20 +1075,13 @@ impl<T: Default> PositionMap<T> {
         if self.by_pos.len() < len {
             self.by_pos.resize_with(len, T::default);
         }
-        if self.overflow_occupied > 0 {
-            for (key, value) in &mut self.overflow {
-                if key.take().is_some() {
-                    value.clear_bucket();
-                }
-            }
-            self.overflow_occupied = 0;
-        }
+        self.overflow.clear();
     }
 
     fn iter_overflow_mut(&mut self) -> impl Iterator<Item = (DescriptorPosition, &mut T)> {
         self.overflow
             .iter_mut()
-            .filter_map(|(key, value)| key.map(|position| (position, value)))
+            .map(|(&position, value)| (position, value))
     }
 }
 
@@ -1201,36 +1096,36 @@ impl<T> ClearBucket for Vec<T> {
     }
 }
 
+impl ClearBucket for u32 {
+    #[inline]
+    fn clear_bucket(&mut self) {
+        *self = 0;
+    }
+}
+
 impl<T: Default> Default for PositionMap<T> {
     fn default() -> Self {
         Self {
             by_pos: Vec::new(),
-            overflow: Vec::new(),
-            overflow_occupied: 0,
+            overflow: FlatIdMap::new(),
         }
-    }
-}
-
-fn push_retained_input(
-    retained_inputs: &mut Vec<(DescriptorPosition, Vec<(DescriptorLocation, usize)>)>,
-    birth: DescriptorPosition,
-    entry: (DescriptorLocation, usize),
-) {
-    if let Some((last_birth, bucket)) = retained_inputs.last_mut()
-        && *last_birth == birth
-    {
-        bucket.push(entry);
-    } else {
-        retained_inputs.push((birth, vec![entry]));
     }
 }
 
 /// Reused across positions. A queued edge identifies its parent without
 /// copying the descriptor path. Only the first edge of a child needs a mark.
-#[derive(Default)]
 struct LiveParents {
-    expanded: Vec<bool>, // Parallel to `dependencies`; marks the first edge of each child already expanded.
+    expanded: arena::EpochMarks, // Parallel to `dependencies`; marks the first edge of each child already expanded.
     edges: Vec<usize>, // Indices into `dependencies` for newly discovered live parents; reused across positions.
+}
+
+impl Default for LiveParents {
+    fn default() -> Self {
+        Self {
+            expanded: arena::EpochMarks::new(0),
+            edges: Vec::new(),
+        }
+    }
 }
 
 impl LiveParents {
@@ -1242,8 +1137,7 @@ impl LiveParents {
         if live.is_empty() || dependencies.is_empty() {
             return;
         }
-        self.expanded.clear();
-        self.expanded.resize(dependencies.len(), false);
+        self.expanded.clear_and_resize(dependencies.len());
         self.edges.clear();
 
         // Keep the original, sorted live set stable throughout the walk.
@@ -1278,10 +1172,13 @@ impl LiveParents {
         live: &[DescriptorLocation],
     ) {
         let first = dependencies.partition_point(|(source, _)| source < child);
-        if first == dependencies.len() || dependencies[first].0 != *child || self.expanded[first] {
+        if first == dependencies.len()
+            || dependencies[first].0 != *child
+            || self.expanded.is_marked(first as u32)
+        {
             return;
         }
-        self.expanded[first] = true;
+        self.expanded.mark(first as u32);
         for (edge, (source, parent)) in dependencies.iter().enumerate().skip(first) {
             if source != child {
                 break;
