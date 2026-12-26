@@ -50,25 +50,6 @@ public machine copy_range<Element [copy]>(
         requires index <= source.length && source.length == target.length
         terminates by source.length - index {
         transition {
-            source.length >= 16u64 && index <= source.length - 16u64 -> {
-                target [index] = source[index];
-                target [index + 1u64] = source[index + 1u64];
-                target [index + 2u64] = source[index + 2u64];
-                target [index + 3u64] = source[index + 3u64];
-                target [index + 4u64] = source[index + 4u64];
-                target [index + 5u64] = source[index + 5u64];
-                target [index + 6u64] = source[index + 6u64];
-                target [index + 7u64] = source[index + 7u64];
-                target [index + 8u64] = source[index + 8u64];
-                target [index + 9u64] = source[index + 9u64];
-                target [index + 10u64] = source[index + 10u64];
-                target [index + 11u64] = source[index + 11u64];
-                target [index + 12u64] = source[index + 12u64];
-                target [index + 13u64] = source[index + 13u64];
-                target [index + 14u64] = source[index + 14u64];
-                target [index + 15u64] = source[index + 15u64];
-                copy_elements::<Item>(source, target, index + 16u64)
-            },
             source.length >= 8u64 && index <= source.length - 8u64 -> {
                 target [index] = source[index];
                 target [index + 1u64] = source[index + 1u64];
@@ -94,6 +75,7 @@ public machine copy_range<Element [copy]>(
             },
             index < source.length -> {
                 target [index] = source[index];
+                copy_elements::<Item>(source, target, index + 1u64)
             },
             _ -> {}
         }
