@@ -1160,25 +1160,18 @@ machine compile_batch(
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
                     // Only a check can retain a subject during load. For other
                     // modes read the root before reserving any target windows.
+                    // Keep both arms separate so their load claims do not merge.
                     let checking: bool8 = !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check;
-                    let initial: BatchWindows = match checking {
-                        true -> BatchWindows { capacity: SUBJECT_END, .. },
-                        false -> {
-                            mutable empty: [u8; 0];
-                            blocks? load_batch(rows, result, entry, path, request, inputs, project, @mutable empty[..], @mutable stage06, slabs, buffers);
-                            batch_windows(@($project), @request)
-                        }
-                    };
-                    transition |db|::allocate_zeroed::<u8>(initial.capacity) {
-                        |db|::CreateOutcome::Failed -> {
-                            |frontend|::stage06_workspace_release(move stage06);
-                            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                            |req_outcome|::outcome_internal_failure()
-                        },
-                        |db|::CreateOutcome::Ok { buffer as sized } -> {
-                            mutable storage: |db|::DynamicBuffer<u8> = move sized;
-                            let windows: BatchWindows = match checking {
-                                true -> {
+                    transition checking {
+                        true -> {
+                            transition |db|::allocate_zeroed::<u8>(SUBJECT_END) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |frontend|::stage06_workspace_release(move stage06);
+                                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                                    |req_outcome|::outcome_internal_failure()
+                                },
+                                |db|::CreateOutcome::Ok { buffer as sized } -> {
+                                    mutable storage: |db|::DynamicBuffer<u8> = move sized;
                                     blocks? load_batch(
                                         rows,
                                         result,
@@ -1192,31 +1185,66 @@ machine compile_batch(
                                         slabs,
                                         buffers
                                     );
-                                    batch_windows(@($project), @request)
+                                    let windows: BatchWindows = batch_windows(@($project), @request);
+                                    let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
+                                        artifact,
+                                        ids,
+                                        rows,
+                                        batch,
+                                        result,
+                                        entry,
+                                        path,
+                                        request,
+                                        inputs,
+                                        project,
+                                        @mutable storage,
+                                        windows,
+                                        @mutable stage06,
+                                        emission,
+                                        slabs,
+                                        buffers
+                                    );
+                                    |db|::release::<u8>(move storage);
+                                    |frontend|::stage06_workspace_release(move stage06);
+                                    built
+                                }
+                            }
+                        },
+                        false -> {
+                            mutable empty: [u8; 0];
+                            blocks? load_batch(rows, result, entry, path, request, inputs, project, @mutable empty[..], @mutable stage06, slabs, buffers);
+                            let windows: BatchWindows = batch_windows(@($project), @request);
+                            transition |db|::allocate_zeroed::<u8>(windows.capacity) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |frontend|::stage06_workspace_release(move stage06);
+                                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                                    |req_outcome|::outcome_internal_failure()
                                 },
-                                false -> initial
-                            };
-                            let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
-                                artifact,
-                                ids,
-                                rows,
-                                batch,
-                                result,
-                                entry,
-                                path,
-                                request,
-                                inputs,
-                                project,
-                                @mutable storage,
-                                windows,
-                                @mutable stage06,
-                                emission,
-                                slabs,
-                                buffers
-                            );
-                            |db|::release::<u8>(move storage);
-                            |frontend|::stage06_workspace_release(move stage06);
-                            built
+                                |db|::CreateOutcome::Ok { buffer as sized } -> {
+                                    mutable storage: |db|::DynamicBuffer<u8> = move sized;
+                                    let built: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_in_storage(
+                                        artifact,
+                                        ids,
+                                        rows,
+                                        batch,
+                                        result,
+                                        entry,
+                                        path,
+                                        request,
+                                        inputs,
+                                        project,
+                                        @mutable storage,
+                                        windows,
+                                        @mutable stage06,
+                                        emission,
+                                        slabs,
+                                        buffers
+                                    );
+                                    |db|::release::<u8>(move storage);
+                                    |frontend|::stage06_workspace_release(move stage06);
+                                    built
+                                }
+                            }
                         }
                     }
                 }
