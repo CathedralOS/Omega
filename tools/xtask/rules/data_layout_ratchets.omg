@@ -10,6 +10,7 @@
 // 15: `hash_and_btree_sets` (`HashSet`/`BTreeMap`/`BTreeSet`/`FxHashSet`/`IndexSet` uses)
 // 16: `lock_and_atomic_ledgers` (`RwLock`/`Mutex` uses and `Atomic*::fetch_` / `.fetch_*(`)
 // 17: `hot_dyn_dispatch` (`dyn Trait` trait-object syntax in hot pipeline crates)
+// 19: `performance_fallbacks` (banned scalar/linear fallback identifiers in compiler/interpreter/source)
 
 use bootstrap_subset.omg as subset;
 use bytes_core.omg as byte_helpers;
@@ -22,6 +23,7 @@ public data DataLayoutCounts [copy] {
     hash_and_btree_sets: u64;
     lock_and_atomic_ledgers: u64;
     hot_dyn_dispatch: u64;
+    performance_fallbacks: u64;
 }
 
 public machine empty_counts(
@@ -34,7 +36,8 @@ public machine empty_counts(
         ir_owned_strings: 0,
         hash_and_btree_sets: 0,
         lock_and_atomic_ledgers: 0,
-        hot_dyn_dispatch: 0
+        hot_dyn_dispatch: 0,
+        performance_fallbacks: 0
     }
 }
 
@@ -51,6 +54,7 @@ public machine count_for_index(
         15 -> counts.hash_and_btree_sets,
         16 -> counts.lock_and_atomic_ledgers,
         17 -> counts.hot_dyn_dispatch,
+        19 -> counts.performance_fallbacks,
         _ -> 0
     }
 }
@@ -98,6 +102,7 @@ data ScanState [copy] {
     hash_and_btree_sets: u64;
     lock_and_atomic_ledgers: u64;
     hot_dyn_dispatch: u64;
+    performance_fallbacks: u64;
 }
 
 machine initial_state(
@@ -115,7 +120,8 @@ machine initial_state(
         ir_owned_strings: 0,
         hash_and_btree_sets: 0,
         lock_and_atomic_ledgers: 0,
-        hot_dyn_dispatch: 0
+        hot_dyn_dispatch: 0,
+        performance_fallbacks: 0
     }
 }
 
@@ -332,6 +338,63 @@ machine is_owned_string_type(
     |byte_helpers|::slice_equal(word, "String") || |byte_helpers|::slice_equal(word, "PathBuf")
 }
 
+machine ascii_lower(
+    byte: u8
+) -> u8
+    reaches none {
+    transition byte >= 65 && byte <= 90 {
+        true -> byte + 32,
+        false -> byte
+    }
+}
+
+machine slice_equal_ascii_ci(
+    word: @[u8],
+    target_lower: @[u8]
+) -> bool8
+    reaches none {
+    transition word.length == target_lower.length {
+        false -> false,
+        true -> step(word, target_lower, 0)
+    }
+
+    machine step(
+        word: @[u8],
+        target_lower: @[u8],
+        offset: u64
+    ) -> bool8
+        requires word.length == target_lower.length && offset <= word.length
+        reaches none
+        terminates by word.length - offset {
+        transition offset < word.length {
+            false -> true,
+            true ->
+                match ascii_lower(word[offset]) == target_lower[offset] {
+                    false -> false,
+                    true -> step(word, target_lower, offset + 1)
+                }
+        }
+    }
+}
+
+public machine is_performance_fallback_ident(
+    word: @[u8]
+) -> bool8
+    reaches none {
+    slice_equal_ascii_ci(word, "scalar_fallback") || slice_equal_ascii_ci(word, "fallback_scalar") || slice_equal_ascii_ci(word, "fallback_to_scalar")
+        || slice_equal_ascii_ci(word, "scalar_tail_fallback") || slice_equal_ascii_ci(word, "perf_fallback") || slice_equal_ascii_ci(
+        word,
+        "performance_fallback"
+    ) || slice_equal_ascii_ci(word, "slow_path") || slice_equal_ascii_ci(word, "slow_paths") || slice_equal_ascii_ci(word, "slow_fallback") || slice_equal_ascii_ci(
+        word,
+        "linear_fallback"
+    ) || slice_equal_ascii_ci(word, "fallback_scan") || slice_equal_ascii_ci(word, "fallback_linear") || slice_equal_ascii_ci(word, "fallback_to_linear")
+        || slice_equal_ascii_ci(word, "unvectorized_fallback") || slice_equal_ascii_ci(word, "push_scalar_chunks") || slice_equal_ascii_ci(
+        word,
+        "compress_scalar_tail_chunk"
+    )
+}
+
 machine followed_by_path_sep(
     text: @[u8],
     position: u64
@@ -418,6 +481,10 @@ machine apply_word(
         true -> 1,
         false -> 0
     };
+    let perf_fallback_inc: u64 = match in_compiler_or_interp && is_performance_fallback_ident(word) {
+        true -> 1,
+        false -> 0
+    };
     ScanState {
         brace_depth: state.brace_depth,
         paren_depth: state.paren_depth,
@@ -430,7 +497,8 @@ machine apply_word(
         ir_owned_strings: state.ir_owned_strings +| owned_str_inc,
         hash_and_btree_sets: state.hash_and_btree_sets +| hash_set_inc,
         lock_and_atomic_ledgers: state.lock_and_atomic_ledgers +| lock_inc,
-        hot_dyn_dispatch: state.hot_dyn_dispatch +| dyn_inc
+        hot_dyn_dispatch: state.hot_dyn_dispatch +| dyn_inc,
+        performance_fallbacks: state.performance_fallbacks +| perf_fallback_inc
     }
 }
 
@@ -465,7 +533,8 @@ machine apply_punctuation(
                 ir_owned_strings: state.ir_owned_strings,
                 hash_and_btree_sets: state.hash_and_btree_sets,
                 lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
-                hot_dyn_dispatch: state.hot_dyn_dispatch
+                hot_dyn_dispatch: state.hot_dyn_dispatch,
+                performance_fallbacks: state.performance_fallbacks
             }
         },
         125 -> {
@@ -494,7 +563,8 @@ machine apply_punctuation(
                 ir_owned_strings: state.ir_owned_strings,
                 hash_and_btree_sets: state.hash_and_btree_sets,
                 lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
-                hot_dyn_dispatch: state.hot_dyn_dispatch
+                hot_dyn_dispatch: state.hot_dyn_dispatch,
+                performance_fallbacks: state.performance_fallbacks
             }
         },
         40 -> {
@@ -519,7 +589,8 @@ machine apply_punctuation(
                 ir_owned_strings: state.ir_owned_strings,
                 hash_and_btree_sets: state.hash_and_btree_sets,
                 lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
-                hot_dyn_dispatch: state.hot_dyn_dispatch
+                hot_dyn_dispatch: state.hot_dyn_dispatch,
+                performance_fallbacks: state.performance_fallbacks
             }
         },
         41 -> {
@@ -548,7 +619,8 @@ machine apply_punctuation(
                 ir_owned_strings: state.ir_owned_strings,
                 hash_and_btree_sets: state.hash_and_btree_sets,
                 lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
-                hot_dyn_dispatch: state.hot_dyn_dispatch
+                hot_dyn_dispatch: state.hot_dyn_dispatch,
+                performance_fallbacks: state.performance_fallbacks
             }
         },
         59 -> {
@@ -575,7 +647,8 @@ machine apply_punctuation(
                 ir_owned_strings: state.ir_owned_strings,
                 hash_and_btree_sets: state.hash_and_btree_sets,
                 lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
-                hot_dyn_dispatch: state.hot_dyn_dispatch
+                hot_dyn_dispatch: state.hot_dyn_dispatch,
+                performance_fallbacks: state.performance_fallbacks
             }
         },
         _ -> state
@@ -614,7 +687,8 @@ public machine count_data_layout_clean(
                     ir_owned_strings: state.ir_owned_strings,
                     hash_and_btree_sets: state.hash_and_btree_sets,
                     lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
-                    hot_dyn_dispatch: state.hot_dyn_dispatch
+                    hot_dyn_dispatch: state.hot_dyn_dispatch,
+                    performance_fallbacks: state.performance_fallbacks
                 },
             true -> {
                 let current_byte: u8 = clean[offset];
@@ -646,11 +720,183 @@ public machine count_data_layout_clean(
                             ir_owned_strings: after_punct.ir_owned_strings,
                             hash_and_btree_sets: after_punct.hash_and_btree_sets,
                             lock_and_atomic_ledgers: after_punct.lock_and_atomic_ledgers +| dot_fetch_inc,
-                            hot_dyn_dispatch: after_punct.hot_dyn_dispatch
+                            hot_dyn_dispatch: after_punct.hot_dyn_dispatch,
+                            performance_fallbacks: after_punct.performance_fallbacks
                         };
                         scan(clean, offset + 1, next_state, in_subsystems, in_compiler_or_interp, in_hot_dyn_scope)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine skip_line_comment(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    ensures result >= position && result <= source.length
+    reaches none
+    terminates by source.length - position {
+    transition position < source.length {
+        false -> position,
+        true ->
+            match source[position] == 10 {
+                true -> position + 1,
+                false -> skip_line_comment(source, position + 1)
+            }
+    }
+}
+
+machine skip_block_comment(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    ensures result >= position && result <= source.length
+    reaches none
+    terminates by source.length - position {
+    transition source.length >= 2 && position <= source.length - 2 {
+        false -> source.length,
+        true ->
+            match source[position] == 42 && source[position + 1] == 47 {
+                true -> position + 2,
+                false -> skip_block_comment(source, position + 1)
+            }
+    }
+}
+
+machine skip_double_quoted(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    ensures result >= position && result <= source.length
+    reaches none
+    terminates by source.length - position {
+    transition position < source.length {
+        false -> position,
+        true ->
+            match source[position] {
+                92 ->
+                    match source.length >= 2 && position <= source.length - 2 {
+                        true -> skip_double_quoted(source, position + 2),
+                        false -> source.length
+                    },
+                34 -> position + 1,
+                _ -> skip_double_quoted(source, position + 1)
+            }
+    }
+}
+
+machine skip_single_char_literal(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position < source.length
+    ensures result > position && result <= source.length
+    reaches none {
+    transition source.length >= 3 && position <= source.length - 3 && source[position + 2] == 39 {
+        true -> position + 3,
+        false ->
+            match source.length >= 4 && position <= source.length - 4 && source[position + 1] == 92 && source[position + 3] == 39 {
+                true -> position + 4,
+                false -> position + 1
+            }
+    }
+}
+
+data PerfStep [copy] {
+    next_position: u64;
+    delta: u64;
+}
+
+public machine count_performance_fallbacks_omega(
+    source: @[u8]
+) -> u64
+    reaches none {
+    scan(source, 0, 0)
+
+    machine scan(
+        source: @[u8],
+        position: u64,
+        count: u64
+    ) -> u64
+        requires position <= source.length
+        reaches none
+        terminates by source.length - position {
+        transition position < source.length {
+            false -> count,
+            true -> {
+                let stepped: PerfStep = step_byte(source, position);
+                scan(source, stepped.next_position, count +| stepped.delta)
+            }
+        }
+    }
+
+    machine step_byte(
+        source: @[u8],
+        position: u64
+    ) -> PerfStep
+        requires position < source.length
+        ensures result.next_position > position && result.next_position <= source.length
+        reaches none {
+        let current_byte: u8 = source[position];
+        transition current_byte {
+            47 -> step_slash(source, position),
+            34 -> PerfStep {
+                    next_position: skip_double_quoted(source, position + 1),
+                    delta: 0
+                },
+            39 -> PerfStep {
+                    next_position: skip_single_char_literal(source, position),
+                    delta: 0
+                },
+            _ -> step_other(source, position)
+        }
+    }
+
+    machine step_slash(
+        source: @[u8],
+        position: u64
+    ) -> PerfStep
+        requires position < source.length
+        ensures result.next_position > position && result.next_position <= source.length
+        reaches none {
+        transition source.length >= 2 && position <= source.length - 2 {
+            false -> PerfStep { next_position: position + 1, delta: 0 },
+            true ->
+                match source[position + 1] {
+                    47 -> PerfStep {
+                            next_position: skip_line_comment(source, position + 2),
+                            delta: 0
+                        },
+                    42 -> PerfStep {
+                            next_position: skip_block_comment(source, position + 2),
+                            delta: 0
+                        },
+                    _ -> PerfStep { next_position: position + 1, delta: 0 }
+                }
+        }
+    }
+
+    machine step_other(
+        source: @[u8],
+        position: u64
+    ) -> PerfStep
+        requires position < source.length
+        ensures result.next_position > position && result.next_position <= source.length
+        reaches none {
+        transition |subset|::is_ident_byte(source[position]) {
+            false -> PerfStep { next_position: position + 1, delta: 0 },
+            true -> {
+                let word_end: u64 = skip_ident(source, position + 1);
+                let delta: u64 = match is_performance_fallback_ident(@source[position..word_end]) {
+                    true -> 1,
+                    false -> 0
+                };
+                PerfStep { next_position: word_end, delta: delta }
             }
         }
     }

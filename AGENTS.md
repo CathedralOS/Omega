@@ -164,6 +164,7 @@ Format any `source/**/*.omg` files you edit or add with `omega source format <pa
   - No new `RwLock`/`Mutex` lookup ledgers or `Atomic*::fetch_*` / `.fetch_*(` counters in compiler/interpreter (`lock_and_atomic_ledgers.txt`): use thread-local arenas merged once after the parallel phase.
   - No new hot `dyn Trait` dispatch in compiler pipeline/interpreter crates (`hot_dyn_dispatch.txt`): use closed enums or onion-peeled monomorphic `api_raw` calls.
   - No new arbitrary fixed-capacity `[T; MAX_*]` array fields in non-test `source/` data declarations (`fixed_capacity_arrays.txt`): grow storage dynamically via page-backed buffers (`PageBuffer`/`Arena`).
+  - No new silent performance fallbacks (`performance_fallbacks.txt`, enforced mechanically by `xtask check-rules` and `Admission` CI): never drop silently from SIMD/vectorized/O(1) fast paths to scalar or linear slow paths; pad SIMD lanes, fix the owning stage, or fail closed.
 - **Name the work a compiler pass does.** Use specific terms such as descriptor dataflow, contract checking, provider validation, or a determinism check. Reserve “replay” for repeating recorded steps. When repeating an analysis, document which inputs changed or which independent check requires it. Reuse results while those inputs and assumptions hold.
 - **Verify at trust boundaries:** Default compilation trusts predecessor stage contracts; verifiers run in test harnesses, at foreign package boundaries, and on explicit [validator requests](wiki/spec/build/command_line.md#independent-stage-validators).
 

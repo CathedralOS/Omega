@@ -1,0 +1,8 @@
+# Silent performance-fallback patterns per non-test file in
+# source/**/*.omg, source-rust/subsystems/compiler/, and
+# source-rust/subsystems/interpreter/. Counts may only fall: pad SIMD lanes,
+# fix the owning stage, or fail closed.
+# Written by `./target/release/xtask check-rules --update-performance-fallbacks`.
+3 source-rust/subsystems/compiler/build/inputs/source/source_imports/frontier.rs
+2 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/operations/ops_ext.rs
+6 source/library/core/cryptography/blake3.omg

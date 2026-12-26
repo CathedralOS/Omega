@@ -1481,6 +1481,7 @@ machine get_counts_ref<'a>(
         16 -> @all.patterns.data_layout.lock_and_atomic_ledgers,
         17 -> @all.patterns.data_layout.hot_dyn_dispatch,
         18 -> @all.fixed_capacity_arrays,
+        19 -> @all.patterns.data_layout.performance_fallbacks,
         _ -> @all.nesting_indents
     }
 }

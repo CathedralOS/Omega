@@ -15,7 +15,7 @@ use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg as fs_api;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
-public const RATCHET_COUNT: u64 = 19;
+public const RATCHET_COUNT: u64 = 20;
 
 public machine rust_root(
 ) -> @[u8]
@@ -139,6 +139,7 @@ public machine ratchet_baseline_path(
         16 -> "tools/ratchets/lock_and_atomic_ledgers.txt",
         17 -> "tools/ratchets/hot_dyn_dispatch.txt",
         18 -> "tools/ratchets/fixed_capacity_arrays.txt",
+        19 -> "tools/ratchets/performance_fallbacks.txt",
         _ -> ""
     }
 }
@@ -167,6 +168,7 @@ public machine ratchet_flag(
         16 -> "update-lock-and-atomic-ledgers",
         17 -> "update-hot-dyn-dispatch",
         18 -> "update-fixed-capacity-arrays",
+        19 -> "update-performance-fallbacks",
         _ -> ""
     }
 }
@@ -220,6 +222,7 @@ machine ratchet_noun(
         16 -> "RwLock/Mutex ledgers and Atomic*::fetch_* operations",
         17 -> "dyn Trait dispatch in hot pipeline/interpreter crates",
         18 -> "fixed-capacity [T; MAX_*] array fields in Omega data declarations",
+        19 -> "silent performance-fallback patterns",
         _ -> ""
     }
 }
@@ -253,6 +256,8 @@ machine ratchet_advice(
         16 -> "Replace RwLock/Mutex lookup ledgers and Atomic*::fetch_* counters with thread-local/per-worker arenas merged once after the parallel phase.",
         17 -> "Replace hot `dyn Trait` dispatch with closed enums or onion-peeled monomorphic `api_raw` calls in compiler/interpreter pipelines.",
         18 -> "Replace arbitrary fixed-capacity `[T; MAX_*]` fields in `source/` data types with dynamically grown page-backed buffers (`PageBuffer`/`Arena`).",
+        19 ->
+            "Performance fallbacks are errors (AGENTS.md): remove scalar/linear slow-path fallbacks, pad SIMD lanes, or fail closed instead of silently running slow.",
         _ -> ""
     }
 }
@@ -2941,6 +2946,7 @@ public data DataLayoutRatchetMaps [linear] {
     hash_and_btree_sets: |dyn|::StringMap;
     lock_and_atomic_ledgers: |dyn|::StringMap;
     hot_dyn_dispatch: |dyn|::StringMap;
+    performance_fallbacks: |dyn|::StringMap;
 }
 
 data DataLayoutMapsOutcome {
@@ -2961,7 +2967,8 @@ machine release_data_layout_ratchet_maps(
         ir_owned_strings,
         hash_and_btree_sets,
         lock_and_atomic_ledgers,
-        hot_dyn_dispatch
+        hot_dyn_dispatch,
+        performance_fallbacks
     } = move maps;
     |dyn|::string_map_release(move vec_insert);
     |dyn|::string_map_release(move bare_vec_fields);
@@ -2970,6 +2977,7 @@ machine release_data_layout_ratchet_maps(
     |dyn|::string_map_release(move hash_and_btree_sets);
     |dyn|::string_map_release(move lock_and_atomic_ledgers);
     |dyn|::string_map_release(move hot_dyn_dispatch);
+    |dyn|::string_map_release(move performance_fallbacks);
 }
 
 machine allocate_data_layout_ratchet_maps(
@@ -3109,6 +3117,42 @@ machine allocate_data_layout_ratchet_maps(
                 DataLayoutMapsOutcome::Failed
             },
             |dyn|::StringMapOutcome::Ok { map as hot_dyn_dispatch } ->
+                step_7(
+                    move vec_insert,
+                    move bare_vec_fields,
+                    move box_recursive_trees,
+                    move ir_owned_strings,
+                    move hash_and_btree_sets,
+                    move lock_and_atomic_ledgers,
+                    move hot_dyn_dispatch
+                )
+        }
+    }
+
+    machine step_7(
+        vec_insert: |dyn|::StringMap,
+        bare_vec_fields: |dyn|::StringMap,
+        box_recursive_trees: |dyn|::StringMap,
+        ir_owned_strings: |dyn|::StringMap,
+        hash_and_btree_sets: |dyn|::StringMap,
+        lock_and_atomic_ledgers: |dyn|::StringMap,
+        hot_dyn_dispatch: |dyn|::StringMap
+    ) -> DataLayoutMapsOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> {
+                |dyn|::string_map_release(move vec_insert);
+                |dyn|::string_map_release(move bare_vec_fields);
+                |dyn|::string_map_release(move box_recursive_trees);
+                |dyn|::string_map_release(move ir_owned_strings);
+                |dyn|::string_map_release(move hash_and_btree_sets);
+                |dyn|::string_map_release(move lock_and_atomic_ledgers);
+                |dyn|::string_map_release(move hot_dyn_dispatch);
+                DataLayoutMapsOutcome::Failed
+            },
+            |dyn|::StringMapOutcome::Ok { map as performance_fallbacks } ->
                 DataLayoutMapsOutcome::Ok {
                     maps: DataLayoutRatchetMaps {
                         vec_insert: move vec_insert,
@@ -3117,7 +3161,8 @@ machine allocate_data_layout_ratchet_maps(
                         ir_owned_strings: move ir_owned_strings,
                         hash_and_btree_sets: move hash_and_btree_sets,
                         lock_and_atomic_ledgers: move lock_and_atomic_ledgers,
-                        hot_dyn_dispatch: move hot_dyn_dispatch
+                        hot_dyn_dispatch: move hot_dyn_dispatch,
+                        performance_fallbacks: move performance_fallbacks
                     }
                 }
         }
@@ -3214,6 +3259,7 @@ data OmegaFileMeasure [copy] {
     case ZeroDefaults;
     case NestingIndent;
     case FixedCapacityArrays;
+    case PerformanceFallbacks;
 }
 
 data ContractScanOutcome {
@@ -4608,13 +4654,12 @@ machine compute_pattern_ratchet_counts(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
         transition entry_slot_index < files.count {
             false -> {
-                |byte_helpers|::buffer_release(move read_storage);
                 |byte_helpers|::buffer_release(move clean_storage);
                 let sorted_v: |dyn|::StringList = |dyn|::string_list_sort_lex(move interior_v);
-                PatternRatchetOutcome::Ok { counts: move maps, interior_violations: move sorted_v }
+                blocks? add_omega_performance_fallbacks(repo_root, move maps, move sorted_v, move read_storage)
             },
             true -> {
                 let rfiles_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
@@ -4816,7 +4861,8 @@ machine compute_pattern_ratchet_counts(
             ir_owned_strings,
             hash_and_btree_sets,
             lock_and_atomic_ledgers,
-            hot_dyn_dispatch
+            hot_dyn_dispatch,
+            performance_fallbacks
         } = move maps;
         DataLayoutRatchetMaps {
             vec_insert: match counts.vec_insert > 0 {
@@ -4846,6 +4892,267 @@ machine compute_pattern_ratchet_counts(
             hot_dyn_dispatch: match counts.hot_dyn_dispatch > 0 {
                 true -> map_set(move hot_dyn_dispatch, rel, counts.hot_dyn_dispatch),
                 false -> move hot_dyn_dispatch
+            },
+            performance_fallbacks: match counts.performance_fallbacks > 0 {
+                true -> map_set(move performance_fallbacks, rel, counts.performance_fallbacks),
+                false -> move performance_fallbacks
+            }
+        }
+    }
+
+    machine add_omega_performance_fallbacks(
+        repo_root: @[u8],
+        maps: PatternRatchetMaps,
+        sorted_v: |dyn|::StringList,
+        read_storage: |byte_helpers|::DynamicBytes
+    ) -> PatternRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
+        let PatternRatchetMaps {
+            source_reads,
+            status_phrases,
+            dense_id_maps,
+            cache_state,
+            place_transport,
+            clause_term_readers,
+            workspace_crates,
+            fail_open_patterns,
+            fail_open_silent_drops,
+            wildcard_defaults,
+            data_layout
+        } = move maps;
+        let DataLayoutRatchetMaps {
+            vec_insert,
+            bare_vec_fields,
+            box_recursive_trees,
+            ir_owned_strings,
+            hash_and_btree_sets,
+            lock_and_atomic_ledgers,
+            hot_dyn_dispatch,
+            performance_fallbacks
+        } = move data_layout;
+        let scan_outcome: ContractScanOutcome = blocks? scan_omega_perf_dir(repo_root, move performance_fallbacks, move read_storage);
+        match scan_outcome {
+            ContractScanOutcome::Failed { map as failed_perf, read_storage as failed_read, error_message } -> {
+                |dyn|::string_map_release(move failed_perf);
+                |byte_helpers|::buffer_release(move failed_read);
+                |dyn|::string_map_release(move source_reads);
+                |dyn|::string_map_release(move status_phrases);
+                |dyn|::string_map_release(move dense_id_maps);
+                |dyn|::string_map_release(move cache_state);
+                |dyn|::string_map_release(move place_transport);
+                |dyn|::string_map_release(move clause_term_readers);
+                |dyn|::string_map_release(move workspace_crates);
+                |dyn|::string_map_release(move fail_open_patterns);
+                |dyn|::string_map_release(move fail_open_silent_drops);
+                |dyn|::string_map_release(move wildcard_defaults);
+                |dyn|::string_map_release(move vec_insert);
+                |dyn|::string_map_release(move bare_vec_fields);
+                |dyn|::string_map_release(move box_recursive_trees);
+                |dyn|::string_map_release(move ir_owned_strings);
+                |dyn|::string_map_release(move hash_and_btree_sets);
+                |dyn|::string_map_release(move lock_and_atomic_ledgers);
+                |dyn|::string_map_release(move hot_dyn_dispatch);
+                |dyn|::string_list_release(move sorted_v);
+                PatternRatchetOutcome::Failed { error_message: move error_message }
+            },
+            ContractScanOutcome::Ok { map as done_perf, read_storage as done_read } -> {
+                |byte_helpers|::buffer_release(move done_read);
+                PatternRatchetOutcome::Ok {
+                    counts: PatternRatchetMaps {
+                        source_reads: move source_reads,
+                        status_phrases: move status_phrases,
+                        dense_id_maps: move dense_id_maps,
+                        cache_state: move cache_state,
+                        place_transport: move place_transport,
+                        clause_term_readers: move clause_term_readers,
+                        workspace_crates: move workspace_crates,
+                        fail_open_patterns: move fail_open_patterns,
+                        fail_open_silent_drops: move fail_open_silent_drops,
+                        wildcard_defaults: move wildcard_defaults,
+                        data_layout: DataLayoutRatchetMaps {
+                            vec_insert: move vec_insert,
+                            bare_vec_fields: move bare_vec_fields,
+                            box_recursive_trees: move box_recursive_trees,
+                            ir_owned_strings: move ir_owned_strings,
+                            hash_and_btree_sets: move hash_and_btree_sets,
+                            lock_and_atomic_ledgers: move lock_and_atomic_ledgers,
+                            hot_dyn_dispatch: move hot_dyn_dispatch,
+                            performance_fallbacks: move done_perf
+                        }
+                    },
+                    interior_violations: move sorted_v
+                }
+            }
+        }
+    }
+
+    machine scan_omega_perf_dir(
+        repo_root: @[u8],
+        perf_map: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes
+    ) -> ContractScanOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
+        transition |dyn|::string_list_new() {
+            |dyn|::StringListOutcome::Failed ->
+                ContractScanOutcome::Failed {
+                    map: move perf_map,
+                    read_storage: move read_storage,
+                    error_message: alloc_error_message("out of memory", "")
+                },
+            |dyn|::StringListOutcome::Ok { list as files_initial } ->
+                blocks? scan_omega_perf_errs(repo_root, move files_initial, move perf_map, move read_storage)
+        }
+    }
+
+    machine scan_omega_perf_errs(
+        repo_root: @[u8],
+        files_initial: |dyn|::StringList,
+        perf_map: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes
+    ) -> ContractScanOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
+        transition |dyn|::string_list_new() {
+            |dyn|::StringListOutcome::Failed -> {
+                |dyn|::string_list_release(move files_initial);
+                ContractScanOutcome::Failed {
+                    map: move perf_map,
+                    read_storage: move read_storage,
+                    error_message: alloc_error_message("out of memory", "")
+                }
+            },
+            |dyn|::StringListOutcome::Ok { list as errs_initial } ->
+                blocks? scan_omega_perf_collect(repo_root, move files_initial, move errs_initial, move perf_map, move read_storage)
+        }
+    }
+
+    machine scan_omega_perf_collect(
+        repo_root: @[u8],
+        files_initial: |dyn|::StringList,
+        errs_initial: |dyn|::StringList,
+        perf_map: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes
+    ) -> ContractScanOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |vm_api|::OsPageMemory {
+        transition blocks? collect_one_ext_dir(repo_root, omega_source_root(), ".omg", move files_initial, move errs_initial) {
+            |dyn|::CollectFilesOutcome::Failed { files as failed_files, errors as failed_errs } -> {
+                |dyn|::string_list_release(move failed_files);
+                |dyn|::string_list_release(move failed_errs);
+                ContractScanOutcome::Failed {
+                    map: move perf_map,
+                    read_storage: move read_storage,
+                    error_message: alloc_error_message(omega_source_root(), ": cannot read directory")
+                }
+            },
+            |dyn|::CollectFilesOutcome::Ok { files as gathered_files, errors as gather_errs, cargo_toml_count as _ } ->
+                match gather_errs.count > 0 {
+                    true -> {
+                        let errs_view: @[u8] = |pages|::as_slice::<u8>(@gather_errs.text.run);
+                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@gather_errs, 0, errs_view.length);
+                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(@errs_view[message_span.start..message_span.end_offset], "");
+                        |dyn|::string_list_release(move gathered_files);
+                        |dyn|::string_list_release(move gather_errs);
+                        ContractScanOutcome::Failed {
+                            map: move perf_map,
+                            read_storage: move read_storage,
+                            error_message: move message_buffer
+                        }
+                    },
+                    false -> {
+                        |dyn|::string_list_release(move gather_errs);
+                        let outcome: ContractScanOutcome = blocks? loop_omega_perf_files(repo_root, @gathered_files, 0, move perf_map, move read_storage);
+                        |dyn|::string_list_release(move gathered_files);
+                        move outcome
+                    }
+                }
+        }
+    }
+
+    machine loop_omega_perf_files(
+        repo_root: @[u8],
+        files: @|dyn|::StringList,
+        entry_slot_index: u64,
+        perf_map: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes
+    ) -> ContractScanOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition entry_slot_index < files.count {
+            false -> ContractScanOutcome::Ok { map: move perf_map, read_storage: move read_storage },
+            true -> {
+                let files_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
+                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, files_view.length);
+                let path: @[u8] = @files_view[path_span.start..path_span.end_offset];
+                let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
+                let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
+                match |hygiene|::is_product_rel_path(rel) {
+                    false -> blocks? loop_omega_perf_files(repo_root, files, entry_slot_index + 1, move perf_map, move read_storage),
+                    true -> blocks? score_omega_perf_file(repo_root, files, entry_slot_index, path, rel, move perf_map, move read_storage)
+                }
+            }
+        }
+    }
+
+    machine score_omega_perf_file(
+        repo_root: @[u8],
+        files: @|dyn|::StringList,
+        entry_slot_index: u64,
+        path: @[u8],
+        rel: @[u8],
+        perf_map: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes
+    ) -> ContractScanOutcome
+        requires entry_slot_index < files.count
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
+            |dyn|::FileReadOutcome::Failed { buffer as failed_read } ->
+                ContractScanOutcome::Failed {
+                    map: move perf_map,
+                    read_storage: move failed_read,
+                    error_message: alloc_error_message(path, ": cannot read file")
+                },
+            |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
+                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
+                let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
+                let text: @[u8] = @ready_view[0..safe_ready_length];
+                match |byte_obs|::valid_utf8(text) {
+                    false ->
+                        ContractScanOutcome::Failed {
+                            map: move perf_map,
+                            read_storage: move ready,
+                            error_message: alloc_error_message(path, ": invalid UTF-8")
+                        },
+                    true -> {
+                        let total: u64 = |layout|::count_performance_fallbacks_omega(text);
+                        let next_map: |dyn|::StringMap = match total > 0 {
+                            false -> move perf_map,
+                            true -> map_set(move perf_map, rel, total)
+                        };
+                        blocks? loop_omega_perf_files(repo_root, files, entry_slot_index + 1, move next_map, move ready)
+                    }
+                }
             }
         }
     }
@@ -4907,8 +5214,264 @@ public machine compute_ratchet_counts(
                 9 -> blocks? count_wildcard_defaults_single(repo_root),
                 10 -> blocks? measure_omega_source_single(repo_root, OmegaFileMeasure::NestingIndent),
                 18 -> blocks? measure_omega_source_single(repo_root, OmegaFileMeasure::FixedCapacityArrays),
+                19 -> blocks? count_performance_fallbacks_single(repo_root),
                 _ -> blocks? count_files_single(repo_root, index, semantic_ids)
             }
+    }
+
+    machine count_performance_fallbacks_single(
+        repo_root: @[u8]
+    ) -> SingleRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition |dyn|::string_list_new() {
+            |dyn|::StringListOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
+            |dyn|::StringListOutcome::Ok { list as files0 } -> blocks? perf_single_errs(repo_root, move files0)
+        }
+    }
+
+    machine perf_single_errs(
+        repo_root: @[u8],
+        files0: |dyn|::StringList
+    ) -> SingleRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition |dyn|::string_list_new() {
+            |dyn|::StringListOutcome::Failed -> {
+                |dyn|::string_list_release(move files0);
+                SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+            },
+            |dyn|::StringListOutcome::Ok { list as errs0 } -> blocks? perf_single_collect(repo_root, move files0, move errs0)
+        }
+    }
+
+    machine perf_single_collect(
+        repo_root: @[u8],
+        files0: |dyn|::StringList,
+        errs0: |dyn|::StringList
+    ) -> SingleRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition blocks? collect_fail_open_rust_dirs(repo_root, false, 0, 2, move files0, move errs0) {
+            |dyn|::CollectFilesOutcome::Failed { files as failed_files, errors as failed_errs } -> {
+                |dyn|::string_list_release(move failed_files);
+                |dyn|::string_list_release(move failed_errs);
+                SingleRatchetOutcome::Failed {
+                    error_message: alloc_error_message(rust_root(), ": cannot read directory")
+                }
+            },
+            |dyn|::CollectFilesOutcome::Ok { files as rust_files, errors as rust_errs, cargo_toml_count as _ } ->
+                match rust_errs.count > 0 {
+                    true -> {
+                        let errs_view: @[u8] = |pages|::as_slice::<u8>(@rust_errs.text.run);
+                        let message_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@rust_errs, 0, errs_view.length);
+                        let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(@errs_view[message_span.start..message_span.end_offset], "");
+                        |dyn|::string_list_release(move rust_files);
+                        |dyn|::string_list_release(move rust_errs);
+                        SingleRatchetOutcome::Failed { error_message: move message_buffer }
+                    },
+                    false -> {
+                        |dyn|::string_list_release(move rust_errs);
+                        let outcome: SingleRatchetOutcome = blocks? perf_single_alloc(repo_root, @rust_files);
+                        |dyn|::string_list_release(move rust_files);
+                        move outcome
+                    }
+                }
+        }
+    }
+
+    machine perf_single_alloc(
+        repo_root: @[u8],
+        rust_files: @|dyn|::StringList
+    ) -> SingleRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
+            |dyn|::StringMapOutcome::Ok { map as out_map } -> blocks? perf_single_bufs(repo_root, rust_files, move out_map)
+        }
+    }
+
+    machine perf_single_bufs(
+        repo_root: @[u8],
+        rust_files: @|dyn|::StringList,
+        out_map: |dyn|::StringMap
+    ) -> SingleRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition |byte_helpers|::buffer_allocate(65536) {
+            |byte_helpers|::BufferCreateOutcome::Failed -> {
+                |dyn|::string_map_release(move out_map);
+                SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+            },
+            |byte_helpers|::BufferCreateOutcome::Ok { buffer as read_storage } ->
+                blocks? perf_single_clean(repo_root, rust_files, move out_map, move read_storage)
+        }
+    }
+
+    machine perf_single_clean(
+        repo_root: @[u8],
+        rust_files: @|dyn|::StringList,
+        out_map: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes
+    ) -> SingleRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition |byte_helpers|::buffer_allocate(65536) {
+            |byte_helpers|::BufferCreateOutcome::Failed -> {
+                |byte_helpers|::buffer_release(move read_storage);
+                |dyn|::string_map_release(move out_map);
+                SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+            },
+            |byte_helpers|::BufferCreateOutcome::Ok { buffer as clean_storage } ->
+                blocks? perf_single_run(repo_root, rust_files, move out_map, move read_storage, move clean_storage)
+        }
+    }
+
+    machine perf_single_run(
+        repo_root: @[u8],
+        rust_files: @|dyn|::StringList,
+        out_map: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes,
+        clean_storage: |byte_helpers|::DynamicBytes
+    ) -> SingleRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        let rust_outcome: ContractScanOutcome = blocks? score_perf_rust_loop(repo_root, rust_files, 0, move out_map, move read_storage, move clean_storage);
+        match rust_outcome {
+            ContractScanOutcome::Failed { map as failed_map, read_storage as failed_read, error_message } -> {
+                |dyn|::string_map_release(move failed_map);
+                |byte_helpers|::buffer_release(move failed_read);
+                SingleRatchetOutcome::Failed { error_message: move error_message }
+            },
+            ContractScanOutcome::Ok { map as after_rust, read_storage as reused_read } -> {
+                let final_outcome: ContractScanOutcome = blocks? scan_dir_measure(
+                    repo_root,
+                    omega_source_root(),
+                    ".omg",
+                    OmegaFileMeasure::PerformanceFallbacks,
+                    move after_rust,
+                    move reused_read
+                );
+                finish_scan(move final_outcome)
+            }
+        }
+    }
+
+    machine score_perf_rust_loop(
+        repo_root: @[u8],
+        files: @|dyn|::StringList,
+        scan_position: u64,
+        counts: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes,
+        clean_storage: |byte_helpers|::DynamicBytes
+    ) -> ContractScanOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition scan_position < files.count {
+            false -> {
+                |byte_helpers|::buffer_release(move clean_storage);
+                ContractScanOutcome::Ok { map: move counts, read_storage: move read_storage }
+            },
+            true -> {
+                let files_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
+                let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, scan_position, files_view.length);
+                let path: @[u8] = @files_view[path_span.start..path_span.end_offset];
+                let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
+                let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
+                match |hygiene|::is_product_rel_path(rel) {
+                    false -> blocks? score_perf_rust_loop(repo_root, files, scan_position + 1, move counts, move read_storage, move clean_storage),
+                    true -> blocks? score_perf_rust_file(repo_root, files, scan_position, path, rel, move counts, move read_storage, move clean_storage)
+                }
+            }
+        }
+    }
+
+    machine score_perf_rust_file(
+        repo_root: @[u8],
+        files: @|dyn|::StringList,
+        scan_position: u64,
+        path: @[u8],
+        rel: @[u8],
+        counts: |dyn|::StringMap,
+        read_storage: |byte_helpers|::DynamicBytes,
+        clean_storage: |byte_helpers|::DynamicBytes
+    ) -> ContractScanOutcome
+        requires scan_position < files.count
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
+            |dyn|::FileReadOutcome::Failed { buffer as failed_read } -> {
+                |byte_helpers|::buffer_release(move clean_storage);
+                ContractScanOutcome::Failed {
+                    map: move counts,
+                    read_storage: move failed_read,
+                    error_message: alloc_error_message(path, ": cannot read file")
+                }
+            },
+            |dyn|::FileReadOutcome::Ok { buffer as ready_read } -> {
+                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready_read.run);
+                let safe_length: u64 = |byte_helpers|::min_u64(ready_read.length, ready_view.length);
+                let text: @[u8] = @ready_view[0..safe_length];
+                match |byte_obs|::valid_utf8(text) {
+                    false -> {
+                        |byte_helpers|::buffer_release(move clean_storage);
+                        ContractScanOutcome::Failed {
+                            map: move counts,
+                            read_storage: move ready_read,
+                            error_message: alloc_error_message(path, ": invalid UTF-8")
+                        }
+                    },
+                    true -> {
+                        let ready_clean: |byte_helpers|::DynamicBytes = product_text(text, move clean_storage);
+                        let clean_view: @[u8] = |pages|::as_slice::<u8>(@ready_clean.run);
+                        let clean_length: u64 = |byte_helpers|::min_u64(ready_clean.length, clean_view.length);
+                        let clean: @[u8] = @clean_view[0..clean_length];
+                        let hit_count: u64 = |layout|::count_data_layout_clean(clean, false, true, false).performance_fallbacks;
+                        let next_counts: |dyn|::StringMap = match hit_count > 0 {
+                            false -> move counts,
+                            true ->
+                                match |dyn|::string_map_insert_or_set(move counts, rel, hit_count) {
+                                    |dyn|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
+                                    |dyn|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
+                                    |dyn|::MapInsertOutcome::Failed { map as unchanged } -> {
+                                        |dyn|::string_map_release(move unchanged);
+                                        crash Abort;
+                                    }
+                                }
+                        };
+                        blocks? score_perf_rust_loop(repo_root, files, scan_position + 1, move next_counts, move ready_read, move ready_clean)
+                    }
+                }
+            }
+        }
     }
 
     machine count_wildcard_defaults_single(
@@ -5156,7 +5719,8 @@ public machine compute_ratchet_counts(
                                                 count_fail_open_patterns_omega(text) +| count_fail_open_silent_drops_omega(text) +| count_zero_defaults(text),
                                             OmegaFileMeasure::ZeroDefaults -> count_zero_defaults(text),
                                             OmegaFileMeasure::NestingIndent -> |nesting|::nesting_indent_over_ceiling(text),
-                                            OmegaFileMeasure::FixedCapacityArrays -> |fixed_arrays|::count_fixed_capacity_array_fields(text)
+                                            OmegaFileMeasure::FixedCapacityArrays -> |fixed_arrays|::count_fixed_capacity_array_fields(text),
+                                            OmegaFileMeasure::PerformanceFallbacks -> |layout|::count_performance_fallbacks_omega(text)
                                         };
                                         let next_map: |dyn|::StringMap = match total > 0 {
                                             false -> move measures,
@@ -5682,6 +6246,7 @@ public machine compute_ratchet_counts(
                                             15 -> count_data_layout_single(text, rel, 15),
                                             16 -> count_data_layout_single(text, rel, 16),
                                             17 -> count_data_layout_single(text, rel, 17),
+                                            19 -> count_data_layout_single(text, rel, 19),
                                             _ -> 0
                                         };
                                         let next_counts: |dyn|::StringMap = match index == 5 {
@@ -5853,6 +6418,11 @@ public machine format_ratchet_file(
                 append_s(
                     move buffer,
                     "# `dyn Trait` dispatch per non-test file in hot compiler pipeline and\n# interpreter crates. Counts may only fall: use closed enums or onion-peeled\n# monomorphic `api_raw` calls.\n"
+                ),
+            19 ->
+                append_s(
+                    move buffer,
+                    "# Silent performance-fallback patterns per non-test file in\n# source/**/*.omg, source-rust/subsystems/compiler/, and\n# source-rust/subsystems/interpreter/. Counts may only fall: pad SIMD lanes,\n# fix the owning stage, or fail closed.\n"
                 ),
             _ -> move buffer
         }
