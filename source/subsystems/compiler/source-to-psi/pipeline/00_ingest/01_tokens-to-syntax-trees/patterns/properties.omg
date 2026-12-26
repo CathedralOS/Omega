@@ -50,21 +50,26 @@ public machine parse_property_brackets(
 ) -> DataPropertiesResult
     requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
     let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, end);
-    let opening: u64 = |cm|::next_semantic(kinds, start);
-    transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_BRACKET {
-        false -> result_at(PROP_OK, MULT_AFFINE, opening),
+    transition start <= kinds.length {
+        false -> result_at(PROP_OK, MULT_AFFINE, start),
         true -> {
-            let first: DataPropertiesResult = parse_property(stream, source, kinds, opening + 1u64, MULT_AFFINE);
-            let following: u64 = first.next_pos;
-            transition {
-                first.status != PROP_OK || first.multiplicity == MULT_AFFINE -> first,
-                following < kinds.length && kinds[following] == |delimiters|::RIGHT_BRACKET ->
-                    result_at(PROP_OK, first.multiplicity, |cm|::next_semantic(kinds, following + 1u64)),
-                // Only a closing bracket can succeed after a comma. A second
-                // property still needs its own spelling and diagnostic site.
-                following < kinds.length && kinds[following] == |delimiters|::COMMA ->
-                    parse_property(stream, source, kinds, following + 1u64, first.multiplicity),
-                _ -> result_at(PROP_ERR_EXPECTED_CLOSE, first.multiplicity, following)
+            let opening: u64 = |cm|::next_semantic(kinds, start);
+            transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_BRACKET {
+                false -> result_at(PROP_OK, MULT_AFFINE, opening),
+                true -> {
+                    let first: DataPropertiesResult = parse_property(stream, source, kinds, opening + 1u64, MULT_AFFINE);
+                    let following: u64 = first.next_pos;
+                    transition {
+                        first.status != PROP_OK || first.multiplicity == MULT_AFFINE -> first,
+                        following < kinds.length && kinds[following] == |delimiters|::RIGHT_BRACKET ->
+                            result_at(PROP_OK, first.multiplicity, |cm|::next_semantic(kinds, following + 1u64)),
+                        // Only a closing bracket can succeed after a comma. A second
+                        // property still needs its own spelling and diagnostic site.
+                        following < kinds.length && kinds[following] == |delimiters|::COMMA ->
+                            parse_property(stream, source, kinds, following + 1u64, first.multiplicity),
+                        _ -> result_at(PROP_ERR_EXPECTED_CLOSE, first.multiplicity, following)
+                    }
+                }
             }
         }
     }
