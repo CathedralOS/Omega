@@ -498,6 +498,7 @@ machine exec_establish_struct_array(
                 total
             );
             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                descriptor_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -751,7 +752,7 @@ machine establish_stored_reference(
         !has_result || reader.offset == 0 || |references|::decode_establish_reference(@mutable cursor, semantic, @mutable operation) != |codec|::CODEC_OK ->
             invalid,
         !operation.has_storage -> invalid,
-        !operation.storage_view.has_scalar -> exec_rebind_struct_arg(reader, semantic, stypes, vm, has_result, result, reference),
+        !operation.storage_view.has_scalar -> exec_rebind_struct_arg(reader, semantic, stypes, vm, has_result, result, reference, multiplicity),
         _ -> {
             let source: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
             let offset: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operation.storage_view.byte_offset);
@@ -775,6 +776,7 @@ machine establish_stored_reference(
                             loan.kind = |st|::PLACE_SCALAR_REFERENCE;
                             loan.type_id = reference;
                             loan.layout = target;
+                            loan.descriptor_multiplicity = multiplicity;
                             match |st|::frame_set_place(vm, result, loan) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 87 })
@@ -836,14 +838,15 @@ machine exec_rebind_struct_arg(
     vm: @mutable |st|::InterpreterState,
     has_pres: bool8,
     pres_id: u64,
-    reference: u64
+    reference: u64,
+    multiplicity: u8
 ) -> |eng|::OpOutcome {
     let sa: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
     transition sa.status == |codec|::CODEC_OK && has_pres {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 86u8 }),
         true -> {
             mutable binding: |st|::PlaceBinding = sa.binding;
-            match |paths|::bind_reference_type(stypes, @mutable binding, reference) && |st|::frame_set_place_ref(vm, pres_id, @binding) {
+            match |paths|::bind_reference_type(stypes, @mutable binding, reference, multiplicity) && |st|::frame_set_place_ref(vm, pres_id, @binding) {
                 true -> |eng|::cont_op(),
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 87u8 })
             }
@@ -874,23 +877,11 @@ machine exec_store_struct_field(
         false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
     };
     let whole: bool8 = fid.value == 0 && pr.path.len == 0 && pl.binding.path.len == 0;
-    let destination: |st|::IndexLookupResult = match whole && pl.found && pl.binding.access == |tags|::ACCESS_OWNED {
-        true -> |idx|::find_structural_row_loop(stypes, pl.binding.type_id, 0),
-        false -> |st|::IndexLookupResult { .. }
-    };
-    let write_only: bool8 = destination.found && destination.index < stypes.length && stypes[destination.index].header.shape.shape_tag == |stype|::TAG_REFERENCE
-        && stypes[destination.index].target_access == |tags|::ACCESS_WRITE_ONLY_BORROW;
-    let sa: |paths|::StructArgRead = match {
-        has_result || fid.status != |codec|::CODEC_OK ->
-            |paths|::StructArgRead {
-                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                binding: |st|::empty_place()
-            },
-        write_only && destination.index < stypes.length -> move_write_only_descriptor(reader, semantic, vm, pid.value, stypes[destination.index].target_type),
-        // The store owns a whole value. A reference field can own a copy
-        // of a shared descriptor without owning the referenced storage.
-        _ ->
-            |paths|::read_argument(
+    mutable source: |paths|::ArgumentSource;
+    mutable value: |st|::PlaceBinding = |st|::empty_place();
+    let status: u8 = match !has_result && fid.status == |codec|::CODEC_OK {
+        true ->
+            |paths|::read_argument_into(
                 reader,
                 semantic,
                 stypes,
@@ -899,19 +890,19 @@ machine exec_store_struct_field(
                     required_access: |tags|::ACCESS_OWNED,
                     whole: true,
                     constructor: !whole
-                }
-            )
+                },
+                @mutable source,
+                @mutable value
+            ),
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
     };
-    transition sa.status == |codec|::CODEC_OK && pl.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
+    transition status == |codec|::CODEC_OK && pl.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 88u8 }),
         true -> {
-            let rebind_handle: bool8 = pr.path.len == 0u8 && fid.value == 0u64 && pl.binding.path.len == 0u8 && (|idx|::is_handle_type(
-                stypes,
-                pl.binding.type_id
-            ) || sa.binding.kind != |st|::PLACE_HOME);
+            let rebind_handle: bool8 = whole && (|idx|::is_handle_type(stypes, pl.binding.type_id) || value.kind != |st|::PLACE_HOME);
             match rebind_handle {
                 true ->
-                    match |st|::frame_set_place(vm, pid.value, sa.binding) {
+                    match store_descriptor(semantic, stypes, vm, pid.value, pl.binding, source.place, value) {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 89u8 })
                     },
@@ -925,9 +916,9 @@ machine exec_store_struct_field(
                     let complete: bool8 = (parent.len as u64) == depth && (fid.value == 0 || target.len > parent.len);
                     let stored: bool8 = match {
                         !complete -> false,
-                        sa.binding.access == |tags|::ACCESS_OWNED ->
-                            |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace),
-                        _ -> store_shared_field(vm, stypes, pl.binding.root_id, parent, pr.type_id, fid.value, sa.binding, replace)
+                        value.access == |tags|::ACCESS_OWNED ->
+                            |st|::store_payload(vm, value.root_id, value.path, pl.binding.root_id, target, replace),
+                        _ -> store_shared_field(vm, stypes, pl.binding.root_id, parent, pr.type_id, fid.value, value, replace)
                     };
                     match stored {
                         true -> |eng|::cont_op(),
@@ -939,29 +930,24 @@ machine exec_store_struct_field(
     }
 }
 
-// The local receives the write-only reference itself. Move the descriptor
-// and keep the same access on its backing storage.
-machine move_write_only_descriptor(
-    reader: @mutable |wire|::WireReader,
+// A whole local takes the descriptor itself. It does not acquire
+// ownership of the borrowed home. Only a copyable value can stay live
+// at the source after a successful transfer.
+machine store_descriptor(
     semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     destination: u64,
-    target: u64
-) -> |paths|::StructArgRead {
-    let source: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let access: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-    let value: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source.value);
-    let invalid: |paths|::StructArgRead = |paths|::StructArgRead {
-        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        binding: |st|::empty_place()
-    };
+    local: |st|::PlaceBinding,
+    source: u64,
+    value: |st|::PlaceBinding
+) -> bool8 {
     transition {
-        source.status != |codec|::CODEC_OK || access.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK -> invalid,
-        source.value == destination || count.value != 0 || access.value != |tags|::ACCESS_OWNED -> invalid,
-        !value.found || value.binding.kind != |st|::PLACE_HOME || value.binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW -> invalid,
-        target == 0 || target != value.binding.type_id || !|st|::frame_release_place(vm, source.value) -> invalid,
-        _ -> |paths|::StructArgRead { status: |codec|::CODEC_OK, binding: value.binding }
+        value.descriptor_multiplicity == 0 -> |st|::frame_set_place(vm, destination, value),
+        source == destination || local.access != |tags|::ACCESS_OWNED -> false,
+        !|paths|::binding_matches_type(semantic, vm, stypes, @value, local.type_id) -> false,
+        value.descriptor_multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !|st|::frame_release_place(vm, source) -> false,
+        _ -> |st|::frame_set_place(vm, destination, value)
     }
 }
 
@@ -1078,6 +1064,7 @@ machine exec_struct_leaf_copy(
                                 false -> pl.binding.len
                             };
                             let right: |st|::PlaceBinding = |st|::PlaceBinding {
+                                descriptor_multiplicity: 0,
                                 access: |tags|::ACCESS_OWNED,
                                 kind: |st|::PLACE_HOME,
                                 layout: |st|::plain_layout(),

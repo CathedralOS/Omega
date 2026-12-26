@@ -352,6 +352,7 @@ machine exec_op_payload(
             };
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let second: |st|::PlaceBinding = |st|::PlaceBinding {
+                descriptor_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -370,6 +371,7 @@ machine exec_op_payload(
         94u8 -> {
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let right_value: |st|::PlaceBinding = |st|::PlaceBinding {
+                descriptor_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -388,6 +390,7 @@ machine exec_op_payload(
         103u8 -> {
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let second_value: |st|::PlaceBinding = |st|::PlaceBinding {
+                descriptor_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -412,6 +415,7 @@ machine exec_op_payload(
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let operand_b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        descriptor_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -516,6 +520,7 @@ machine exec_op_payload(
                     let ok_case: bool8 = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
                     let ok_fields: bool8 = |struct_ops|::exec_scalar_case_fields_loop(reader, semantic, vm, rid, pres_ty, cid.value, fcnt.value as u64);
                     let right_2: |st|::PlaceBinding = |st|::PlaceBinding {
+                        descriptor_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -566,6 +571,7 @@ machine exec_op_payload(
                         }
                     };
                     let right_3: |st|::PlaceBinding = |st|::PlaceBinding {
+                        descriptor_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -620,6 +626,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_f: bool8 = |struct_ops|::exec_record_fields_loop(reader, semantic, stypes, vm, rid, pres_ty, 0, 0, fcnt.value as u64);
                     let right_4: |st|::PlaceBinding = |st|::PlaceBinding {
+                        descriptor_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -646,6 +653,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_e: bool8 = |struct_ops|::exec_scalar_array_loop(reader, semantic, vm, rid, 0u64, ecnt.value as u64);
                     let right_5: |st|::PlaceBinding = |st|::PlaceBinding {
+                        descriptor_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
@@ -670,7 +678,7 @@ machine exec_op_payload(
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 6u8 })
             },
         // 69, 111: EstablishReference (plain / with storage), 124: MoveStructuralValue, 146: UpgradeMutability
-        69u8 -> |struct_ops|::exec_rebind_struct_arg(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
+        69u8 -> |struct_ops|::exec_rebind_struct_arg(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         111u8 -> |struct_ops|::establish_stored_reference(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         124u8 -> |struct_ops|::exec_move_struct_value(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         146u8 ->
@@ -800,8 +808,8 @@ machine exec_op_payload(
         118u8 -> |struct_ops|::exec_store_struct_field(reader, semantic, stypes, vm, has_sres || has_pres, true),
         157u8 -> |struct_ops|::exec_store_struct_field(reader, semantic, stypes, vm, has_sres || has_pres, true),
         // 79, 98: EstablishElementView / EstablishMutableElementView
-        79u8 -> |elem_ops|::exec_establish_elem_view(reader, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_SHARED_BORROW),
-        98u8 -> |elem_ops|::exec_establish_elem_view(reader, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_MUTABLE_BORROW),
+        79u8 -> |elem_ops|::exec_establish_elem_view(reader, semantic, stypes, vm, has_pres, pres_id, multiplicity, |tags|::ACCESS_SHARED_BORROW),
+        98u8 -> |elem_ops|::exec_establish_elem_view(reader, semantic, stypes, vm, has_pres, pres_id, multiplicity, |tags|::ACCESS_MUTABLE_BORROW),
         // 81, 92: ElementViewRead (whole element or projected scalar leaf)
         81u8 -> |elem_ops|::exec_elem_view_read(reader, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         92u8 -> |elem_ops|::exec_elem_view_read(reader, semantic, stypes, vm, true, has_sres, sres_id, sres_ty),

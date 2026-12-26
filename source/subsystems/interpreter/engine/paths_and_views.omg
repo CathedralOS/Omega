@@ -495,20 +495,29 @@ machine is_shared_byte_view_type(
     row.found && row.index < shapes.length && |st|::shared_bytes(@shapes[row.index])
 }
 
-// A shared reference is a value with its own type. Retain the borrowed
-// home and path, including its read-only access, when binding that value.
+// The result owns a reference. Its access is still the loan on the
+// referenced home, including when the reference itself is moved.
 machine bind_reference_type(
     stypes: @[|structural|::StructuralRow],
     binding: @mutable |st|::PlaceBinding,
-    reference: u64
+    reference: u64,
+    multiplicity: u8
 ) -> bool8 {
     transition {
-        reference == 0 || binding.kind != |st|::PLACE_HOME || binding.access != |tags|::ACCESS_SHARED_BORROW -> true,
-        binding.type_id == 0 || shared_referent(stypes, reference) != binding.type_id -> false,
+        reference == 0 -> true,
+        binding.kind != |st|::PLACE_HOME -> true,
         _ -> {
-            binding.type_id = reference;
-            binding.layout.writable = false;
-            true
+            let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, reference, 0);
+            transition {
+                !row.found || row.index >= stypes.length || stypes[row.index].header.shape.shape_tag != |stype|::TAG_REFERENCE -> false,
+                binding.type_id == 0 || stypes[row.index].target_type != binding.type_id || stypes[row.index].target_access != binding.access -> false,
+                _ -> {
+                    binding.type_id = reference;
+                    binding.descriptor_multiplicity = multiplicity;
+                    binding.layout.writable = binding.layout.writable && binding.access != |tags|::ACCESS_SHARED_BORROW;
+                    true
+                }
+            }
         }
     }
 }
@@ -541,8 +550,8 @@ data ArgumentSource [copy] {
     path_length: u64;
 }
 
-// Zero leaves the access choice to the caller. Only a constructor can
-// take ownership of a copied descriptor without owning its referent.
+// Zero leaves the access choice to the caller. A constructor may
+// also copy a shared descriptor from a borrowed field.
 data ArgumentPolicy [copy] {
     required_access: u8;
     whole: bool8;
@@ -625,10 +634,13 @@ machine read_argument_into(
             source.place = pid.value;
             source.path_length = count.value as u64;
             transition {
-                !direct && !(copy_descriptor && result.access == |tags|::ACCESS_SHARED_BORROW) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 count.status != |codec|::CODEC_OK -> count.status,
                 // A Referent can vanish during projection. Check the wire length first.
                 source.path_length > |st|::MAX_PATH_DEPTH || (policy.whole && count.value != 0) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                // The empty operand path selects the descriptor. Its captured
+                // path into the backing home can itself be nonempty.
+                count.value == 0 && request.value == |tags|::ACCESS_OWNED && result.descriptor_multiplicity != 0 -> |codec|::CODEC_OK,
+                !direct && !(copy_descriptor && result.access == |tags|::ACCESS_SHARED_BORROW) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 direct && count.value == 0 && (result.kind != |st|::PLACE_HOME || result.path.len == 0) -> bind_argument(result, request.value),
                 _ -> {
                     let start_type: u64 = result.type_id;
@@ -713,6 +725,7 @@ machine bind_argument(
     result: @mutable |st|::PlaceBinding,
     access: u8
 ) -> u8 {
+    result.descriptor_multiplicity = 0;
     result.access = access;
     result.layout.writable = result.layout.writable && access != |tags|::ACCESS_SHARED_BORROW;
     |codec|::CODEC_OK
