@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "cannot prove requires contract for call matches_reading from main",
+    "2 < input.values.length"
+  ]
+}
