@@ -128,7 +128,7 @@ pub(in crate::auto_vectorize) fn hash_small_map_key<K: std::hash::Hash>(key: &K)
 /// Inline-16-to-open-addressed associative table for non-dense keys.
 pub(in crate::auto_vectorize) struct SmallMap<K, V> {
     pub(in crate::auto_vectorize) entries: Vec<(u64, K, V)>, // `(precomputed_hash, key, value)`; scanned linearly while `slots` is `None`.
-    pub(in crate::auto_vectorize) slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `entries` once `entries.len() > 16`; `EMPTY_SLOT` marks empty buckets, kept at <= 50% load.
+    pub(in crate::auto_vectorize) slots: Option<std::sync::Arc<[u32]>>, // Power-of-two linear-probing index into `entries` once `entries.len() > 16`; `EMPTY_SLOT` marks empty buckets, kept at <= 50% load.
 }
 
 impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {
@@ -195,7 +195,7 @@ impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {
 
     pub(in crate::auto_vectorize) fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let entry_slot =
@@ -210,7 +210,7 @@ impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     pub(in crate::auto_vectorize) fn place_slot(&mut self, entry_index: usize) {
@@ -220,7 +220,7 @@ impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {
             "small map exceeded u32 index limit"
         );
         let key_hash = self.entries[entry_index].0;
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;

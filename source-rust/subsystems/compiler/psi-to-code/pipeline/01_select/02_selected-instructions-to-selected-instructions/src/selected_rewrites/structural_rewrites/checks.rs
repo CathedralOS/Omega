@@ -495,7 +495,7 @@ const OTHER_CALL_TARGETS_INLINE_LIMIT: usize = 16;
 enum OtherCallTargetSet {
     Inline(Vec<SelectedCallTarget>),
     Table {
-        slots: Box<[Option<SelectedCallTarget>]>,
+        slots: std::sync::Arc<[Option<SelectedCallTarget>]>,
         occupied: usize,
     },
 }
@@ -522,7 +522,9 @@ impl OtherCallTargetSet {
             Self::Inline(entries) => entries.clear(),
             Self::Table { slots, occupied } => {
                 if *occupied > 0 {
-                    slots.fill(None);
+                    std::sync::Arc::get_mut(slots)
+                        .expect("unique OtherCallTargetSet slots")
+                        .fill(None);
                     *occupied = 0;
                 }
             }
@@ -556,7 +558,7 @@ impl OtherCallTargetSet {
                     entries.push(target);
                     return true;
                 }
-                let mut slots = vec![None; OTHER_CALL_TARGETS_INLINE_LIMIT * 4].into_boxed_slice();
+                let mut slots = vec![None; OTHER_CALL_TARGETS_INLINE_LIMIT * 4];
                 let mut occupied = 0usize;
                 for existing in entries.drain(..) {
                     if Self::insert_into_slots(&mut slots, existing) {
@@ -567,17 +569,22 @@ impl OtherCallTargetSet {
                 if inserted {
                     occupied += 1;
                 }
-                *self = Self::Table { slots, occupied };
+                *self = Self::Table {
+                    slots: std::sync::Arc::from(slots),
+                    occupied,
+                };
                 inserted
             }
             Self::Table { slots, occupied } => {
                 if (*occupied + 1) * 10 >= slots.len() * 7 {
-                    let mut grown = vec![None; slots.len() * 2].into_boxed_slice();
+                    let mut grown = vec![None; slots.len() * 2];
                     for existing in slots.iter().flatten().copied() {
                         Self::insert_into_slots(&mut grown, existing);
                     }
-                    *slots = grown;
+                    *slots = std::sync::Arc::from(grown);
                 }
+                let slots =
+                    std::sync::Arc::get_mut(slots).expect("unique OtherCallTargetSet slots");
                 let inserted = Self::insert_into_slots(slots, target);
                 if inserted {
                     *occupied += 1;

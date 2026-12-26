@@ -26,13 +26,13 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 #[derive(Default)]
 struct BlockDomainTable {
     entries: Vec<(SelectedBlockId, usize)>, // Dense `(block, closing_domain_index)` pairs.
-    slots: Option<Box<[u32]>>, // Power-of-two open-addressing table into `entries`, allocated past `BLOCK_TABLE_INLINE_LIMIT`.
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressing table into `entries`, allocated past `BLOCK_TABLE_INLINE_LIMIT`.
 }
 
 impl BlockDomainTable {
     fn clear(&mut self) {
         self.entries.clear();
-        if let Some(slots) = self.slots.as_deref_mut() {
+        if let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) {
             slots.fill(EMPTY_SLOT);
         }
     }
@@ -84,7 +84,7 @@ impl BlockDomainTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, &(entry_block, _)) in self.entries.iter().enumerate() {
             let entry_slot =
@@ -99,7 +99,7 @@ impl BlockDomainTable {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_slot(&mut self, entry_index: usize) {
@@ -110,7 +110,7 @@ impl BlockDomainTable {
             "block domain table exceeded u32 index limit"
         );
         let block_hash = hash_block_id(self.entries[entry_index].0);
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;

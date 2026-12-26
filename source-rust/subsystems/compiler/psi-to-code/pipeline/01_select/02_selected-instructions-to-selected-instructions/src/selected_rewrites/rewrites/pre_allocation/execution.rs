@@ -175,7 +175,7 @@ impl PreAllocationRuleAdmission {
 pub(crate) struct PreAllocationAdmissionContext<'environment> {
     pub(crate) environment: &'environment ValidatedTargetRegisterEnvironment,
     pub(crate) budget: OptimizationWorkBudget,
-    forwarding: Option<Box<ForwardingIndex>>,
+    forwarding: Option<std::sync::Arc<ForwardingIndex>>,
     effect_catalog: Option<std::sync::Arc<selected_instructions::PreparedMachineEffectCatalog>>,
 }
 

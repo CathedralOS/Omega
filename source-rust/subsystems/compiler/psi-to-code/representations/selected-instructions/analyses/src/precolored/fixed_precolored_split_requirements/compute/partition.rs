@@ -26,7 +26,7 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 struct BlockClosingTable {
     entries: Vec<(SelectedBlockId, u32, u32)>, // Dense `(block, views_start, views_end)` index into `views`.
     views: Vec<RegisterViewId>, // Flattened closing candidate-view slices for admitted blocks.
-    slots: Option<Box<[u32]>>, // Power-of-two open-addressing index into `entries`, allocated past `BLOCK_CLOSING_INLINE_LIMIT`.
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressing index into `entries`, allocated past `BLOCK_CLOSING_INLINE_LIMIT`.
 }
 
 impl BlockClosingTable {
@@ -90,7 +90,7 @@ impl BlockClosingTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, &(entry_block, _, _)) in self.entries.iter().enumerate() {
             let entry_slot =
@@ -105,7 +105,7 @@ impl BlockClosingTable {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_slot(&mut self, entry_index: usize) {
@@ -116,7 +116,7 @@ impl BlockClosingTable {
             "block closing table exceeded u32 index limit"
         );
         let block_hash = hash_block_id(self.entries[entry_index].0);
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;
