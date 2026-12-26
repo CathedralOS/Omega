@@ -1,3 +1,4 @@
+use engine/compound_proof.omg;
 use proofs/bounds/arithmetic/guard_facts.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 use bounds/embed_equations.omg as embed;
@@ -2171,30 +2172,27 @@ machine check_index_bounds(
                         canonical_index,
                         length
                     )));
-                    let guarded: bool8 = direct_guarded || minuend_fit || field_col_guard;
+                    let guarded: bool8 = direct_guarded || minuend_fit || field_col_guard || (!direct_in_bounds && width == 1u64 && |compound_proof|::prove(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        |compound_proof|::Query {
+                            machine_id: machine_idx,
+                            block: block_local_slot,
+                            carrier: |lowered_types|::TYPE_U64,
+                            relation: |lpir|::ParameterRelation::Less,
+                            left: index_val,
+                            right: collection_val,
+                            right_length: true,
+                            ..
+                        }
+                    ));
                     match {
                         !in_bounds && !guarded -> {
                             let first: bool8 = |cverdict|::is_ok(verdict);
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val);
-                            match (!first || length.minimum != length.maximum || length.minimum < 0 || length.minimum > 18446744073709551615i128) {
-                                true -> {},
-                                false ->
-                                    match (!index.known || index.minimum < index.maximum) {
-                                        true -> {
-                                            verdict.refusal.evidence = |cverdict|::RefusalEvidence::IndexExtent { length: length.minimum as u64 };
-                                        },
-                                        false ->
-                                            match (index.minimum == index.maximum && index.minimum >= length.minimum && index.minimum <= 18446744073709551615i128) {
-                                                true -> {
-                                                    verdict.refusal.evidence = |cverdict|::RefusalEvidence::ExactIndex {
-                                                        index: index.minimum as u64,
-                                                        length: length.minimum as u64
-                                                    };
-                                                },
-                                                false -> {}
-                                            }
-                                    }
-                            };
+                            record_index_evidence(verdict, first, length, index);
                         },
                         site == 0 || site > |cverdict|::MAX_CHECKED_VALUES ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, index_val),
@@ -2218,6 +2216,33 @@ machine check_index_bounds(
         },
         false -> {}
     };
+}
+
+machine record_index_evidence(
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    first: bool8,
+    length: |cverdict|::Interval,
+    index: |cverdict|::Interval
+) {
+    transition !first || length.minimum != length.maximum || length.minimum < 0 || length.minimum > 18446744073709551615i128 {
+        true -> {},
+        false -> {
+            let extent: u64 = length.minimum as u64;
+            match !index.known || index.minimum < index.maximum {
+                true -> {
+                    verdict.refusal.evidence = |cverdict|::RefusalEvidence::IndexExtent { length: extent };
+                },
+                false -> {
+                    match index.minimum == index.maximum && index.minimum >= length.minimum && index.minimum <= 18446744073709551615i128 {
+                        true -> {
+                            verdict.refusal.evidence = |cverdict|::RefusalEvidence::ExactIndex { index: index.minimum as u64, length: extent };
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
 }
 
 // For unsigned saturating (`-|`) or proved exact (`-`) subtraction,

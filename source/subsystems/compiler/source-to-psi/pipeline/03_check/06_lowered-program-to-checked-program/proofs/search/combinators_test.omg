@@ -1,6 +1,8 @@
 use fact_tables.omg as tables;
 use translation.omg as graph;
 use prove_combinators.omg as search;
+use splitting.omg;
+use structural.omg;
 use {stage06_proof_ordering}/premise_order.omg as order;
 
 public trait CombinatorTests {
@@ -140,6 +142,29 @@ public machine opposite_boolean()
     expect(|search|::prove_combinators(@mutable rows[..], 5u32));
     rows[4].node.right.subject = 2u32;
     expect(!|search|::prove_combinators(@mutable rows[..], 5u32));
+}
+
+// One split needs both choices. Neither fuel exhaustion nor a partially
+// explored disjunction may make a missing proof succeed.
+public machine exhausted_split()
+    satisfies CombinatorTests::run
+    crashes? Trap {
+    mutable rows: [|graph|::Cell; 6] = [
+        term(32u32),
+        term(32u32),
+        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
+        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        pair(|tables|::PROP_DISJUNCTION, 2u32, 3u32, true),
+        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false)
+    ];
+    expect(|splitting|::CASE_COMBINATION_BUDGET == 64u64);
+    expect(|structural|::initialize(@mutable rows[..], 6u64));
+    mutable request: |graph|::Frame = |graph|::Frame { goal: 5u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    expect(!|splitting|::prove_under(@mutable rows[..], request, 12u64));
+    request.cases = 2u64;
+    expect(|splitting|::prove_under(@mutable rows[..], request, 12u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], request, 1u64));
+    expect(!|search|::prove_combinators(@mutable rows[..], |graph|::INVALID));
 }
 
 public machine modular_translation()

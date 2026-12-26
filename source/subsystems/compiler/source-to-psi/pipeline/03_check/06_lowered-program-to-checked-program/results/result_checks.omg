@@ -1,3 +1,4 @@
+use engine/compound_proof.omg;
 use invocations/call_preconditions.omg;
 use proofs/bounds/structural/result_field_limit.omg;
 use proofs/bounds/structural/record_limits.omg as records;
@@ -1131,6 +1132,22 @@ machine proves_result(
                         |lpir|::result_upper_param_at(program, owner - 1),
                         |lpir|::result_upper_param_is_length_at(program, owner - 1),
                         verdict
+                    ) || |compound_proof|::prove(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        |compound_proof|::Query {
+                            machine_id: machine_id,
+                            block: block_local_slot,
+                            carrier: |lpir|::machines_at(program, owner - 1).return_type,
+                            relation: |lpir|::ParameterRelation::LessOrEqual,
+                            left: value_id,
+                            right: |lpir|::result_upper_param_at(program, owner - 1),
+                            right_length: |lpir|::result_upper_param_is_length_at(program, owner - 1),
+                            right_parameter: true,
+                            ..
+                        }
                     )
             };
             let upper_list_ok: bool8 = proves_all_result_upper_bounds(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
@@ -2127,7 +2144,35 @@ machine proves_all_result_upper_bounds(
                                 )
                         }
                 };
-                transition ok {
+                let supported: bool8 = row.owner == owner && !row.has_sentinel && row.sub_param_local == 0u32 && !(row.strict && row.equal) && (row.field_offset != 0u32
+                    || row.field_offset_inner == 0u32) && (row.field_offset == 0u32 || (!row.is_length && !row.strict && row.offset == 0u64))
+                    && (row.offset == 0u64 || (!row.strict && !row.equal));
+                transition ok || (
+                        supported && |compound_proof|::prove(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            |compound_proof|::Query {
+                                machine_id: machine_id,
+                                block: block_local_slot,
+                                carrier: |lpir|::machines_at(program, owner).return_type,
+                                left: value_id,
+                                relation: match {
+                                    row.equal -> |lpir|::ParameterRelation::Equal,
+                                    row.strict -> |lpir|::ParameterRelation::Less,
+                                    _ -> |lpir|::ParameterRelation::LessOrEqual
+                                },
+                                right: row.param_local,
+                                right_parameter: true,
+                                right_length: row.is_length,
+                                field: row.field_offset,
+                                inner: row.field_offset_inner,
+                                offset: row.offset,
+                                ..
+                            }
+                        )
+                    ) {
                     false -> false,
                     true -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, index + 1u64, limit)
                 }

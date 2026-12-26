@@ -1,0 +1,333 @@
+// Entry contracts belong to the caller. Edge comparisons belong to the
+// selected successor only when the CFG marks that choice as dominating.
+use engine/check_workspace.omg as flow;
+use proofs/bounds/arithmetic/branch_bounds.omg as branches;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {stage06_proof_search}/translation.omg as graph;
+use {stage06_proof_search}/fact_tables.omg as tables;
+use {stage06_discharge_knowledge_index}/goals.omg;
+use {stage06_discharge_knowledge_index}/knowledge_index.omg as knowledge;
+use engine/proof_terms.omg as terms;
+
+public machine relation_kind(
+    relation: |ir|::ParameterRelation
+) -> u64 {
+    match relation {
+        |ir|::ParameterRelation::Equal -> |tables|::PROP_EQUAL,
+        |ir|::ParameterRelation::Less -> |tables|::PROP_LESS_THAN,
+        |ir|::ParameterRelation::LessOrEqual -> |tables|::PROP_LESS_OR_EQUAL
+    }
+}
+
+machine record(
+    problem: @mutable |terms|::Problem,
+    rows: @mutable [|knowledge|::IndexedRow],
+    prop: u32
+) {
+    match prop != |graph|::INVALID {
+        false -> {},
+        true -> |knowledge|::register(@mutable problem.index, rows, |knowledge|::IndexedRow { prop: prop,.. })
+    }
+}
+
+machine comparison(
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    kind: u64,
+    left: |graph|::Endpoint,
+    right: |graph|::Endpoint
+) -> u32 {
+    transition left.subject == |graph|::INVALID || right.subject == |graph|::INVALID {
+        true -> |graph|::INVALID,
+        false -> |goals|::relation(@mutable problem.arena, cells, kind, left, right)
+    }
+}
+
+// Reuse the owning stage's per-machine chains. A program under
+// construction may not have built them yet, so retain the checked scan.
+public data SourceRows [copy] {
+    indexed: bool8;
+    guards: bool8;
+    first: u64;
+    limit: u64;
+}
+
+public machine sources(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    guards: bool8
+) -> SourceRows {
+    let indexed: bool8 = match guards {
+        true -> |ir|::guard_index_ready(program),
+        false -> |ir|::comparison_index_ready(program)
+    };
+    let limit: u64 = match guards {
+        true -> program.guard_count,
+        false -> program.comparison_count
+    };
+    let first: u64 = match {
+        !indexed -> limit,
+        guards -> |ir|::first_guard_for_machine(program, machine_id),
+        _ -> |ir|::first_comparison_for_owner(program, (machine_id as u64) -| 1u64)
+    };
+    SourceRows { indexed: indexed, guards: guards, first: first, limit: limit }
+}
+
+machine next_row(
+    program: @|ir|::LoweredProgram,
+    source: SourceRows,
+    slot: u64
+) -> u64 {
+    match {
+        !source.indexed -> slot -| 1u64,
+        source.guards -> |ir|::next_guard_for_machine(program, slot),
+        _ -> |ir|::next_comparison_for_owner(program, slot)
+    }
+}
+
+public machine source_count(
+    program: @|ir|::LoweredProgram,
+    source: SourceRows
+) -> u64 {
+    count_rows(program, source, source.first, source.limit)
+
+    machine count_rows(
+        program: @|ir|::LoweredProgram,
+        source: SourceRows,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            !source.indexed -> source.limit,
+            slot == 0u64 -> source.limit -| remaining,
+            slot > source.limit || remaining == 0u64 -> 18446744073709551615u64,
+            _ -> count_rows(program, source, next_row(program, source, slot), remaining - 1u64)
+        }
+    }
+}
+
+public machine entry_relations(
+    program: @|ir|::LoweredProgram,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    rows: @mutable [|knowledge|::IndexedRow],
+    source: SourceRows,
+    slot: u64,
+    remaining: u64
+)
+    terminates by remaining {
+    transition {
+        slot == 0u64 -> {},
+        slot > source.limit || remaining == 0u64 -> {
+            problem.index.failed = true;
+        },
+        _ -> {
+            let pair: |ir|::ParameterComparison = |ir|::comparisons_at(program, slot - 1u64);
+            match pair.owner == (problem.machine_id as u64) -| 1u64 && pair.carrier == problem.carrier {
+                false -> {},
+                true -> {
+                    let left: |graph|::Endpoint = |terms|::parameter(program, problem, cells, pair.left, 0u32, 0u32, pair.left_length);
+                    let right: |graph|::Endpoint = |terms|::parameter(program, problem, cells, pair.right, 0u32, 0u32, pair.right_length);
+                    let prop: u32 = comparison(problem, cells, relation_kind(pair.relation), left, right);
+                    record(problem, rows, prop);
+                }
+            };
+            entry_relations(program, problem, cells, rows, source, next_row(program, source, slot), remaining - 1u64)
+        }
+    }
+}
+
+machine subject(
+    program: @|ir|::LoweredProgram,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    value: |ir|::GuardSubject
+) -> |graph|::Endpoint {
+    |terms|::parameter(program, problem, cells, value.local, value.field, 0u32, value.is_length)
+}
+
+machine join(
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    kind: u64,
+    left: u32,
+    right: u32
+) -> u32 {
+    match left == |graph|::INVALID || right == |graph|::INVALID {
+        true -> |graph|::INVALID,
+        false -> |goals|::compound(@mutable problem.arena, cells, kind, left, right)
+    }
+}
+
+machine guard_fact(
+    program: @|ir|::LoweredProgram,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    predicate: |ir|::ScalarGuard
+) -> u32 {
+    match predicate {
+        |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+            match upper_prefix == 0u32 {
+                false -> |graph|::INVALID,
+                true -> {
+                    let first: |graph|::Endpoint = subject(program, problem, cells, lower);
+                    let second: |graph|::Endpoint = subject(program, problem, cells, upper);
+                    comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, first, second)
+                }
+            },
+        |ir|::ScalarGuard::LengthBound { value, collection, strict } -> {
+            let first: |graph|::Endpoint = subject(program, problem, cells, value);
+            let second: |graph|::Endpoint = |terms|::parameter(program, problem, cells, collection.local, collection.field, 0u32, true);
+            comparison(
+                problem,
+                cells,
+                match strict {
+                    true -> |tables|::PROP_LESS_THAN,
+                    false -> |tables|::PROP_LESS_OR_EQUAL
+                },
+                first,
+                second
+            )
+        },
+        |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
+            let left: |graph|::Endpoint = subject(program, problem, cells, first);
+            let right: |graph|::Endpoint = subject(program, problem, cells, second);
+            let low: |graph|::Endpoint = |terms|::literal(problem, cells, first_max);
+            let high: |graph|::Endpoint = |terms|::literal(problem, cells, second_max);
+            let first_arm: u32 = comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, left, low);
+            let second_arm: u32 = comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, right, high);
+            join(problem, cells, |tables|::PROP_DISJUNCTION, first_arm, second_arm)
+        },
+        |ir|::ScalarGuard::Affine { .. } -> |graph|::INVALID,
+        |ir|::ScalarGuard::EmbeddedSum { .. } -> |graph|::INVALID,
+        |ir|::ScalarGuard::Window { .. } -> |graph|::INVALID,
+        |ir|::ScalarGuard::DifferenceBound { .. } -> |graph|::INVALID,
+        |ir|::ScalarGuard::NotEqual { .. } -> |graph|::INVALID,
+        |ir|::ScalarGuard::NoWrap { .. } -> |graph|::INVALID,
+        |ir|::ScalarGuard::LinearRelation { .. } -> |graph|::INVALID,
+        |ir|::ScalarGuard::SubConstUpper { .. } -> |graph|::INVALID
+    }
+}
+
+public machine entry_guards(
+    program: @|ir|::LoweredProgram,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    rows: @mutable [|knowledge|::IndexedRow],
+    source: SourceRows,
+    slot: u64,
+    remaining: u64
+)
+    terminates by remaining {
+    transition {
+        slot == 0u64 -> {},
+        slot > source.limit || remaining == 0u64 -> {
+            problem.index.failed = true;
+        },
+        _ -> {
+            let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
+            match guard.machine_id == problem.machine_id && guard.carrier == problem.carrier {
+                false -> {},
+                true -> {
+                    let fact: u32 = guard_fact(program, problem, cells, guard.predicate);
+                    record(problem, rows, fact);
+                }
+            };
+            entry_guards(program, problem, cells, rows, source, next_row(program, source, slot), remaining - 1u64)
+        }
+    }
+}
+
+machine edge_atom(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    operation: u8,
+    first: u32,
+    second: u32,
+    positive: bool8
+) -> u32 {
+    let equality: bool8 = (operation == |ir|::OP_EQ && positive) || (operation == |ir|::OP_NE && !positive);
+    let less: bool8 = operation == |ir|::OP_LT || operation == |ir|::OP_LE;
+    let greater: bool8 = operation == |ir|::OP_GT || operation == |ir|::OP_GE;
+    transition !equality && !less && !greater {
+        true -> |graph|::INVALID,
+        false -> {
+            let left: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, first, false, false, 0i64);
+            let right: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, second, false, false, 0i64);
+            let strict: bool8 = (operation == |ir|::OP_LT || operation == |ir|::OP_GT) == positive;
+            let kind: u64 = match strict {
+                true -> |tables|::PROP_LESS_THAN,
+                false -> |tables|::PROP_LESS_OR_EQUAL
+            };
+            match {
+                equality -> comparison(problem, cells, |tables|::PROP_EQUAL, left, right),
+                less == positive -> comparison(problem, cells, kind, left, right),
+                _ -> comparison(problem, cells, kind, right, left)
+            }
+        }
+    }
+}
+
+machine edge_fact(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    branch: |branches|::Branch,
+    positive: bool8
+) -> u32 {
+    transition branch.op == |ir|::OP_LOG_AND || branch.op == |ir|::OP_LOG_OR {
+        false -> edge_atom(program, facts, verdict, workspace, problem, cells, branch.op, branch.left_value, branch.right_value, positive),
+        true -> {
+            let first: |ir|::LoweredInst = |terms|::instruction(program, branch.left_value);
+            let second: |ir|::LoweredInst = |terms|::instruction(program, branch.right_value);
+            let left: u32 = edge_atom(program, facts, verdict, workspace, problem, cells, first.op, first.arg_a, first.arg_b, positive);
+            let right: u32 = edge_atom(program, facts, verdict, workspace, problem, cells, second.op, second.arg_a, second.arg_b, positive);
+            let kind: u64 = match (branch.op == |ir|::OP_LOG_AND) == positive {
+                true -> |tables|::PROP_CONJUNCTION,
+                false -> |tables|::PROP_DISJUNCTION
+            };
+            join(problem, cells, kind, left, right)
+        }
+    }
+}
+
+public machine dominating_edges(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    rows: @mutable [|knowledge|::IndexedRow],
+    dominators: @|flow|::Dominators,
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            let positive: bool8 = |branches|::has_block(@dominators.positive, slot);
+            let negative: bool8 = |branches|::has_block(@dominators.negative, slot);
+            match positive != negative {
+                false -> {},
+                true -> {
+                    let branch: |branches|::Branch = |flow|::branches_at(workspace, slot);
+                    let fact: u32 = edge_fact(program, facts, verdict, workspace, problem, cells, branch, positive);
+                    record(problem, rows, fact);
+                }
+            };
+            dominating_edges(program, facts, verdict, workspace, problem, cells, rows, dominators, slot)
+        }
+    }
+}

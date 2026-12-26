@@ -1,3 +1,4 @@
+use engine/compound_proof.omg;
 use bounds/scalar_facts.omg;
 use proofs/bounds/structural/projection_bounds.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
@@ -191,7 +192,23 @@ machine check_preconditions(
                 right,
                 pair.right_length,
                 verdict
-            ) || (left != 0 && right != 0 && pair.owner == owner && callee_id != 0u32 && implied_order(program, callee_id, pair)) {
+            ) || (left != 0 && right != 0 && pair.owner == owner && callee_id != 0u32 && (implied_order(program, callee_id, pair) || |compound_proof|::prove(
+                program,
+                facts,
+                verdict,
+                workspace,
+                |compound_proof|::Query {
+                    machine_id: machine_idx,
+                    block: block,
+                    carrier: pair.carrier,
+                    relation: pair.relation,
+                    left: left,
+                    left_length: pair.left_length,
+                    right: right,
+                    right_length: pair.right_length,
+                    ..
+                }
+            ))) {
             true -> |check_workspace|::record_discharged_obligation(verdict),
             false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, left, 0)
         };

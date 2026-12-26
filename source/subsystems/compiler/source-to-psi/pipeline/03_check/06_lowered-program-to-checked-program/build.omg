@@ -86,6 +86,7 @@ machine build(
     _ = builder.tests.group::<|shard2_tests|::Shard2BoundsAndLoansTests::run>();
     _ = builder.tests.group::<|shard3_tests|::Shard3ArithAndResultsTests::run>();
     _ = builder.tests.group::<|shard1_tests|::Shard1InvocationsTests::run>();
+    _ = builder.tests.group::<|shard1_tests|::CompoundProofTests::run>();
     _ = builder.tests.group::<|shard1_tests|::Shard1Pass2GuardsTests::run>();
     _ = builder.tests.group::<|shard1_tests|::Shard1Pass2OrderTests::run>();
     _ = builder.tests.group::<|shard1_tests|::Shard1Pass3Tests::run>();

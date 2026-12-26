@@ -96,7 +96,7 @@ machine step(
     let left: u64 = node.left.subject as u64;
     let right: u64 = node.right.subject as u64;
     transition {
-        left >= index || right >= index -> false,
+        row.pruned || left >= index || right >= index -> false,
         row.level != 0u64 && node.kind == |tables|::PROP_CONJUNCTION -> {
             let first: bool8 = assume(rows, node.left.subject, level);
             let second: bool8 = assume(rows, node.right.subject, level);

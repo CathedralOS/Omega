@@ -1,0 +1,154 @@
+// The three callers enter here only after a direct scalar proof misses.
+// Buffers are local to that miss. The normal path does not size, clear,
+// allocate or walk proof tables.
+use engine/check_workspace.omg as flow;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {stage06_proof_search}/translation.omg as graph;
+use {stage06_discharge_knowledge_index}/goals.omg;
+use {stage06_discharge_knowledge_index}/knowledge_index.omg as knowledge;
+use engine/proof_terms.omg as terms;
+use engine/proof_premises.omg as premises;
+use {stage06_discharge_knowledge_index}/verification.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data Query [copy] {
+    machine_id: u32;
+    block: u64;
+    carrier: u32;
+    relation: |ir|::ParameterRelation;
+    left: u32;
+    left_length: bool8;
+    right: u32;
+    right_length: bool8;
+    right_parameter: bool8;
+    field: u32;
+    inner: u32;
+    offset: u64;
+}
+
+machine discharge(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    query: Query,
+    width: u32,
+    blocks: u64,
+    cells: @mutable [|graph|::Cell],
+    rows: @mutable [|knowledge|::IndexedRow]
+) -> bool8 {
+    mutable problem: |terms|::Problem = |terms|::Problem {
+        machine_id: query.machine_id,
+        block: query.block,
+        width: width,
+        carrier: query.carrier,
+        ..
+    };
+    let equality: bool8 = query.relation in |ir|::ParameterRelation::Equal;
+    let left: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, @mutable problem, cells, query.left, query.left_length, equality, 0i64);
+    let right: |graph|::Endpoint = match query.right_parameter {
+        true -> |terms|::parameter(program, @mutable problem, cells, query.right, query.field, query.inner, query.right_length),
+        false -> |terms|::operand(program, facts, verdict, workspace, @mutable problem, cells, query.right, query.right_length, equality, 0i64)
+    };
+    transition left.subject == |graph|::INVALID || right.subject == |graph|::INVALID || query.offset > 9223372036854775807u64 {
+        true -> false,
+        false -> {
+            let shifted: |graph|::Endpoint = |graph|::shift(right, query.offset as i64, false);
+            let kind: u64 = match equality {
+                true -> |graph|::MODULAR_EQUAL,
+                false -> |premises|::relation_kind(query.relation)
+            };
+            let goal: u32 = |goals|::relation(@mutable problem.arena, cells, kind, left, shifted);
+            let comparisons: |premises|::SourceRows = |premises|::sources(program, query.machine_id, false);
+            let guards: |premises|::SourceRows = |premises|::sources(program, query.machine_id, true);
+            |premises|::entry_relations(program, @mutable problem, cells, rows, comparisons, comparisons.first, comparisons.limit);
+            |premises|::entry_guards(program, @mutable problem, cells, rows, guards, guards.first, guards.limit);
+            let active: |flow|::Dominators = |flow|::dominators_at(workspace, query.block);
+            |premises|::dominating_edges(program, facts, verdict, workspace, @mutable problem, cells, rows, @active, blocks);
+            // The caller's entry and dominating edges have been projected
+            // to this one use. No other CFG location is in this index.
+            let scope: [|knowledge|::DominanceInterval; 1] = [|knowledge|::DominanceInterval { end: 1u64,.. }];
+            |verification|::verify(problem.arena, cells, problem.index, rows, |knowledge|::UsePoint { .. }, @scope[..], goal)
+        }
+    }
+}
+
+public machine prove(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    query: Query
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let owner: u64 = (query.machine_id as u64) -| 1u64;
+    let width: u32 = |types|::type_data_b(@facts.pool, query.carrier);
+    transition {
+        !|checks|::is_ok(verdict) || query.machine_id == 0u32 || owner >= program.machines.length || owner >= (program.machine_count as u64) -> false,
+        query.block >= workspace.dominators.length || query.left == 0u32 || query.right == 0u32 -> false,
+        program.comparison_count > program.comparisons.length || program.guard_count > program.guards.length -> false,
+        |types|::type_kind(@facts.pool, query.carrier) != |types|::TY_KIND_INT || |types|::type_data_a(@facts.pool, query.carrier) != 0u32 || width == 0u32 || width > 64u32 ->
+            false,
+        query.relation in |ir|::ParameterRelation::Equal && query.offset != 0u64 -> false,
+        _ -> {
+            let blocks: u64 = |ir|::machines_at(program, owner).block_count as u64;
+            let comparisons: u64 = |premises|::source_count(program, |premises|::sources(program, query.machine_id, false));
+            let guards: u64 = |premises|::source_count(program, |premises|::sources(program, query.machine_id, true));
+            let count: u64 = comparisons +| guards +| blocks;
+            // Per source row: at most two binary comparisons, four
+            // subjects with extents, and one connective. Field paths are
+            // additionally bounded by the machine's SSA instructions.
+            let capacity: u64 = (count +| 1u64) *| 12u64 +| workspace.val_def_block.length;
+            transition query.block >= blocks || blocks > workspace.branches.length || capacity > 4294967295u64 {
+                true -> false,
+                false -> {
+                    transition |dyn|::allocate_zeroed::<|graph|::Cell>(capacity) {
+                        |dyn|::CreateOutcome::Failed -> false,
+                        |dyn|::CreateOutcome::Ok { buffer as storage } -> {
+                            mutable arena: |dyn|::DynamicBuffer<|graph|::Cell> = move storage;
+                            let proved: bool8 = with_index(program, facts, verdict, workspace, query, width, blocks, count, @mutable arena);
+                            |dyn|::release::<|graph|::Cell>(move arena);
+                            proved
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine with_index(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    query: Query,
+    width: u32,
+    blocks: u64,
+    count: u64,
+    arena: @mutable |dyn|::DynamicBuffer<|graph|::Cell>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<|knowledge|::IndexedRow>(count) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer as entries } -> {
+            mutable index: |dyn|::DynamicBuffer<|knowledge|::IndexedRow> = move entries;
+            let proved: bool8 = discharge(
+                program,
+                facts,
+                verdict,
+                workspace,
+                query,
+                width,
+                blocks,
+                |dyn|::as_mut_slice::<|graph|::Cell>(arena),
+                |dyn|::as_mut_slice::<|knowledge|::IndexedRow>(@mutable index)
+            );
+            |dyn|::release::<|knowledge|::IndexedRow>(move index);
+            proved
+        }
+    }
+}

@@ -43,6 +43,193 @@ machine s06_test_make_scratch(
     }
 }
 
+public trait CompoundProofTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+const QUERY_CALL: u8 = 1u8;
+const QUERY_INDEX: u8 = 2u8;
+const QUERY_RESULT: u8 = 3u8;
+
+// Entry supplies alias == index and middle <= limit. The chosen edge
+// supplies alias < middle || alias == middle. Each arm must prove the
+// original obligation. Losing the last order edge changes only its proof.
+public machine compound_use_site_twins()
+    satisfies CompoundProofTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    require_true(compound_use(QUERY_CALL, true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(compound_use(QUERY_CALL, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    require_true(compound_use(QUERY_INDEX, true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(compound_use(QUERY_INDEX, false) == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_true(compound_use(QUERY_RESULT, true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(compound_use(QUERY_RESULT, false) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+machine compound_use(
+    site: u8,
+    sufficient: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    init_test_program(@mutable program);
+    let carrier: u32 = |types|::TYPE_U64;
+    let lower: u32 = |ir|::append_local(@mutable program, 1, carrier, true, false);
+    let upper: u32 = |ir|::append_local(@mutable program, 2, carrier, true, false);
+    let body: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, body);
+    let zero: u32 = |ir|::append_inst(@mutable program, body, |ir|::OP_CONST_UINT, carrier, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, body, |ir|::TERM_RETURN, zero, 0, 0, 0);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 941,
+            spec_id: 941,
+            param_count: 2,
+            local_count: 2,
+            return_type: carrier,
+            entry_block: body,
+            block_count: 1,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        @mutable program,
+        |ir|::ParameterComparison {
+            owner: 0,
+            carrier: carrier,
+            left: lower,
+            right: upper,
+            relation: |ir|::ParameterRelation::LessOrEqual,
+            ..
+        },
+        941
+    );
+
+    let slice_ref: u32 = seed_u8_slice_type(@mutable program);
+    let limit_type: u32 = match site == QUERY_INDEX {
+        true -> slice_ref,
+        false -> carrier
+    };
+    let index: u32 = |ir|::append_local(@mutable program, 3, carrier, true, false);
+    let alias_local: u32 = |ir|::append_local(@mutable program, 4, carrier, true, false);
+    let middle: u32 = |ir|::append_local(@mutable program, 5, carrier, true, false);
+    let limit: u32 = |ir|::append_local(@mutable program, 6, limit_type, true, false);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let taken: u32 = |ir|::append_block(@mutable program);
+    let other: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, entry);
+    let actual: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, carrier, index, 0, 0);
+    let alias_value: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, carrier, alias_local, 0, 0);
+    let pivot: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, carrier, middle, 0, 0);
+    let end: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, limit_type, limit, 0, 0);
+    let fallback: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_CONST_UINT, carrier, 0, 0, 0);
+    let less: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LT, |types|::TYPE_BOOL, alias_value, pivot, 0);
+    let equal: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_EQ, |types|::TYPE_BOOL, alias_value, pivot, 0);
+    let choice: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, less, equal, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_BRANCH, choice, 0, taken, other);
+    |ir|::begin_block_insts(@mutable program, taken);
+    let returned: u32 = append_use(@mutable program, site, taken, actual, end, fallback);
+    |ir|::set_block_terminator(@mutable program, taken, |ir|::TERM_RETURN, returned, 0, 0, 0);
+    |ir|::begin_block_insts(@mutable program, other);
+    |ir|::set_block_terminator(@mutable program, other, |ir|::TERM_RETURN, fallback, 0, 0, 0);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 942,
+            spec_id: 942,
+            param_start: index -| 1u32,
+            param_count: 4,
+            local_start: index -| 1u32,
+            local_count: 4,
+            return_type: carrier,
+            entry_block: entry,
+            block_start: entry -| 1u32,
+            block_count: 3,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        @mutable program,
+        |ir|::ParameterComparison {
+            owner: 1,
+            carrier: carrier,
+            left: alias_local,
+            right: index,
+            relation: |ir|::ParameterRelation::Equal,
+            ..
+        },
+        942
+    );
+    let reverse: bool8 = !sufficient && site != QUERY_INDEX;
+    _ = |ir|::append_comparison(
+        @mutable program,
+        |ir|::ParameterComparison {
+            owner: 1,
+            carrier: carrier,
+            left: match reverse {
+                true -> limit,
+                false -> middle
+            },
+            right: match reverse {
+                true -> middle,
+                false -> limit
+            },
+            right_length: site == QUERY_INDEX,
+            relation: match sufficient && site == QUERY_INDEX {
+                true -> |ir|::ParameterRelation::Less,
+                false -> |ir|::ParameterRelation::LessOrEqual
+            },
+            ..
+        },
+        942
+    );
+    append_bound(@mutable program, site, limit);
+    let refusal: u8 = run_checker_kind(@program);
+    |ir|::lowered_program_release(move program);
+    refusal
+
+    machine append_use(
+        program: @mutable |ir|::LoweredProgram,
+        site: u8,
+        taken: u32,
+        actual: u32,
+        end: u32,
+        fallback: u32
+    ) -> u32
+        reaches |vm|::OsPageMemory {
+        transition {
+            site == QUERY_CALL -> {
+                let base: u32 = push_arg(program, actual);
+                _ = push_arg(program, end);
+                |ir|::append_inst(program, taken, |ir|::OP_CALL, |types|::TYPE_U64, 941, base, 2)
+            },
+            site == QUERY_INDEX -> {
+                _ = |ir|::append_inst(program, taken, |ir|::OP_INDEX_READ, |types|::TYPE_U8, end, actual, 0);
+                fallback
+            },
+            _ -> actual
+        }
+    }
+
+    machine append_bound(
+        program: @mutable |ir|::LoweredProgram,
+        site: u8,
+        limit: u32
+    )
+        reaches |vm|::OsPageMemory {
+        transition site == QUERY_RESULT {
+            true -> {
+                _ = |ir|::append_result_upper_bound(program, 1, limit, false);
+            },
+            false -> {}
+        }
+    }
+}
+
 public trait Shard1InvocationsTests {
     machine run()
         reaches |vm|::OsPageMemory

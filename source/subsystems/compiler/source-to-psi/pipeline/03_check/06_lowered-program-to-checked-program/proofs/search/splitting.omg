@@ -118,6 +118,28 @@ machine decompose(
 public machine prove_under(
     rows: @mutable [|graph|::Cell],
     request: |graph|::Frame,
+    fuel: u64
+) -> bool8 {
+    let slot: u64 = request.goal as u64;
+    transition request.extra != |graph|::INVALID || request.cases > CASE_COMBINATION_BUDGET || slot >= rows.length || rows.length > 4294967295u64 {
+        true -> false,
+        false -> {
+            let ok: bool8 = walk(rows, request, 0u64, false, false, fuel);
+            match ok {
+                true -> true,
+                false -> {
+                    // Even a budget exit in a child must discard its assumptions.
+                    _ = |structural|::initialize(rows, rows.length);
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine walk(
+    rows: @mutable [|graph|::Cell],
+    request: |graph|::Frame,
     depth: u64,
     returning: bool8,
     proved: bool8,
@@ -136,12 +158,12 @@ public machine prove_under(
             transition (pending.continuation == BOTH && proved) || (pending.continuation == EITHER && !proved) {
                 true -> {
                     rows[depth].frame.continuation = RETURN;
-                    prove_under(rows, pending, depth + 1u64, false, false, fuel - 1u64)
+                    walk(rows, pending, depth + 1u64, false, false, fuel - 1u64)
                 },
                 false -> {
                     rows[depth].frame.continuation = RETURN;
                     |structural|::rewind(rows, depth +| 2u64, rows.length);
-                    prove_under(rows, request, depth -| 1u64, true, proved, fuel - 1u64)
+                    walk(rows, request, depth -| 1u64, true, proved, fuel - 1u64)
                 }
             }
         },
@@ -150,7 +172,7 @@ public machine prove_under(
             transition {
                 next.descend -> {
                     rows[depth].frame = next.continuation;
-                    prove_under(rows, next.child, depth + 1u64, false, false, fuel - 1u64)
+                    walk(rows, next.child, depth + 1u64, false, false, fuel - 1u64)
                 },
                 depth == 0u64 -> {
                     |structural|::rewind(rows, 2u64, rows.length);
@@ -158,7 +180,7 @@ public machine prove_under(
                 },
                 _ -> {
                     |structural|::rewind(rows, depth +| 2u64, rows.length);
-                    prove_under(rows, request, depth -| 1u64, true, next.proved, fuel - 1u64)
+                    walk(rows, request, depth -| 1u64, true, next.proved, fuel - 1u64)
                 }
             }
         }

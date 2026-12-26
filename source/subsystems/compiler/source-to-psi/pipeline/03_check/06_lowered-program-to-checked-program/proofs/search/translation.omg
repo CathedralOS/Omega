@@ -37,10 +37,21 @@ public data Frame [copy] {
     continuation: u8;
 }
 
+// Reverse adjacency ranges used only while narrowing a query.
+public data ValueRows [copy] {
+    start: u32;
+    end: u32;
+    first: u32;
+    second: u32;
+    pending: u32;
+}
+
 // One caller-owned slot per topologically ordered node. No branch clones.
 public data Cell [copy] {
     node: Node;
     frame: Frame;
+    links: ValueRows;
+    pruned: bool8;
     premise: bool8;
     eligible: bool8;
     level: u64;

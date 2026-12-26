@@ -18,9 +18,6 @@ public machine prove_combinators(
             cases: |splitting|::CASE_COMBINATION_BUDGET,
             ..
         },
-        0u64,
-        false,
-        false,
         rows.length *| rows.length *| |splitting|::CASE_COMBINATION_BUDGET *| 4u64
     )
 }

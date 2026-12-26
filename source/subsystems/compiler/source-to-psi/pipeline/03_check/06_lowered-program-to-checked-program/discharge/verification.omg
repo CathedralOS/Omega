@@ -17,6 +17,7 @@ machine reset(
             cells[slot].premise = false;
             cells[slot].eligible = false;
             cells[slot].reached = false;
+            cells[slot].links = |graph|::ValueRows { .. };
             reset(cells, slot)
         }
     }
@@ -54,53 +55,6 @@ machine admit(
     }
 }
 
-// Propagate eligibility down the DAG. Only a dominating root can be a
-// premise. A disjunct is reachable for narrowing but remains unassumed.
-machine connect(
-    cells: @mutable [|graph|::Cell],
-    remaining: u64,
-    changed: bool8
-) -> bool8
-    requires remaining <= cells.length
-    terminates by remaining {
-    transition remaining > 0u64 {
-        false -> changed,
-        true -> {
-            let slot: u64 = remaining - 1u64;
-            let row: |graph|::Cell = cells[slot];
-            let left: u64 = row.node.left.subject as u64;
-            let right: u64 = row.node.right.subject as u64;
-            let added: bool8 = match row.eligible && row.node.kind != |graph|::TERM && row.node.kind != |tables|::PROP_TRUTH && row.node.kind != |tables|::PROP_FALSEHOOD
-                    && left < slot && right < slot {
-                false -> false,
-                true -> {
-                    cells[left].eligible = true;
-                    cells[right].eligible = true;
-                    let first: bool8 = cells[left].reached;
-                    let second: bool8 = cells[right].reached;
-                    let linked: bool8 = first || second || row.reached;
-                    cells[left].reached = linked;
-                    cells[right].reached = linked;
-                    cells[slot].reached = linked;
-                    linked && (!first || !second || !row.reached)
-                }
-            };
-            connect(cells, slot, changed || added)
-        }
-    }
-}
-
-machine narrow(
-    cells: @mutable [|graph|::Cell],
-    remaining: u64
-)
-    terminates by remaining {
-    transition remaining > 0u64 && connect(cells, cells.length, false) {
-        true -> narrow(cells, remaining - 1u64),
-        false -> {}
-    }
-}
-
 machine retain(
     cells: @mutable [|graph|::Cell],
     remaining: u64
@@ -112,6 +66,7 @@ machine retain(
         true -> {
             let slot: u64 = remaining - 1u64;
             let row: |graph|::Cell = cells[slot];
+            cells[slot].pruned = !row.reached && row.node.kind != |tables|::PROP_FALSEHOOD;
             cells[slot].premise = row.premise && (row.reached || row.node.kind == |tables|::PROP_FALSEHOOD);
             retain(cells, slot)
         }
@@ -139,10 +94,13 @@ public machine verify(
                 false -> false,
                 true -> {
                     cells[slot].eligible = true;
-                    cells[slot].reached = true;
-                    narrow(cells, cells.length);
-                    retain(cells, cells.length);
-                    |search|::prove_combinators(cells, goal)
+                    match |knowledge|::narrow_dominating(cells, goal) {
+                        false -> false,
+                        true -> {
+                            retain(cells, cells.length);
+                            |search|::prove_combinators(cells, goal)
+                        }
+                    }
                 }
             }
         }
