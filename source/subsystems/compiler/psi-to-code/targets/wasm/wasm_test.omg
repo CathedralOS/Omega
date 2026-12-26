@@ -6120,3 +6120,436 @@ public machine test_optimize_function_locals_and_constant_casts(
     require_ok(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |vb|::VALIDATE_OK && compiled.lowered_op_count == 2u64
         && compiled.wasm_byte_length <= out_bytes.length && bytes_contain(@out_bytes[..], compiled.wasm_byte_length, 0x45u8));
 }
+
+public machine test_v128_validation_and_live_reductions(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable func_types: [|mc|::WasmFuncTypeSpan; 18];
+    mutable val_type_pool: [u8; 16];
+    mutable locals_pool: [u8; 16];
+    mutable ops_pool: [|am|::WasmOp; 32];
+    mutable stack_vals: [u8; 32];
+    mutable ctrl_frames: [|vb|::ControlFrame; 33];
+    let priv32: |emit|::LinearMemory = |emit|::LinearMemory::Private {
+        layout: |mav|::WasmMemoryLayout { is_memory64: false, is_shared: false, .. }
+    };
+    let priv64: |emit|::LinearMemory = |emit|::LinearMemory::Private {
+        layout: |mav|::WasmMemoryLayout { is_memory64: true, is_shared: false, .. }
+    };
+
+    // 1. Positive v128 validation: v128.load -> v128 local tee -> v128.load -> i64x2.add -> v128.xor -> block(v128) -> extract_lane 0/1 -> store.
+    locals_pool[0] = |mc|::VALTYPE_V128;
+    ops_pool[0] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32);
+    ops_pool[1] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 4u32, 0u64);
+    ops_pool[2] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, 0u32);
+    ops_pool[3] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 16u32);
+    ops_pool[4] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 0u32, 0u64);
+    ops_pool[5] = |am|::wasm_op_simd_simple(|simd|::SUBOP_I64X2_ADD);
+    ops_pool[6] = |am|::wasm_op_block(|am|::OP_BLOCK, |mc|::VALTYPE_V128);
+    ops_pool[7] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    ops_pool[8] = |am|::wasm_op_simple(|am|::OP_END);
+    ops_pool[9] = |am|::wasm_op_simd_simple(|simd|::SUBOP_V128_XOR);
+    // Re-load second operand for binary v128.andnot / or / and / extract_lane checks.
+    ops_pool[10] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    ops_pool[11] = |am|::wasm_op_simd_simple(|simd|::SUBOP_V128_ANDNOT);
+    ops_pool[12] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    ops_pool[13] = |am|::wasm_op_simd_simple(|simd|::SUBOP_V128_OR);
+    ops_pool[14] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    ops_pool[15] = |am|::wasm_op_simd_simple(|simd|::SUBOP_V128_AND);
+    ops_pool[16] = |am|::wasm_op_simd_lane(|simd|::SUBOP_I64X2_EXTRACT_LANE, 1u8);
+    ops_pool[17] = |am|::wasm_op_simple(|am|::OP_DROP);
+    ops_pool[18] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 32u32);
+    ops_pool[19] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    ops_pool[20] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_STORE, 4u32, 0u64);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        1u64,
+        0u64,
+        21u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) == |vb|::VALIDATE_OK);
+
+    // Positive memory64 v128.load64_splat / load64_zero + i64x2.extract_lane 0.
+    ops_pool[0] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64);
+    ops_pool[1] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD64_SPLAT, 3u32, 0u64);
+    ops_pool[2] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 8u64);
+    ops_pool[3] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD64_ZERO, 3u32, 0u64);
+    ops_pool[4] = |am|::wasm_op_simd_simple(|simd|::SUBOP_I64X2_ADD);
+    ops_pool[5] = |am|::wasm_op_simd_lane(|simd|::SUBOP_I64X2_EXTRACT_LANE, 0u8);
+    ops_pool[6] = |am|::wasm_op_simple(|am|::OP_DROP);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        7u64,
+        0u64,
+        priv64,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) == |vb|::VALIDATE_OK);
+
+    // 2. Negative twins: absent memory, bad align, out-of-range lane, missing lane imm, wrong operand, unknown subop, wrong prefix.
+    ops_pool[0] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32);
+    ops_pool[1] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 4u32, 0u64);
+    ops_pool[2] = |am|::wasm_op_simple(|am|::OP_DROP);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        |emit|::LinearMemory::Absent,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+    ops_pool[1] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 5u32, 0u64);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+    ops_pool[1] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD32_SPLAT, 3u32, 0u64);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+    ops_pool[1] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD64_SPLAT, 4u32, 0u64);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+    // Out-of-range extract lane (2 >= 2) and missing immediate byte.
+    ops_pool[1] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 0u32, 0u64);
+    ops_pool[2] = |am|::wasm_op_simd_lane(|simd|::SUBOP_I64X2_EXTRACT_LANE, 2u8);
+    ops_pool[3] = |am|::wasm_op_simple(|am|::OP_DROP);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+    ops_pool[2] = |am|::wasm_op_simd_simple(|simd|::SUBOP_I64X2_EXTRACT_LANE);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+    // Wrong operand type (i64 into i64x2.add), unknown subop, wrong prefix.
+    ops_pool[0] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 1u64);
+    ops_pool[1] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 2u64);
+    ops_pool[2] = |am|::wasm_op_simd_simple(|simd|::SUBOP_I64X2_ADD);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+    ops_pool[0] = |am|::wasm_op_simd_simple(0xFFFFu32);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+    ops_pool[0] = |am|::WasmOp {
+        kind: |am|::OP_PREFIXED,
+        prefix: |am|::PREFIX_ATOMICS_FE,
+        subopcode: |simd|::SUBOP_V128_OR,
+        ..
+    };
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+
+    // 3. optimize_function_locals_slice_in_place soundness on VALTYPE_V128 locals.
+    mutable opt_slots: [|peephole|::LocalPropSlot; 8];
+    mutable opt_scopes: [u32; 32];
+    mutable opt_mask: [bool8; 32];
+    locals_pool[0] = |am|::VALTYPE_I32;
+    locals_pool[1] = |mc|::VALTYPE_V128;
+    ops_pool[0] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32);
+    ops_pool[1] = |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 4u32, 0u64);
+    ops_pool[2] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 1u32);
+    ops_pool[3] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    ops_pool[4] = |am|::wasm_op_simd_lane(|simd|::SUBOP_I64X2_EXTRACT_LANE, 0u8);
+    ops_pool[5] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    ops_pool[6] = |am|::wasm_op_simd_lane(|simd|::SUBOP_I64X2_EXTRACT_LANE, 1u8);
+    ops_pool[7] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+    let v128_opt: |peephole|::LocalOptResult = |peephole|::optimize_function_locals_slice_in_place(
+        @mutable ops_pool[..],
+        0u64,
+        8u64,
+        0u64,
+        @mutable locals_pool[..],
+        0u64,
+        2u64,
+        @mutable opt_slots[..],
+        @mutable opt_scopes[..],
+        @mutable opt_mask[..]
+    );
+    require_ok(v128_opt.locals_count == 1u64 && locals_pool[0] == |mc|::VALTYPE_V128 && ops_pool[1].kind == |am|::OP_PREFIXED && ops_pool[1].subopcode == |simd|::SUBOP_V128_LOAD
+        && ops_pool[2].kind == |am|::OP_LOCAL_TEE && ops_pool[2].imm_u32 == 0u32);
+    require_ok(|emit|::validate_function_wasm_ops(
+        |mc|::WasmFuncTypeSpan { .. },
+        0u64,
+        v128_opt.locals_count,
+        0u64,
+        v128_opt.ops_count,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    ) != |vb|::VALIDATE_OK);
+
+    // 4. Live reductions -> validator -> binary codec check (8 contiguous i64.loads -> 4 v128.loads + i64x2.add + extract_lane).
+    mutable red_reads: [u8; 81];
+    mutable red_terms: [|red|::ReductionTerm; 64];
+    mutable red_out: [|am|::WasmOp; 128];
+    mutable red_locals: [u8; 81];
+    mutable red_stack: [u8; 128];
+    mutable red_ctrl: [|vb|::ControlFrame; 129];
+    fill_val_type(@mutable red_locals[..], 0u64, 80u64, |am|::VALTYPE_I64);
+    red_locals[80u64] = |mc|::VALTYPE_V128;
+    val_type_pool[0] = |am|::VALTYPE_I32;
+    val_type_pool[1] = |am|::VALTYPE_I64;
+    func_types[0] = |mc|::WasmFuncTypeSpan {
+        param_start: 0u64,
+        param_count: 1u64,
+        result_start: 1u64,
+        result_count: 1u64
+    };
+    let w8_len: u64 = build_word_reduction_ops(@mutable bufs.ops[..], 8u32, |am|::OP_I64_ADD);
+    let red_res: |red|::ReductionLowerOutcome = |red|::lower_reductions_into(
+        @bufs.ops[..],
+        w8_len,
+        81u32,
+        false,
+        @mutable red_reads[..],
+        @mutable red_terms[..],
+        @mutable red_out[..]
+    );
+    require_ok(red_res.ok && red_res.rewritten && red_res.allocated_v128_local && red_res.v128_local_index == 81u32 && red_res.written == 19u64);
+    require_ok(|emit|::validate_function_wasm_ops(
+        func_types[0],
+        0u64,
+        81u64,
+        0u64,
+        red_res.written,
+        0u64,
+        priv32,
+        @func_types[..],
+        @val_type_pool[..],
+        @red_locals[..],
+        @red_out[..],
+        @mutable red_stack[..],
+        @mutable red_ctrl[..]
+    ) == |vb|::VALIDATE_OK);
+    // Verify the emitted v128.load op encodes to 0xFD 0x00.
+    let enc_vload: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, red_out[1]);
+    require_ok(enc_vload.status == |leb|::CODEC_OK && bufs.bytes_buf[0] == 0xFDu8 && bufs.bytes_buf[1] == 0x00u8);
+
+    // 5. Live emit_program end-to-end with a 4-input associative i64 sum chain `((a + b) + c) + d`.
+    mutable ab_functions: [|ir|::AbstractFunctionEntry; 1];
+    mutable ab_blocks: [|ir|::AbstractBlockEntry; 1];
+    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 1];
+    mutable ab_operations: [|ir|::AbstractOperationEntry; 3];
+    mutable ab_bindings: [|ir|::ScalarBinding; 1];
+    mutable ab_arguments: [u32; 2];
+    mutable ab_types: [u8; 4];
+    mutable workspace: |emit|::WasmWorkspace;
+    mutable out_bytes: [u8; 2048];
+    ab_types[0] = |ir|::SCALAR_TYPE_U64;
+    ab_types[1] = |ir|::SCALAR_TYPE_U64;
+    ab_types[2] = |ir|::SCALAR_TYPE_U64;
+    ab_types[3] = |ir|::SCALAR_TYPE_U64;
+    ab_functions[0].row.machine_id = 1u64;
+    ab_functions[0].row.entry_block_id = 1u32;
+    ab_functions[0].row.blocks_start = 0u32;
+    ab_functions[0].row.blocks_len = 1u32;
+    ab_functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 4u32);
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ab_blocks[0].row.block_id = 1u32;
+    ab_blocks[0].operations_start = 0u32;
+    ab_blocks[0].operations_len = 3u32;
+    ab_operations[0] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        result_value_id: 5u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        ..
+    };
+    ab_operations[0].arithmetic.operator = |ia|::OP_ADD;
+    ab_operations[0].arithmetic.policy = |ia|::OVERFLOW_WRAPPING;
+    ab_operations[1] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        result_value_id: 6u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        left_value_id: 5u64,
+        right_value_id: 3u64,
+        ..
+    };
+    ab_operations[1].arithmetic.operator = |ia|::OP_ADD;
+    ab_operations[1].arithmetic.policy = |ia|::OVERFLOW_WRAPPING;
+    ab_operations[2] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        result_value_id: 7u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        left_value_id: 6u64,
+        right_value_id: 4u64,
+        ..
+    };
+    ab_operations[2].arithmetic.operator = |ia|::OP_ADD;
+    ab_operations[2].arithmetic.policy = |ia|::OVERFLOW_WRAPPING;
+    ab_terminators[0] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 7u32,
+        ..
+    };
+    mutable program: |ir|::AbstractOperationProgram;
+    program.admitted = true;
+    program.target_arch = |ir|::TARGET_ARCH_WASM;
+    program.entry_machine_id = 1u64;
+    program.function_count = 1u64;
+    program.block_count = 1u64;
+    program.operation_count = 3u64;
+    program.scalar_types.count = 4u64;
+    let compiled: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "sum4",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |vb|::VALIDATE_OK && compiled.wasm_byte_length > 0u64);
+
+    machine fill_val_type(
+        dst: @mutable [u8],
+        index: u64,
+        count: u64,
+        val_type: u8
+    )
+        requires count <= dst.length && index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> {},
+            false -> {
+                dst[index] = val_type;
+                fill_val_type(dst, index + 1u64, count, val_type)
+            }
+        }
+    }
+}
