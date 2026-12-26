@@ -371,13 +371,13 @@ pub(super) fn lower_program_with_parallel(
             declaration.declaration_identity = qualifications.identities.intern(&entry.declaration);
             match &mut declaration.shape {
                 terminal_psi::StructuralTypeShape::Record { fields, .. } => {
-                    for (field, field_name) in fields.iter_mut().zip(&entry.field_names) {
+                    for (field, field_name) in fields.iter_mut().zip(entry.field_names.iter()) {
                         field.declaration_identity = qualifications.identities.intern(field_name);
                     }
                 }
                 terminal_psi::StructuralTypeShape::Sum { cases, .. } => {
                     for (case_index, (case, case_name)) in
-                        cases.iter_mut().zip(&entry.case_names).enumerate()
+                        cases.iter_mut().zip(entry.case_names.iter()).enumerate()
                     {
                         case.declaration_identity = qualifications
                             .identities

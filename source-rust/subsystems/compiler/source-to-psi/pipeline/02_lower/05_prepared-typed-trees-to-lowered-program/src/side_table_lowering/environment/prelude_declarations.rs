@@ -32,6 +32,8 @@ use super::declarations::{
 };
 use crate::read::families::FamilyRecord;
 
+use std::sync::Arc;
+
 /// Pre-indexed metadata for one non-generic method of an immutable prelude boundary trait.
 pub(super) struct PreludeBoundaryTraitMethod {
     pub(super) sig_handle: StateSignatureHandle,
@@ -50,51 +52,51 @@ pub(super) struct PreludeBoundaryTrait {
     pub(super) source_id: SourceId,
     pub(super) has_overloads: bool,
     pub(super) is_generic_trait: bool,
-    pub(super) methods: Vec<PreludeBoundaryTraitMethod>,
+    pub(super) methods: Arc<[PreludeBoundaryTraitMethod]>,
 }
 
 /// Immutable Stage 05 Pass 1 / 1b / 2 declaration snapshot for one `BuildPrelude`.
 pub struct BuildPreludeDeclarations {
-    prefix_root_handles: Vec<ItemHandle>,
+    prefix_root_handles: Arc<[ItemHandle]>,
     prefix_item_count: usize,
     prefix_type_ref_count: usize,
     prefix_expression_count: usize,
-    prefix_intrinsics: Vec<(SymbolId, IntrinsicDeclaration)>,
-    pub(super) defaults: Vec<TraitDefault>,
-    pub(super) member_parameters: Vec<((usize, usize, usize), arena::HandleSpan<TypeParameter>)>,
-    pub(super) local_alias_items: Vec<ItemHandle>,
-    pub(super) domain_root_items: Vec<ItemHandle>,
-    pub(super) prelude_boundary_traits: Vec<PreludeBoundaryTrait>,
+    prefix_intrinsics: Arc<[(SymbolId, IntrinsicDeclaration)]>,
+    pub(super) defaults: Arc<[TraitDefault]>,
+    pub(super) member_parameters: Arc<[((usize, usize, usize), arena::HandleSpan<TypeParameter>)]>,
+    pub(super) local_alias_items: Arc<[ItemHandle]>,
+    pub(super) domain_root_items: Arc<[ItemHandle]>,
+    pub(super) prelude_boundary_traits: Arc<[PreludeBoundaryTrait]>,
     pub(super) symbol_item_map: FlatFnvMap<u32, ItemHandle>,
     pub(super) conformance_member_map: FlatFnvMap<u32, (ItemHandle, usize)>,
     pub(super) enclosing_parameter_map: FlatFnvMap<usize, arena::HandleSpan<TypeParameter>>,
     pub(super) trait_by_state_signature_map: FlatFnvMap<(u32, u32), ItemHandle>,
     pub(super) root_machine_by_source_name_map: FlatFnvMap<(u32, u64), ItemHandle>,
-    pub(super) domain_bindings: Vec<(u32, ItemHandle)>,
-    pub(super) callable_signature_bindings: Vec<(u32, StateSignatureHandle)>,
-    pub(super) prefix_root_data_items: Vec<(u32, ItemHandle)>,
-    pub(super) default_data_items: Vec<(u32, ItemHandle)>,
-    pub(super) prefix_root_machine_sources: Vec<(u32, MachineSource)>,
-    pub(super) default_machine_sources: Vec<(u32, MachineSource)>,
-    pub(super) prefix_root_boundary_items: Vec<(u32, ItemHandle)>,
-    pub(super) default_boundary_items: Vec<(u32, ItemHandle)>,
-    pub(super) prefix_root_nested_in_conformance: Vec<ItemHandle>,
-    pub(super) default_nested_in_conformance: Vec<ItemHandle>,
-    pub(super) atomic_records: Vec<(u32, std::sync::Arc<str>, AtomicCellType)>,
-    pub(super) builtin_generic_symbols: Vec<(u32, super::context::BuiltinGenericSymbolKind)>,
-    pub(super) indexed_records: Vec<FamilyRecord>,
-    pub(super) indexed_names: Vec<std::sync::Arc<str>>,
-    pub(super) skipped_data_symbols: Vec<u32>,
-    pub(super) resident_generic_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
-    pub(super) resident_data_field_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
-    pub(super) resident_mutable_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
+    pub(super) domain_bindings: Arc<[(u32, ItemHandle)]>,
+    pub(super) callable_signature_bindings: Arc<[(u32, StateSignatureHandle)]>,
+    pub(super) prefix_root_data_items: Arc<[(u32, ItemHandle)]>,
+    pub(super) default_data_items: Arc<[(u32, ItemHandle)]>,
+    pub(super) prefix_root_machine_sources: Arc<[(u32, MachineSource)]>,
+    pub(super) default_machine_sources: Arc<[(u32, MachineSource)]>,
+    pub(super) prefix_root_boundary_items: Arc<[(u32, ItemHandle)]>,
+    pub(super) default_boundary_items: Arc<[(u32, ItemHandle)]>,
+    pub(super) prefix_root_nested_in_conformance: Arc<[ItemHandle]>,
+    pub(super) default_nested_in_conformance: Arc<[ItemHandle]>,
+    pub(super) atomic_records: Arc<[(u32, Arc<str>, AtomicCellType)]>,
+    pub(super) builtin_generic_symbols: Arc<[(u32, super::context::BuiltinGenericSymbolKind)]>,
+    pub(super) indexed_records: Arc<[FamilyRecord]>,
+    pub(super) indexed_names: Arc<[Arc<str>]>,
+    pub(super) skipped_data_symbols: Arc<[u32]>,
+    pub(super) resident_generic_candidates: Arc<[(ScalarType, TypeReferenceHandle)]>,
+    pub(super) resident_data_field_candidates: Arc<[(ScalarType, TypeReferenceHandle)]>,
+    pub(super) resident_mutable_candidates: Arc<[(ScalarType, TypeReferenceHandle)]>,
     pub(super) prefix_math_def_count: usize,
-    pub(super) prefix_non_scalar_math_defs: Vec<u32>,
-    pub(super) prefix_array_extent_symbols: Vec<SymbolId>,
-    pub(super) prefix_auto_cleanup_symbols: Vec<u32>,
-    pub(super) prefix_public_operator_sources: Vec<MachineSource>,
-    pub(super) prefix_private_operator_sources: Vec<(SourceId, MachineSource)>,
-    pub(super) prelude_source_ids: Vec<SourceId>,
+    pub(super) prefix_non_scalar_math_defs: Arc<[u32]>,
+    pub(super) prefix_array_extent_symbols: Arc<[SymbolId]>,
+    pub(super) prefix_auto_cleanup_symbols: Arc<[u32]>,
+    pub(super) prefix_public_operator_sources: Arc<[MachineSource]>,
+    pub(super) prefix_private_operator_sources: Arc<[(SourceId, MachineSource)]>,
+    pub(super) prelude_source_ids: Arc<[SourceId]>,
     frozen_pass3c: std::sync::RwLock<Vec<FrozenPass3cSnapshot>>,
     frozen_tail_plans: std::sync::RwLock<Vec<FrozenPreludeTailPlan>>,
 }
@@ -106,15 +108,15 @@ pub(super) struct InternPreKey {
     pub(super) next_field_id: u32,
     pub(super) next_case_id: u32,
     pub(super) shared_byte_view_record: Option<semantic_vocabulary::StructuralTypeId>,
-    pub(super) records: Vec<crate::body::RecordType>,
-    pub(super) boundaries: Vec<crate::declare::boundaries::BoundarySource>,
-    pub(super) service_keys: Vec<super::context::ServiceKey>,
-    pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
-    pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
+    pub(super) records: Arc<[crate::body::RecordType]>,
+    pub(super) boundaries: Arc<[crate::declare::boundaries::BoundarySource]>,
+    pub(super) service_keys: Arc<[super::context::ServiceKey]>,
+    pub(super) scalar_applications: Arc<[crate::qualifications::ScalarApplication]>,
+    pub(super) nominal: Arc<[crate::qualifications::NominalApplication]>,
     pub(super) data_type_requires_origins:
-        Vec<(semantic_vocabulary::StructuralTypeId, Vec<Option<usize>>)>,
-    pub(super) scalar_element_records: Vec<(ScalarType, semantic_vocabulary::StructuralTypeId)>,
-    pub(super) tuple_records: Vec<semantic_vocabulary::StructuralTypeId>,
+        Arc<[(semantic_vocabulary::StructuralTypeId, Arc<[Option<usize>]>)]>,
+    pub(super) scalar_element_records: Arc<[(ScalarType, semantic_vocabulary::StructuralTypeId)]>,
+    pub(super) tuple_records: Arc<[semantic_vocabulary::StructuralTypeId]>,
 }
 
 #[derive(Clone)]
@@ -129,65 +131,69 @@ pub(super) struct SideTableInternSnapshot {
     pub(super) next_case_id: u32,
     pub(super) type_to_record: FlatFnvMap<u32, semantic_vocabulary::StructuralTypeId>,
     pub(super) data_instances: super::context::DataInstanceTable,
-    pub(super) scalar_element_records: Vec<(ScalarType, semantic_vocabulary::StructuralTypeId)>,
+    pub(super) scalar_element_records: Arc<[(ScalarType, semantic_vocabulary::StructuralTypeId)]>,
     pub(super) reference_records: [arena::IdTable<
         semantic_vocabulary::StructuralTypeId,
         Option<semantic_vocabulary::StructuralTypeId>,
     >; 4],
     pub(super) derived_records: super::context::DerivedRecordIndex,
-    pub(super) tuple_records: Vec<semantic_vocabulary::StructuralTypeId>,
+    pub(super) tuple_records: Arc<[semantic_vocabulary::StructuralTypeId]>,
     pub(super) shared_byte_view_record: Option<semantic_vocabulary::StructuralTypeId>,
     pub(super) symbol_to_record: FlatFnvMap<u32, Option<semantic_vocabulary::StructuralTypeId>>,
-    pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
-    pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
+    pub(super) scalar_applications: Arc<[crate::qualifications::ScalarApplication]>,
+    pub(super) nominal: Arc<[crate::qualifications::NominalApplication]>,
     pub(super) nominal_indices: super::context::NominalIndexTable,
     pub(super) data_type_requires_origins:
-        Vec<(semantic_vocabulary::StructuralTypeId, Vec<Option<usize>>)>,
-    pub(super) pending_cleanups: Vec<super::context::PendingRecordCleanup>,
-    pub(super) issued_domains: Vec<(crate::body::DomainInstance, Option<crate::body::ValueType>)>,
-    pub(super) generic_access_domains: Vec<(
-        u32,
-        Vec<super::context::CanonicalGenericArg>,
-        std::sync::Arc<str>,
-        Vec<std::sync::Arc<str>>,
-    )>,
-    pub(super) trait_records: Vec<(
-        semantic_vocabulary::StructuralTypeId,
-        SymbolId,
-        std::sync::Arc<str>,
-    )>,
-    pub(super) service_keys: Vec<super::context::ServiceKey>,
-    pub(super) service_aliases: Vec<(SymbolId, semantic_vocabulary::ServiceId)>,
-    pub(super) layout_observations: Vec<super::context::ScalarAppEntry>,
-    pub(super) qualified_record_bases: Vec<(
-        semantic_vocabulary::StructuralTypeId,
-        semantic_vocabulary::StructuralTypeId,
-    )>,
+        Arc<[(semantic_vocabulary::StructuralTypeId, Arc<[Option<usize>]>)]>,
+    pub(super) pending_cleanups: Arc<[super::context::PendingRecordCleanup]>,
+    pub(super) issued_domains: Arc<[(crate::body::DomainInstance, Option<crate::body::ValueType>)]>,
+    pub(super) generic_access_domains: Arc<
+        [(
+            u32,
+            Arc<[super::context::CanonicalGenericArg]>,
+            Arc<str>,
+            Arc<[Arc<str>]>,
+        )],
+    >,
+    pub(super) trait_records: Arc<[(semantic_vocabulary::StructuralTypeId, SymbolId, Arc<str>)]>,
+    pub(super) service_keys: Arc<[super::context::ServiceKey]>,
+    pub(super) service_aliases: Arc<[(SymbolId, semantic_vocabulary::ServiceId)]>,
+    pub(super) layout_observations: Arc<[super::context::ScalarAppEntry]>,
+    pub(super) qualified_record_bases: Arc<
+        [(
+            semantic_vocabulary::StructuralTypeId,
+            semantic_vocabulary::StructuralTypeId,
+        )],
+    >,
     pub(super) boundaries: crate::declare::boundaries::BoundaryNamespace,
-    pub(super) disambiguated_boundaries:
-        Vec<(semantic_vocabulary::BoundaryMachineId, std::sync::Arc<str>)>,
-    pub(super) build_requests: Vec<(
-        semantic_vocabulary::BoundaryMachineId,
-        SymbolId,
-        BuildRequestOperation,
-    )>,
-    pub(super) build_protocols: Vec<(
-        semantic_vocabulary::BoundaryMachineId,
-        terminal_check_tables::program::BuildProtocolOperation,
-    )>,
-    pub(super) description_boundaries: Vec<(
-        language_core::build_operations::BuildOperation,
-        semantic_vocabulary::BoundaryMachineId,
-    )>,
+    pub(super) disambiguated_boundaries: Arc<[(semantic_vocabulary::BoundaryMachineId, Arc<str>)]>,
+    pub(super) build_requests: Arc<
+        [(
+            semantic_vocabulary::BoundaryMachineId,
+            SymbolId,
+            BuildRequestOperation,
+        )],
+    >,
+    pub(super) build_protocols: Arc<
+        [(
+            semantic_vocabulary::BoundaryMachineId,
+            terminal_check_tables::program::BuildProtocolOperation,
+        )],
+    >,
+    pub(super) description_boundaries: Arc<
+        [(
+            language_core::build_operations::BuildOperation,
+            semantic_vocabulary::BoundaryMachineId,
+        )],
+    >,
     pub(super) boundary_requires_ranges: FlatFnvMap<u64, (u32, u32)>,
-    pub(super) boundary_requires: Vec<super::context::BoundaryRequireItem>,
-    pub(super) boundary_display_names:
-        Vec<(semantic_vocabulary::BoundaryMachineId, std::sync::Arc<str>)>,
-    pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
-    pub(super) selected_generic_members: Vec<SymbolId>,
+    pub(super) boundary_requires: Arc<[super::context::BoundaryRequireItem]>,
+    pub(super) boundary_display_names: Arc<[(semantic_vocabulary::BoundaryMachineId, Arc<str>)]>,
+    pub(super) lowered_requirements: Arc<[super::LoweredRequirement]>,
+    pub(super) selected_generic_members: Arc<[SymbolId]>,
     pub(super) symbol_to_boundary: FlatFnvMap<u32, semantic_vocabulary::BoundaryMachineId>,
     pub(super) application_to_boundary: FlatFnvMap<u32, semantic_vocabulary::BoundaryMachineId>,
-    pub(super) boundary_groups: Vec<(semantic_vocabulary::BoundaryMachineId, SymbolId)>,
+    pub(super) boundary_groups: Arc<[(semantic_vocabulary::BoundaryMachineId, SymbolId)]>,
     pub(super) boundary_group_by_id: FlatFnvMap<u64, SymbolId>,
 }
 
@@ -197,13 +203,15 @@ pub(super) struct Pass3cFrozenKey {
     pub(super) publication: terminal_codec::TerminalPublication,
     pub(super) has_multiple_sources: bool,
     pub(super) declaration_roots: bool,
-    pub(super) selected_methods: Vec<(
-        usize,
-        usize,
-        bool,
-        Option<language_core::build_operations::BuildOperation>,
-    )>,
-    pub(super) skipped_generic_members: Vec<SymbolId>,
+    pub(super) selected_methods: Arc<
+        [(
+            usize,
+            usize,
+            bool,
+            Option<language_core::build_operations::BuildOperation>,
+        )],
+    >,
+    pub(super) skipped_generic_members: Arc<[SymbolId]>,
 }
 
 struct FrozenPass3cSnapshot {
@@ -214,21 +222,23 @@ struct FrozenPass3cSnapshot {
 
 #[derive(Clone)]
 pub(super) struct TailBindingSnapshot {
-    pub(super) plans: Vec<super::context::LoweredMachinePlan>,
-    pub(super) plan_spec_keys: Vec<Option<(u32, Vec<u32>)>>,
-    pub(super) all_spec_keys: Vec<((u32, Vec<u32>), MachineId)>,
-    pub(super) symbol_bindings: Vec<(u32, MachineId)>,
-    pub(super) conformance_bindings: Vec<(u32, MachineId)>,
-    pub(super) item_to_machine: Vec<(ItemHandle, MachineId)>,
-    pub(super) operator_plans: Vec<(language_core::OperatorSpelling, usize)>,
-    pub(super) trait_issuer_plans: Vec<usize>,
-    pub(super) exact_shifts: Vec<(
-        prepared_source::side_table::SpecId,
-        crate::body::Strict,
-        [crate::body::ValueType; 2],
-    )>,
-    pub(super) erased_private_machines: Vec<u32>,
-    pub(super) contract_texts: Vec<(MachineId, bool, crate::ClauseText)>,
+    pub(super) plans: Arc<[super::context::LoweredMachinePlan]>,
+    pub(super) plan_spec_keys: Arc<[Option<(u32, Arc<[u32]>)>]>,
+    pub(super) all_spec_keys: Arc<[((u32, Arc<[u32]>), MachineId)]>,
+    pub(super) symbol_bindings: Arc<[(u32, MachineId)]>,
+    pub(super) conformance_bindings: Arc<[(u32, MachineId)]>,
+    pub(super) item_to_machine: Arc<[(ItemHandle, MachineId)]>,
+    pub(super) operator_plans: Arc<[(language_core::OperatorSpelling, usize)]>,
+    pub(super) trait_issuer_plans: Arc<[usize]>,
+    pub(super) exact_shifts: Arc<
+        [(
+            prepared_source::side_table::SpecId,
+            crate::body::Strict,
+            [crate::body::ValueType; 2],
+        )],
+    >,
+    pub(super) erased_private_machines: Arc<[u32]>,
+    pub(super) contract_texts: Arc<[(MachineId, bool, crate::ClauseText)]>,
 }
 
 #[derive(PartialEq, Eq, Clone)]
@@ -236,18 +246,17 @@ pub(super) struct TailPlanKey {
     pub(super) address_type: semantic_vocabulary::IntegerType,
     pub(super) publication: terminal_codec::TerminalPublication,
     pub(super) first_machine_id: MachineId,
-    pub(super) tail_specs: Vec<(u32, Vec<u32>)>,
-    pub(super) extent_symbols: Vec<SymbolId>,
+    pub(super) tail_specs: Arc<[(u32, Arc<[u32]>)]>,
+    pub(super) extent_symbols: Arc<[SymbolId]>,
     pub(super) has_multiple_sources: bool,
 }
 
 pub(crate) struct FrozenPreludeTail {
     pub(crate) first_machine_id: MachineId,
     pub(crate) last_machine_id: MachineId,
-    pub(crate) names: Vec<crate::MachineNames>,
-    pub(crate) calls: Vec<super::SideTableCallSite>,
-    pub(crate) elaboration:
-        std::sync::Arc<crate::elaboration::prelude_storage::FrozenTailElaboration>,
+    pub(crate) names: Arc<[crate::MachineNames]>,
+    pub(crate) calls: Arc<[super::SideTableCallSite]>,
+    pub(crate) elaboration: Arc<crate::elaboration::prelude_storage::FrozenTailElaboration>,
 }
 
 struct FrozenPreludeTailPlan {
@@ -255,8 +264,8 @@ struct FrozenPreludeTailPlan {
     pre: InternPreKey,
     post: SideTableInternSnapshot,
     bindings: TailBindingSnapshot,
-    signatures: Vec<crate::body::Signature>,
-    tail: std::sync::Arc<FrozenPreludeTail>,
+    signatures: Arc<[crate::body::Signature]>,
+    tail: Arc<FrozenPreludeTail>,
 }
 
 pub(super) struct PendingTailPlanRecord {
@@ -264,7 +273,7 @@ pub(super) struct PendingTailPlanRecord {
     pub(super) pre: InternPreKey,
     pub(super) post: SideTableInternSnapshot,
     pub(super) bindings: TailBindingSnapshot,
-    pub(super) signatures: Vec<crate::body::Signature>,
+    pub(super) signatures: Arc<[crate::body::Signature]>,
     pub(super) first_machine_id: MachineId,
     pub(super) last_machine_id: MachineId,
 }
@@ -563,7 +572,7 @@ impl BuildPreludeDeclarations {
                 source_id,
                 has_overloads,
                 is_generic_trait,
-                methods,
+                methods: Arc::from(methods),
             });
         }
 
@@ -621,7 +630,7 @@ impl BuildPreludeDeclarations {
         prelude_source_ids.sort_unstable_by_key(|sid| sid.0);
         prelude_source_ids.dedup();
 
-        let domain_bindings = context
+        let domain_bindings: Vec<(u32, ItemHandle)> = context
             .domain_items
             .iter()
             .map(|&(symbol_id, _, handle)| (symbol_id, handle))
@@ -643,46 +652,46 @@ impl BuildPreludeDeclarations {
         drop(context);
 
         Some(Self {
-            prefix_root_handles,
+            prefix_root_handles: Arc::from(prefix_root_handles),
             prefix_item_count,
             prefix_type_ref_count,
             prefix_expression_count,
-            prefix_intrinsics,
-            defaults,
-            member_parameters,
-            local_alias_items,
-            domain_root_items,
-            prelude_boundary_traits,
+            prefix_intrinsics: Arc::from(prefix_intrinsics),
+            defaults: Arc::from(defaults),
+            member_parameters: Arc::from(member_parameters),
+            local_alias_items: Arc::from(local_alias_items),
+            domain_root_items: Arc::from(domain_root_items),
+            prelude_boundary_traits: Arc::from(prelude_boundary_traits),
             symbol_item_map,
             conformance_member_map,
             enclosing_parameter_map,
             trait_by_state_signature_map,
             root_machine_by_source_name_map,
-            domain_bindings,
-            callable_signature_bindings,
-            prefix_root_data_items,
-            default_data_items,
-            prefix_root_machine_sources,
-            default_machine_sources,
-            prefix_root_boundary_items,
-            default_boundary_items,
-            prefix_root_nested_in_conformance,
-            default_nested_in_conformance,
-            atomic_records,
-            builtin_generic_symbols,
-            indexed_records,
-            indexed_names,
-            skipped_data_symbols,
-            resident_generic_candidates,
-            resident_data_field_candidates,
-            resident_mutable_candidates,
+            domain_bindings: Arc::from(domain_bindings),
+            callable_signature_bindings: Arc::from(callable_signature_bindings),
+            prefix_root_data_items: Arc::from(prefix_root_data_items),
+            default_data_items: Arc::from(default_data_items),
+            prefix_root_machine_sources: Arc::from(prefix_root_machine_sources),
+            default_machine_sources: Arc::from(default_machine_sources),
+            prefix_root_boundary_items: Arc::from(prefix_root_boundary_items),
+            default_boundary_items: Arc::from(default_boundary_items),
+            prefix_root_nested_in_conformance: Arc::from(prefix_root_nested_in_conformance),
+            default_nested_in_conformance: Arc::from(default_nested_in_conformance),
+            atomic_records: Arc::from(atomic_records),
+            builtin_generic_symbols: Arc::from(builtin_generic_symbols),
+            indexed_records: Arc::from(indexed_records),
+            indexed_names: Arc::from(indexed_names),
+            skipped_data_symbols: Arc::from(skipped_data_symbols),
+            resident_generic_candidates: Arc::from(resident_generic_candidates),
+            resident_data_field_candidates: Arc::from(resident_data_field_candidates),
+            resident_mutable_candidates: Arc::from(resident_mutable_candidates),
             prefix_math_def_count,
-            prefix_non_scalar_math_defs,
-            prefix_array_extent_symbols,
-            prefix_auto_cleanup_symbols,
-            prefix_public_operator_sources,
-            prefix_private_operator_sources,
-            prelude_source_ids,
+            prefix_non_scalar_math_defs: Arc::from(prefix_non_scalar_math_defs),
+            prefix_array_extent_symbols: Arc::from(prefix_array_extent_symbols),
+            prefix_auto_cleanup_symbols: Arc::from(prefix_auto_cleanup_symbols),
+            prefix_public_operator_sources: Arc::from(prefix_public_operator_sources),
+            prefix_private_operator_sources: Arc::from(prefix_private_operator_sources),
+            prelude_source_ids: Arc::from(prelude_source_ids),
             frozen_pass3c: std::sync::RwLock::new(Vec::new()),
             frozen_tail_plans: std::sync::RwLock::new(Vec::new()),
         })
@@ -753,13 +762,13 @@ impl BuildPreludeDeclarations {
                     .collect();
                 let mut resolved_plan_specs = Vec::with_capacity(stored.bindings.plans.len());
                 let mut all_resolved = true;
-                for spec_key in &stored.bindings.plan_spec_keys {
+                for spec_key in stored.bindings.plan_spec_keys.iter() {
                     match spec_key {
                         None => resolved_plan_specs.push(None),
                         Some((sym, args)) => {
                             if let Some((slot, _, _)) =
                                 live_keys.iter().find(|(_, live_sym, live_args)| {
-                                    live_sym == sym && live_args == args
+                                    live_sym == sym && live_args.as_slice() == &**args
                                 })
                             {
                                 resolved_plan_specs.push(Some(
@@ -776,11 +785,10 @@ impl BuildPreludeDeclarations {
                     continue;
                 }
                 let mut resolved_extra_specs = Vec::new();
-                for ((sym, args), machine_id) in &stored.bindings.all_spec_keys {
-                    if let Some((slot, _, _)) = live_keys
-                        .iter()
-                        .find(|(_, live_sym, live_args)| live_sym == sym && live_args == args)
-                    {
+                for ((sym, args), machine_id) in stored.bindings.all_spec_keys.iter() {
+                    if let Some((slot, _, _)) = live_keys.iter().find(|(_, live_sym, live_args)| {
+                        live_sym == sym && live_args.as_slice() == &**args
+                    }) {
                         resolved_extra_specs.push((
                             prepared_source::side_table::SpecId::from_zero_based(*slot),
                             *machine_id,
@@ -799,10 +807,10 @@ impl BuildPreludeDeclarations {
                     &resolved_plan_specs,
                     &resolved_extra_specs,
                 );
-                for signature in &stored.signatures {
+                for signature in stored.signatures.iter() {
                     signatures.push(signature.clone());
                 }
-                return Some(std::sync::Arc::clone(&stored.tail));
+                return Some(Arc::clone(&stored.tail));
             }
         }
         None
@@ -813,7 +821,7 @@ impl BuildPreludeDeclarations {
         pending: PendingTailPlanRecord,
         names: Vec<crate::MachineNames>,
         calls: Vec<super::SideTableCallSite>,
-        elaboration: std::sync::Arc<crate::elaboration::prelude_storage::FrozenTailElaboration>,
+        elaboration: Arc<crate::elaboration::prelude_storage::FrozenTailElaboration>,
     ) {
         let Ok(mut guard) = self.frozen_tail_plans.write() else {
             return;
@@ -824,11 +832,11 @@ impl BuildPreludeDeclarations {
         if guard.iter().any(|stored| stored.key == pending.key) {
             return;
         }
-        let tail = std::sync::Arc::new(FrozenPreludeTail {
+        let tail = Arc::new(FrozenPreludeTail {
             first_machine_id: pending.first_machine_id,
             last_machine_id: pending.last_machine_id,
-            names,
-            calls,
+            names: Arc::from(names),
+            calls: Arc::from(calls),
             elaboration,
         });
         guard.push(FrozenPreludeTailPlan {
@@ -915,10 +923,10 @@ pub(super) fn preregister_appended_builtin_atomics(
     context: &mut SideTableContext<'_>,
     snapshot: &BuildPreludeDeclarations,
 ) {
-    for (symbol_id, name, cell) in &snapshot.atomic_records {
+    for (symbol_id, name, cell) in snapshot.atomic_records.iter() {
         context.register_preindexed_builtin_atomic_record(*symbol_id, name.as_ref(), *cell);
     }
-    for &(symbol_id, kind) in &snapshot.builtin_generic_symbols {
+    for &(symbol_id, kind) in snapshot.builtin_generic_symbols.iter() {
         context.register_builtin_generic_symbol(symbol_id, kind);
     }
     let dense = &context.dense_index.type_references;

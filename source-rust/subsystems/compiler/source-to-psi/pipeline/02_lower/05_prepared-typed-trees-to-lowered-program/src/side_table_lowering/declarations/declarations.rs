@@ -251,7 +251,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 .names
                 .extend(snapshot.indexed_names.iter().cloned());
         }
-        skipped_data_symbols = snapshot.skipped_data_symbols.clone();
+        skipped_data_symbols = snapshot.skipped_data_symbols.to_vec();
     } else {
         for &item_handle in &root_items {
             context.bind_root_machine(item_handle);
@@ -945,8 +945,8 @@ pub(crate) fn lower_declarations_and_signatures(
                 publication: context.publication,
                 has_multiple_sources,
                 declaration_roots,
-                selected_methods: pass3c_selected_methods,
-                skipped_generic_members: pass3c_skipped_generic,
+                selected_methods: std::sync::Arc::from(pass3c_selected_methods),
+                skipped_generic_members: std::sync::Arc::from(pass3c_skipped_generic),
             },
         );
         let pass3c_reused = pass3c_key
@@ -1011,7 +1011,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             };
             let trait_name = trait_def.name.as_str(context.syntax);
-            for method in &trait_entry.methods {
+            for method in trait_entry.methods.iter() {
                 let skip_generic_trait = trait_entry.is_generic_trait
                     && (declaration_roots
                         || !selected_service
@@ -1431,7 +1431,7 @@ pub(crate) fn lower_declarations_and_signatures(
     let math_def_start = if let Some(snapshot) = prelude_snapshot
         && context.resolved.mathematical_definitions.len() >= snapshot.prefix_math_def_count
     {
-        for &raw in &snapshot.prefix_non_scalar_math_defs {
+        for &raw in snapshot.prefix_non_scalar_math_defs.iter() {
             non_scalar_math_defs.insert(raw, ());
         }
         snapshot.prefix_math_def_count
@@ -1593,7 +1593,7 @@ pub(crate) fn lower_declarations_and_signatures(
         }
         ordered_slots.extend(toolchain_slots);
         let extent_symbols = if let Some(snapshot) = prelude_snapshot {
-            snapshot.prefix_array_extent_symbols.clone()
+            snapshot.prefix_array_extent_symbols.to_vec()
         } else {
             reachability::collect_array_extent_machine_symbols_in_root_items(context)
         };
@@ -1637,7 +1637,7 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 let first_machine_id =
                     MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id");
-                let tail_specs: Vec<(u32, Vec<u32>)> = ordered_slots[1..]
+                let tail_specs: std::sync::Arc<[(u32, std::sync::Arc<[u32]>)]> = ordered_slots[1..]
                     .iter()
                     .filter(|&&slot| {
                         if reachable_info
@@ -1661,10 +1661,11 @@ pub(crate) fn lower_declarations_and_signatures(
                     })
                     .map(|&slot| {
                         let entry = context.prepared.specs[slot];
-                        let args = context
-                            .prepared
-                            .specialization_type_args(SpecId::from_zero_based(slot))
-                            .to_vec();
+                        let args = std::sync::Arc::from(
+                            context
+                                .prepared
+                                .specialization_type_args(SpecId::from_zero_based(slot)),
+                        );
                         (entry.declaration_symbol_id, args)
                     })
                     .collect();
@@ -1697,7 +1698,7 @@ pub(crate) fn lower_declarations_and_signatures(
                     publication: context.publication,
                     first_machine_id,
                     tail_specs,
-                    extent_symbols: extent_symbols.clone(),
+                    extent_symbols: std::sync::Arc::from(extent_symbols.as_slice()),
                     has_multiple_sources,
                 };
                 if !key.tail_specs.is_empty()
@@ -1871,7 +1872,7 @@ pub(crate) fn lower_declarations_and_signatures(
                         pre,
                         post,
                         bindings,
-                        signatures: tail_sigs,
+                        signatures: std::sync::Arc::from(tail_sigs),
                         first_machine_id,
                         last_machine_id,
                     });

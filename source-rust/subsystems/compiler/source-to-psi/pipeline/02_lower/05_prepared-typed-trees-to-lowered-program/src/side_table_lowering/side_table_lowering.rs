@@ -194,8 +194,8 @@ impl SideTableEntryContractInput<'_> {
 pub(crate) struct RecordDeclarationIdentity {
     pub record_id: semantic_vocabulary::StructuralTypeId, // Lowered structural type ID in `TerminalModule`.
     pub declaration: std::sync::Arc<str>,
-    pub field_names: Vec<std::sync::Arc<str>>, // Authored record field names in declaration order.
-    pub case_names: Vec<std::sync::Arc<str>>,  // Authored sum-case names in declaration order.
+    pub field_names: std::sync::Arc<[std::sync::Arc<str>]>, // Authored record field names in declaration order.
+    pub case_names: std::sync::Arc<[std::sync::Arc<str>]>, // Authored sum-case names in declaration order.
     pub case_field_names: context::CaseFieldNames, // Per-case payload field names aligned with `case_names`.
 }
 
@@ -855,5 +855,5 @@ impl PlannedDeclaration<'_> {
 struct CallbackPlan {
     owner: context::LoweredMachinePlan,
     // One slot per parameter. Type arguments have no selected machine.
-    parameters: Vec<Option<MachineId>>,
+    parameters: std::sync::Arc<[Option<MachineId>]>,
 }

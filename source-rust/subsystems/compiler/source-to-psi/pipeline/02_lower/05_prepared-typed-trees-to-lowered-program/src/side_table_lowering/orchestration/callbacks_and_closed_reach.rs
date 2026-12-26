@@ -415,7 +415,7 @@ pub(in crate::side_table_lowering) fn prepare_callback_plans(
             }
             Some(CallbackPlan {
                 owner: *plan,
-                parameters: selected,
+                parameters: std::sync::Arc::from(selected),
             })
         })
         .collect()
@@ -443,7 +443,7 @@ pub(in crate::side_table_lowering) fn attach_side_table_closed_reach_application
         may_block: bool,
         crashes: [bool; 2],
         terminates: bool,
-        reach: Box<[ServiceId]>,
+        reach: std::sync::Arc<[ServiceId]>,
         writes: PublishedWriteFrame,
     }
     let metas: Vec<MachineMeta> = module
@@ -584,7 +584,7 @@ pub(in crate::side_table_lowering) fn attach_side_table_closed_reach_application
                 } else if callee_id != plan.machine_id
                     && let Some(meta) = metas.iter().find(|entry| entry.id == callee_id)
                 {
-                    for &service_id in &meta.reach {
+                    for &service_id in meta.reach.iter() {
                         if !concrete_services.contains(&service_id) {
                             concrete_services.push(service_id);
                         }
