@@ -131,10 +131,9 @@ pub(crate) struct OrdinaryLayoutInputs<'a> {
     pub(crate) encoded: &'a SelectedFormEncodedRowStore,
 }
 
-pub(crate) struct BranchInternTables<'a> {
-    pub(crate) effects: &'a mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
-    pub(crate) reads: &'a mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
-}
+pub(crate) type BranchEffectsInternTable =
+    Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>;
+pub(crate) type BranchReadsInternTable = Vec<std::sync::Arc<[register_model::RegisterViewId]>>;
 
 struct RowResolutionContext<'a> {
     architecture: Architecture,
@@ -159,9 +158,10 @@ impl OrdinaryOrderScratch {
     pub(crate) fn layout(
         &mut self,
         inputs: &OrdinaryLayoutInputs<'_>,
-        intern: &mut BranchInternTables<'_>,
+        branch_effects: &mut BranchEffectsInternTable,
+        branch_reads: &mut BranchReadsInternTable,
     ) -> Result<ResolvedSelectedFunctionLayout, Error> {
-        layout_into(inputs, self, intern)
+        layout_into(inputs, self, branch_effects, branch_reads)
     }
 }
 
@@ -414,7 +414,8 @@ fn derive_order_into<'a>(
 fn layout_into(
     inputs: &OrdinaryLayoutInputs<'_>,
     order_scratch: &mut OrdinaryOrderScratch,
-    intern: &mut BranchInternTables<'_>,
+    branch_effects: &mut BranchEffectsInternTable,
+    branch_reads: &mut BranchReadsInternTable,
 ) -> Result<ResolvedSelectedFunctionLayout, Error> {
     let OrdinaryLayoutInputs {
         architecture,
@@ -463,7 +464,8 @@ fn layout_into(
                 },
                 pre,
                 encoded,
-                intern,
+                branch_effects,
+                branch_reads,
             )?;
             let byte_count = u64::try_from(bytes.len()).map_err(|_| Error::OffsetOverflow)?;
             instructions.push(ResolvedSelectedFormRow {
@@ -509,7 +511,8 @@ fn resolve_row(
     context: &RowResolutionContext<'_>,
     pre: &SelectedFormEncodingRow,
     encoded: &SelectedFormEncodedRowStore,
-    intern: &mut BranchInternTables<'_>,
+    branch_effects: &mut BranchEffectsInternTable,
+    branch_reads: &mut BranchReadsInternTable,
 ) -> Result<
     (
         machine_code::InstructionBytes,
@@ -584,7 +587,7 @@ fn resolve_row(
                 reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
                 alternatives,
             },
-        ) => resolve_branch(context, alternatives, intern)
+        ) => resolve_branch(context, alternatives, branch_effects, branch_reads)
             .map(|(bytes, branch)| (bytes, branch, None, None, None)),
         _ => unexpected(instruction.id),
     }
@@ -825,7 +828,8 @@ fn validate_callback_materializations(
 fn resolve_branch(
     context: &RowResolutionContext<'_>,
     alternatives: &machine_code::EncodedControlAlternatives,
-    intern: &mut BranchInternTables<'_>,
+    branch_effects: &mut BranchEffectsInternTable,
+    branch_reads: &mut BranchReadsInternTable,
 ) -> Result<
     (
         machine_code::InstructionBytes,
@@ -843,8 +847,6 @@ fn resolve_branch(
         machine,
         widened,
     } = *context;
-    let branch_effects = &mut *intern.effects;
-    let branch_reads = &mut *intern.reads;
     if let EncodedLayoutTerminator::Jump {
         instruction: jump,
         successor,

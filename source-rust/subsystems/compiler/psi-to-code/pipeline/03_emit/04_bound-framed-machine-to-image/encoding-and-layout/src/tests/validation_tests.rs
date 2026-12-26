@@ -131,10 +131,8 @@ mod tests {
                 policy,
                 encoded,
             },
-            &mut crate::ordinary::BranchInternTables {
-                effects: &mut branch_effects,
-                reads: &mut branch_reads,
-            },
+            &mut branch_effects,
+            &mut branch_reads,
         )
     }
     use crate::{

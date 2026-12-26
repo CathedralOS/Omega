@@ -532,10 +532,8 @@ fn compute_from_source(
                 policy,
                 encoded: pre_layout.encoded(),
             },
-            &mut ordinary::BranchInternTables {
-                effects: &mut branch_effects,
-                reads: &mut branch_reads,
-            },
+            &mut branch_effects,
+            &mut branch_reads,
         )?;
         fn_blocks_buf = function.blocks;
         pre_rows_buf = function_pre_rows.into_inner();
@@ -604,10 +602,8 @@ fn compute(
                 policy,
                 encoded: pre_layout.encoded(),
             },
-            &mut ordinary::BranchInternTables {
-                effects: &mut branch_effects,
-                reads: &mut branch_reads,
-            },
+            &mut branch_effects,
+            &mut branch_reads,
         )?);
     }
     if !remaining.is_empty() {
