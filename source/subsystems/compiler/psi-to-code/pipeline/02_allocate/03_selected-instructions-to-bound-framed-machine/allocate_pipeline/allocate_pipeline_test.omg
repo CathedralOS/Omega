@@ -362,7 +362,7 @@ public machine test_frame_homes_keep_their_full_extents(
     require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 8200);
     require_ok(bufs.bf_functions[0].frame_size_bytes >= 8216 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
-    bufs.si_instructions[1].local_storage_bytes = 24576;
+    bufs.si_instructions[1].local_storage_bytes = (|bound_ir|::MAX_FRAME_BYTES - 8192u64) as u32;
     let overflow: u32 = |allocator|::allocate_selected_instructions(
         @bufs.selected,
         @bufs.si_functions[..],
@@ -3614,7 +3614,7 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
         opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 3u16,
-        local_storage_bytes: 81920u32,
+        local_storage_bytes: 655360u32,
         ..
     };
     bufs.si_instructions[1] = |selected_ir|::SelectedInstructionEntry {
@@ -3644,10 +3644,10 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
         @mutable bufs.bf_arg_rows[..]
     );
     require_ok(alpha_ok == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
-    require_ok(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 81920u32);
-    require_ok(bufs.bf_functions[0].frame_size_bytes >= 81936u64 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
+    require_ok(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 655360u32);
+    require_ok(bufs.bf_functions[0].frame_size_bytes >= 655376u64 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 
-    // Negative twin: hosted x86-64 preserves the 32 KiB per-frame ceiling.
+    // Negative twin: hosted x86-64 preserves the MAX_FRAME_BYTES (523,264 B) per-frame ceiling.
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
     let hosted_overflow: u32 = |allocator|::allocate_selected_instructions(
         @bufs.selected,
