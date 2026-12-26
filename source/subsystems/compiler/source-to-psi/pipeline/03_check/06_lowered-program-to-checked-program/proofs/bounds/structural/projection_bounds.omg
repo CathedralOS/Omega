@@ -8,17 +8,21 @@ use {checked_program}/checked_program_verdict.omg as checks;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const MAX_HISTORY_JOIN_BLOCKS: u64 = 4096u64;
-public const MAX_HISTORY_JOIN_PREDS: u64 = 8u64;
-// Per-machine instruction window; keeps Stage 06 workspace compact while
-// preserving program-wide instruction IDs and block-marker sentinels.
-public const MAX_MACHINE_INSTS: u64 = 65536u64;
+// A completed join owns exactly its incoming CFG edge range. Check order
+// decreases along every traversable history edge, including nested joins.
+public data JoinRange [copy] {
+    begin: u64;
+    end: u64;
+    order: u64;
+}
 
 public data History [linear] {
     latest: u32;
     inst_base: u64;
+    inst_count: u64;
+    block_count: u64;
     previous: |dyn|::DynamicBuffer<u32>;
-    join_pred_count: |dyn|::DynamicBuffer<u8>;
+    joins: |dyn|::DynamicBuffer<JoinRange>;
     join_preds: |dyn|::DynamicBuffer<u32>;
 }
 
@@ -33,15 +37,15 @@ public machine history_create(
     transition |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> HistoryCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as previous } -> {
-            transition |dyn|::allocate::<u8>(0u64) {
+            transition |dyn|::allocate::<JoinRange>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move previous);
                     HistoryCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as join_pred_count } -> {
+                |dyn|::CreateOutcome::Ok { buffer as joins } -> {
                     transition |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u8>(move join_pred_count);
+                            |dyn|::release::<JoinRange>(move joins);
                             |dyn|::release::<u32>(move previous);
                             HistoryCreateOutcome::Failed
                         },
@@ -50,8 +54,10 @@ public machine history_create(
                                 history: History {
                                     latest: 0u32,
                                     inst_base: 0u64,
+                                    inst_count: 0u64,
+                                    block_count: 0u64,
                                     previous: move previous,
-                                    join_pred_count: move join_pred_count,
+                                    joins: move joins,
                                     join_preds: move join_preds
                                 }
                             }
@@ -69,12 +75,14 @@ public machine history_release(
     let {
         latest as _,
         inst_base as _,
+        inst_count as _,
+        block_count as _,
         previous,
-        join_pred_count,
+        joins,
         join_preds
     } = move history;
     |dyn|::release::<u32>(move join_preds);
-    |dyn|::release::<u8>(move join_pred_count);
+    |dyn|::release::<JoinRange>(move joins);
     |dyn|::release::<u32>(move previous);
 }
 
@@ -84,60 +92,37 @@ public machine history_prepare(
     block_count: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    let pred_slots: u64 = block_count *| MAX_HISTORY_JOIN_PREDS;
-    let ok_0: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable history.previous, inst_count);
-    let ok_1: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable history.join_pred_count, block_count);
-    let ok_2: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable history.join_preds, pred_slots);
-    ok_0 && ok_1 && ok_2
+    history.inst_count = inst_count;
+    history.block_count = block_count;
+    let effects_ready: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable history.previous, inst_count);
+    let joins_ready: bool8 = |dyn|::ensure_len_zeroed_in_place::<JoinRange>(@mutable history.joins, block_count);
+    // A block terminates with at most two outgoing CFG edges.
+    let edges_ready: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable history.join_preds, block_count *| 2u64);
+    effects_ready && joins_ready && edges_ready
 }
 
-public machine history_join_pred_count_at(
-    history: @History,
-    slot: u64
-) -> u8 {
-    let counts: @[u8] = |dyn|::as_slice::<u8>(@history.join_pred_count);
-    match slot < counts.length {
-        true -> counts[slot],
-        false -> 0u8
-    }
-}
-
-public machine history_set_join_pred_count(
+public machine history_set_join(
     history: @mutable History,
     slot: u64,
-    value: u8
+    range: JoinRange
 ) {
-    let counts: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable history.join_pred_count);
-    match slot < counts.length {
+    let rows: @mutable [JoinRange] = |dyn|::as_mut_slice::<JoinRange>(@mutable history.joins);
+    match slot < rows.length {
         true -> {
-            counts[slot] = value;
+            rows[slot] = range;
         },
         false -> {}
     }
 }
 
-public machine history_join_pred_at(
+machine history_join(
     history: @History,
     slot: u64
-) -> u32 {
-    let preds: @[u32] = |dyn|::as_slice::<u32>(@history.join_preds);
-    match slot < preds.length {
-        true -> preds[slot],
-        false -> 0u32
-    }
-}
-
-public machine history_set_join_pred(
-    history: @mutable History,
-    slot: u64,
-    value: u32
-) {
-    let preds: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable history.join_preds);
-    match slot < preds.length {
-        true -> {
-            preds[slot] = value;
-        },
-        false -> {}
+) -> JoinRange {
+    let rows: @[JoinRange] = |dyn|::as_slice::<JoinRange>(@history.joins);
+    match slot < history.block_count && slot < rows.length {
+        true -> rows[slot],
+        false -> JoinRange { .. }
     }
 }
 
@@ -167,7 +152,7 @@ public machine previous_at(
         true -> {
             let local_slot: u64 = (one_based_id - 1u64) - history.inst_base;
             let prevs: @[u32] = |dyn|::as_slice::<u32>(@history.previous);
-            match local_slot < prevs.length {
+            match local_slot < history.inst_count && local_slot < prevs.length {
                 true -> prevs[local_slot],
                 false -> 0u32
             }
@@ -186,7 +171,7 @@ public machine record(
             let local_slot: u64 = slot - history.inst_base;
             let latest_val: u32 = history.latest;
             let prevs: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable history.previous);
-            match local_slot < prevs.length {
+            match local_slot < history.inst_count && local_slot < prevs.length {
                 true -> {
                     prevs[local_slot] = latest_val;
                 },
@@ -217,7 +202,7 @@ public machine unmodified(
     subject: u32
 ) -> bool8 {
     let id: u64 = subject as u64;
-    previous_at(history, id) == history.latest && id > history.inst_base && (id - 1u64 - history.inst_base) < history.previous.length
+    previous_at(history, id) == history.latest && id > history.inst_base && (id - 1u64 - history.inst_base) < history.inst_count
 }
 
 public machine call_only_non_exclusive_params(
@@ -432,7 +417,7 @@ public machine write_target_local(
     program: @|ir|::LoweredProgram,
     target_val: u32
 ) -> u32 {
-    unwrap(program, target_val, 8u64)
+    unwrap(program, target_val, program.inst_count as u64)
 
     machine unwrap(
         program: @|ir|::LoweredProgram,
@@ -473,7 +458,7 @@ public machine write_target_sibling_field(
 ) -> bool8 {
     transition protected_local == 0u32 || protected_field == 0u64 {
         true -> false,
-        false -> unwrap_sibling(program, facts, target_val, protected_local, protected_field - 1u64, 8u64)
+        false -> unwrap_sibling(program, facts, target_val, protected_local, protected_field - 1u64, program.inst_count as u64)
     }
 
     machine unwrap_sibling(
@@ -516,7 +501,7 @@ machine write_target_through_slice_field(
 ) -> bool8 {
     transition protected_local == 0u32 || protected_field == 0u64 {
         true -> false,
-        false -> unwrap_slice_elem(program, facts, target_val, protected_local, protected_field - 1u64, false, 12u64)
+        false -> unwrap_slice_elem(program, facts, target_val, protected_local, protected_field - 1u64, false, program.inst_count as u64)
     }
 
     machine is_slice_ref(
@@ -606,104 +591,60 @@ machine effect_preserves_field(
     }
 }
 
-machine join_marker_seen(
-    seen: @[u32],
+// Follow effects until the requested observation or another join. A join
+// may only refer to completed, earlier joins. This makes revisiting a shared
+// predecessor safe without treating a back edge as evidence of preservation.
+// A slot is queued once. Its queue position and its visit mark have
+// independent dense indices, both bounded by the active block count.
+data JoinVisit [copy] {
+    queued: bool8;
+    slot: u64;
+}
+
+data JoinQueue {
+    case Failed;
+    case Ready(count: u64);
+}
+
+machine follow_effects(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    effect: u32,
+    prior: u32,
+    local: u32,
+    field: u64,
+    before: u64,
+    queue: @mutable [JoinVisit],
     count: u64,
-    marker: u32,
-    index: u64
-) -> bool8
-    requires index <= count && count <= seen.length
-    terminates by count - index {
-    transition index >= count {
-        true -> false,
-        false ->
-            match seen[index] == marker {
-                true -> true,
-                false -> join_marker_seen(seen, count, marker, index + 1u64)
+    remaining: u64
+) -> JoinQueue
+    terminates by remaining {
+    let id: u64 = effect as u64;
+    transition {
+        effect == prior -> JoinQueue::Ready { count: count },
+        remaining == 0u64 || id == 0u64 -> JoinQueue::Failed,
+        id > |ir|::MAX_LOWERED_INSTS -> {
+            let slot: u64 = id - |ir|::MAX_LOWERED_INSTS - 1u64;
+            let range: JoinRange = history_join(history, slot);
+            transition {
+                slot >= queue.length || range.order == 0u64 || range.order >= before -> JoinQueue::Failed,
+                queue[slot].queued -> JoinQueue::Ready { count: count },
+                count >= queue.length -> JoinQueue::Failed,
+                _ -> {
+                    queue[slot].queued = true;
+                    queue[count].slot = slot;
+                    JoinQueue::Ready { count: count + 1u64 }
+                }
             }
+        },
+        id <= history.inst_base || id - 1u64 - history.inst_base >= history.inst_count || id > program.insts.length || id > program.inst_count as u64 ->
+            JoinQueue::Failed,
+        !effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1u64), local, field) -> JoinQueue::Failed,
+        _ -> follow_effects(program, facts, history, previous_at(history, id), prior, local, field, before, queue, count, remaining - 1u64)
     }
 }
 
-machine push_join_preds(
-    history: @History,
-    base_slot: u64,
-    pred_count: u64,
-    pending: @mutable [u32; 32],
-    top: u64,
-    offset: u64
-)
-    requires base_slot <= history.join_preds.length && pred_count <= history.join_preds.length - base_slot
-    requires top <= 32u64 && pred_count <= 32u64 - top && offset <= pred_count
-    terminates by pred_count - offset {
-    transition offset >= pred_count {
-        true -> {},
-        false -> {
-            pending[top + offset] = history_join_pred_at(history, base_slot + offset);
-            push_join_preds(history, base_slot, pred_count, pending, top, offset + 1u64)
-        }
-    }
-}
-
-data JoinExpandResult [copy] {
-    ok: bool8;
-    next_count: u64;
-    next_seen: u64;
-}
-
-machine expand_join_marker(
-    history: @History,
-    marker: u32,
-    pending: @mutable [u32; 32],
-    top: u64,
-    seen: @mutable [u32; 32],
-    seen_count: u64
-) -> JoinExpandResult
-    requires top < 32u64 && seen_count <= 32u64
-    ensures result.next_count <= 32u64 && result.next_seen <= 32u64 {
-    let dest: u64 = (marker as u64) -| |ir|::MAX_LOWERED_INSTS;
-    let slot: u64 = dest -| 1u64;
-    transition dest == 0u64 || slot >= MAX_HISTORY_JOIN_BLOCKS {
-        true -> JoinExpandResult { .. },
-        false ->
-            match join_marker_seen(@seen[..], seen_count, marker, 0u64) {
-                true -> JoinExpandResult { ok: true, next_count: top, next_seen: seen_count },
-                false -> expand_unseen_join(history, marker, slot, pending, top, seen, seen_count)
-            }
-    }
-}
-
-machine expand_unseen_join(
-    history: @History,
-    marker: u32,
-    slot: u64,
-    pending: @mutable [u32; 32],
-    top: u64,
-    seen: @mutable [u32; 32],
-    seen_count: u64
-) -> JoinExpandResult
-    requires slot < MAX_HISTORY_JOIN_BLOCKS && top < 32u64 && seen_count <= 32u64
-    ensures result.next_count <= 32u64 && result.next_seen <= 32u64 {
-    let pcount: u64 = history_join_pred_count_at(history, slot) as u64;
-    let base_slot: u64 = slot *| MAX_HISTORY_JOIN_PREDS;
-    transition pcount == 0u64 || pcount > MAX_HISTORY_JOIN_PREDS || pcount > 32u64 - top || base_slot > history.join_preds.length || pcount > history.join_preds.length - base_slot {
-        true -> JoinExpandResult { .. },
-        false -> {
-            let next_seen: u64 = match seen_count < 32u64 {
-                true -> {
-                    seen[seen_count] = marker;
-                    seen_count + 1u64
-                },
-                false -> seen_count
-            };
-            push_join_preds(history, base_slot, pcount, pending, top, 0u64);
-            JoinExpandResult { ok: true, next_count: top + pcount, next_seen: next_seen }
-        }
-    }
-}
-
-// Verify that every path through forward DAG joins from `effect` back to
-// `prior` preserves `(local, field)`. Loop headers and overflowed joins have
-// `join_pred_count == 0` and fail closed immediately.
 machine unchanged_across_joins(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -712,51 +653,82 @@ machine unchanged_across_joins(
     prior: u32,
     local: u32,
     field: u64,
-    fuel: u64
-) -> bool8 {
-    mutable pending: [u32; 32];
-    mutable seen: [u32; 32];
-    pending[0] = effect;
-    walk_joins(program, facts, history, prior, local, field, @mutable pending, 1u64, @mutable seen, 0u64, fuel)
-}
-
-machine walk_joins(
-    program: @|ir|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    history: @History,
-    prior: u32,
-    local: u32,
-    field: u64,
-    pending: @mutable [u32; 32],
-    count: u64,
-    seen: @mutable [u32; 32],
-    seen_count: u64,
-    fuel: u64
+    remaining: u64
 ) -> bool8
-    requires count <= 32u64 && seen_count <= 32u64
-    terminates by fuel {
-    transition {
-        count == 0u64 -> true,
-        fuel == 0u64 -> false,
-        _ -> {
-            let top: u64 = count - 1u64;
-            let cur: u32 = pending[top];
-            let id: u64 = cur as u64;
-            transition {
-                cur == prior -> walk_joins(program, facts, history, prior, local, field, pending, top, seen, seen_count, fuel - 1u64),
-                id == 0u64 -> false,
-                id > |ir|::MAX_LOWERED_INSTS -> {
-                    let expanded: JoinExpandResult = expand_join_marker(history, cur, pending, top, seen, seen_count);
-                    transition expanded.ok {
-                        true -> walk_joins(program, facts, history, prior, local, field, pending, expanded.next_count, seen, expanded.next_seen, fuel - 1u64),
-                        false -> false
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<JoinVisit>(history.block_count) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable visits: |dyn|::DynamicBuffer<JoinVisit> = move buffer;
+            let queue: @mutable [JoinVisit] = |dyn|::as_mut_slice::<JoinVisit>(@mutable visits);
+            let initial: JoinQueue = follow_effects(program, facts, history, effect, prior, local, field, history.block_count +| 1u64, queue, 0u64, remaining);
+            let unchanged: bool8 = match initial {
+                JoinQueue::Failed -> false,
+                JoinQueue::Ready { count } -> walk(program, facts, history, prior, local, field, queue, 0u64, count, remaining)
+            };
+            |dyn|::release::<JoinVisit>(move visits);
+            unchanged
+        }
+    }
+
+    machine walk(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        prior: u32,
+        local: u32,
+        field: u64,
+        queue: @mutable [JoinVisit],
+        cursor: u64,
+        count: u64,
+        remaining: u64
+    ) -> bool8
+        requires cursor <= queue.length
+        terminates by queue.length - cursor {
+        transition {
+            cursor == count -> true,
+            cursor >= queue.length || cursor > count || count > queue.length -> false,
+            _ -> {
+                let range: JoinRange = history_join(history, queue[cursor].slot);
+                transition range.order == 0u64 || range.begin >= range.end || range.end - range.begin < 2u64 || range.end > history.join_preds.length {
+                    true -> false,
+                    false -> {
+                        transition all_edges(program, facts, history, prior, local, field, queue, count, range.begin, range.end, range.order, remaining) {
+                            JoinQueue::Failed -> false,
+                            JoinQueue::Ready { count as next } -> walk(program, facts, history, prior, local, field, queue, cursor + 1u64, next, remaining)
+                        }
                     }
-                },
-                effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1u64), local, field) -> {
-                    pending[top] = previous_at(history, id);
-                    walk_joins(program, facts, history, prior, local, field, pending, count, seen, seen_count, fuel - 1u64)
-                },
-                _ -> false
+                }
+            }
+        }
+    }
+
+    machine all_edges(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        prior: u32,
+        local: u32,
+        field: u64,
+        queue: @mutable [JoinVisit],
+        count: u64,
+        edge: u64,
+        end: u64,
+        order: u64,
+        remaining: u64
+    ) -> JoinQueue
+        requires edge <= end
+        terminates by end - edge {
+        let effects: @[u32] = |dyn|::as_slice::<u32>(@history.join_preds);
+        transition {
+            edge == end -> JoinQueue::Ready { count: count },
+            edge >= effects.length -> JoinQueue::Failed,
+            _ -> {
+                transition follow_effects(program, facts, history, effects[edge], prior, local, field, order, queue, count, remaining) {
+                    JoinQueue::Failed -> JoinQueue::Failed,
+                    JoinQueue::Ready { count as next } ->
+                        all_edges(program, facts, history, prior, local, field, queue, next, edge + 1u64, end, order, remaining)
+                }
             }
         }
     }
@@ -778,12 +750,9 @@ public machine unchanged_with_types(
         effect == prior -> true,
         remaining == 0 || id == 0 -> false,
         id > |ir|::MAX_LOWERED_INSTS -> {
-            let fuel: u64 = match remaining <= 2048u64 {
-                true -> remaining,
-                false -> 2048u64
-            };
-            unchanged_across_joins(program, facts, history, effect, prior, local, field, fuel)
+            unchanged_across_joins(program, facts, history, effect, prior, local, field, remaining)
         },
+        id <= history.inst_base || id - 1u64 - history.inst_base >= history.inst_count || id > program.insts.length || id > program.inst_count as u64 -> false,
         effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1), local, field) ->
             unchanged_with_types(program, facts, history, previous_at(history, id), prior, local, field, remaining - 1),
         _ -> false

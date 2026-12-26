@@ -38,7 +38,7 @@ machine derived_from_loan(
             let peeled: u32 = |bounds|::unique_immutable_init(program, current);
             transition {
                 peeled == loan_inst -> true,
-                peeled == 0u32 || (peeled as u64) > program.insts.length -> false,
+                peeled == 0u32 || peeled > program.inst_count || (peeled as u64) > program.insts.length -> false,
                 _ -> {
                     let row: |lpir|::LoweredInst = |lpir|::insts_at(program, (peeled - 1u32) as u64);
                     match row.op == |lpir|::OP_COLLECTION_WINDOW || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_CAST
@@ -320,12 +320,12 @@ machine inst_uses_ssa_target(
 }
 
 machine in_derived_list(
-    derived: @[u32; 128],
+    derived: @[u32],
     count: u64,
     offset: u64,
     value: u32
 ) -> bool8
-    requires offset <= count && count <= 128u64
+    requires offset <= count && count <= derived.length
     terminates by count - offset {
     transition offset == count || value == 0u32 {
         true -> false,
@@ -340,11 +340,11 @@ machine in_derived_list(
 machine inst_uses_any_derived(
     program: @|lpir|::LoweredProgram,
     inst: |lpir|::LoweredInst,
-    derived: @[u32; 128],
+    derived: @[u32],
     count: u64,
     offset: u64
 ) -> bool8
-    requires offset <= count && count <= 128u64
+    requires offset <= count && count <= derived.length
     terminates by count - offset {
     transition offset == count {
         true -> false,
@@ -410,13 +410,13 @@ data StepDerived [copy] {
 
 machine check_derived_use(
     program: @|lpir|::LoweredProgram,
-    derived: @mutable [u32; 128],
+    derived: @mutable [u32],
     derived_count: u64,
     cur_id: u32,
     inst: |lpir|::LoweredInst
 ) -> StepDerived
-    requires derived_count <= 128u64
-    ensures result.next_count <= 128u64 {
+    requires derived_count <= derived.length
+    ensures result.next_count <= derived.length {
     let operation: u8 = inst.op;
     let a_in: bool8 = in_derived_list(derived, derived_count, 0u64, inst.arg_a);
     let b_in: bool8 = in_derived_list(derived, derived_count, 0u64, inst.arg_b);
@@ -431,7 +431,7 @@ machine check_derived_use(
         && a_in && !b_in && !imm_in) || ((operation == |lpir|::OP_COLLECTION_LENGTH || operation == |lpir|::OP_STORAGE_ADDRESS || operation == |lpir|::OP_STORAGE_ALIGNMENT
         || operation == |lpir|::OP_BYTE_PREDICATE) && a_in);
     transition {
-        propagates && derived_count < 128u64 -> {
+        propagates && derived_count < derived.length -> {
             derived[derived_count] = cur_id;
             StepDerived { ok: true, next_count: derived_count + 1u64 }
         },
@@ -448,14 +448,14 @@ machine scan_current_block_for_death(
     storage_id: u32,
     store_id: u32,
     inst_id: u32,
-    derived: @mutable [u32; 128],
+    derived: @mutable [u32],
     derived_count: u64
 ) -> BlockDeathResult
-    requires slot <= end && end <= program.insts.length && derived_count <= 128u64
-    ensures result.derived_count <= 128u64
+    requires slot <= end && end <= program.insts.length && derived_count <= derived.length
+    ensures result.derived_count <= derived.length
     terminates by end - slot {
     transition slot == end || slot >= 4294967294u64 {
-        true -> BlockDeathResult { ok: true, derived_count: derived_count },
+        true -> BlockDeathResult { ok: slot == end, derived_count: derived_count },
         false -> {
             let cur_id: u32 = (slot + 1u64) as u32;
             let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
@@ -468,7 +468,7 @@ machine scan_current_block_for_death(
                 uses_loan -> BlockDeathResult { .. },
                 touches_storage_store && cur_id != store_id -> BlockDeathResult { .. },
                 touches_storage_load ->
-                    match cur_id > store_id && cur_id < inst_id && derived_count < 128u64 {
+                    match cur_id > store_id && cur_id < inst_id && derived_count < derived.length {
                         true -> {
                             derived[derived_count] = cur_id;
                             scan_current_block_for_death(program, slot + 1u64, end, loan_id, storage_id, store_id, inst_id, derived, derived_count + 1u64)
@@ -495,10 +495,10 @@ machine other_block_insts_clean(
     end: u64,
     loan_id: u32,
     storage_id: u32,
-    derived: @[u32; 128],
+    derived: @[u32],
     derived_count: u64
 ) -> bool8
-    requires slot <= end && end <= program.insts.length && derived_count <= 128u64
+    requires slot <= end && end <= program.insts.length && derived_count <= derived.length
     terminates by end - slot {
     transition slot == end {
         true -> true,
@@ -522,10 +522,10 @@ machine other_blocks_clean(
     skip_block_slot: u64,
     loan_id: u32,
     storage_id: u32,
-    derived: @[u32; 128],
+    derived: @[u32],
     derived_count: u64
 ) -> bool8
-    requires offset <= block_count && derived_count <= 128u64
+    requires offset <= block_count && derived_count <= derived.length
     terminates by block_count - offset {
     transition offset == block_count {
         true -> true,
@@ -569,14 +569,14 @@ machine scan_temp_block_for_death(
     slot: u64,
     end: u64,
     inst_id: u32,
-    derived: @mutable [u32; 128],
+    derived: @mutable [u32],
     derived_count: u64
 ) -> BlockDeathResult
-    requires slot <= end && end <= program.insts.length && derived_count <= 128u64
-    ensures result.derived_count <= 128u64
+    requires slot <= end && end <= program.insts.length && derived_count <= derived.length
+    ensures result.derived_count <= derived.length
     terminates by end - slot {
     transition slot == end || slot >= 4294967294u64 {
-        true -> BlockDeathResult { ok: true, derived_count: derived_count },
+        true -> BlockDeathResult { ok: slot == end, derived_count: derived_count },
         false -> {
             let cur_id: u32 = (slot + 1u64) as u32;
             let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
@@ -596,36 +596,94 @@ machine scan_temp_block_for_death(
     }
 }
 
-machine temp_loan_dead_before(
+// A scan can produce at most one derived value per instruction plus
+// the borrowed value itself when the loan is a temporary. Failure to
+// obtain scratch leaves the loan live.
+machine block_loan_dead_before(
     program: @|lpir|::LoweredProgram,
     machine_entry: |lpir|::LoweredMachine,
-    b_slot: u64,
+    block_slot: u64,
     block: |lpir|::LoweredBlock,
-    start_slot: u64,
-    b_end: u64,
+    start: u64,
+    end: u64,
     loan_id: u32,
-    inst_id: u32
+    inst_id: u32,
+    storage_id: u32,
+    store_id: u32
 ) -> bool8
-    requires start_slot <= b_end && b_end <= program.insts.length {
-    mutable derived: [u32; 128];
-    derived[0] = loan_id;
-    let death: BlockDeathResult = scan_temp_block_for_death(program, start_slot, b_end, inst_id, @mutable derived, 1u64);
-    let term_dirty: bool8 = block.term_val_a == loan_id || block.term_val_b == loan_id || in_derived_list(@derived, death.derived_count, 0u64, block.term_val_a)
-        || in_derived_list(@derived, death.derived_count, 0u64, block.term_val_b);
-    match death.ok && !term_dirty && death.derived_count <= 128u64 {
-        true ->
-            other_blocks_clean(
-                program,
-                machine_entry.block_start as u64,
-                0u64,
-                machine_entry.block_count as u64,
-                b_slot,
-                loan_id,
-                0u32,
-                @derived,
-                death.derived_count
-            ),
-        false -> false
+    requires start <= end && end <= program.insts.length {
+    let needed: u64 = (end - start) +| 1u64;
+    transition needed <= 128u64 {
+        true -> {
+            mutable inline_values: [u32; 128];
+            scan_loan(program, machine_entry, block_slot, block, start, end, loan_id, inst_id, storage_id, store_id, @mutable inline_values[..])
+        },
+        false ->
+            match |dyn|::allocate_zeroed::<u32>(needed) {
+                |dyn|::CreateOutcome::Failed -> false,
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable values: |dyn|::DynamicBuffer<u32> = move buffer;
+                    let dead: bool8 = scan_loan(
+                        program,
+                        machine_entry,
+                        block_slot,
+                        block,
+                        start,
+                        end,
+                        loan_id,
+                        inst_id,
+                        storage_id,
+                        store_id,
+                        |dyn|::as_mut_slice::<u32>(@mutable values)
+                    );
+                    |dyn|::release::<u32>(move values);
+                    dead
+                }
+            }
+    }
+
+    machine scan_loan(
+        program: @|lpir|::LoweredProgram,
+        machine_entry: |lpir|::LoweredMachine,
+        block_slot: u64,
+        block: |lpir|::LoweredBlock,
+        start: u64,
+        end: u64,
+        loan_id: u32,
+        inst_id: u32,
+        storage_id: u32,
+        store_id: u32,
+        derived: @mutable [u32]
+    ) -> bool8
+        requires start <= end && end <= program.insts.length {
+        transition derived.length == 0u64 {
+            true -> false,
+            false -> {
+                let death: BlockDeathResult = match storage_id == 0u32 {
+                    true -> {
+                        derived[0] = loan_id;
+                        scan_temp_block_for_death(program, start, end, inst_id, derived, 1u64)
+                    },
+                    false -> scan_current_block_for_death(program, start, end, loan_id, storage_id, store_id, inst_id, derived, 0u64)
+                };
+                death.ok && death.derived_count <= derived.length && block.term_val_a != loan_id && block.term_val_b != loan_id && !in_derived_list(
+                    derived,
+                    death.derived_count,
+                    0u64,
+                    block.term_val_a
+                ) && !in_derived_list(derived, death.derived_count, 0u64, block.term_val_b) && other_blocks_clean(
+                    program,
+                    machine_entry.block_start as u64,
+                    0u64,
+                    machine_entry.block_count as u64,
+                    block_slot,
+                    loan_id,
+                    storage_id,
+                    derived,
+                    death.derived_count
+                )
+            }
+        }
     }
 }
 
@@ -1203,7 +1261,7 @@ machine loan_dead_before(
                     transition !binding.ok || binding.storage_id == 0u32 || binding.store_id >= inst_id || storage_slot < m_local_start || storage_slot >= m_local_end
                             || storage_slot >= program.locals.length || storage_slot >= (program.local_count as u64) {
                         true ->
-                            (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && (temp_loan_dead_before(
+                            (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && (block_loan_dead_before(
                                 program,
                                 machine_entry,
                                 b_slot,
@@ -1211,7 +1269,9 @@ machine loan_dead_before(
                                 loan_slot + 1u64,
                                 b_end,
                                 loan_id,
-                                inst_id
+                                inst_id,
+                                0u32,
+                                0u32
                             ) || ((loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && multi_block_call_loan_dead_before(
                                 program,
                                 workspace,
@@ -1226,39 +1286,18 @@ machine loan_dead_before(
                             transition local.is_mutable || local.is_param {
                                 true -> false,
                                 false -> {
-                                    mutable derived: [u32; 128];
-                                    let death: BlockDeathResult = scan_current_block_for_death(
+                                    block_loan_dead_before(
                                         program,
+                                        machine_entry,
+                                        b_slot,
+                                        block,
                                         b_start,
                                         b_end,
                                         loan_id,
-                                        binding.storage_id,
-                                        binding.store_id,
                                         inst_id,
-                                        @mutable derived,
-                                        0u64
-                                    );
-                                    let term_dirty: bool8 = block.term_val_a == loan_id || block.term_val_b == loan_id || in_derived_list(
-                                        @derived,
-                                        death.derived_count,
-                                        0u64,
-                                        block.term_val_a
-                                    ) || in_derived_list(@derived, death.derived_count, 0u64, block.term_val_b);
-                                    match death.ok && !term_dirty && death.derived_count <= 128u64 {
-                                        true ->
-                                            other_blocks_clean(
-                                                program,
-                                                machine_entry.block_start as u64,
-                                                0u64,
-                                                machine_entry.block_count as u64,
-                                                b_slot,
-                                                loan_id,
-                                                binding.storage_id,
-                                                @derived,
-                                                death.derived_count
-                                            ),
-                                        false -> false
-                                    }
+                                        binding.storage_id,
+                                        binding.store_id
+                                    )
                                 }
                             }
                         }
@@ -1300,7 +1339,7 @@ machine active_match(
             let target: u64 = loan.target as u64;
             let previous: u64 = loan.previous as u64;
             let writing_through_self: bool8 = through_inst != 0u32 && |instruction_shapes|::reference_access(loan.access) == |s6_loans|::REF_MUTABLE
-                && derived_from_loan(program, through_inst, loan.instruction, 8u64);
+                && derived_from_loan(program, through_inst, loan.instruction, program.inst_count as u64);
             let query_win_inst: u32 = match query {
                 LoanQuery::Borrow { .. } -> inst_id,
                 LoanQuery::WriteThrough { receiver } -> |bounds|::unique_immutable_init(program, receiver),

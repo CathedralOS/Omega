@@ -865,7 +865,7 @@ machine count_wave_edges(
         transition index < end {
             false -> WaveEdges { ok: true, count: edge_count },
             true -> {
-                let next: WaveEdges = walk_calls(graph, machine_count, |calls|::block_call_head_at(graph, index), edge_count, |calls|::MAX_CALL_EDGES);
+                let next: WaveEdges = walk_calls(graph, machine_count, |calls|::block_call_head_at(graph, index), edge_count, graph.block_call_count);
                 transition next.ok {
                     false -> WaveEdges { ok: false, count: 0u64 },
                     true -> walk_blocks(graph, machine_count, index + 1u64, end, next.count)
@@ -972,7 +972,7 @@ machine collect_wave_edges(
                     sources,
                     targets,
                     edge_count,
-                    |calls|::MAX_CALL_EDGES
+                    graph.block_call_count
                 );
                 transition next.ok {
                     false -> WaveEdges { ok: false, count: 0u64 },
@@ -1079,7 +1079,7 @@ machine refresh_component_masks(
         transition index < limit {
             false -> true,
             true -> {
-                let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), |calls|::MAX_CALL_EDGES, 0u8);
+                let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), graph.block_call_count, 0u8);
                 transition mask > |operational|::MUST_BOTH {
                     true -> false,
                     false -> {
@@ -1736,7 +1736,7 @@ machine dynamic_scratch_step2(
     blocks: u64
 ) -> DynamicScratchCreate
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u8>(blocks) {
+    transition |dyn|::allocate_zeroed::<u8>(blocks) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move s_reachable);
             |dyn|::release::<u32>(move s_successors);
@@ -1744,7 +1744,7 @@ machine dynamic_scratch_step2(
             DynamicScratchCreate::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as s_incoming } ->
-            match |dyn|::allocate::<bool8>(blocks) {
+            match |dyn|::allocate_zeroed::<bool8>(blocks) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move s_incoming);
                     |dyn|::release::<bool8>(move s_reachable);
@@ -1753,7 +1753,7 @@ machine dynamic_scratch_step2(
                     DynamicScratchCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as s_queued } ->
-                    match |dyn|::allocate::<u32>(blocks) {
+                    match |dyn|::allocate_zeroed::<u32>(blocks) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<bool8>(move s_queued);
                             |dyn|::release::<u8>(move s_incoming);
@@ -1783,16 +1783,16 @@ machine dynamic_scratch_create(
 ) -> DynamicScratchCreate
     reaches |vm|::OsPageMemory {
     let succ_cap: u64 = blocks *| 2u64;
-    transition |dyn|::allocate::<|operational|::OpEffectBlock>(blocks) {
+    transition |dyn|::allocate_zeroed::<|operational|::OpEffectBlock>(blocks) {
         |dyn|::CreateOutcome::Failed -> DynamicScratchCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as s_blocks } ->
-            match |dyn|::allocate::<u32>(succ_cap) {
+            match |dyn|::allocate_zeroed::<u32>(succ_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|operational|::OpEffectBlock>(move s_blocks);
                     DynamicScratchCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as s_successors } ->
-                    match |dyn|::allocate::<bool8>(blocks) {
+                    match |dyn|::allocate_zeroed::<bool8>(blocks) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move s_successors);
                             |dyn|::release::<|operational|::OpEffectBlock>(move s_blocks);
@@ -1877,7 +1877,7 @@ machine fill(
                 _ -> {
                     // A folded call contributes on the outgoing jump. It is
                     // never a normal return from this block.
-                    let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), |calls|::MAX_CALL_EDGES, 0);
+                    let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), graph.block_call_count, 0);
                     transition mask > |operational|::MUST_BOTH {
                         true -> false,
                         false -> {

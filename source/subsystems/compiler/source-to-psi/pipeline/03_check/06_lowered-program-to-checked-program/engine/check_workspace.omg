@@ -1,3 +1,4 @@
+use engine/dominance.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use invocations/call_progress.omg;
 use engine/deadlock_graph.omg;
@@ -14,19 +15,13 @@ use {stage06_proof_search}/fact_tables.omg as s6_search;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// Per-machine CFG limit; decoupled from the program-wide block pool so
-// `MachineCheckWorkspace` stays compact when scaling `MAX_LOWERED_BLOCKS`.
-const MAX_MACHINE_BLOCKS: u64 = 4096u64;
-public const MAX_MACHINE_INSTS: u64 = |projection_bounds|::MAX_MACHINE_INSTS;
-public const MAX_MACHINE_LOCALS: u64 = 16384u64;
+// Identifier bound from the input representation. Storage is sized by the
+// current machine and the words actually published by each block.
+const MAX_MACHINE_BLOCKS: u64 = |lpir|::MAX_LOWERED_BLOCKS;
+
 const OFFSET_COUNT: u64 = MAX_MACHINE_BLOCKS + 1u64;
 const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
-// Each machine reuses the same exit storage. Pack one row of its own
-// locals per block so short machines can spend the budget on wider rows.
-const MAX_BLOCK_LOCAL_SLOTS: u64 = 524288u64;
-public const MAX_FACT_NODES: u64 = 512u64;
-public const MAX_FACT_PROBE_SLOTS: u64 = 1024u64;
-public const MAX_ESTABLISHED_EMBEDS: u64 = 128u64;
+
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |s6_search|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
 public const VAL_ATOM_NONE: u8 = 0u8;
 public const VAL_ATOM_LOCAL: u8 = 1u8;
@@ -71,6 +66,7 @@ public data LocalStateTable [linear] {
     // Program-relative base for the active machine's local window.
     // Zero by default so unit tests address slots directly.
     local_base: u64;
+    local_count: u64;
     initialized: |dyn|::DynamicBuffer<bool8>;
     // Numeric observation joined on each edge. For a slice this is
     // the count, never a range for the reference or the elements.
@@ -104,6 +100,7 @@ machine local_state_table_create_s2(
             LocalStateTableCreateOutcome::Ok {
                 states: LocalStateTable {
                     local_base: 0u64,
+                    local_count: 0u64,
                     initialized: move initialized,
                     ranges: move ranges,
                     kb_mask: move kb_mask,
@@ -160,6 +157,7 @@ public machine local_state_table_release(
     reaches |vm|::OsPageMemory {
     let {
         local_base as _,
+        local_count as _,
         initialized,
         ranges,
         kb_mask,
@@ -178,6 +176,7 @@ public machine local_state_table_prepare(
     local_count: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
+    states.local_count = local_count;
     let ok_0: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable states.initialized, local_count);
     let ok_1: bool8 = |dyn|::ensure_len_zeroed_in_place::<|cverdict|::Interval>(@mutable states.ranges, local_count);
     let ok_2: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable states.kb_mask, local_count);
@@ -203,8 +202,13 @@ public data MachineCheckWorkspace [linear] {
     pending_fields: |field_restoration|::Pending;
     history: |projection_bounds|::History;
     normal_path: bool8;
+    // Buffers retain their high-water lengths across machines. Only the
+    // current instruction span and local range can name live values.
     inst_base: u64;
+    inst_count: u64;
     local_base: u64;
+    local_count: u64;
+    exit_slots: u64;
     loan_count: u64;
     block_dirty_end: u64;
     touched_count: u64;
@@ -213,7 +217,7 @@ public data MachineCheckWorkspace [linear] {
     fact_dag_state: |fact_dag|::FactDagState;
     proof_read_status: u8;
     proof_read_recorder: |prd|::ProofReadRecorder;
-    established_embed_count: u64;
+    proof_storage_failed: bool8;
     contracts: |dyn|::DynamicBuffer<CrashContract>;
     cfg_edges: |dyn|::DynamicBuffer<|s6_cf|::EdgeRow>;
     succ_offsets: |dyn|::DynamicBuffer<u64>;
@@ -230,7 +234,7 @@ public data MachineCheckWorkspace [linear] {
     component_buf: |dyn|::DynamicBuffer<u64>;
     pending: |dyn|::DynamicBuffer<u64>;
     out_cyclic: |dyn|::DynamicBuffer<u8>;
-    dominators: |dyn|::DynamicBuffer<Dominators>;
+    dominators: |dominance|::Table;
     block_checked: |dyn|::DynamicBuffer<bool8>;
     normal_entry: |dyn|::DynamicBuffer<bool8>;
     normal_exit: |dyn|::DynamicBuffer<bool8>;
@@ -483,7 +487,7 @@ data WsBundleB [linear] {
     component_buf: |dyn|::DynamicBuffer<u64>;
     pending: |dyn|::DynamicBuffer<u64>;
     out_cyclic: |dyn|::DynamicBuffer<u8>;
-    dominators: |dyn|::DynamicBuffer<Dominators>;
+    dominators: |dominance|::Table;
     block_checked: |dyn|::DynamicBuffer<bool8>;
 }
 data WsBundleBCreate {
@@ -499,12 +503,12 @@ machine WsBundleB_create_s4(
     component_buf: |dyn|::DynamicBuffer<u64>,
     pending: |dyn|::DynamicBuffer<u64>,
     out_cyclic: |dyn|::DynamicBuffer<u8>,
-    dominators: |dyn|::DynamicBuffer<Dominators>
+    dominators: |dominance|::Table
 ) -> WsBundleBCreate
     reaches |vm|::OsPageMemory {
     transition |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<Dominators>(move dominators);
+            |dominance|::release(move dominators);
             |dyn|::release::<u8>(move out_cyclic);
             |dyn|::release::<u64>(move pending);
             |dyn|::release::<u64>(move component_buf);
@@ -551,8 +555,8 @@ machine WsBundleB_create_s3(
             WsBundleBCreate::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as out_cyclic } ->
-            match |dyn|::allocate::<Dominators>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
+            match |dominance|::create() {
+                |dominance|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move out_cyclic);
                     |dyn|::release::<u64>(move pending);
                     |dyn|::release::<u64>(move component_buf);
@@ -562,7 +566,7 @@ machine WsBundleB_create_s3(
                     |dyn|::release::<u8>(move visited);
                     WsBundleBCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as dominators } ->
+                |dominance|::CreateOutcome::Ok { table as dominators } ->
                     WsBundleB_create_s4(
                         move visited,
                         move dfs_stack,
@@ -664,7 +668,7 @@ machine WsBundleB_release(
         block_checked
     } = move part;
     |dyn|::release::<bool8>(move block_checked);
-    |dyn|::release::<Dominators>(move dominators);
+    |dominance|::release(move dominators);
     |dyn|::release::<u8>(move out_cyclic);
     |dyn|::release::<u64>(move pending);
     |dyn|::release::<u64>(move component_buf);
@@ -2155,45 +2159,48 @@ public machine set_out_cyclic(
     }
 }
 
-public machine dominators_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[Dominators]
-    reaches none
-    ensures result.length == workspace.dominators.length {
-    |dyn|::as_slice::<Dominators>(@workspace.dominators)
-}
-
-public machine dominators_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [Dominators]
-    reaches none
-    ensures result.length == workspace.dominators.length {
-    |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators)
-}
-
-public machine dominators_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> Dominators {
-    let s: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
-    match slot < s.length {
-        true -> s[slot],
-        false -> Dominators { .. }
+// Block checking mutates loans and values in the workspace. Borrow the
+// just-published row from traversal scratch for the duration of that block.
+public machine current_dominators<'store>(
+    scratch: @'store |dominance|::Scratch
+) -> Dominators<'store> {
+    Dominators {
+        blocks: |branch_bounds|::view(@scratch.blocks),
+        positive: |branch_bounds|::view(@scratch.positive),
+        negative: |branch_bounds|::view(@scratch.negative),
+        effect: scratch.effect,
+        correlated: scratch.correlated
     }
 }
 
-public machine set_dominators(
+public machine dominators_at<'store>(
+    workspace: @'store MachineCheckWorkspace,
+    slot: u64
+) -> Dominators<'store> {
+    let row: |dominance|::Row = |dominance|::row_at(@workspace.dominators, slot);
+    Dominators {
+        blocks: |dominance|::view(@workspace.dominators, row.blocks),
+        positive: |dominance|::view(@workspace.dominators, row.positive),
+        negative: |dominance|::view(@workspace.dominators, row.negative),
+        effect: row.effect,
+        correlated: row.correlated
+    }
+}
+
+public machine set_dominator_effect(
     workspace: @mutable MachineCheckWorkspace,
     slot: u64,
-    value: Dominators
+    effect: u32
 ) {
-    let s: @mutable [Dominators] = |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators);
-    match slot < s.length {
+    let rows: @mutable [|dominance|::Row] = |dyn|::as_mut_slice::<|dominance|::Row>(@mutable workspace.dominators.rows);
+    match slot < rows.length {
         true -> {
-            s[slot] = value;
+            rows[slot].effect = effect;
         },
-        false -> {}
-    }
+        false -> {
+            workspace.proof_storage_failed = true;
+        }
+    };
 }
 
 public machine block_checked_slice(
@@ -3379,17 +3386,44 @@ public machine established_embeds_at(
     }
 }
 
-public machine set_established_embeds(
+public machine append_established_embed(
     workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
     value: EstablishedEmbed
-) {
-    let s: @mutable [EstablishedEmbed] = |dyn|::as_mut_slice::<EstablishedEmbed>(@mutable workspace.established_embeds);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
+)
+    reaches |vm|::OsPageMemory {
+    match |dyn|::push_in_place::<EstablishedEmbed>(@mutable workspace.established_embeds, value) {
+        true -> {},
+        false -> {
+            workspace.proof_storage_failed = true;
+        }
+    }
+}
+
+// A no-wrap guarantee can introduce two operands and a proposition.
+// Grow the four parallel tables together before handing out any slices.
+public machine reserve_call_facts(
+    workspace: @mutable MachineCheckWorkspace
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let needed: u64 = (workspace.fact_dag_state.node_count as u64) + 3u64;
+    transition {
+        workspace.proof_storage_failed || needed > 4294967295u64 -> false,
+        needed <= workspace.fact_dag_state.active_header.active_len -> true,
+        _ -> {
+            let slots: u64 = |probe|::direct_probe_recommended_slots(needed);
+            let capacity: u64 = slots >> 1u64;
+            let ready: bool8 = capacity >= needed && |dyn|::ensure_len_zeroed_in_place::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes, capacity)
+                && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.fact_dag_active, capacity) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+                @mutable workspace.fact_dag_trail,
+                capacity
+            ) && |dyn|::ensure_len_zeroed_in_place::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe, slots);
+            ready && |fact_dag|::extend_index(
+                @mutable workspace.fact_dag_state,
+                |dyn|::as_slice::<|fact_dag|::FactNode>(@workspace.fact_dag_nodes),
+                |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe),
+                workspace.fact_dag_active.length
+            )
+        }
     }
 }
 
@@ -3495,7 +3529,10 @@ machine workspace_create_s4(
                     history: move history,
                     normal_path: false,
                     inst_base: 0u64,
+                    inst_count: 0u64,
                     local_base: 0u64,
+                    local_count: 0u64,
+                    exit_slots: 0u64,
                     loan_count: 0u64,
                     block_dirty_end: 0u64,
                     touched_count: 0u64,
@@ -3504,7 +3541,7 @@ machine workspace_create_s4(
                     fact_dag_state: zero_value::<|fact_dag|::FactDagState>(),
                     proof_read_status: 0u8,
                     proof_read_recorder: zero_value::<|prd|::ProofReadRecorder>(),
-                    established_embed_count: 0u64,
+                    proof_storage_failed: false,
                     contracts: move contracts,
                     cfg_edges: move cfg_edges,
                     succ_offsets: move succ_offsets,
@@ -3688,7 +3725,10 @@ public machine workspace_release(
         history,
         normal_path as _,
         inst_base as _,
+        inst_count as _,
         local_base as _,
+        local_count as _,
+        exit_slots as _,
         loan_count as _,
         block_dirty_end as _,
         touched_count as _,
@@ -3697,7 +3737,7 @@ public machine workspace_release(
         fact_dag_state as _,
         proof_read_status as _,
         proof_read_recorder as _,
-        established_embed_count as _,
+        proof_storage_failed as _,
         contracts,
         cfg_edges,
         succ_offsets,
@@ -3792,7 +3832,7 @@ public machine workspace_release(
     |dyn|::release::<bool8>(move normal_exit);
     |dyn|::release::<bool8>(move normal_entry);
     |dyn|::release::<bool8>(move block_checked);
-    |dyn|::release::<Dominators>(move dominators);
+    |dominance|::release(move dominators);
     |dyn|::release::<u8>(move out_cyclic);
     |dyn|::release::<u64>(move pending);
     |dyn|::release::<u64>(move component_buf);
@@ -3832,12 +3872,7 @@ public machine workspace_prepare_program(
     let ok_1: bool8 = |dyn|::ensure_len_zeroed_in_place::<CrashContract>(@mutable workspace.contracts, machine_count);
     let ok_2: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.proof_read_seen, machine_count);
     let ok_3: bool8 = |dyn|::ensure_len_zeroed_in_place::<|prd|::ProofReadEdge>(@mutable workspace.proof_read_edges, pr_edge_cap);
-    let ok_4: bool8 = |dyn|::ensure_len_zeroed_in_place::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes, MAX_FACT_NODES);
-    let ok_5: bool8 = |dyn|::ensure_len_zeroed_in_place::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe, MAX_FACT_PROBE_SLOTS);
-    let ok_6: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.fact_dag_active, MAX_FACT_NODES);
-    let ok_7: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.fact_dag_trail, MAX_FACT_NODES);
-    let ok_8: bool8 = |dyn|::ensure_len_zeroed_in_place::<EstablishedEmbed>(@mutable workspace.established_embeds, MAX_ESTABLISHED_EMBEDS);
-    ok_0 && ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7 && ok_8
+    ok_0 && ok_1 && ok_2 && ok_3
 }
 
 // Sizes per-machine scratch tables ONLY to the active machine's counts.
@@ -3851,6 +3886,9 @@ public machine workspace_prepare_machine(
     let edges: u64 = block_count *| 2u64;
     let offsets: u64 = block_count +| 1u64;
     let exit_slots: u64 = block_count *| local_count;
+    workspace.inst_count = inst_count;
+    workspace.local_count = local_count;
+    workspace.exit_slots = exit_slots;
     let ok_0: bool8 = |field_restoration|::pending_prepare(@mutable workspace.pending_fields, inst_count);
     let ok_1: bool8 = |projection_bounds|::history_prepare(@mutable workspace.history, inst_count, block_count);
     let ok_2: bool8 = |dyn|::ensure_len_zeroed_in_place::<|s6_cf|::EdgeRow>(@mutable workspace.cfg_edges, edges);
@@ -3868,7 +3906,7 @@ public machine workspace_prepare_machine(
     let ok_14: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.component_buf, block_count);
     let ok_15: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.pending, block_count);
     let ok_16: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable workspace.out_cyclic, block_count);
-    let ok_17: bool8 = |dyn|::ensure_len_zeroed_in_place::<Dominators>(@mutable workspace.dominators, block_count);
+    let ok_17: bool8 = |dominance|::prepare(@mutable workspace.dominators, block_count);
     let ok_18: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.block_checked, block_count);
     let ok_19: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.normal_entry, block_count);
     let ok_20: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.normal_exit, block_count);
@@ -3912,14 +3950,14 @@ machine mark_val_dirty(
 ) {
     transition value_slot >= workspace.inst_base {
         false -> {
-            workspace.touched_count = MAX_MACHINE_INSTS + 1u64;
+            workspace.touched_count = 18446744073709551615u64;
         },
         true -> {
             let local_slot: u64 = value_slot - workspace.inst_base;
             let count: u64 = workspace.touched_count;
             match {
-                local_slot >= MAX_MACHINE_INSTS -> {
-                    workspace.touched_count = MAX_MACHINE_INSTS + 1u64;
+                local_slot >= workspace.inst_count || local_slot >= workspace.value_dirty.length || local_slot > 4294967295u64 -> {
+                    workspace.touched_count = 18446744073709551615u64;
                 },
                 value_dirty_at(workspace, local_slot) -> {},
                 count < workspace.touched_values.length -> {
@@ -3928,7 +3966,7 @@ machine mark_val_dirty(
                     workspace.touched_count = count + 1u64;
                 },
                 _ -> {
-                    workspace.touched_count = MAX_MACHINE_INSTS + 1u64;
+                    workspace.touched_count = 18446744073709551615u64;
                 }
             };
         }
@@ -3983,10 +4021,11 @@ machine reset_machine_workspace(
     workspace.history.latest = 0;
     match workspace.fact_dag_ready {
         false -> {
+            let probe_length: u64 = workspace.fact_dag_probe.length;
             workspace.fact_dag_state = |fact_dag|::fact_dag_init(
-                MAX_FACT_NODES,
+                workspace.fact_dag_nodes.length,
                 |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe),
-                MAX_FACT_PROBE_SLOTS,
+                probe_length,
                 |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active)
             );
             workspace.fact_dag_ready = true;
@@ -3998,13 +4037,14 @@ machine reset_machine_workspace(
                 |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active)
             )
     };
-    workspace.established_embed_count = 0u64;
+    workspace.proof_storage_failed = false;
+    |dyn|::clear::<EstablishedEmbed>(@mutable workspace.established_embeds);
     // Clear the previous CFG, even when the next machine is smaller.
     // SCC construction itself initializes out_cyclic for the new CFG.
     let dirty_end: u64 = workspace.block_dirty_end;
     let count: u64 = workspace.touched_count;
     let clear_retired: bool8 = workspace.val_retired_dirty;
-    match dirty_end <= MAX_MACHINE_BLOCKS && count <= MAX_MACHINE_INSTS {
+    match dirty_end <= MAX_MACHINE_BLOCKS && count <= workspace.touched_values.length {
         false -> false,
         true -> {
             match dirty_end != 0 {
@@ -4034,12 +4074,11 @@ machine reset_machine_workspace(
         terminates by limit - block_index {
         transition block_index < limit {
             true -> {
-                clear_dominator_slot(workspace, block_index);
                 set_block_checked(workspace, block_index, false);
                 set_normal_entry(workspace, block_index, false);
                 set_normal_exit(workspace, block_index, false);
                 set_known_taken(workspace, block_index, 0u32);
-                |projection_bounds|::history_set_join_pred_count(@mutable workspace.history, block_index, 0u8);
+                |projection_bounds|::history_set_join(@mutable workspace.history, block_index, |projection_bounds|::JoinRange { .. });
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
             false -> {}
@@ -4051,10 +4090,11 @@ machine reset_machine_workspace(
         remaining: u64,
         clear_retired: bool8
     ) -> bool8
-        requires remaining <= MAX_MACHINE_INSTS
         terminates by remaining {
-        transition remaining > 0 {
-            true -> {
+        transition {
+            remaining == 0 -> true,
+            remaining > workspace.touched_values.length -> false,
+            _ -> {
                 let value_slot: u64 = touched_values_at(workspace, remaining - 1) as u64;
                 transition value_slot < workspace.value_dirty.length {
                     true -> {
@@ -4081,8 +4121,7 @@ machine reset_machine_workspace(
                     },
                     false -> false
                 }
-            },
-            false -> true
+            }
         }
     }
 }
@@ -4090,52 +4129,10 @@ machine reset_machine_workspace(
 // A block bit records SSA dominance. An edge bit records which outcome
 // of that block's comparison every incoming path has taken.
 
-machine clear_dominator_slot(
-    workspace: @mutable MachineCheckWorkspace,
-    block_index: u64
-) {
-    let doms: @mutable [Dominators] = |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators);
-    match block_index < doms.length {
-        true -> {
-            doms[block_index] = Dominators { .. };
-        },
-        false -> {}
-    }
-}
-
-machine clear_block_set(
-    set: @mutable |branch_bounds|::BlockSet
-) {
-    let old_limit: u64 = set.limit;
-    let clamped: u64 = match old_limit <= MAX_MACHINE_BLOCKS {
-        true -> old_limit,
-        false -> MAX_MACHINE_BLOCKS
-    };
-    let word_count: u64 = (clamped + 63u64) >> 6u64;
-    clear_words(@mutable set.words[..], 0u64, word_count);
-    set.limit = 0u64;
-
-    machine clear_words(
-        words: @mutable [u64],
-        index: u64,
-        limit: u64
-    )
-        requires index <= limit && limit <= words.length
-        terminates by limit - index {
-        transition index < limit {
-            true -> {
-                words[index] = 0u64;
-                clear_words(words, index + 1u64, limit)
-            },
-            false -> {}
-        }
-    }
-}
-
-public data Dominators [copy] {
-    blocks: |branch_bounds|::BlockSet;
-    positive: |branch_bounds|::BlockSet;
-    negative: |branch_bounds|::BlockSet;
+public data Dominators<'store> [copy] {
+    blocks: |branch_bounds|::BlockSet<'store>;
+    positive: |branch_bounds|::BlockSet<'store>;
+    negative: |branch_bounds|::BlockSet<'store>;
     effect: u32;
     correlated: bool8;
 }
@@ -4144,7 +4141,7 @@ public machine state_slot_in_window(
     states: @LocalStateTable,
     slot: u64
 ) -> bool8 {
-    slot >= states.local_base && (slot - states.local_base) < MAX_MACHINE_LOCALS
+    slot >= states.local_base && (slot - states.local_base) < states.local_count
 }
 
 public machine state_init_at(
@@ -4319,7 +4316,7 @@ public machine loan_head_in_window(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> bool8 {
-    slot >= workspace.local_base && (slot - workspace.local_base) < workspace.local_loan_head.length
+    slot >= workspace.local_base && (slot - workspace.local_base) < workspace.local_count
 }
 
 public machine loan_head_at(
@@ -4363,7 +4360,7 @@ public machine inst_slot_in_window(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> bool8 {
-    slot >= workspace.inst_base && (slot - workspace.inst_base) < MAX_MACHINE_INSTS
+    slot >= workspace.inst_base && (slot - workspace.inst_base) < workspace.inst_count
 }
 
 public machine val_def_block_at(
@@ -4971,46 +4968,28 @@ public machine effective_proof_index_expansion_terms(
     }
 }
 
-public machine dominator_positive_at(
-    workspace: @MachineCheckWorkspace,
+public machine dominator_positive_at<'store>(
+    workspace: @'store MachineCheckWorkspace,
     slot: u64
-) -> |branch_bounds|::BlockSet {
-    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
-    match slot < doms.length {
-        true -> {
-            let d: Dominators = doms[slot];
-            d.positive
-        },
-        false -> |branch_bounds|::BlockSet { .. }
-    }
+) -> |branch_bounds|::BlockSet<'store> {
+    let row: |dominance|::Row = |dominance|::row_at(@workspace.dominators, slot);
+    |dominance|::view(@workspace.dominators, row.positive)
 }
 
-public machine dominator_negative_at(
-    workspace: @MachineCheckWorkspace,
+public machine dominator_negative_at<'store>(
+    workspace: @'store MachineCheckWorkspace,
     slot: u64
-) -> |branch_bounds|::BlockSet {
-    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
-    match slot < doms.length {
-        true -> {
-            let d: Dominators = doms[slot];
-            d.negative
-        },
-        false -> |branch_bounds|::BlockSet { .. }
-    }
+) -> |branch_bounds|::BlockSet<'store> {
+    let row: |dominance|::Row = |dominance|::row_at(@workspace.dominators, slot);
+    |dominance|::view(@workspace.dominators, row.negative)
 }
 
-public machine dominator_blocks_at(
-    workspace: @MachineCheckWorkspace,
+public machine dominator_blocks_at<'store>(
+    workspace: @'store MachineCheckWorkspace,
     slot: u64
-) -> |branch_bounds|::BlockSet {
-    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
-    match slot < doms.length {
-        true -> {
-            let d: Dominators = doms[slot];
-            d.blocks
-        },
-        false -> |branch_bounds|::BlockSet { .. }
-    }
+) -> |branch_bounds|::BlockSet<'store> {
+    let row: |dominance|::Row = |dominance|::row_at(@workspace.dominators, slot);
+    |dominance|::view(@workspace.dominators, row.blocks)
 }
 
 public machine dominator_positive_has(

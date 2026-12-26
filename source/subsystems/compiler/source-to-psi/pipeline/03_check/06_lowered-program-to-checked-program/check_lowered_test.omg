@@ -1,3 +1,4 @@
+use engine/dominance.omg;
 use fixture_types.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use proofs/bounds/structural/projection_bounds.omg as projections;
@@ -813,7 +814,14 @@ public machine test_wide_locals_reach_the_last_exit_row()
     s06_tmp_27.block_count = program.block_count;
     _ = |lpir|::set_machines_at(@mutable program, 0, s06_tmp_27);
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY);
+    // The entry now crosses the old 524288-cell boundary. The same
+    // initialized value must still reach the last block through the jump.
+    require_ok(|checker|::is_admitted(@verdict) && verdict.checked_block_count == 1025);
+    require_ok(|cverdict|::range_known_at(@verdict, 2) && |cverdict|::value_range_at(@verdict, 2).minimum == 19 && |cverdict|::value_range_at(@verdict, 2).maximum == 19);
+    s06_tmp_25.arg_a = 511;
+    _ = |lpir|::set_insts_at(@mutable program, 2, s06_tmp_25);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
 
@@ -3033,9 +3041,13 @@ public machine test_literal_bytes_belong_to_the_module_and_match_the_destination
     _ = |lpir|::set_insts_at(@mutable program, 2, s06_tmp_144);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
-    program.literal_count = program.literal_bytes.length;
-    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "X") == |lpir|::VALUE_NONE);
-    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY && program.inst_count == 3);
+    let previous_end: u64 = program.literal_bytes.length;
+    program.literal_count = previous_end;
+    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "X") == 4);
+    require_ok(program.literal_count == previous_end +| 1 && |lpir|::literal_bytes_at(@program, previous_end) == 88);
+    program.literal_count = 4294967295u64;
+    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "Y") == |lpir|::VALUE_NONE);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY && program.inst_count == 4 && program.literal_count == 4294967295u64);
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
 }
@@ -3174,14 +3186,40 @@ public machine test_comparison_outcomes_in_distinct_block_words()
     mutable branches: [|bounds|::Branch; 129];
     branches[0] = |bounds|::Branch { left: value, right: zero, op: |lpir|::OP_EQ, .. };
     branches[128] = branches[0];
-    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    let negative: |bounds|::BlockSet = |bounds|::include(empty, 128);
+    let no_bits: [u64; 0] = [];
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
+    let third_word: [u64; 3] = [0u64, 0u64, 1u64];
+    let negative: |bounds|::BlockSet = |bounds|::BlockSet { words: @third_word[..], limit: 129u64 };
     let nonzero: |bounds|::Order = |bounds|::relative(@branches[..], @empty, @negative, value, zero);
     require_ok(!nonzero.equal && nonzero.less && nonzero.greater);
-    let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
-    let neither: |bounds|::BlockSet = |bounds|::intersect(negative, positive);
-    let equal: |bounds|::Order = |bounds|::relative(@branches[..], @positive, @neither, value, zero);
-    require_ok(equal.equal && !equal.less && !equal.greater);
+    let first_edge: [u64; 1] = [1u64];
+    let positive: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
+    match |dominance|::scratch_create() {
+        |dominance|::ScratchOutcome::Failed -> {
+            crash Trap;
+        },
+        |dominance|::ScratchOutcome::Ok { scratch as created } -> {
+            mutable scratch: |dominance|::Scratch = move created;
+            require_ok(|dominance|::scratch_prepare(@mutable scratch, 191u64));
+            |bounds|::copy_block_set_into(@mutable scratch.negative, @negative);
+            |bounds|::intersect_in_place(@mutable scratch.negative, @positive);
+            require_ok(only_equal(@branches[..], @positive, @scratch.negative, value, zero));
+            require_ok(!|dominance|::failed(@scratch));
+            |dominance|::scratch_release(move scratch);
+        }
+    };
+
+    machine only_equal(
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        intersection: @|bounds|::WorkingSet,
+        value: |bounds|::Operand,
+        zero: |bounds|::Operand
+    ) -> bool8 {
+        let neither: |bounds|::BlockSet = |bounds|::view(intersection);
+        let equal: |bounds|::Order = |bounds|::relative(branches, positive, @neither, value, zero);
+        equal.equal && !equal.less && !equal.greater && !|bounds|::has_block(@neither, 128u64)
+    }
 }
 
 public machine test_affine_local_binding_consumes_one_live_resident()
@@ -3431,8 +3469,10 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     mutable branches: [|bounds|::Branch; 2];
     branches[0] = |bounds|::read(@program, @program.types, @verdict, |lpir|::blocks_at(@program, 0), 0);
-    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
+    let no_bits: [u64; 0] = [];
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
+    let first_edge: [u64; 1] = [1u64];
+    let positive: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
     mutable read: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, arg_a: subject, imm_u64: 52, .. };
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, false) == 52);
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @empty, @empty, read, false) == 0);
@@ -3473,7 +3513,8 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     _ = |lpir|::set_cases_at(@mutable program, 2, |lpir|::SourceCase { symbol: 54,.. });
     program.case_count = 3;
     read.imm_u64 = 54;
-    let both: |bounds|::BlockSet = |bounds|::include(positive, 1);
+    let two_edges: [u64; 1] = [3u64];
+    let both: |bounds|::BlockSet = |bounds|::BlockSet { words: @two_edges[..], limit: 2u64 };
     branches[1] = branches[0];
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @empty, @both, read, false) == 0);
     branches[1].variant = 53;
@@ -3524,8 +3565,10 @@ public machine test_projected_payload_requires_the_tested_value_and_a_stable_roo
     mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
     mutable branches: [|bounds|::Branch; 1];
     branches[0] = |bounds|::read(@program, @program.types, @verdict, |lpir|::blocks_at(@program, 0), 0);
-    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
-    let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
+    let no_bits: [u64; 0] = [];
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
+    let first_edge: [u64; 1] = [1u64];
+    let positive: |bounds|::BlockSet = |bounds|::BlockSet { words: @first_edge[..], limit: 1u64 };
     mutable read: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, arg_a: subject, imm_u64: 52, .. };
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, false) == 52);
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @empty, @positive, read, false) == 0);
@@ -4333,6 +4376,7 @@ public machine test_call_edges_keep_the_worst_site_for_each_caller()
     let last: u32 = |lpir|::append_inst(@mutable program, third, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 1, 0, 0);
     |lpir|::set_block_terminator(@mutable program, third, |lpir|::TERM_RETURN, last, 0, 0, 0);
 
+    require_ok(|cverdict|::checked_calls_prepare(@mutable verdict.calls, program.inst_count as u64));
     // Return to the first caller after another caller has used the same target.
     // Its non-tail site must still invalidate the recursive edge.
     |progress|::record(@mutable graph, @program, @program.types, 1, 1, first, tail, @mutable verdict);
@@ -4422,6 +4466,7 @@ public machine test_call_progress_compares_ordered_ranks()
         mutable graph: |check_workspace|::MachineCheckWorkspace = s06_test_make_workspace();
         mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         |cverdict|::init_checked_verdict(@mutable verdict);
+        require_ok(|cverdict|::checked_calls_prepare(@mutable verdict.calls, program.inst_count as u64));
         |cverdict|::set_exact_arithmetic_proved(@mutable verdict, 3, true);
         |cverdict|::set_exact_arithmetic_proved(@mutable verdict, 4, true);
         |progress|::record(@mutable graph, program, @program.types, 1, 1, 1, call, @mutable verdict);
@@ -4498,6 +4543,7 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
         mutable graph: |check_workspace|::MachineCheckWorkspace = s06_test_make_workspace();
         mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
         |cverdict|::init_checked_verdict(@mutable verdict);
+        require_ok(|cverdict|::checked_calls_prepare(@mutable verdict.calls, program.inst_count as u64));
         |cverdict|::set_exact_arithmetic_proved(@mutable verdict, 2, proved);
         |progress|::record_machine_stores(@mutable graph.calls, program, 0u64, 1u64);
         |progress|::record(@mutable graph, program, @program.types, 1, 1, 1, call, @mutable verdict);
@@ -13814,14 +13860,14 @@ machine s06_wrap_19_run_record_loan_test(
         crashes? Trap {
         transition {
             remaining == 0 -> {},
-            remaining >= program.fields.length || remaining >= 4294967293u64 || remaining +| 1 >= program.types.sym_types.length -> require_ok(false),
+            remaining >= 4294967293u64 -> require_ok(false),
             _ -> {
                 let ty: u32 = match remaining > width {
                     true -> extra,
                     false -> element
                 };
-                _ = |lowered_types|::set_sym_type_at(@mutable program.types, remaining + 1, test_type_u16(ty));
-                _ = |lpir|::set_fields_at(program, remaining, |lpir|::SourceField { symbol: (remaining + 2) as u32, type_id: ty,.. });
+                require_ok(|lowered_types|::set_sym_type_at(@mutable program.types, remaining + 1, test_type_u16(ty)));
+                require_ok(|lpir|::set_fields_at(program, remaining, |lpir|::SourceField { symbol: (remaining + 2) as u32, type_id: ty,.. }));
                 fields(program, element, extra, width, remaining - 1)
             }
         }
@@ -14281,6 +14327,8 @@ machine seed_rvalue_sum_lower_bound_program(
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 64u64, test_type_u16(sum_ty));
     _ = |lowered_types|::set_variant_owner(@mutable program.types, 63u64, 62u32);
     _ = |lowered_types|::set_variant_owner(@mutable program.types, 64u64, 62u32);
+    // The synthetic publication includes untyped declarations through ID 80.
+    require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 80u64));
     program.types.symbol_count = 80u64;
     program.types.publication.symbol_count = 80u32;
     program.field_count = 2u64;

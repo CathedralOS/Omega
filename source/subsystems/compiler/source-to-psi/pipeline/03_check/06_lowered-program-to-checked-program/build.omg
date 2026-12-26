@@ -26,7 +26,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/checked-program" }), @vm_services[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "calls" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "discharge" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "effects" }));

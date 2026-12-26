@@ -1507,7 +1507,7 @@ machine guarded_index_below_length(
                         workspace,
                         verdict,
                         block,
-                        index_op,
+                        access_start,
                         width,
                         shard2_unwrap_full_window_receiver(program, facts, collection, receiver)
                     ) || (width == 1u64 && shard2_ssa_transitive_below_len(program, facts, workspace, verdict, machine_idx, block, collection, index, 0u32)),
@@ -1527,7 +1527,7 @@ machine guarded_index_below_length(
                 width == 1u64 && guarded_sub_index_below_slice(program, facts, workspace, verdict, block, index, receiver) -> true,
                 width == 1u64 && field_length_guard_bounds_index(program, facts, workspace, verdict, machine_idx, index, receiver) -> true,
                 guarded_const_below_via_branch_length(program, facts, workspace, verdict, block, index, width, receiver) -> true,
-                branch_conjunct_base_le_len_sub_const(program, facts, workspace, verdict, block, index_op, width, receiver) -> true,
+                branch_conjunct_base_le_len_sub_const(program, facts, workspace, verdict, block, access_start, width, receiver) -> true,
                 |embed|::proves_index_width_le_length(program, facts, verdict, workspace, machine_idx, block, index, width, receiver) -> true,
                 width == 1u64 && div_of_length_below_length(program, facts, workspace, verdict, machine_idx, block, index, receiver) -> true,
                 width == 1u64 && guarded_mutable_local_below_length(program, facts, workspace, verdict, block, index, receiver) -> true,
@@ -3869,6 +3869,45 @@ machine transitive_diff_guard_index_below_slice(
     }
 }
 
+// An unsigned wrapping or saturating sum is at most its mathematical
+// sum. This bound can prove that a whole access fits below an end parameter.
+// Keep it out of affine equality and lower-bound proofs.
+machine access_start_upper_bound(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    index: u32
+) -> |branch_bounds|::Operand {
+    let exact: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, index);
+    let value: u64 = |branch_bounds|::unique_immutable_init(program, index) as u64;
+    transition exact.local != 0u32 || value == 0u64 || value > program.inst_count as u64 || value > program.insts.length {
+        true -> exact,
+        false -> {
+            let addition: |lpir|::LoweredInst = |lpir|::insts_at(program, value - 1u64);
+            transition addition.op == |lpir|::OP_ADD && addition.type_id == |lowered_types|::TYPE_U64 && (addition.imm_u64 == 1u64 || addition.imm_u64 == 2u64) {
+                false -> exact,
+                true -> {
+                    let right: ConstU64 = read_const_u64(program, verdict, addition.arg_b);
+                    let left: ConstU64 = read_const_u64(program, verdict, addition.arg_a);
+                    match {
+                        right.known -> |branch_bounds|::Operand {
+                                local: |branch_bounds|::stable_local(program, addition.arg_a),
+                                delta: right.value as i128,
+                                ..
+                            },
+                        left.known -> |branch_bounds|::Operand {
+                                local: |branch_bounds|::stable_local(program, addition.arg_b),
+                                delta: left.value as i128,
+                                ..
+                            },
+                        _ -> exact
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine access_fits_via_bounded_end_param(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -3912,7 +3951,7 @@ machine access_fits_via_bounded_end_param(
                     // Case B/C: dominating branch proves `end_local - base >= delta + width`
                     // or `base <= end_local - K` (with `delta + width <= K`) or `base < end_local`
                     // (when `delta == 0 && width == 1`).
-                    let idx_op: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, index);
+                    let idx_op: |branch_bounds|::Operand = access_start_upper_bound(program, facts, verdict, index);
                     let need_span_i128: i128 = match idx_op.local != 0u32 && idx_op.delta >= 0i128 {
                         true -> saturating_add_nonneg_i128(idx_op.delta, width as i128),
                         false -> 0i128
@@ -5724,12 +5763,9 @@ machine guarded_const_below_via_branch_length(
     }
 }
 
-// Prove `index_op.local + index_op.delta < receiver.length` from a dominating
-// compound branch conjunct `base <= receiver.length - K` (with `delta < K`) or
-// `base < receiver.length - K` (with `delta <= K`), when non-underflow of
-// `receiver.length - K` is proved by exact arithmetic or a dominating
-// `receiver.length >= K` guard. Works for any access width >= 1 because
-// `index_op.delta` already folds `offset_from_base + (width - 1)`.
+// The operand denotes the first byte. Fold the width once when comparing the
+// last byte with the gap K in a dominating base <= length - K guard.
+// The subtraction itself must be exact or guarded against underflow.
 machine branch_conjunct_base_le_len_sub_const(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,

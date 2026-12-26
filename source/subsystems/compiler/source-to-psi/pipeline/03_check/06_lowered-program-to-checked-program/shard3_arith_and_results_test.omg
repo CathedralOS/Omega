@@ -9492,7 +9492,8 @@ public machine test_policy_cast_index_bounds_twins()
 // Pass 5 Twin 6: `OP_BLOCK_PARAM` over `TY_KIND_POLICY_INTEGER(TYPE_UNTYPED_INT, Wrapping)`
 // joins signed (`-1`) and unsigned (`0`) branches into `[-1, 0]` â€” fits `i32 in Wrapping`, refuses `u32`.
 machine run_untyped_policy_block_param_join_case(
-    signed_target: bool8
+    signed_target: bool8,
+    wide_target: bool8
 ) -> u8
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
@@ -9516,9 +9517,19 @@ machine run_untyped_policy_block_param_join_case(
         1u32,
         0u32
     );
-    let ret_ty: u32 = match signed_target {
-        true -> i32_wrap,
-        false -> |lowered_types|::TYPE_U32
+    let signed_wide: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 1u32, 128u32, 0u32);
+    let unsigned_wide: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 128u32, 0u32);
+    let ret_ty: u32 = match wide_target {
+        true ->
+            match signed_target {
+                true -> signed_wide,
+                false -> unsigned_wide
+            },
+        false ->
+            match signed_target {
+                true -> i32_wrap,
+                false -> |lowered_types|::TYPE_U32
+            }
     };
     let p_c: u32 = |lpir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_BOOL, true, false);
     let b0: u32 = |lpir|::append_block(@mutable program);
@@ -9574,8 +9585,10 @@ machine run_untyped_policy_block_param_join_case(
 public machine test_untyped_policy_block_param_join_twins()
     satisfies Shard3ArithAndResultsTests::run
     crashes? Trap {
-    require_ok(run_untyped_policy_block_param_join_case(true) == |cverdict|::CHECK_REFUSAL_NONE);
-    require_ok(run_untyped_policy_block_param_join_case(false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(run_untyped_policy_block_param_join_case(true, false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_untyped_policy_block_param_join_case(false, false) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(run_untyped_policy_block_param_join_case(true, true) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_untyped_policy_block_param_join_case(false, true) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
 
 // Pass 5 Twin 7: mutually recursive `@mutable` helpers (`helper_a <-> helper_b`) that only

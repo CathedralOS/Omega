@@ -705,7 +705,7 @@ machine check_integer_cast(
             let valid_widths: bool8 = from_width > 0 && (from_width <= 64 || from_width == 128) && to_width > 0 && (to_width <= 64 || to_width == 128);
             transition {
                 (orig_kind != |lowered_types|::TY_KIND_INT && !from_untyped) || (target_kind != |lowered_types|::TY_KIND_INT && !to_untyped) || !valid_widths -> {},
-                original == target_carrier || (!address_boundary_cast && from_width < to_width && (!signed || target_signed)) -> {
+                original == target_carrier || (!address_boundary_cast && !from_untyped && from_width < to_width && (!signed || target_signed)) -> {
                     match from_width <= 64 && to_width <= 64 {
                         true -> {
                             let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
@@ -718,9 +718,10 @@ machine check_integer_cast(
                         },
                         false -> {}
                     };
-                    let full_src: |cverdict|::Interval = match from_width <= 64 {
-                        true -> |branch_bounds|::carrier(from_width, signed),
-                        false -> |cverdict|::Interval { .. }
+                    let full_src: |cverdict|::Interval = match {
+                        from_untyped -> |scalar_facts|::untyped_integer_range(),
+                        from_width <= 64 -> |branch_bounds|::carrier(from_width, signed),
+                        _ -> |cverdict|::Interval { .. }
                     };
                     let same_seed: |cverdict|::Interval = match {
                         |cverdict|::range_known_at(verdict, slot) -> |cverdict|::value_range_at(verdict, slot),
@@ -762,6 +763,7 @@ machine check_integer_cast(
                     };
                     let seed_input: |cverdict|::Interval = match {
                         raw_input.known -> raw_input,
+                        from_untyped -> |scalar_facts|::untyped_integer_range(),
                         u128_seed.known -> u128_seed,
                         from_width == 128u32 && signed ->
                             |cverdict|::Interval {
@@ -772,7 +774,12 @@ machine check_integer_cast(
                         _ -> |branch_bounds|::carrier(from_width, signed)
                     };
                     let sub_lin_seed: |cverdict|::Interval = tighten_sub_cast_by_linear_guard(program, machine_idx, original, peeled_src, seed_input);
-                    let kb_seed: |cverdict|::Interval = intersect_cast_with_known_bits(workspace, source, from_width, signed, sub_lin_seed);
+                    // Untyped values admit both -1 and u64::MAX with identical low bits.
+                    // Only the mathematical interval distinguishes them at a join.
+                    let kb_seed: |cverdict|::Interval = match from_untyped {
+                        true -> sub_lin_seed,
+                        false -> intersect_cast_with_known_bits(workspace, source, from_width, signed, sub_lin_seed)
+                    };
                     let input: |cverdict|::Interval = refine_cast_operand_interval(
                         program,
                         facts,
@@ -787,7 +794,7 @@ machine check_integer_cast(
                     let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
                     let fits: bool8 = match {
                         target.known -> |integer_bounds|::within(input, target.minimum, target.maximum),
-                        to_width == 128 -> input.known && input.minimum >= 0i128 && input.minimum <= input.maximum,
+                        to_width == 128 -> input.known && input.minimum <= input.maximum && (input.minimum >= 0i128 || (from_untyped && target_signed)),
                         _ -> false
                     };
                     transition fits {
@@ -850,15 +857,15 @@ machine refine_cast_operand_interval(
     transition !seed.known || block_local_slot >= workspace.dominators.length {
         true -> seed,
         false -> {
-            let doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+            let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
             let b0: |cverdict|::Interval = refine_cast_input_with_branches(
                 program,
                 facts,
                 @workspace.history,
                 verdict,
                 |check_workspace|::branches_slice(workspace),
-                @doms[block_local_slot].positive,
-                @doms[block_local_slot].negative,
+                @incoming_dominators.positive,
+                @incoming_dominators.negative,
                 src_local,
                 source,
                 0u64,
@@ -874,8 +881,8 @@ machine refine_cast_operand_interval(
                         @workspace.history,
                         verdict,
                         |check_workspace|::branches_slice(workspace),
-                        @doms[block_local_slot].positive,
-                        @doms[block_local_slot].negative,
+                        @incoming_dominators.positive,
+                        @incoming_dominators.negative,
                         src_local,
                         peeled_source,
                         0u64,
@@ -1468,15 +1475,15 @@ machine seed_u128_cast_interval(
         op_seed.known -> op_seed,
         block_local_slot >= workspace.dominators.length -> |cverdict|::Interval { .. },
         _ -> {
-            let doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+            let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
             scan_u128_upper_branches(
                 program,
                 facts,
                 workspace,
                 verdict,
                 |check_workspace|::branches_slice(workspace),
-                @doms[block_local_slot].positive,
-                @doms[block_local_slot].negative,
+                @incoming_dominators.positive,
+                @incoming_dominators.negative,
                 src_local,
                 source,
                 peeled_source,

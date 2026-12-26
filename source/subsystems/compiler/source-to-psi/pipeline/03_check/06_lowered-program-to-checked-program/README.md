@@ -28,7 +28,43 @@ the [control-flow graph](dataflow/machine_graph.omg), compute [dominance](datafl
 and merge [local states](dataflow/local_states.omg) before checking each [block](engine/check_block.omg).
 An unconditional jump to the next block in traversal order can carry the live
 table directly when it is the only incoming edge. Branches and joins still use
-exit snapshots. Both paths check row capacity before checking the block.
+exit snapshots. The workspace grows to the active machine's instruction span,
+local count and block-by-local row count. A smaller machine can reuse that
+storage. Only its own IDs and rows are in scope.
+
+[SSA construction](dataflow/ssa.omg) records the incoming effect of each
+checked predecessor in the same edge range as the CFG. A join with an
+unchecked predecessor has no usable range. [Projection checks](proofs/bounds/structural/projection_bounds.omg)
+follow each required range once and require the observed field to survive
+every incoming path. Only earlier completed joins may supply evidence.
+
+[Dominance](engine/dominance.omg) stores the three bitsets for each
+completed block as ranges in one growable word buffer. The ranges cover
+dominating blocks and the positive and negative branch outcomes that
+reach the block. The checker borrows the active row from traversal scratch
+while checking instructions. This leaves the workspace available for
+loan and value updates. An intersection clears retired words before a
+later branch can extend the set. The effect walk queues each earlier
+join at most once and checks the order of every edge, even on revisits.
+
+For a branch on a nested Boolean block parameter, the checker follows
+the incoming jumps and discards only values that contradict the branch.
+Each definition has a traversal frame. A completed frame may supply its
+leaves again, while a cycle or an incomplete predecessor prevents
+narrowing. Immutable locals take the union over every surviving leaf.
+The traversal uses one row per machine block and reuses the allocation.
+
+[Loan checks](borrows/borrow_checks.omg) track references derived from both
+temporaries and immutable local bindings. Large blocks use a dynamic buffer
+sized to the instruction range. An escaping reference, an unknown use or
+unavailable scratch keeps the loan live.
+
+[Entry guards](invocations/entry_guards.omg) reserve space for the operands
+and proposition of each call fact. When the index grows, the [fact DAG](dataflow/fact_dag.omg)
+rebuilds lookups without changing proposition IDs, active marks or the trail
+used to rewind a branch. [Embed equations](bounds/embed_equations.omg) grow
+with the guarantees established in the machine. Allocation failure refuses
+the machine.
 [Verdict checks](engine/verdict_checks.omg) apply the final refusal precedence.
 
 [Instruction checking](engine/check_instruction.omg) dispatches to these checks.

@@ -144,10 +144,10 @@ machine search_create(
 ) -> SearchCreate
     reaches |vm|::OsPageMemory {
     let queue_slots: u64 = block_slots *| 2u64;
-    transition |dyn|::allocate::<u8>(block_slots) {
+    transition |dyn|::allocate_zeroed::<u8>(block_slots) {
         |dyn|::CreateOutcome::Failed -> SearchCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as seen } -> {
-            transition |dyn|::allocate::<Step>(queue_slots) {
+            transition |dyn|::allocate_zeroed::<Step>(queue_slots) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move seen);
                     SearchCreate::Failed

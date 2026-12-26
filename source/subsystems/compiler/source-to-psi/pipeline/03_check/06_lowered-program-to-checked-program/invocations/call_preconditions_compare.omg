@@ -301,18 +301,18 @@ machine comparison_extra_holds(
         left: u32,
         right: u32
     ) -> bool8 {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let l_loc: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, left));
         let r_loc: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, right));
         transition caller_machine_idx == 0u32 || block >= workspace.dominators.length {
             true -> false,
             false -> {
                 let has_le: bool8 = l_loc != 0u32 && r_loc != 0u32 && caller_has_le_pair(program, (caller_machine_idx as u64) - 1u64, l_loc, r_loc);
-                has_le && (has_ne_in_set(program, facts, workspace, @s06_doms[block].positive, true, left, right) || has_ne_in_set(
+                has_le && (has_ne_in_set(program, facts, workspace, @incoming_dominators.positive, true, left, right) || has_ne_in_set(
                     program,
                     facts,
                     workspace,
-                    @s06_doms[block].negative,
+                    @incoming_dominators.negative,
                     false,
                     left,
                     right
@@ -690,15 +690,15 @@ machine collection_len_pass2_holds(
         maximum: i128
     ) -> bool8
         requires block < workspace.dominators.length {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let init: |cp_shared|::CpInterval = |cp_shared|::CpInterval {
             has_min: true,
             min_val: 0i128,
             has_max: true,
             max_val: 18446744073709551615i128
         };
-        let iv1: |cp_shared|::CpInterval = cl_scan_set(program, facts, workspace, verdict, @s06_doms[block].positive, true, actual, init);
-        let iv2: |cp_shared|::CpInterval = cl_scan_set(program, facts, workspace, verdict, @s06_doms[block].negative, false, actual, iv1);
+        let iv1: |cp_shared|::CpInterval = cl_scan_set(program, facts, workspace, verdict, @incoming_dominators.positive, true, actual, init);
+        let iv2: |cp_shared|::CpInterval = cl_scan_set(program, facts, workspace, verdict, @incoming_dominators.negative, false, actual, iv1);
         iv2.has_min && iv2.has_max && iv2.min_val >= minimum && iv2.max_val <= maximum
     }
 
@@ -1024,7 +1024,7 @@ machine comparison_pass2_holds(
         eff_left: u32,
         eff_right: u32
     ) -> bool8 {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let ri: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, |branch_bounds|::unique_immutable_init(program, eff_right));
         transition ri.op != |lpir|::OP_COLLECTION_WINDOW || ri.arg_b == 0u32 || ri.imm_u64 == 0u64 || ri.imm_u64 > 4294967295u64 {
             true -> false,
@@ -1049,12 +1049,12 @@ machine comparison_pass2_holds(
                             program,
                             facts,
                             workspace,
-                            @s06_doms[block].positive,
+                            @incoming_dominators.positive,
                             true,
                             eff_left,
                             w_start,
                             base_col
-                        ) || tail_br_set(program, facts, workspace, @s06_doms[block].negative, false, eff_left, w_start, base_col));
+                        ) || tail_br_set(program, facts, workspace, @incoming_dominators.negative, false, eff_left, w_start, base_col));
                         g_ok || br_ok
                     }
                 }
@@ -1227,7 +1227,7 @@ machine comparison_pass2_holds(
         eff_left_length: bool8,
         eff_right: u32
     ) -> bool8 {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let ri: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, |branch_bounds|::unique_immutable_init(program, eff_right));
         transition ri.op != |lpir|::OP_SUB || ri.imm_u64 != 0u64 || !is_const_one(verdict, ri.arg_b) {
             true -> false,
@@ -1252,22 +1252,22 @@ machine comparison_pass2_holds(
                     program,
                     facts,
                     workspace,
-                    @s06_doms[block].positive,
+                    @incoming_dominators.positive,
                     true,
                     eff_left,
                     base,
                     2u8
-                ) || has_cmp_in_set(program, facts, workspace, @s06_doms[block].negative, false, eff_left, base, 2u8));
+                ) || has_cmp_in_set(program, facts, workspace, @incoming_dominators.negative, false, eff_left, base, 2u8));
                 let has_br_lt: bool8 = !has_lt && !has_le_ne && !eff_left_length && block < workspace.dominators.length && (has_cmp_in_set(
                     program,
                     facts,
                     workspace,
-                    @s06_doms[block].positive,
+                    @incoming_dominators.positive,
                     true,
                     eff_left,
                     base,
                     1u8
-                ) || has_cmp_in_set(program, facts, workspace, @s06_doms[block].negative, false, eff_left, base, 1u8));
+                ) || has_cmp_in_set(program, facts, workspace, @incoming_dominators.negative, false, eff_left, base, 1u8));
                 has_lt || has_le_ne || has_br_lt
             }
         }
@@ -1284,7 +1284,7 @@ machine comparison_pass2_holds(
         eff_right: u32,
         eff_right_length: bool8
     ) -> bool8 {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let li: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, |branch_bounds|::unique_immutable_init(program, eff_left));
         transition li.op != |lpir|::OP_SUB || li.imm_u64 != 0u64 || !is_const_one(verdict, li.arg_b) {
             true -> false,
@@ -1308,12 +1308,12 @@ machine comparison_pass2_holds(
                     program,
                     facts,
                     workspace,
-                    @s06_doms[block].positive,
+                    @incoming_dominators.positive,
                     true,
                     base,
                     eff_right,
                     0u8
-                ) || has_cmp_in_set(program, facts, workspace, @s06_doms[block].negative, false, base, eff_right, 0u8));
+                ) || has_cmp_in_set(program, facts, workspace, @incoming_dominators.negative, false, base, eff_right, 0u8));
                 has_cmp || has_br
             }
         }
@@ -2005,12 +2005,12 @@ machine comparison_pass3_holds(
         need_strict: bool8
     ) -> bool8
         requires arm_block < workspace.dominators.length {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-        scan_arm_set(program, facts, workspace, @s06_doms[arm_block].positive, true, arm_val, eff_right, eff_right_length, need_strict) || scan_arm_set(
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, arm_block);
+        scan_arm_set(program, facts, workspace, @incoming_dominators.positive, true, arm_val, eff_right, eff_right_length, need_strict) || scan_arm_set(
             program,
             facts,
             workspace,
-            @s06_doms[arm_block].negative,
+            @incoming_dominators.negative,
             false,
             arm_val,
             eff_right,
@@ -2176,7 +2176,7 @@ machine comparison_pass3_holds(
     ) -> bool8
         requires idx <= lim && lim <= program.result_field_identities.length && block < workspace.dominators.length
         terminates by lim - idx {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         transition idx == lim {
             true -> false,
             false -> {
@@ -2190,7 +2190,7 @@ machine comparison_pass3_holds(
                     program,
                     facts,
                     workspace,
-                    @s06_doms[block].positive,
+                    @incoming_dominators.positive,
                     true,
                     eff_left,
                     |lpir|::args_at(program, aidx),
@@ -2200,7 +2200,7 @@ machine comparison_pass3_holds(
                     program,
                     facts,
                     workspace,
-                    @s06_doms[block].negative,
+                    @incoming_dominators.negative,
                     false,
                     eff_left,
                     |lpir|::args_at(program, aidx),
@@ -2337,7 +2337,7 @@ machine comparison_pass3_holds(
         eff_right_length: bool8
     ) -> bool8
         requires block < workspace.dominators.length {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let lp: u32 = |branch_bounds|::unique_immutable_init(program, eff_left);
         let li: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, lp);
         let p1_base: u32 = match li.op == |lpir|::OP_ADD && li.imm_u64 == 0u64 {
@@ -2353,8 +2353,8 @@ machine comparison_pass3_holds(
             false -> 0u32
         };
         let p1_ok: bool8 = p1_base != 0u32 && arm_branch_proves_cmp(program, facts, workspace, block, p1_base, eff_right, eff_right_length, true);
-        let sum_ok: bool8 = !p1_ok && (scan_sum_set(program, facts, workspace, @s06_doms[block].positive, true, eff_left, eff_right, eff_right_length)
-            || scan_sum_set(program, facts, workspace, @s06_doms[block].negative, false, eff_left, eff_right, eff_right_length));
+        let sum_ok: bool8 = !p1_ok && (scan_sum_set(program, facts, workspace, @incoming_dominators.positive, true, eff_left, eff_right, eff_right_length)
+            || scan_sum_set(program, facts, workspace, @incoming_dominators.negative, false, eff_left, eff_right, eff_right_length));
         p1_ok || sum_ok
     }
 
@@ -2854,14 +2854,14 @@ machine cp_conj_branch_proves_cmp(
     need_strict: bool8
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-    scan_conj_set(program, facts, workspace, verdict, @s06_doms[block].positive, true, eff_left, eff_left_length, eff_right, eff_right_length, need_strict)
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+    scan_conj_set(program, facts, workspace, verdict, @incoming_dominators.positive, true, eff_left, eff_left_length, eff_right, eff_right_length, need_strict)
         || scan_conj_set(
         program,
         facts,
         workspace,
         verdict,
-        @s06_doms[block].negative,
+        @incoming_dominators.negative,
         false,
         eff_left,
         eff_left_length,
@@ -3220,7 +3220,7 @@ machine cp_lt_add_holds(
         val_id: u32
     ) -> bool8
         requires block < workspace.dominators.length {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, val_id);
         let direct_pos: bool8 = iv.has_min && iv.min_val >= 1i128;
         let ty_id: u32 = |cp_shared|::cp_inst(program, val_id).type_id as u32;
@@ -3228,12 +3228,12 @@ machine cp_lt_add_holds(
             @facts.pool,
             ty_id
         ) == 0u32;
-        direct_pos || (is_unsigned && (scan_pos_set(program, facts, workspace, verdict, @s06_doms[block].positive, true, val_id) || scan_pos_set(
+        direct_pos || (is_unsigned && (scan_pos_set(program, facts, workspace, verdict, @incoming_dominators.positive, true, val_id) || scan_pos_set(
             program,
             facts,
             workspace,
             verdict,
-            @s06_doms[block].negative,
+            @incoming_dominators.negative,
             false,
             val_id
         )))
@@ -3434,15 +3434,15 @@ machine cp_lt_plus1_implies_le(
     eff_right: u32
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-    scan_lt_set(program, facts, workspace, verdict, caller_machine_idx, block, @s06_doms[block].positive, true, eff_left, eff_right) || scan_lt_set(
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+    scan_lt_set(program, facts, workspace, verdict, caller_machine_idx, block, @incoming_dominators.positive, true, eff_left, eff_right) || scan_lt_set(
         program,
         facts,
         workspace,
         verdict,
         caller_machine_idx,
         block,
-        @s06_doms[block].negative,
+        @incoming_dominators.negative,
         false,
         eff_left,
         eff_right
@@ -3690,12 +3690,12 @@ machine cp_right_window_or_fixed_holds(
         end_val: u32
     ) -> bool8
         requires block < workspace.dominators.length {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-        scan_eq_set(program, facts, workspace, @s06_doms[block].positive, true, eff_left, end_val) || scan_eq_set(
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+        scan_eq_set(program, facts, workspace, @incoming_dominators.positive, true, eff_left, end_val) || scan_eq_set(
             program,
             facts,
             workspace,
-            @s06_doms[block].negative,
+            @incoming_dominators.negative,
             false,
             eff_left,
             end_val
@@ -3896,11 +3896,11 @@ machine cp_len_le_window_or_resize_holds(
     eff_right: u32
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let ri: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, |branch_bounds|::unique_immutable_init(program, eff_right));
     let is_open_win: bool8 = ri.op == |lpir|::OP_COLLECTION_WINDOW && ri.arg_b != 0u32 && ri.imm_u64 == 0u64;
-    let win_ok: bool8 = is_open_win && (scan_open_len_set(program, facts, workspace, @s06_doms[block].positive, true, eff_left, ri.arg_a, ri.arg_b)
-        || scan_open_len_set(program, facts, workspace, @s06_doms[block].negative, false, eff_left, ri.arg_a, ri.arg_b));
+    let win_ok: bool8 = is_open_win && (scan_open_len_set(program, facts, workspace, @incoming_dominators.positive, true, eff_left, ri.arg_a, ri.arg_b)
+        || scan_open_len_set(program, facts, workspace, @incoming_dominators.negative, false, eff_left, ri.arg_a, ri.arg_b));
     win_ok
 
     machine open_len_atom(
@@ -4242,7 +4242,7 @@ machine cp_add_le_min_block_param_holds(
     eff_right_length: bool8
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let direct_bp_ok: bool8 = cp_limit_le_target_via_bp(program, facts, workspace, verdict, caller_machine_idx, block, eff_left, eff_right, eff_right_length);
     transition direct_bp_ok {
         true -> true,
@@ -4261,10 +4261,10 @@ machine cp_add_le_min_block_param_holds(
                 verdict,
                 caller_machine_idx,
                 block,
-                @s06_doms[block].positive,
+                @incoming_dominators.positive,
                 true,
                 0u64,
-                s06_doms[block].positive.limit,
+                incoming_dominators.positive.limit,
                 add_inst.arg_a,
                 add_inst.arg_b,
                 eff_right,
@@ -4276,10 +4276,10 @@ machine cp_add_le_min_block_param_holds(
                 verdict,
                 caller_machine_idx,
                 block,
-                @s06_doms[block].negative,
+                @incoming_dominators.negative,
                 false,
                 0u64,
-                s06_doms[block].negative.limit,
+                incoming_dominators.negative.limit,
                 add_inst.arg_a,
                 add_inst.arg_b,
                 eff_right,
@@ -5357,18 +5357,18 @@ machine cp_conj_branch_proves_eq(
     let r_iv: |cp_shared|::CpInterval = side_interval(workspace, verdict, eff_right, eff_right_length);
     let singleton_eq: bool8 = l_iv.has_min && l_iv.has_max && r_iv.has_min && r_iv.has_max && l_iv.min_val == l_iv.max_val && r_iv.min_val == r_iv.max_val
         && l_iv.min_val == r_iv.min_val;
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     singleton_eq || (block < workspace.dominators.length && (scan_eq_set(
         program,
         facts,
         workspace,
-        @s06_doms[block].positive,
+        @incoming_dominators.positive,
         true,
         eff_left,
         eff_left_length,
         eff_right,
         eff_right_length
-    ) || scan_eq_set(program, facts, workspace, @s06_doms[block].negative, false, eff_left, eff_left_length, eff_right, eff_right_length)))
+    ) || scan_eq_set(program, facts, workspace, @incoming_dominators.negative, false, eff_left, eff_left_length, eff_right, eff_right_length)))
 
     machine side_interval(
         workspace: @|check_workspace|::MachineCheckWorkspace,

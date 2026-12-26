@@ -1847,14 +1847,15 @@ public machine test_reused_peeled_call_result_is_refused()
 machine build_correlated_guard_program(
     program: @mutable |ir|::LoweredProgram,
     invert_second_branch: bool8,
-    mutable_flag: bool8
+    mutable_flag: bool8,
+    delay: u32
 )
     crashes? Trap
     reaches |vm|::OsPageMemory {
     // Models:
     //   B0 (entry): if !flag { goto B_join } else { goto B_right }
     //   B_right:    if idx < 4 { goto B_join } else { goto B_exit }
-    //   B_join:     if flag { goto B_use } else { goto B_exit }
+    //   B_join:     after delay unconditional jumps, if flag { goto B_use } else { goto B_exit }
     //   B_use:      let _x = arr[idx]; return
     //   B_exit:     return
     |fixture_types|::seed(@mutable program.types);
@@ -1877,7 +1878,8 @@ machine build_correlated_guard_program(
     let cmp_lt: u32 = |ir|::append_inst(program, b_right, |ir|::OP_LT, |types|::TYPE_BOOL, idx_r, c4, 0);
 
     let b_join: u32 = |ir|::append_block(program);
-    let flag_j: u32 = |ir|::append_inst(program, b_join, |ir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, p_flag, 0, 0);
+    let retest: u32 = delay_retest(program, b_join, delay);
+    let flag_j: u32 = |ir|::append_inst(program, retest, |ir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, p_flag, 0, 0);
 
     let b_use: u32 = |ir|::append_block(program);
     let idx_u: u32 = |ir|::append_inst(program, b_use, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_idx, 0, 0);
@@ -1888,12 +1890,13 @@ machine build_correlated_guard_program(
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, not_flag, 0, b_join, b_right);
     |ir|::set_block_terminator(program, b_right, |ir|::TERM_BRANCH, cmp_lt, 0, b_join, b_exit);
     match invert_second_branch {
-        false -> |ir|::set_block_terminator(program, b_join, |ir|::TERM_BRANCH, flag_j, 0, b_use, b_exit),
-        true -> |ir|::set_block_terminator(program, b_join, |ir|::TERM_BRANCH, flag_j, 0, b_exit, b_use)
+        false -> |ir|::set_block_terminator(program, retest, |ir|::TERM_BRANCH, flag_j, 0, b_use, b_exit),
+        true -> |ir|::set_block_terminator(program, retest, |ir|::TERM_BRANCH, flag_j, 0, b_exit, b_use)
     };
     |ir|::set_block_terminator(program, b_use, |ir|::TERM_RETURN, 0, 0, 0, 0);
     |ir|::set_block_terminator(program, b_exit, |ir|::TERM_RETURN, 0, 0, 0, 0);
 
+    let count: u32 = program.block_count;
     _ = |ir|::set_machines_at(
         program,
         0,
@@ -1907,11 +1910,53 @@ machine build_correlated_guard_program(
             return_type: |types|::TYPE_UNIT,
             entry_block: b_entry,
             block_start: 0,
-            block_count: 5,
+            block_count: count,
             ..
         }
     );
     program.machine_count = 1;
+
+    machine delay_retest(
+        program: @mutable |ir|::LoweredProgram,
+        previous: u32,
+        remaining: u32
+    ) -> u32
+        reaches |vm|::OsPageMemory
+        terminates by remaining {
+        transition remaining == 0u32 {
+            true -> previous,
+            false -> {
+                let next: u32 = |ir|::append_block(program);
+                |ir|::set_block_terminator(program, previous, |ir|::TERM_JUMP, 0u32, 0u32, next, 0u32);
+                delay_retest(program, next, remaining - 1u32)
+            }
+        }
+    }
+}
+
+public machine test_correlated_guard_after_long_chain_needs_the_bounded_arm()
+    satisfies CorrelatedBranchDominatorTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_path(false);
+    check_path(true);
+
+    machine check_path(
+        wrong_arm: bool8
+    )
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        mutable program: |ir|::LoweredProgram = s06_test_make_program();
+        build_correlated_guard_program(@mutable program, wrong_arm, false, 73u32);
+        mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+        |checker|::check_lowered_program(@program, @mutable verdict);
+        match wrong_arm {
+            false -> require_ok(|checker|::is_admitted(@verdict)),
+            true -> require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS)
+        };
+        |checks|::verdict_release(move verdict);
+        |ir|::lowered_program_release(move program);
+    }
 }
 
 public machine test_correlated_disjunction_proves_index_bound()
@@ -1919,7 +1964,7 @@ public machine test_correlated_disjunction_proves_index_bound()
     crashes? Trap
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    build_correlated_guard_program(@mutable program, false, false);
+    build_correlated_guard_program(@mutable program, false, false, 0u32);
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
@@ -1933,7 +1978,7 @@ public machine test_correlated_disjunction_wrong_arm_is_refused()
     reaches |vm|::OsPageMemory {
     // Negative twin 1: taking the `flag == false` arm enters from B0 where idx is unchecked -> refused!
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    build_correlated_guard_program(@mutable program, true, false);
+    build_correlated_guard_program(@mutable program, true, false, 0u32);
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -1947,7 +1992,7 @@ public machine test_correlated_disjunction_mutable_flag_fails_closed()
     reaches |vm|::OsPageMemory {
     // Negative twin 2: if flag is mutable, stable_local refuses to equate flag across blocks -> refused!
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    build_correlated_guard_program(@mutable program, false, true);
+    build_correlated_guard_program(@mutable program, false, true, 0u32);
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6503,14 +6548,18 @@ machine build_nested_bool_phi_join_program(
         is2,
         0u32,
         b_a1_lhs,
-        match mode == 1u8 {
+        match mode == 1u8 || mode == 4u8 {
             true -> b_a2_rhs,
             false -> b_a2_lhs
         }
     );
     |ir|::set_block_terminator(program, b_a1_lhs, |ir|::TERM_BRANCH, cmp_l1, 0u32, b_a1_rhs, b_a1_no);
-    |ir|::set_block_terminator(program, b_a1_rhs, |ir|::TERM_BRANCH, cmp_r1, 0u32, b_a1_yes, b_a1_no);
-    |ir|::set_block_terminator(program, b_a1_yes, |ir|::TERM_JUMP, t1, 0u32, b_a1_join, 0u32);
+    let depth: u32 = match mode == 3u8 || mode == 4u8 {
+        true -> 18u32,
+        false -> 0u32
+    };
+    let first_true: u32 = add_nested_true_paths(program, m1_lim, b_a1_yes, b_a1_yes, t1, b_a1_join, depth);
+    |ir|::set_block_terminator(program, b_a1_rhs, |ir|::TERM_BRANCH, cmp_r1, 0u32, first_true, b_a1_no);
     |ir|::set_block_terminator(program, b_a1_no, |ir|::TERM_JUMP, f1, 0u32, b_a1_join, 0u32);
     |ir|::set_block_terminator(program, b_a1_join, |ir|::TERM_JUMP, phi1, 0u32, b_sv_join, 0u32);
 
@@ -6553,6 +6602,7 @@ machine build_nested_bool_phi_join_program(
             ..
         }
     );
+    let caller_blocks: u32 = program.block_count -| 1u32;
     _ = |ir|::set_machines_at(
         program,
         1,
@@ -6566,13 +6616,74 @@ machine build_nested_bool_phi_join_program(
             return_type: |types|::TYPE_U64,
             entry_block: b_entry,
             block_start: 1u32,
-            block_count: 14u32,
+            block_count: caller_blocks,
             ..
         }
     );
     program.machine_count = 2u32;
 
     |ir|::set_local_entry_range(program, 0u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 100i128 });
+}
+
+// Split one bounded arm into many possible true arrivals through nested
+// Boolean parameters. The other arm still has to establish the same limit.
+machine add_nested_true_paths(
+    program: @mutable |ir|::LoweredProgram,
+    local: u32,
+    fallback: u32,
+    last_source: u32,
+    last_value: u32,
+    destination: u32,
+    remaining: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+    terminates by remaining {
+    transition remaining == 0u32 {
+        true -> {
+            |ir|::set_block_terminator(program, last_source, |ir|::TERM_JUMP, last_value, 0u32, destination, 0u32);
+            fallback
+        },
+        false -> {
+            let test_block: u32 = |ir|::append_block(program);
+            let value: u32 = |ir|::append_inst(program, test_block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, local, 0u32, 0u64);
+            let choice: u32 = |ir|::append_inst(program, test_block, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, remaining as u64);
+            let matched: u32 = |ir|::append_inst(program, test_block, |ir|::OP_EQ, |types|::TYPE_BOOL, value, choice, 0u64);
+            let leaf: u32 = |ir|::append_block(program);
+            let accepted: u32 = |ir|::append_inst(program, leaf, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 1u64);
+            let join: u32 = |ir|::append_block(program);
+            let selected: u32 = |ir|::append_inst(program, join, |ir|::OP_BLOCK_PARAM, |types|::TYPE_BOOL, 0u32, 0u32, 0u64);
+            |ir|::set_block_terminator(program, test_block, |ir|::TERM_BRANCH, matched, 0u32, leaf, fallback);
+            |ir|::set_block_terminator(program, leaf, |ir|::TERM_JUMP, accepted, 0u32, join, 0u32);
+            |ir|::set_block_terminator(program, last_source, |ir|::TERM_JUMP, last_value, 0u32, join, 0u32);
+            add_nested_true_paths(program, local, test_block, join, selected, destination, remaining - 1u32)
+        }
+    }
+}
+
+public machine test_large_nested_boolean_join_checks_every_surviving_arm()
+    satisfies ResultProofTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    check_arm(3u8, true);
+    check_arm(4u8, false);
+
+    machine check_arm(
+        mode: u8,
+        bounded: bool8
+    )
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        mutable program: |ir|::LoweredProgram = s06_test_make_program();
+        build_nested_bool_phi_join_program(@mutable program, mode);
+        mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+        |checker|::check_lowered_program(@program, @mutable verdict);
+        match bounded {
+            true -> require_ok(|checker|::is_admitted(@verdict)),
+            false -> require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION)
+        };
+        |checks|::verdict_release(move verdict);
+        |ir|::lowered_program_release(move program);
+    }
 }
 
 public machine test_nested_bool_phi_join_admits()
@@ -11390,7 +11501,8 @@ public machine test_cast_field_guarded_index_twins()
 // taking an opaque @mutable slice (as in `run_analysis_on_module` calling
 // `index_activation_claims(..., as_mut_slice(...))` before `analyze_all_machine_cycles_loop(..., layouts.records)`):
 //   mode 0 (positive): immutable `outer` guarded `outer.inner.a <= 256` -> ADMITS
-//   mode 1 (negative): `mutable outer` -> REFUSES PRECONDITION
+//   mode 1 (negative): replace the guarded outer value with an unconstrained one -> REFUSES PRECONDITION
+//   mode 3 (positive): mutable outer, same storage version -> ADMITS
 //   mode 2 (negative): guards `outer.inner.b <= 256`, callee requires `inner.a <= 256` -> REFUSES PRECONDITION
 machine build_immutable_projected_field_across_call_program(
     program: @mutable |ir|::LoweredProgram,
@@ -11447,10 +11559,11 @@ machine build_immutable_projected_field_across_call_program(
     let m3_z: u32 = |ir|::append_inst(program, b3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, b3, |ir|::TERM_RETURN, m3_z, 0u32, 0u32, 0u32);
 
-    // Machine 4: caller(src: Outer, buf: @mutable [u8]) -> u64
+    // Machine 4: caller(src: Outer, buf: @mutable [u8], replacement: Outer) -> u64
     let m4_src: u32 = |ir|::append_local(program, 53u32, outer_ty, true, false);
     let m4_buf: u32 = |ir|::append_local(program, 54u32, mut_slice_ty, true, false);
-    let m4_loc: u32 = |ir|::append_local(program, 55u32, outer_ty, false, mode == 1u8);
+    let replacement: u32 = |ir|::append_local(program, 56u32, outer_ty, true, false);
+    let m4_loc: u32 = |ir|::append_local(program, 55u32, outer_ty, false, mode == 1u8 || mode == 3u8);
     let guard_field: u32 = match mode == 2u8 {
         true -> 1u32,
         false -> 0u32
@@ -11463,6 +11576,7 @@ machine build_immutable_projected_field_across_call_program(
     |ir|::begin_block_insts(program, b4_0);
     _ = |ir|::append_inst(program, b4_0, |ir|::OP_PARAM, outer_ty, m4_src, 0u32, 0u64);
     _ = |ir|::append_inst(program, b4_0, |ir|::OP_PARAM, mut_slice_ty, m4_buf, 0u32, 0u64);
+    let replacement_value: u32 = |ir|::append_inst(program, b4_0, |ir|::OP_PARAM, outer_ty, replacement, 0u32, 0u64);
     let v_src: u32 = |ir|::append_inst(program, b4_0, |ir|::OP_LOAD_LOCAL, outer_ty, m4_src, 0u32, 0u64);
     _ = |ir|::append_inst(program, b4_0, |ir|::OP_STORE_LOCAL, outer_ty, m4_loc, v_src, 0u64);
     let v_o1: u32 = |ir|::append_inst(program, b4_0, |ir|::OP_LOAD_LOCAL, outer_ty, m4_loc, 0u32, 0u64);
@@ -11480,6 +11594,12 @@ machine build_immutable_projected_field_across_call_program(
     let a2: u32 = program.arg_count;
     require_ok(|ir|::append_arg(program, v_ms));
     _ = |ir|::append_inst(program, b4_ok, |ir|::OP_CALL, |types|::TYPE_U64, 2u32, a2, 1u64);
+    match mode == 1u8 {
+        true -> {
+            _ = |ir|::append_inst(program, b4_ok, |ir|::OP_STORE_LOCAL, outer_ty, m4_loc, replacement_value, 0u64);
+        },
+        false -> {}
+    };
     let v_o2: u32 = |ir|::append_inst(program, b4_ok, |ir|::OP_LOAD_LOCAL, outer_ty, m4_loc, 0u32, 0u64);
     let v_i2: u32 = |ir|::append_inst(program, b4_ok, |ir|::OP_FIELD_READ, inner_ty, v_o2, 0u32, 0u64);
     let a3: u32 = program.arg_count;
@@ -11549,9 +11669,9 @@ machine build_immutable_projected_field_across_call_program(
             sym_id: 4u32,
             spec_id: 4u32,
             param_start: 3u32,
-            param_count: 2u32,
+            param_count: 3u32,
             local_start: 3u32,
-            local_count: 3u32,
+            local_count: 4u32,
             return_type: |types|::TYPE_U64,
             entry_block: b4_0,
             block_start: 3u32,
@@ -11591,6 +11711,9 @@ public machine test_immutable_projected_field_across_call_twins()
     build_immutable_projected_field_across_call_program(@mutable program, 2u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+    build_immutable_projected_field_across_call_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
     |checks|::verdict_release(move verdict);
     |ir|::lowered_program_release(move program);
 }
@@ -11600,7 +11723,8 @@ public machine test_immutable_projected_field_across_call_twins()
 // directly can rebind the slice header and must fail closed:
 //   mode 0 (positive): `slabs.scratch.length != 0`, `touch_elem(@mutable slabs.scratch[0])`, read `slabs.scratch[0]` -> ADMITS
 //   mode 1 (negative): `rebind_slice(@mutable slabs.scratch)`, read `slabs.scratch[0]` -> REFUSES INDEX_OUT_OF_BOUNDS
-//   mode 2 (negative): `mutate_slabs(slabs)`, read `slabs.scratch[0]` -> REFUSES INDEX_OUT_OF_BOUNDS
+//   mode 2 (negative): replace slabs.scratch before indexing -> REFUSES INDEX_OUT_OF_BOUNDS
+//   mode 3 (positive): mutable owner passed to a helper that leaves scratch alone -> ADMITS
 machine build_slice_elem_mutation_preserves_length_program(
     program: @mutable |ir|::LoweredProgram,
     mode: u8
@@ -11645,19 +11769,29 @@ machine build_slice_elem_mutation_preserves_length_program(
         _ -> mut_slabs_ty
     };
     let h_p: u32 = |ir|::append_local(program, 50u32, helper_param_ty, true, false);
+    let new_slice: u32 = |ir|::append_local(program, 52u32, mut_slice_ty, true, false);
     let bh: u32 = |ir|::append_block(program);
     |ir|::begin_block_insts(program, bh);
-    _ = |ir|::append_inst(program, bh, |ir|::OP_PARAM, helper_param_ty, h_p, 0u32, 0u64);
+    let owner: u32 = |ir|::append_inst(program, bh, |ir|::OP_PARAM, helper_param_ty, h_p, 0u32, 0u64);
+    let replacement: u32 = |ir|::append_inst(program, bh, |ir|::OP_PARAM, mut_slice_ty, new_slice, 0u32, 0u64);
+    match mode == 2u8 {
+        true -> {
+            _ = |ir|::append_inst(program, bh, |ir|::OP_FIELD_WRITE, mut_slice_ty, owner, replacement, 0u64);
+        },
+        false -> {}
+    };
     let h_z: u32 = |ir|::append_inst(program, bh, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, bh, |ir|::TERM_RETURN, h_z, 0u32, 0u32, 0u32);
 
     let c_slabs: u32 = |ir|::append_local(program, 51u32, mut_slabs_ty, true, false);
+    let other_slice: u32 = |ir|::append_local(program, 53u32, mut_slice_ty, true, false);
     let b0: u32 = |ir|::append_block(program);
     let b_ok: u32 = |ir|::append_block(program);
     let b_empty: u32 = |ir|::append_block(program);
 
     |ir|::begin_block_insts(program, b0);
     _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_slabs_ty, c_slabs, 0u32, 0u64);
+    let other: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_slice_ty, other_slice, 0u32, 0u64);
     let v_s1: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, mut_slabs_ty, c_slabs, 0u32, 0u64);
     let v_sc1: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, mut_slice_ty, v_s1, 0u32, 0u64);
     let v_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_sc1, 0u32, 0u64);
@@ -11682,7 +11816,8 @@ machine build_slice_elem_mutation_preserves_length_program(
     };
     let a_call: u32 = program.arg_count;
     require_ok(|ir|::append_arg(program, call_arg));
-    _ = |ir|::append_inst(program, b_ok, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, a_call, 1u64);
+    require_ok(|ir|::append_arg(program, other));
+    _ = |ir|::append_inst(program, b_ok, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, a_call, 2u64);
     let v_s3: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, mut_slabs_ty, c_slabs, 0u32, 0u64);
     let v_sc3: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_FIELD_READ, mut_slice_ty, v_s3, 0u32, 0u64);
     let v_z1: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
@@ -11701,9 +11836,9 @@ machine build_slice_elem_mutation_preserves_length_program(
             sym_id: 1u32,
             spec_id: 1u32,
             param_start: 0u32,
-            param_count: 1u32,
+            param_count: 2u32,
             local_start: 0u32,
-            local_count: 1u32,
+            local_count: 2u32,
             return_type: |types|::TYPE_U64,
             entry_block: bh,
             block_start: 0u32,
@@ -11717,10 +11852,10 @@ machine build_slice_elem_mutation_preserves_length_program(
         |ir|::LoweredMachine {
             sym_id: 2u32,
             spec_id: 2u32,
-            param_start: 1u32,
-            param_count: 1u32,
-            local_start: 1u32,
-            local_count: 1u32,
+            param_start: 2u32,
+            param_count: 2u32,
+            local_start: 2u32,
+            local_count: 2u32,
             return_type: |types|::TYPE_U64,
             entry_block: b0,
             block_start: 1u32,
@@ -11749,6 +11884,9 @@ public machine test_slice_elem_mutation_preserves_length_twins()
     build_slice_elem_mutation_preserves_length_program(@mutable program, 2u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    build_slice_elem_mutation_preserves_length_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
     |checks|::verdict_release(move verdict);
     |ir|::lowered_program_release(move program);
 }

@@ -1,6 +1,5 @@
-// Follow the count comparisons that dominate a use. Each comparison can
-// add at most one new endpoint, including when both directions are equal.
-use engine/check_workspace.omg as flow;
+// Each dominating comparison can contribute a different endpoint. Compound
+// branches can establish several comparisons in the same block.
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use proofs/bounds/structural/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -8,91 +7,11 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-data Search [linear] {
-    used: |dyn|::DynamicBuffer<bool8>;
-    pending: |dyn|::DynamicBuffer<u32>;
-    count: u64;
-}
-
-data SearchCreate {
-    case Ok(search: Search);
-    case Failed;
-}
-
-machine search_create(
-    slots: u64
-) -> SearchCreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<bool8>(slots) {
-        |dyn|::CreateOutcome::Failed -> SearchCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as used } -> {
-            transition |dyn|::allocate::<u32>(slots) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<bool8>(move used);
-                    SearchCreate::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as pending } -> SearchCreate::Ok {
-                        search: Search { used: move used, pending: move pending, count: 0u64 }
-                    }
-            }
-        }
-    }
-}
-
-machine search_release(
-    search: Search
-)
-    reaches |vm|::OsPageMemory {
-    let { used, pending, count as _ } = move search;
-    |dyn|::release::<u32>(move pending);
-    |dyn|::release::<bool8>(move used);
-}
-
-machine search_pending_at(
-    search: @Search,
-    slot: u64
-) -> u32 {
-    let items: @[u32] = |dyn|::as_slice::<u32>(@search.pending);
-    match slot < items.length {
-        true -> items[slot],
-        false -> 0u32
-    }
-}
-
-machine search_used_at(
-    search: @Search,
-    slot: u64
-) -> bool8 {
-    let flags: @[bool8] = |dyn|::as_slice::<bool8>(@search.used);
-    slot < flags.length && flags[slot]
-}
-
-machine search_set_used(
-    search: @mutable Search,
-    slot: u64,
-    value: bool8
-) {
-    let flags: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable search.used);
-    match slot < flags.length {
-        true -> {
-            flags[slot] = value;
-        },
-        false -> {}
-    }
-}
-
-machine search_set_pending(
-    search: @mutable Search,
-    slot: u64,
-    value: u32
-) {
-    let items: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable search.pending);
-    match slot < items.length {
-        true -> {
-            items[slot] = value;
-        },
-        false -> {}
-    }
+data Condition [copy] {
+    operation: u8;
+    left: u32;
+    right: u32;
+    positive: bool8;
 }
 
 machine same_collection_length(
@@ -126,6 +45,221 @@ machine same_count(
     }
 }
 
+machine count(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> bool8 {
+    let index: u64 = value as u64;
+    index > 0u64 && index <= program.inst_count as u64 && index <= program.insts.length && |ir|::insts_at(program, index - 1u64).type_id == |types|::TYPE_U64
+}
+
+machine contains_condition(
+    conditions: @[Condition],
+    candidate: Condition,
+    slot: u64
+) -> bool8
+    requires slot <= conditions.length
+    terminates by conditions.length - slot {
+    transition slot == conditions.length {
+        true -> false,
+        false -> {
+            let prior: Condition = conditions[slot];
+            transition prior.operation == candidate.operation && prior.positive == candidate.positive && prior.left == candidate.left && prior.right == candidate.right {
+                true -> true,
+                false -> contains_condition(conditions, candidate, slot + 1u64)
+            }
+        }
+    }
+}
+
+// Shared subexpressions may occur in both polarities. Expand each distinct
+// operand pair and polarity once, even if many paths lead to it.
+machine enqueue_child(
+    program: @|ir|::LoweredProgram,
+    conditions: @mutable |dyn|::DynamicBuffer<Condition>,
+    value: u32,
+    positive: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let index: u64 = |bounds|::unique_immutable_init(program, value) as u64;
+    transition index == 0u64 || index > program.inst_count as u64 || index > program.insts.length {
+        true -> false,
+        false -> {
+            let instruction: |ir|::LoweredInst = |ir|::insts_at(program, index - 1u64);
+            let candidate: Condition = Condition {
+                operation: instruction.op,
+                left: instruction.arg_a,
+                right: instruction.arg_b,
+                positive: positive
+            };
+            contains_condition(|dyn|::as_slice::<Condition>(conditions), candidate, 0u64) || |dyn|::push_in_place::<Condition>(conditions, candidate)
+        }
+    }
+}
+
+machine collect_branches(
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    conditions: @mutable |dyn|::DynamicBuffer<Condition>,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    reaches |vm|::OsPageMemory
+    terminates by branches.length - slot {
+    transition slot == branches.length || (slot >= positive.limit && slot >= negative.limit) {
+        true -> true,
+        false -> {
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let branch: |bounds|::Branch = branches[slot];
+            let condition: Condition = Condition {
+                operation: branch.op,
+                left: branch.left_value,
+                right: branch.right_value,
+                positive: yes
+            };
+            transition yes == no || |dyn|::push_in_place::<Condition>(conditions, condition) {
+                true -> collect_branches(branches, positive, negative, conditions, slot + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine expand_conditions(
+    program: @|ir|::LoweredProgram,
+    conditions: @mutable |dyn|::DynamicBuffer<Condition>,
+    cursor: u64,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining {
+    let items: @[Condition] = |dyn|::as_slice::<Condition>(conditions);
+    transition {
+        cursor == items.length -> true,
+        remaining == 0u64 || cursor > items.length -> false,
+        _ -> {
+            let condition: Condition = items[cursor];
+            let positive: bool8 = condition.positive;
+            let invert: bool8 = condition.operation == |ir|::OP_LOG_NOT;
+            let split: bool8 = (positive && condition.operation == |ir|::OP_LOG_AND) || (!positive && condition.operation == |ir|::OP_LOG_OR);
+            transition {
+                invert && !enqueue_child(program, conditions, condition.left, !positive) -> false,
+                split && !enqueue_child(program, conditions, condition.left, positive) -> false,
+                split && !enqueue_child(program, conditions, condition.right, positive) -> false,
+                _ -> expand_conditions(program, conditions, cursor + 1u64, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine contains_value(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
+    values: @[u32],
+    candidate: u32,
+    slot: u64
+) -> bool8
+    requires slot <= values.length
+    terminates by values.length - slot {
+    transition {
+        slot == values.length -> false,
+        values[slot] == candidate || same_count(program, history, candidate, values[slot]) -> true,
+        _ -> contains_value(program, history, values, candidate, slot + 1u64)
+    }
+}
+
+machine extend(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
+    value: u32,
+    conditions: @[Condition],
+    pending: @mutable |dyn|::DynamicBuffer<u32>,
+    slot: u64
+) -> bool8
+    requires slot <= conditions.length
+    reaches |vm|::OsPageMemory
+    terminates by conditions.length - slot {
+    transition slot == conditions.length {
+        true -> true,
+        false -> {
+            let condition: Condition = conditions[slot];
+            let left: u32 = condition.left;
+            let right: u32 = condition.right;
+            let order: |bounds|::Order = |bounds|::order(condition.operation, condition.positive, true);
+            let next: u32 = match {
+                !count(program, left) || !count(program, right) -> 0u32,
+                !order.greater && (order.less || order.equal) && same_count(program, history, value, left) -> right,
+                !order.less && (order.greater || order.equal) && same_count(program, history, value, right) -> left,
+                _ -> 0u32
+            };
+            transition next == 0u32 || contains_value(program, history, |dyn|::as_slice::<u32>(pending), next, 0u64) || |dyn|::push_in_place::<u32>(
+                    pending,
+                    next
+                ) {
+                true -> extend(program, history, value, conditions, pending, slot + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine visit(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
+    high: u32,
+    high_is_collection: bool8,
+    conditions: @[Condition],
+    pending: @mutable |dyn|::DynamicBuffer<u32>,
+    cursor: u64,
+    remaining: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    terminates by remaining {
+    let values: @[u32] = |dyn|::as_slice::<u32>(pending);
+    transition remaining == 0u64 || cursor >= values.length {
+        true -> false,
+        false -> {
+            let value: u32 = values[cursor];
+            let matched: bool8 = match high_is_collection {
+                true -> same_collection_length(program, history, |bounds|::measured_collection(program, value), high),
+                false -> same_count(program, history, value, high)
+            };
+            transition {
+                matched -> true,
+                !extend(program, history, value, conditions, pending, 0u64) -> false,
+                _ -> visit(program, history, high, high_is_collection, conditions, pending, cursor + 1u64, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Borrow both worklists for the whole search. Allocation and release stay
+// with the caller on every path, including failure to grow either buffer.
+machine prove_order(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
+    low: u32,
+    high: u32,
+    high_is_collection: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    conditions: @mutable |dyn|::DynamicBuffer<Condition>,
+    pending: @mutable |dyn|::DynamicBuffer<u32>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let instructions: u64 = program.inst_count as u64;
+    let limit: u64 = branches.length +| (instructions * 2u64);
+    transition {
+        !collect_branches(branches, positive, negative, conditions, 0u64) -> false,
+        !expand_conditions(program, conditions, 0u64, limit) -> false,
+        !|dyn|::push_in_place::<u32>(pending, low) -> false,
+        _ -> visit(program, history, high, high_is_collection, |dyn|::as_slice::<Condition>(conditions), pending, 0u64, instructions)
+    }
+}
+
 machine at_most(
     program: @|ir|::LoweredProgram,
     history: @|projection|::History,
@@ -137,217 +271,39 @@ machine at_most(
     negative: @|bounds|::BlockSet
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition low == 0 || high == 0 {
+    transition low == 0u32 || high == 0u32 || low > program.inst_count || high > program.inst_count {
         true -> false,
         false -> {
-            transition search_create(branches.length) {
-                SearchCreate::Failed -> false,
-                SearchCreate::Ok { search as created } -> {
-                    mutable search: Search = move created;
-                    let found: bool8 = visit(program, history, low, low, high, high_is_collection, branches, positive, negative, @mutable search, 0);
-                    search_release(move search);
-                    found
-                }
-            }
-        }
-    }
-
-    machine seen(
-        program: @|ir|::LoweredProgram,
-        history: @|projection|::History,
-        low: u32,
-        search: @Search,
-        candidate: u32,
-        index: u64
-    ) -> bool8
-        requires index <= search.count && search.count <= search.pending.length
-        terminates by search.count - index {
-        transition {
-            index == 0u64 && same_count(program, history, candidate, low) -> true,
-            index >= search.count -> false,
-            same_count(program, history, candidate, search_pending_at(search, index)) -> true,
-            _ -> seen(program, history, low, search, candidate, index + 1u64)
-        }
-    }
-
-    machine push_edge(
-        program: @|ir|::LoweredProgram,
-        history: @|projection|::History,
-        low: u32,
-        value: u32,
-        left: u32,
-        right: u32,
-        op: u8,
-        want_true: bool8,
-        search: @mutable Search
-    ) -> bool8 {
-        let order: |bounds|::Order = |bounds|::order(op, want_true, true);
-        let next: u32 = match {
-            !count(program, left) || !count(program, right) -> 0u32,
-            !order.greater && (order.less || order.equal) && same_count(program, history, value, left) -> right,
-            !order.less && (order.greater || order.equal) && same_count(program, history, value, right) -> left,
-            _ -> 0u32
-        };
-        let n: u64 = search.count;
-        match next != 0u32 && n < search.pending.length && !seen(program, history, low, search, next, 0u64) {
-            true -> {
-                search_set_pending(search, n, next);
-                search.count = n + 1u64;
-                true
-            },
-            false -> false
-        }
-    }
-
-    machine extend_compound(
-        program: @|ir|::LoweredProgram,
-        history: @|projection|::History,
-        low: u32,
-        value: u32,
-        ids: @mutable [u32],
-        dirs: @mutable [bool8],
-        work_count: u64,
-        fuel: u64,
-        search: @mutable Search
-    )
-        requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
-        terminates by fuel {
-        transition work_count == 0u64 || fuel == 0u64 {
-            true -> {},
-            false -> {
-                let top: u64 = work_count - 1u64;
-                let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
-                let want_true: bool8 = dirs[top];
-                let idx: u64 = init as u64;
-                transition idx == 0u64 || idx > program.insts.length {
-                    true -> extend_compound(program, history, low, value, ids, dirs, top, fuel - 1u64, search),
-                    false -> {
-                        let row: |ir|::LoweredInst = |ir|::insts_at(program, idx - 1u64);
-                        transition {
-                            row.op == |ir|::OP_LOG_NOT -> {
-                                ids[top] = row.arg_a;
-                                dirs[top] = !want_true;
-                                extend_compound(program, history, low, value, ids, dirs, work_count, fuel - 1u64, search)
-                            },
-                            ((want_true && row.op == |ir|::OP_LOG_AND) || (!want_true && row.op == |ir|::OP_LOG_OR)) && top + 2u64 <= 16u64 -> {
-                                ids[top] = row.arg_a;
-                                dirs[top] = want_true;
-                                ids[top + 1u64] = row.arg_b;
-                                dirs[top + 1u64] = want_true;
-                                extend_compound(program, history, low, value, ids, dirs, top + 2u64, fuel - 1u64, search)
-                            },
-                            _ -> {
-                                _ = push_edge(program, history, low, value, row.arg_a, row.arg_b, row.op, want_true, search);
-                                extend_compound(program, history, low, value, ids, dirs, top, fuel - 1u64, search)
-                            }
+            transition |dyn|::allocate::<Condition>(0u64) {
+                |dyn|::CreateOutcome::Failed -> false,
+                |dyn|::CreateOutcome::Ok { buffer as created } -> {
+                    transition |dyn|::allocate::<u32>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<Condition>(move created);
+                            false
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as values } -> {
+                            mutable conditions: |dyn|::DynamicBuffer<Condition> = move created;
+                            mutable pending: |dyn|::DynamicBuffer<u32> = move values;
+                            let proved: bool8 = prove_order(
+                                program,
+                                history,
+                                low,
+                                high,
+                                high_is_collection,
+                                branches,
+                                positive,
+                                negative,
+                                @mutable conditions,
+                                @mutable pending
+                            );
+                            |dyn|::release::<u32>(move pending);
+                            |dyn|::release::<Condition>(move conditions);
+                            proved
                         }
                     }
                 }
             }
         }
-    }
-
-    machine visit(
-        program: @|ir|::LoweredProgram,
-        history: @|projection|::History,
-        low: u32,
-        value: u32,
-        high: u32,
-        high_is_collection: bool8,
-        branches: @[|bounds|::Branch],
-        positive: @|bounds|::BlockSet,
-        negative: @|bounds|::BlockSet,
-        search: @mutable Search,
-        cursor: u64
-    ) -> bool8
-        requires cursor <= |flow|::MAX_MACHINE_BLOCKS
-        terminates by |flow|::MAX_MACHINE_BLOCKS - cursor {
-        let matched: bool8 = match high_is_collection {
-            true -> same_collection_length(program, history, |bounds|::measured_collection(program, value), high),
-            false -> same_count(program, history, value, high)
-        };
-        transition {
-            matched -> true,
-            cursor >= |flow|::MAX_MACHINE_BLOCKS -> false,
-            _ -> {
-                extend(program, history, low, value, branches, positive, negative, search, 0);
-                transition cursor < search.count {
-                    true ->
-                        visit(
-                            program,
-                            history,
-                            low,
-                            search_pending_at(search, cursor),
-                            high,
-                            high_is_collection,
-                            branches,
-                            positive,
-                            negative,
-                            search,
-                            cursor + 1
-                        ),
-                    false -> false
-                }
-            }
-        }
-    }
-
-    machine extend(
-        program: @|ir|::LoweredProgram,
-        history: @|projection|::History,
-        low: u32,
-        value: u32,
-        branches: @[|bounds|::Branch],
-        positive: @|bounds|::BlockSet,
-        negative: @|bounds|::BlockSet,
-        search: @mutable Search,
-        slot: u64
-    )
-        requires slot <= branches.length
-        terminates by branches.length - slot {
-        transition {
-            slot >= branches.length || slot >= |flow|::MAX_MACHINE_BLOCKS || (slot >= positive.limit && slot >= negative.limit) -> {},
-            _ -> {
-                let yes: bool8 = |bounds|::has_block(positive, slot);
-                let no: bool8 = |bounds|::has_block(negative, slot);
-                match yes != no {
-                    true -> {
-                        let branch: |bounds|::Branch = branches[slot];
-                        match (yes && branch.op == |ir|::OP_LOG_AND) || (!yes && branch.op == |ir|::OP_LOG_OR) {
-                            true -> {
-                                mutable ids: [u32; 16];
-                                mutable dirs: [bool8; 16];
-                                ids[0] = branch.left_value;
-                                dirs[0] = yes;
-                                ids[1] = branch.right_value;
-                                dirs[1] = yes;
-                                extend_compound(program, history, low, value, @mutable ids[..], @mutable dirs[..], 2u64, 32u64, search);
-                            },
-                            false ->
-                                match !search_used_at(search, slot) {
-                                    true ->
-                                        match push_edge(program, history, low, value, branch.left_value, branch.right_value, branch.op, yes, search) {
-                                            true -> {
-                                                search_set_used(search, slot, true);
-                                            },
-                                            false -> {}
-                                        },
-                                    false -> {}
-                                }
-                        };
-                    },
-                    false -> {}
-                };
-                extend(program, history, low, value, branches, positive, negative, search, slot + 1)
-            }
-        }
-    }
-
-    machine count(
-        program: @|ir|::LoweredProgram,
-        value: u32
-    ) -> bool8 {
-        let id: u64 = value as u64;
-        id > 0 && id <= program.insts.length && |ir|::insts_at(program, id - 1).type_id == |types|::TYPE_U64
     }
 }

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use proofs/bounds/ordering/value_origins.omg;
 use results/result_fields.omg;
 // A comparison constrains each of its operands on the chosen edge.
@@ -894,181 +895,33 @@ machine same(
 }
 
 // Intersect only comparisons whose chosen edge dominates this use.
-// Block slots are local to a machine (`check_workspace::MAX_MACHINE_BLOCKS`).
-// Keep both SSA and branch dominance in that per-machine domain so each
-// `Dominators` row stays compact instead of spanning all lowered blocks.
-const MAX_BLOCK_SET_SLOTS: u64 = 4096u64;
-const WORDS: u64 = (MAX_BLOCK_SET_SLOTS + 63u64) / 64u64;
-
-public data BlockSet [copy] {
-    // One past the highest possibly set slot. Avoid scanning unused rows.
+// Completed dominance rows borrow only the active words published by the
+// current machine. Mutable sets belong to the reusable traversal scratch.
+public data BlockSet<'storage> [copy] {
+    words: @'storage [u64];
     limit: u64;
-    words: [u64; WORDS];
 }
 
-// A predecessor contributes a value. No operation borrows or
-// updates the workspace row this value was copied from.
-public machine include(
-    prior: BlockSet,
-    slot: u64
-) -> BlockSet
-    requires slot < MAX_BLOCK_SET_SLOTS {
-    mutable set: BlockSet = prior;
-    let word: u64 = slot >> 6u64;
-    match slot >= set.limit {
-        true -> {
-            set.limit = slot + 1;
-        },
-        false -> {}
-    };
-    set.words[word] = set.words[word] | (1u64 << (slot & 63u64));
-    set
+public data WorkingSet [linear] {
+    words: |dyn|::DynamicBuffer<u64>;
+    limit: u64;
+    failed: bool8;
 }
 
-public machine include_in_place(
-    set: @mutable BlockSet,
-    slot: u64
-)
-    requires slot < MAX_BLOCK_SET_SLOTS {
-    let word: u64 = slot >> 6u64;
-    match slot >= set.limit {
-        true -> {
-            set.limit = slot + 1;
-        },
-        false -> {}
-    };
-    set.words[word] = set.words[word] | (1u64 << (slot & 63u64));
+public machine view<'storage>(
+    set: @'storage WorkingSet
+) -> BlockSet<'storage> {
+    BlockSet { words: |dyn|::as_slice::<u64>(@set.words), limit: set.limit }
 }
 
-public machine copy_block_set_into(
-    output: @mutable BlockSet,
-    source: @BlockSet
-) {
-    let old_lim: u64 = match output.limit <= MAX_BLOCK_SET_SLOTS {
-        true -> output.limit,
-        false -> MAX_BLOCK_SET_SLOTS
+public machine word_count(
+    limit: u64
+) -> u64 {
+    let partial: u64 = match (limit & 63u64) == 0u64 {
+        true -> 0u64,
+        false -> 1u64
     };
-    let lim: u64 = match source.limit <= MAX_BLOCK_SET_SLOTS {
-        true -> source.limit,
-        false -> MAX_BLOCK_SET_SLOTS
-    };
-    let new_words: u64 = (lim + 63u64) >> 6u64;
-    let old_words: u64 = (old_lim + 63u64) >> 6u64;
-    output.limit = lim;
-    copy_words(output, source, 0u64, new_words);
-    clear_tail(output, new_words, old_words);
-
-    machine copy_words(
-        output: @mutable BlockSet,
-        source: @BlockSet,
-        i: u64,
-        word_limit: u64
-    )
-        requires i <= WORDS && word_limit <= WORDS
-        terminates by WORDS - i {
-        transition i < word_limit && i < WORDS {
-            true -> {
-                output.words[i] = source.words[i];
-                copy_words(output, source, i + 1u64, word_limit)
-            },
-            false -> {}
-        }
-    }
-
-    machine clear_tail(
-        output: @mutable BlockSet,
-        i: u64,
-        word_limit: u64
-    )
-        requires i <= WORDS && word_limit <= WORDS
-        terminates by WORDS - i {
-        transition i < word_limit && i < WORDS {
-            true -> {
-                output.words[i] = 0u64;
-                clear_tail(output, i + 1u64, word_limit)
-            },
-            false -> {}
-        }
-    }
-}
-
-public machine intersect_in_place(
-    output: @mutable BlockSet,
-    other: @BlockSet
-) {
-    let lim: u64 = match output.limit < other.limit {
-        true -> output.limit,
-        false -> other.limit
-    };
-    output.limit = lim;
-    and_words(output, other, 0u64);
-
-    machine and_words(
-        output: @mutable BlockSet,
-        other: @BlockSet,
-        i: u64
-    )
-        requires i <= WORDS
-        terminates by WORDS - i {
-        transition i < WORDS && (i << 6u64) < output.limit {
-            true -> {
-                output.words[i] = output.words[i] & other.words[i];
-                and_words(output, other, i + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
-public machine union_in_place(
-    output: @mutable BlockSet,
-    other: @BlockSet
-) {
-    let old_lim: u64 = output.limit;
-    let other_lim: u64 = other.limit;
-    let new_lim: u64 = match old_lim > other_lim {
-        true -> old_lim,
-        false -> other_lim
-    };
-    or_words(output, other, old_lim, other_lim, 0u64);
-    output.limit = new_lim;
-
-    machine word_mask(
-        lim: u64,
-        base: u64
-    ) -> u64 {
-        transition base >= lim {
-            true -> 0u64,
-            false -> {
-                let rem: u64 = lim - base;
-                transition rem >= 64u64 {
-                    true -> 18446744073709551615u64,
-                    false -> (1u64 << rem) -| 1u64
-                }
-            }
-        }
-    }
-
-    machine or_words(
-        output: @mutable BlockSet,
-        other: @BlockSet,
-        old_lim: u64,
-        other_lim: u64,
-        i: u64
-    )
-        requires i <= WORDS
-        terminates by WORDS - i {
-        let base: u64 = i << 6u64;
-        transition i < WORDS && base < other_lim {
-            true -> {
-                let keep_mask: u64 = word_mask(old_lim, base);
-                let add_mask: u64 = word_mask(other_lim, base);
-                output.words[i] = (output.words[i] & keep_mask) | (other.words[i] & add_mask);
-                or_words(output, other, old_lim, other_lim, i + 1u64)
-            },
-            false -> {}
-        }
-    }
+    (limit >> 6u64) +| partial
 }
 
 public machine has_block(
@@ -1076,7 +929,145 @@ public machine has_block(
     slot: u64
 ) -> bool8 {
     let word: u64 = slot >> 6u64;
-    word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
+    slot < set.limit && word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
+}
+
+public machine has_working_block(
+    set: @WorkingSet,
+    slot: u64
+) -> bool8 {
+    let current: BlockSet = view(set);
+    has_block(@current, slot)
+}
+
+public machine include_in_place(
+    set: @mutable WorkingSet,
+    slot: u64
+) {
+    let word: u64 = slot >> 6u64;
+    let start: u64 = word_count(set.limit);
+    let words: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable set.words);
+    match word < words.length && slot < 18446744073709551615u64 {
+        false -> {
+            set.failed = true;
+        },
+        true -> {
+            match start <= word {
+                true -> {
+                    clear_gap(words, start, word);
+                    words[word] = 0u64;
+                },
+                false -> {}
+            };
+            words[word] = words[word] | (1u64 << (slot & 63u64));
+            match slot >= set.limit {
+                true -> {
+                    set.limit = slot + 1u64;
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine clear_gap(
+        words: @mutable [u64],
+        cursor: u64,
+        end: u64
+    )
+        requires cursor <= end && end <= words.length
+        terminates by end - cursor {
+        transition cursor < end {
+            true -> {
+                words[cursor] = 0u64;
+                clear_gap(words, cursor + 1u64, end)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine copy_block_set_into(
+    output: @mutable WorkingSet,
+    source: @BlockSet
+) {
+    combine(output, source, false, false)
+}
+
+public machine intersect_in_place(
+    output: @mutable WorkingSet,
+    other: @BlockSet
+) {
+    combine(output, other, true, false)
+}
+
+public machine union_in_place(
+    output: @mutable WorkingSet,
+    other: @BlockSet
+) {
+    combine(output, other, false, true)
+}
+
+// Every word above the intersection is retired. Clear those words here
+// and zero newly exposed words on extension, including after scratch reuse.
+machine combine(
+    output: @mutable WorkingSet,
+    other: @BlockSet,
+    intersect: bool8,
+    unite: bool8
+) {
+    let previous: u64 = output.limit;
+    let prior_count: u64 = word_count(previous);
+    let source_count: u64 = word_count(other.limit);
+    let end: u64 = match prior_count > source_count {
+        true -> prior_count,
+        false -> source_count
+    };
+    let words: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable output.words);
+    match end <= words.length && source_count <= other.words.length {
+        false -> {
+            output.failed = true;
+        },
+        true -> {
+            combine_words(words, other.words, prior_count, source_count, intersect, unite, 0u64, end);
+            output.limit = match (intersect && previous < other.limit) || (unite && previous > other.limit) {
+                true -> previous,
+                false -> other.limit
+            };
+        }
+    }
+
+    machine combine_words(
+        output: @mutable [u64],
+        source: @[u64],
+        prior_count: u64,
+        source_count: u64,
+        intersect: bool8,
+        unite: bool8,
+        word: u64,
+        end: u64
+    )
+        requires word <= end && end <= output.length && source_count <= source.length
+        terminates by end - word {
+        transition word < end {
+            true -> {
+                let prior: u64 = match word < prior_count {
+                    true -> output[word],
+                    false -> 0u64
+                };
+                let incoming: u64 = match word < source_count {
+                    true -> source[word],
+                    false -> 0u64
+                };
+                output[word] = match {
+                    intersect -> prior & incoming,
+                    unite -> prior | incoming,
+                    _ -> incoming
+                };
+                combine_words(output, source, prior_count, source_count, intersect, unite, word + 1u64, end)
+            },
+            false -> {}
+        }
+    }
 }
 
 // A tested field can be read again through its original SSA value when
@@ -1258,38 +1249,6 @@ public machine payload_case(
                     _ -> remaining_case(program, branches, negative, read, start, end - 1, found)
                 }
             }
-        }
-    }
-}
-
-public machine intersect(
-    left: BlockSet,
-    right: BlockSet
-) -> BlockSet {
-    let limit: u64 = match left.limit < right.limit {
-        true -> left.limit,
-        false -> right.limit
-    };
-    // Words above the shorter set's limit are already zero. Share the
-    // inputs and fill one result, even when a join spans the whole page.
-    mutable result_set: BlockSet = BlockSet { limit: limit, .. };
-    step(@left, @right, @mutable result_set, 0);
-    result_set
-
-    machine step(
-        left: @BlockSet,
-        right: @BlockSet,
-        output: @mutable BlockSet,
-        i: u64
-    )
-        requires i <= WORDS
-        terminates by WORDS - i {
-        transition i < WORDS && (i << 6u64) < output.limit {
-            true -> {
-                output.words[i] = left.words[i] & right.words[i];
-                step(left, right, output, i + 1)
-            },
-            false -> {}
         }
     }
 }

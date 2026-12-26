@@ -1912,7 +1912,6 @@ public machine proves_lower(
         remaining: u64
     ) -> bool8
         terminates by remaining {
-        let s06_doms: @[|flow|::Dominators] = |flow|::dominators_slice(workspace);
         transition {
             count == 0u64 -> true,
             remaining == 0u64 || count > pending.length -> false,
@@ -1921,6 +1920,7 @@ public machine proves_lower(
                 let item: LowerWork = pending[slot];
                 let id: u64 = |bounds|::unique_immutable_init(program, item.id) as u64;
                 let item_block: u64 = item.block;
+                let incoming_dominators: |flow|::Dominators = |flow|::dominators_at(workspace, item_block);
                 transition {
                     id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || item_block >= workspace.dominators.length -> false,
                     _ -> {
@@ -2018,7 +2018,7 @@ public machine proves_lower(
                                 transition by_call || lower_edge(
                                         program,
                                         workspace,
-                                        @s06_doms[item_block],
+                                        @incoming_dominators,
                                         id as u32,
                                         ret_local,
                                         goal.prefix_offsets[0],
@@ -2035,7 +2035,7 @@ public machine proves_lower(
                                 transition lower_edge(
                                         program,
                                         workspace,
-                                        @s06_doms[item_block],
+                                        @incoming_dominators,
                                         id as u32,
                                         ret_local,
                                         goal.prefix_offsets[0],
@@ -2120,7 +2120,6 @@ public machine proves_lower(
         root_block: u64,
         strict: bool8
     ) -> bool8 {
-        let s06_doms: @[|flow|::Dominators] = |flow|::dominators_slice(workspace);
         mutable work: [LowerScalarWork; 64];
         work[0] = LowerScalarWork { id: root_val, block: root_block, strict: strict };
         drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, @mutable work, 1u64, 128u64)
@@ -2178,11 +2177,11 @@ public machine proves_lower(
                                 false,
                                 verdict
                             );
-                            let s06_doms: @[|flow|::Dominators] = |flow|::dominators_slice(workspace);
+                            let incoming_dominators: |flow|::Dominators = |flow|::dominators_at(workspace, block_local);
                             let branch_ok: bool8 = scalar_branch_lower(
                                 program,
                                 |flow|::branches_slice(workspace),
-                                @s06_doms[block_local],
+                                @incoming_dominators,
                                 raw_id,
                                 param_local,
                                 item.strict,

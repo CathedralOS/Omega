@@ -1,10 +1,13 @@
 use {omega}/build/dependency.omg;
 use calls_test.omg as test_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_calls_and_storage_check" };
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arrivals_and_captured_contracts" }));
     _ = builder.tests.group::<|test_mod|::Stage06CallsTests::run>();
 }

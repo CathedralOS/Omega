@@ -561,7 +561,7 @@ machine check_preconditions(
     )
         requires offset <= count
         terminates by count - offset {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let argument: u64 = (base as u64) + (offset as u64);
         let parameter: u64 = (first as u64) + (offset as u64);
         transition {
@@ -603,8 +603,8 @@ machine check_preconditions(
                                 actual,
                                 multiple,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_doms[block].positive,
-                                @s06_doms[block].negative
+                                @incoming_dominators.positive,
+                                @incoming_dominators.negative
                             ))) {
                             true -> |check_workspace|::record_discharged_obligation(verdict),
                             false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual, 0)
@@ -1296,7 +1296,7 @@ machine comparison_holds_direct(
     right_length: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
     let allow_scalar_window: bool8 = carrier == |lowered_types|::TYPE_U64;
     let resolved_left: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, left, left_length, allow_scalar_window);
@@ -1416,8 +1416,8 @@ machine comparison_holds_direct(
                         |branch_bounds|::Operand { local: base, .. },
                         |order_proof|::Limit::Parameter { local: inh_right_local, length: inh_right_length },
                         |check_workspace|::branches_slice(workspace),
-                        @s06_doms[block].positive,
-                        @s06_doms[block].negative
+                        @incoming_dominators.positive,
+                        @incoming_dominators.negative
                     )))
                 }
             };
@@ -1433,7 +1433,7 @@ machine comparison_holds_direct(
                 program,
                 |check_workspace|::branches_slice(workspace),
                 @workspace.history,
-                @s06_doms[block],
+                @incoming_dominators,
                 predecessor,
                 false,
                 eff_right,
@@ -1466,8 +1466,8 @@ machine comparison_holds_direct(
                 add_b,
                 eff_right,
                 |check_workspace|::branches_slice(workspace),
-                @s06_doms[block].positive,
-                @s06_doms[block].negative
+                @incoming_dominators.positive,
+                @incoming_dominators.negative
             );
             let direct_diff: |difference|::DifferenceBound = match !by_guard && right_local != |lpir|::LOCAL_NONE {
                 true ->
@@ -1479,8 +1479,8 @@ machine comparison_holds_direct(
                         carrier,
                         caller_machine_idx,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_doms[block].positive,
-                        @s06_doms[block].negative,
+                        @incoming_dominators.positive,
+                        @incoming_dominators.negative,
                         add_a,
                         add_b,
                         want_strict,
@@ -1508,8 +1508,8 @@ machine comparison_holds_direct(
                         carrier,
                         caller_machine_idx,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_doms[block].positive,
-                        @s06_doms[block].negative,
+                        @incoming_dominators.positive,
+                        @incoming_dominators.negative,
                         add_a,
                         add_b,
                         want_strict,
@@ -1639,9 +1639,9 @@ machine comparison_holds_direct(
         sum_le_right || sub_le_right || div_le_right || mod_lt_right -> true,
         // Passing the field instead of its record preserves the very same
         // ordered pair. Match the original receiver and the actual upper argument.
-        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && a_init > 0 && a_init <= (program.inst_count as u64) && a_init <= program.insts.length && |lpir|::insts_at(program, a_init - 1).op == |lpir|::OP_FIELD_READ && |lpir|::insts_at(program, a_init - 1).imm_u64 == 0 && |lpir|::insts_at(program, a_init - 1).type_id == carrier && |lpir|::insts_at(program, a_init - 1).arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, match eff_right_length && eff_right > 0u32 { true -> |check_workspace|::collection_length_at(workspace, (eff_right as u64) - 1u64), false -> |cverdict|::Interval { .. } }, caller_machine_idx, |lpir|::insts_at(program, a_init - 1).arg_a, |lpir|::insts_at(program, a_init - 1).arg_b +| 1, 0, eff_right, eff_right_length, |check_workspace|::branches_slice(workspace), @s06_doms[block].positive, @s06_doms[block].negative) ->
+        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && a_init > 0 && a_init <= (program.inst_count as u64) && a_init <= program.insts.length && |lpir|::insts_at(program, a_init - 1).op == |lpir|::OP_FIELD_READ && |lpir|::insts_at(program, a_init - 1).imm_u64 == 0 && |lpir|::insts_at(program, a_init - 1).type_id == carrier && |lpir|::insts_at(program, a_init - 1).arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, match eff_right_length && eff_right > 0u32 { true -> |check_workspace|::collection_length_at(workspace, (eff_right as u64) - 1u64), false -> |cverdict|::Interval { .. } }, caller_machine_idx, |lpir|::insts_at(program, a_init - 1).arg_a, |lpir|::insts_at(program, a_init - 1).arg_b +| 1, 0, eff_right, eff_right_length, |check_workspace|::branches_slice(workspace), @incoming_dominators.positive, @incoming_dominators.negative) ->
             true,
-        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && |guards|::call_result_field_values_ordered(program, facts, eff_left, eff_right, eff_right_length, |check_workspace|::branches_slice(workspace), @s06_doms[block].positive, @s06_doms[block].negative) ->
+        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && |guards|::call_result_field_values_ordered(program, facts, eff_left, eff_right, eff_right_length, |check_workspace|::branches_slice(workspace), @incoming_dominators.positive, @incoming_dominators.negative) ->
             true,
         relation in |lpir|::ParameterRelation::LessOrEqual && |guards|::values_ordered_in_guards(program, facts, caller_machine_idx, carrier, eff_left, eff_left_length, eff_right, eff_right_length) ->
             true,
@@ -1660,7 +1660,7 @@ machine comparison_holds_direct(
             true,
         !(relation in |lpir|::ParameterRelation::Equal) && block < workspace.dominators.length && guarded_then_in_guards(program, facts, workspace, caller_machine_idx, block, carrier, eff_left, eff_left_length, eff_right, eff_right_length, inh_right_local, inh_right_length, relation in |lpir|::ParameterRelation::Less) ->
             true,
-        against_length && block < workspace.dominators.length && relation in |lpir|::ParameterRelation::LessOrEqual && |order_proof|::at_most(program, caller_machine_idx, |branch_bounds|::affine_operand(program, facts, verdict, eff_left), len_right_local, true, |check_workspace|::branches_slice(workspace), @s06_doms[block].positive, @s06_doms[block].negative) ->
+        against_length && block < workspace.dominators.length && relation in |lpir|::ParameterRelation::LessOrEqual && |order_proof|::at_most(program, caller_machine_idx, |branch_bounds|::affine_operand(program, facts, verdict, eff_left), len_right_local, true, |check_workspace|::branches_slice(workspace), @incoming_dominators.positive, @incoming_dominators.negative) ->
             true,
         against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && !(relation in |lpir|::ParameterRelation::Equal) && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, len_right_val, eff_left, 1) ->
             true,
@@ -1712,8 +1712,8 @@ machine comparison_holds_direct(
                 |branch_bounds|::affine_operand(program, facts, verdict, eff_left),
                 |order_proof|::Limit::Parameter { local: right_local, length: eff_right_length },
                 |check_workspace|::branches_slice(workspace),
-                @s06_doms[block].positive,
-                @s06_doms[block].negative
+                @incoming_dominators.positive,
+                @incoming_dominators.negative
             );
             let unit_step_le: bool8 = relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && block < workspace.dominators.length
                 && unit_step_preserves_le(program, facts, workspace, caller_machine_idx, block, carrier, eff_left, eff_right, verdict);
@@ -1793,7 +1793,7 @@ machine guarded_equal(
     right_length: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let first_op: |branch_bounds|::Operand = match left_length {
         true -> |branch_bounds|::Operand {
                 local: |branch_bounds|::stable_collection_local(program, facts, left),
@@ -1816,8 +1816,8 @@ machine guarded_equal(
                 facts,
                 verdict,
                 |check_workspace|::branches_slice(workspace),
-                @s06_doms[block].positive,
-                @s06_doms[block].negative,
+                @incoming_dominators.positive,
+                @incoming_dominators.negative,
                 first_op,
                 second_op
             );
@@ -1828,7 +1828,7 @@ machine guarded_equal(
         program,
         |check_workspace|::branches_slice(workspace),
         @workspace.history,
-        @s06_doms[block],
+        @incoming_dominators,
         left,
         left_length,
         right,
@@ -1838,7 +1838,7 @@ machine guarded_equal(
         program,
         |check_workspace|::branches_slice(workspace),
         @workspace.history,
-        @s06_doms[block],
+        @incoming_dominators,
         right,
         right_length,
         left,
@@ -2097,8 +2097,8 @@ machine branch_proves_expr_eq(
     ) -> bool8
         requires block < workspace.dominators.length && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-        let s06_dom_block: |check_workspace|::Dominators = s06_doms[block];
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+        let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
         let position: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
         let neg: @|branch_bounds|::BlockSet = @s06_dom_block.negative;
         transition slot >= workspace.branches.length || (slot >= position.limit && slot >= neg.limit) {
@@ -2173,7 +2173,7 @@ machine guarded(
     strict: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let first: |branch_bounds|::Operand = match left_length {
         true -> |branch_bounds|::Operand {
                 local: |branch_bounds|::stable_collection_local(program, facts, left),
@@ -2196,8 +2196,8 @@ machine guarded(
                 facts,
                 verdict,
                 |check_workspace|::branches_slice(workspace),
-                @s06_doms[block].positive,
-                @s06_doms[block].negative,
+                @incoming_dominators.positive,
+                @incoming_dominators.negative,
                 first,
                 second
             );
@@ -2206,7 +2206,7 @@ machine guarded(
     };
     transition {
         direct -> true,
-        block < workspace.dominators.length && |argument_order|::guarded(program, |check_workspace|::branches_slice(workspace), @workspace.history, @s06_doms[block], left, left_length, right, right_length, strict) ->
+        block < workspace.dominators.length && |argument_order|::guarded(program, |check_workspace|::branches_slice(workspace), @workspace.history, @incoming_dominators, left, left_length, right, right_length, strict) ->
             true,
         block < workspace.dominators.length && branch_conjunct_proves_order(program, facts, workspace, verdict, block, left, left_length, right, right_length, strict) ->
             true,
@@ -2228,8 +2228,8 @@ machine guarded(
                                 facts,
                                 verdict,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_doms[block].positive,
-                                @s06_doms[block].negative,
+                                @incoming_dominators.positive,
+                                @incoming_dominators.negative,
                                 base_op,
                                 second
                             );
@@ -2263,7 +2263,7 @@ machine guarded_right_pred(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let r_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, right);
     let r_slot: u64 = (r_unwrapped as u64) -| 1u64;
     transition right_length || left_op.local == 0u32 || r_unwrapped == 0u32 || r_slot >= program.insts.length || r_slot >= |cverdict|::exact_arithmetic_proved_len(verdict)
@@ -2286,8 +2286,8 @@ machine guarded_right_pred(
                         facts,
                         verdict,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_doms[block].positive,
-                        @s06_doms[block].negative,
+                        @incoming_dominators.positive,
+                        @incoming_dominators.negative,
                         left_op,
                         r_base_op
                     );
@@ -2358,7 +2358,7 @@ machine div_below_target(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let lu: u32 = |branch_bounds|::unique_immutable_init(program, left);
     let ls: u64 = (lu as u64) -| 1u64;
     transition lu == 0u32 || ls >= program.insts.length || |lpir|::insts_at(program, ls).op != |lpir|::OP_DIV || |lpir|::insts_at(program, ls).type_id != carrier {
@@ -2424,8 +2424,8 @@ machine div_below_target(
                         facts,
                         verdict,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_doms[block].positive,
-                        @s06_doms[block].negative,
+                        @incoming_dominators.positive,
+                        @incoming_dominators.negative,
                         r_op,
                         |branch_bounds|::zero()
                     ).equal;
@@ -2448,7 +2448,7 @@ machine guarded_right_step(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let r_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, right);
     let r_slot: u64 = (r_unwrapped as u64) -| 1u64;
     transition right_length || left_op.local == 0u32 || r_unwrapped == 0u32 || r_slot >= program.insts.length || r_slot >= |cverdict|::exact_arithmetic_proved_len(verdict)
@@ -2468,8 +2468,8 @@ machine guarded_right_step(
                         facts,
                         verdict,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_doms[block].positive,
-                        @s06_doms[block].negative,
+                        @incoming_dominators.positive,
+                        @incoming_dominators.negative,
                         left_op,
                         r_base_op
                     );
@@ -2591,7 +2591,7 @@ machine inherited_then_guarded(
         want_strict: bool8
     ) -> bool8
         requires block < workspace.dominators.length {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let le_ok: bool8 = inherited_comparison(
             program,
             caller_machine_idx,
@@ -2613,7 +2613,7 @@ machine inherited_then_guarded(
                             program,
                             |check_workspace|::branches_slice(workspace),
                             @workspace.history,
-                            @s06_doms[block],
+                            @incoming_dominators,
                             param_inst,
                             param_is_length,
                             right,
@@ -2636,7 +2636,7 @@ machine inherited_then_guarded(
                                     program,
                                     |check_workspace|::branches_slice(workspace),
                                     @workspace.history,
-                                    @s06_doms[block],
+                                    @incoming_dominators,
                                     param_inst,
                                     param_is_length,
                                     right,
@@ -2648,7 +2648,7 @@ machine inherited_then_guarded(
                                     program,
                                     |check_workspace|::branches_slice(workspace),
                                     @workspace.history,
-                                    @s06_doms[block],
+                                    @incoming_dominators,
                                     param_inst,
                                     param_is_length,
                                     right,
@@ -2817,7 +2817,7 @@ machine guarded_then_in_guards(
         want_strict: bool8
     ) -> bool8
         requires block < workspace.dominators.length {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let param_inst: u32 = find_entry_param_inst(program, caller_machine_idx, param_local);
         transition param_inst == 0u32 {
             true -> false,
@@ -2839,7 +2839,7 @@ machine guarded_then_in_guards(
                             program,
                             |check_workspace|::branches_slice(workspace),
                             @workspace.history,
-                            @s06_doms[block],
+                            @incoming_dominators,
                             left,
                             left_length,
                             param_inst,
@@ -2862,7 +2862,7 @@ machine guarded_then_in_guards(
                                     program,
                                     |check_workspace|::branches_slice(workspace),
                                     @workspace.history,
-                                    @s06_doms[block],
+                                    @incoming_dominators,
                                     left,
                                     left_length,
                                     param_inst,
@@ -2874,7 +2874,7 @@ machine guarded_then_in_guards(
                                     program,
                                     |check_workspace|::branches_slice(workspace),
                                     @workspace.history,
-                                    @s06_doms[block],
+                                    @incoming_dominators,
                                     left,
                                     left_length,
                                     param_inst,
@@ -3708,8 +3708,8 @@ machine branch_matches_window_eq(
     ) -> bool8
         requires block < workspace.dominators.length && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot {
-        let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-        let s06_dom_block: |check_workspace|::Dominators = s06_doms[block];
+        let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+        let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
         let position: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
         let neg: @|branch_bounds|::BlockSet = @s06_dom_block.negative;
         transition slot >= workspace.branches.length || (slot >= position.limit && slot >= neg.limit) {
@@ -3863,13 +3863,13 @@ machine branch_proves_field_ge_min(
 ) -> bool8
     requires block_local < workspace.dominators.length && slot <= workspace.branches.length
     terminates by workspace.branches.length - slot {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-    transition slot >= workspace.branches.length || (slot >= s06_doms[block_local].positive.limit && slot >= s06_doms[block_local].negative.limit) {
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local);
+    transition slot >= workspace.branches.length || (slot >= incoming_dominators.positive.limit && slot >= incoming_dominators.negative.limit) {
         true -> false,
         false -> {
             let right: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
-            let yes: bool8 = |branch_bounds|::has_block(@s06_doms[block_local].positive, slot);
-            let no: bool8 = |branch_bounds|::has_block(@s06_doms[block_local].negative, slot);
+            let yes: bool8 = |branch_bounds|::has_block(@incoming_dominators.positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(@incoming_dominators.negative, slot);
             let direct: bool8 = cmp_field_ge_min(
                 program,
                 facts,
@@ -4221,8 +4221,8 @@ machine branch_compares_same_path(
     strict: bool8
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-    let s06_dom_block: |check_workspace|::Dominators = s06_doms[block];
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+    let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
     let positive: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
     let negative: @|branch_bounds|::BlockSet = @s06_dom_block.negative;
     let raw_limit: u64 = match positive.limit > negative.limit {
@@ -4633,8 +4633,8 @@ machine branch_proves_diff_eq_const(
     expected: u64
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
-    let s06_dom_block: |check_workspace|::Dominators = s06_doms[block];
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+    let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
     let positive: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
     let negative: @|branch_bounds|::BlockSet = @s06_dom_block.negative;
     let raw_limit: u64 = match positive.limit > negative.limit {
@@ -4985,7 +4985,7 @@ machine branch_tightens_collection_len(
     maximum: i128
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual);
     let base_iv: |cverdict|::Interval = match actual > 0u32 && ((actual as u64) - 1u64) < |lpir|::MAX_LOWERED_INSTS {
         true -> |check_workspace|::collection_length_at(workspace, (actual as u64) - 1u64),
@@ -4995,7 +4995,7 @@ machine branch_tightens_collection_len(
         true -> base_iv,
         false -> |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)
     };
-    let s06_dom_block: |check_workspace|::Dominators = s06_doms[block];
+    let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
     let positive: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
     let negative: @|branch_bounds|::BlockSet = @s06_dom_block.negative;
     let raw_limit: u64 = match positive.limit > negative.limit {
@@ -5238,7 +5238,7 @@ machine branch_conjunct_proves_order(
     strict: bool8
 ) -> bool8
     requires block < workspace.dominators.length {
-    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let left_col: u32 = match left_length {
         true -> |branch_bounds|::stable_collection_local(program, facts, left),
         false -> 0u32
@@ -5258,7 +5258,7 @@ machine branch_conjunct_proves_order(
             }
         }
     };
-    let s06_dom_block: |check_workspace|::Dominators = s06_doms[block];
+    let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
     let positive: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
     let negative: @|branch_bounds|::BlockSet = @s06_dom_block.negative;
     let raw_limit: u64 = match positive.limit > negative.limit {

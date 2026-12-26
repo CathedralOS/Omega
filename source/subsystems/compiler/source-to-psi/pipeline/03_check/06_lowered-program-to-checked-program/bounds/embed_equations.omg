@@ -1423,10 +1423,7 @@ machine collect_active_polys(
     };
     collect_requires(program, facts, verdict, machine_idx, 0u64, eq_limit, active);
     collect_param_records(program, facts, verdict, machine_idx, eq_limit, active);
-    let est_limit: u64 = match workspace.established_embed_count <= |flow|::MAX_ESTABLISHED_EMBEDS {
-        true -> workspace.established_embed_count,
-        false -> |flow|::MAX_ESTABLISHED_EMBEDS
-    };
+    let est_limit: u64 = workspace.established_embeds.length;
     collect_established(program, workspace, machine_idx, block_local_slot, 0u64, est_limit, active);
     match block_local_slot < workspace.dominators.length {
         true -> {
@@ -1561,7 +1558,7 @@ machine collect_active_polys(
         limit: u64,
         active: @mutable ActivePolySet
     )
-        requires index <= limit && limit <= |flow|::MAX_ESTABLISHED_EMBEDS
+        requires index <= limit && limit <= workspace.established_embeds.length
         terminates by limit - index {
         transition index >= limit || block_local_slot >= workspace.dominators.length {
             true -> {},
@@ -2351,7 +2348,7 @@ machine proves_poly_le(
         diff: ValPoly,
         active: @mutable ActivePolySet
     ) -> bool8
-        requires eq_limit <= |ir|::MAX_EMBED_EQUATIONS && est_limit <= |flow|::MAX_ESTABLISHED_EMBEDS {
+        requires eq_limit <= |ir|::MAX_EMBED_EQUATIONS && est_limit <= workspace.established_embeds.length {
         scan_req_le(program, facts, verdict, machine_idx, diff, 0u64, eq_limit, active) || scan_param_rec_le(
             program,
             facts,
@@ -2377,10 +2374,7 @@ machine proves_poly_le(
             true -> program.embed_equation_count,
             false -> |ir|::MAX_EMBED_EQUATIONS
         };
-        let est_limit: u64 = match workspace.established_embed_count <= |flow|::MAX_ESTABLISHED_EMBEDS {
-            true -> workspace.established_embed_count,
-            false -> |flow|::MAX_ESTABLISHED_EMBEDS
-        };
+        let est_limit: u64 = workspace.established_embeds.length;
         let guard_indexed: bool8 = |ir|::guard_index_ready(program);
         let guard_first: u64 = match guard_indexed {
             true -> |ir|::first_guard_for_machine(program, machine_idx),
@@ -2544,7 +2538,7 @@ machine proves_poly_le(
         limit: u64,
         active: @mutable ActivePolySet
     ) -> bool8
-        requires index <= limit && limit <= |flow|::MAX_ESTABLISHED_EMBEDS
+        requires index <= limit && limit <= workspace.established_embeds.length
         terminates by limit - index {
         transition index >= limit || block_local_slot >= workspace.dominators.length {
             true -> false,
@@ -2585,7 +2579,7 @@ machine proves_poly_le(
         remaining: u64,
         active: @mutable ActivePolySet
     ) -> bool8
-        requires eq_limit <= |ir|::MAX_EMBED_EQUATIONS && est_limit <= |flow|::MAX_ESTABLISHED_EMBEDS
+        requires eq_limit <= |ir|::MAX_EMBED_EQUATIONS && est_limit <= workspace.established_embeds.length
         terminates by remaining {
         transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> false,
@@ -2935,10 +2929,7 @@ machine proves_mod_zero(
         align_poly: ValPoly,
         active: @mutable ActivePolySet
     ) -> bool8 {
-        let lim: u64 = match workspace.established_embed_count <= |flow|::MAX_ESTABLISHED_EMBEDS {
-            true -> workspace.established_embed_count,
-            false -> |flow|::MAX_ESTABLISHED_EMBEDS
-        };
+        let lim: u64 = workspace.established_embeds.length;
         transition block_local_slot >= workspace.dominators.length {
             true -> false,
             false -> scan_est_mod(workspace, block_local_slot, val_poly, align_poly, 0u64, lim, active)
@@ -2954,7 +2945,7 @@ machine proves_mod_zero(
         limit: u64,
         active: @mutable ActivePolySet
     ) -> bool8
-        requires block_local_slot < workspace.dominators.length && index <= limit && limit <= |flow|::MAX_ESTABLISHED_EMBEDS
+        requires block_local_slot < workspace.dominators.length && index <= limit && limit <= workspace.established_embeds.length
         terminates by limit - index {
         transition index >= limit {
             true -> false,
@@ -4743,8 +4734,7 @@ public machine record_call_ensures(
             true -> {},
             false -> {
                 let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
-                match row.machine_id == callee_id && row.is_ensures && row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 && row.guard_kind == |ir|::EMBED_GUARD_NONE
-                        && workspace.established_embed_count < |flow|::MAX_ESTABLISHED_EMBEDS {
+                match row.machine_id == callee_id && row.is_ensures && row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 && row.guard_kind == |ir|::EMBED_GUARD_NONE {
                     true -> {
                         let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
                         let val_p: ValPoly = instantiate_atom(
@@ -4773,7 +4763,6 @@ public machine record_call_ensures(
                         );
                         match val_p.valid && align_p.valid && align_p.term_count == 1u8 && val_p.term_count >= 1u8 && (val_p.term_count as u64) < |ir|::MAX_EMBED_TERMS {
                             true -> {
-                                let dst_slot: u64 = workspace.established_embed_count;
                                 mutable est: |flow|::EstablishedEmbed = |flow|::EstablishedEmbed {
                                     block_slot: block_slot,
                                     relation: |ir|::EMBED_REL_MOD_ZERO,
@@ -4783,15 +4772,13 @@ public machine record_call_ensures(
                                 };
                                 est.terms[0] = align_p.terms[0];
                                 copy_mod_val_terms(@val_p, @mutable est, 0u64, val_p.term_count as u64);
-                                |flow|::set_established_embeds(workspace, dst_slot, est);
-                                workspace.established_embed_count = dst_slot + 1u64;
+                                |flow|::append_established_embed(workspace, est);
                             },
                             false -> {}
                         }
                     },
                     false ->
-                        match row.machine_id == callee_id && row.is_ensures && (row.relation == |ir|::EMBED_REL_EQ || row.relation == |ir|::EMBED_REL_LE)
-                                && workspace.established_embed_count < |flow|::MAX_ESTABLISHED_EMBEDS {
+                        match row.machine_id == callee_id && row.is_ensures && (row.relation == |ir|::EMBED_REL_EQ || row.relation == |ir|::EMBED_REL_LE) {
                             true -> {
                                 let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
                                 let poly: ValPoly = instantiate_equation(
@@ -4808,7 +4795,6 @@ public machine record_call_ensures(
                                 );
                                 match poly.valid && (poly.term_count as u64) <= |ir|::MAX_EMBED_TERMS {
                                     true -> {
-                                        let dst_slot: u64 = workspace.established_embed_count;
                                         mutable est: |flow|::EstablishedEmbed = |flow|::EstablishedEmbed {
                                             block_slot: block_slot,
                                             relation: row.relation,
@@ -4819,8 +4805,7 @@ public machine record_call_ensures(
                                             ..
                                         };
                                         copy_poly_terms(@poly, @mutable est, 0u64);
-                                        |flow|::set_established_embeds(workspace, dst_slot, est);
-                                        workspace.established_embed_count = dst_slot + 1u64;
+                                        |flow|::append_established_embed(workspace, est);
                                     },
                                     false -> {}
                                 }
@@ -4917,10 +4902,7 @@ public machine proves_machine_ensures(
         guard_field: u32,
         active: @mutable ActivePolySet
     ) {
-        let est_limit: u64 = match workspace.established_embed_count <= |flow|::MAX_ESTABLISHED_EMBEDS {
-            true -> workspace.established_embed_count,
-            false -> |flow|::MAX_ESTABLISHED_EMBEDS
-        };
+        let est_limit: u64 = workspace.established_embeds.length;
         scan_est(workspace, block_local_slot, return_val_id, guard_field, 0u64, est_limit, active);
 
         machine scan_est(
@@ -4932,7 +4914,7 @@ public machine proves_machine_ensures(
             limit: u64,
             active: @mutable ActivePolySet
         )
-            requires index <= limit && limit <= |flow|::MAX_ESTABLISHED_EMBEDS
+            requires index <= limit && limit <= workspace.established_embeds.length
             terminates by limit - index {
             transition index >= limit || block_local_slot >= workspace.dominators.length {
                 true -> {},
@@ -5638,7 +5620,7 @@ public machine proves_index_width_le_length(
     width: u64,
     receiver_local: u32
 ) -> bool8 {
-    transition receiver_local == 0u32 || width == 0u64 || (program.embed_equation_count == 0u64 && workspace.established_embed_count == 0u64) {
+    transition receiver_local == 0u32 || width == 0u64 || (program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64) {
         true -> false,
         false -> {
             let idx_poly: ValPoly = value_to_poly(program, facts, verdict, machine_idx, index_val, 5u64);
@@ -5668,7 +5650,7 @@ public machine proves_value_le(
     lhs_val: u32,
     rhs_val: u32
 ) -> bool8 {
-    transition program.embed_equation_count == 0u64 && workspace.established_embed_count == 0u64 {
+    transition program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 {
         true -> false,
         false -> {
             let lhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, lhs_val, 5u64);
@@ -5699,7 +5681,7 @@ public machine proves_u64_mul_fits(
     lhs_val: u32,
     rhs_val: u32
 ) -> bool8 {
-    transition program.embed_equation_count == 0u64 && workspace.established_embed_count == 0u64 {
+    transition program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 {
         true -> false,
         false -> {
             let lhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, lhs_val, 5u64);
@@ -5872,7 +5854,7 @@ public machine proves_result_field_identity(
     let goal_pos: u32 = goal.position;
     let src_pos: u32 = goal.source_position;
     transition goal.result_is_length || goal.parameter == 0u32 || return_val_id == 0u32 || goal_pos >= 4294967295u32 || src_pos >= 4294967295u32
-            || (program.embed_equation_count == 0u64 && workspace.established_embed_count == 0u64) {
+            || (program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64) {
         true -> false,
         false -> {
             let ret_atom: |ir|::EmbedAtom = |ir|::EmbedAtom {

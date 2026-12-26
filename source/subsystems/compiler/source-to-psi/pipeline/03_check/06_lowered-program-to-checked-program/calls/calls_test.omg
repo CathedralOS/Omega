@@ -1,5 +1,6 @@
 // Tests for Stage 06 nominal call correspondence, generic symbolic storage, and machine input association.
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use nominal_calls.omg as nc;
 use generic_storage.omg as gs;
 use machine_inputs.omg as mi;
@@ -8,6 +9,7 @@ use {stage06_arrivals_and_captured_contracts}/captured.omg as c_cap;
 
 public trait Stage06CallsTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -671,8 +673,108 @@ public machine test_wired_local_calls_entrypoints()
     expect(nom_bad.status == |nc|::NOMINAL_ERR_UNORDERED_MACHINES);
 }
 
+machine checked_domain_result(
+    domains: @[|entrypoints|::StructuralDomainSpec],
+    requirements: @[u64]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let boundary: |entrypoints|::BoundaryContractSpec = |entrypoints|::BoundaryContractSpec {
+        has_declaration: true,
+        execution_tag: |entrypoints|::BOUNDARY_EXEC_PROVIDER,
+        requires_checked_result: true,
+        ..
+    };
+    let result_spec: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec { structural_type: 200u64, qual_count: 1u64, .. };
+    let result_domains: [u64; 1] = [1u64];
+    let routes: [|c_cap|::EstablishmentRouteRow; 0] = [];
+    let cases: [|entrypoints|::StructuralCaseSpec; 0] = [];
+    let fields: [|entrypoints|::StructuralFieldSpec; 0] = [];
+    let segments: [|entrypoints|::PathSegmentRow; 0] = [];
+    let formals: [|entrypoints|::BoundaryFormalSpec; 0] = [];
+    let formal_domains: [u64; 0] = [];
+    let projections: [|entrypoints|::ProjectedQualificationRow; 0] = [];
+    |entrypoints|::provider_forwards_result_memberships(
+        @boundary,
+        @result_spec,
+        domains,
+        requirements,
+        @routes[..],
+        @cases[..],
+        @fields[..],
+        @segments[..],
+        @formals[..],
+        @formal_domains[..],
+        @result_domains[..],
+        @projections[..]
+    )
+}
+
+public machine test_checked_domain_closure_tracks_active_and_complete_requirements()
+    satisfies Stage06CallsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable domains: [|entrypoints|::StructuralDomainSpec; 18];
+    mutable requirements: [u64; 18] = [
+        2u64, 18u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
+    ];
+    initialize(@mutable domains[..], 0u64);
+    // The root reaches the final domain both directly and through the entire chain.
+    expect(checked_domain_result(@domains[..], @requirements[..]));
+    requirements[17u64] = 1u64;
+    expect(!checked_domain_result(@domains[..], @requirements[..]));
+    requirements[17u64] = 19u64;
+    expect(!checked_domain_result(@domains[..], @requirements[..]));
+    requirements[17u64] = 18u64;
+    expect(!checked_domain_result(@domains[..], @requirements[0..17]));
+    domains[17u64].carrier_type = 300u64;
+    expect(!checked_domain_result(@domains[..], @requirements[..]));
+    domains[17u64].carrier_type = 200u64;
+    domains[17u64].has_content_projection = true;
+    expect(!checked_domain_result(@domains[..], @requirements[..]));
+    domains[17u64].has_content_projection = false;
+    requirements[1u64] = 2u64;
+    expect(!checked_domain_result(@domains[..], @requirements[..]));
+    requirements[1u64] = 18u64;
+    domains[17u64].domain_id = 2u64;
+    expect(!checked_domain_result(@domains[..], @requirements[..]));
+
+    machine initialize(
+        domains: @mutable [|entrypoints|::StructuralDomainSpec],
+        slot: u64
+    )
+        requires slot <= domains.length
+        terminates by domains.length - slot {
+        transition slot < domains.length {
+            false -> {},
+            true -> {
+                domains[slot] = |entrypoints|::StructuralDomainSpec {
+                    domain_id: slot + 1u64,
+                    carrier_type: 200u64,
+                    complete_predicate_theory: true,
+                    has_truth_predicate: true,
+                    required_domain_start: match slot == 0u64 {
+                        true -> 0u64,
+                        false -> slot + 1u64
+                    },
+                    required_domain_count: match slot == 0u64 {
+                        true -> 2u64,
+                        false ->
+                            match slot + 1u64 < domains.length {
+                                true -> 1u64,
+                                false -> 0u64
+                            }
+                    },
+                    ..
+                };
+                initialize(domains, slot + 1u64)
+            }
+        }
+    }
+}
+
 public machine test_core_resident_and_pinned_field_mut_call_contracts()
     satisfies Stage06CallsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let domains: [|entrypoints|::StructuralDomainSpec; 3] = [
         |entrypoints|::StructuralDomainSpec {
@@ -879,6 +981,7 @@ public machine test_core_resident_and_pinned_field_mut_call_contracts()
 
 public machine test_core_each_and_provider_projected_qualification_contracts()
     satisfies Stage06CallsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let structural_types: [|entrypoints|::StructuralTypeSpec; 2] = [
         |entrypoints|::StructuralTypeSpec { type_id: 200u64, is_reference: false, referent_type: 0u64 },

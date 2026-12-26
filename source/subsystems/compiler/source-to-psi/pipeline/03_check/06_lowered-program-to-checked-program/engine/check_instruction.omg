@@ -4414,12 +4414,12 @@ machine check_instruction(
     inst_slot: u64,
     local_start: u32,
     local_count: u32,
+    current: @|check_workspace|::Dominators,
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
-    let s06_dom_block_local_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let inst_id: u32 = (inst_slot + 1u64) as u32;
     let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_slot);
     let op: u8 = inst.op;
@@ -4588,11 +4588,7 @@ machine check_instruction(
             let param_carrier: |cverdict|::Interval = match {
                 is_bool_param -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
                 is_float_param -> |scalar_facts|::float_carrier_interval(inst.type_id as u32),
-                is_untyped_int_param -> |cverdict|::Interval {
-                        known: true,
-                        minimum: -9223372036854775808i128,
-                        maximum: 18446744073709551615i128
-                    },
+                is_untyped_int_param -> |scalar_facts|::untyped_integer_range(),
                 _ -> carrier
             };
             match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != |lpir|::machines_at(
@@ -4816,7 +4812,7 @@ machine check_instruction(
                                                     ),
                                                 false -> {}
                                             };
-                                            match source.op == |lpir|::OP_LOAD_LOCAL || source.op == |lpir|::OP_PARAM {
+                                            match source.op == |lpir|::OP_LOAD_LOCAL || source.op == |lpir|::OP_PARAM || source.op == |lpir|::OP_FIELD_READ {
                                                 true ->
                                                     |value_transfer|::transfer_value(
                                                         program,
@@ -4933,8 +4929,8 @@ machine check_instruction(
                         facts,
                         verdict,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_dom_block_local_slot.positive,
-                        @s06_dom_block_local_slot.negative,
+                        @current.positive,
+                        @current.negative,
                         right,
                         |branch_bounds|::zero()
                     ).equal || |guards|::proves_arithmetic_relation(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count))))
@@ -4943,8 +4939,8 @@ machine check_instruction(
                         facts,
                         verdict,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_dom_block_local_slot.positive,
-                        @s06_dom_block_local_slot.negative,
+                        @current.positive,
+                        @current.negative,
                         inst.arg_b,
                         is_signed
                     ) || direct_nonzero_guard(
@@ -4957,7 +4953,7 @@ machine check_instruction(
                         inst.arg_b,
                         is_signed,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_dom_block_local_slot
+                        current
                     ) || phi_nonzero_by_edge(program, facts, verdict, machine_idx, inst.arg_b, is_signed, workspace) || match effective_width > 0u32
                             && effective_width <= 64u32 {
                         true -> {
@@ -5049,7 +5045,7 @@ machine check_instruction(
                         block_idx,
                         inst,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_dom_block_local_slot
+                        current
                     );
                     match |cverdict|::is_ok(verdict) && (inst.imm_u64 == 0u64 || (trapping && !covered)) && inst.arg_a > 0u32 && inst.arg_b > 0u32
                             && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
@@ -5064,7 +5060,7 @@ machine check_instruction(
                                 verdict,
                                 inst.arg_a,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot,
+                                current,
                                 |scalar_facts|::interval(verdict, lhs_slot, left.range)
                             );
                             let b: |cverdict|::Interval = tighten_interval_with_disj_upper(
@@ -5073,7 +5069,7 @@ machine check_instruction(
                                 verdict,
                                 inst.arg_b,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot,
+                                current,
                                 |scalar_facts|::interval(verdict, rhs_slot, right.range)
                             );
                             let relation: |branch_bounds|::Order = match op == |lpir|::OP_SUB {
@@ -5091,7 +5087,7 @@ machine check_instruction(
                                         right,
                                         workspace,
                                         |check_workspace|::branches_slice(workspace),
-                                        @s06_dom_block_local_slot,
+                                        current,
                                         @workspace.history
                                     );
                                     match base_ord.less && !is_signed && (|embed_equations|::proves_value_le(
@@ -5119,7 +5115,7 @@ machine check_instruction(
                                             inst.arg_a,
                                             inst.arg_b,
                                             |check_workspace|::branches_slice(workspace),
-                                            @s06_dom_block_local_slot
+                                            current
                                         ) || strict_lt_plus_one_le(
                                             program,
                                             facts,
@@ -5129,7 +5125,7 @@ machine check_instruction(
                                             inst.arg_a,
                                             inst.arg_b,
                                             |check_workspace|::branches_slice(workspace),
-                                            @s06_dom_block_local_slot
+                                            current
                                         ) || strict_lt_minus_one_ge(
                                             program,
                                             facts,
@@ -5139,7 +5135,7 @@ machine check_instruction(
                                             inst.arg_a,
                                             inst.arg_b,
                                             |check_workspace|::branches_slice(workspace),
-                                            @s06_dom_block_local_slot
+                                            current
                                         ) || guard_field_ge_param_unmodified(
                                             program,
                                             facts,
@@ -5176,8 +5172,8 @@ machine check_instruction(
                                         inst.type_id as u32,
                                         machine_idx,
                                         |check_workspace|::branches_slice(workspace),
-                                        @s06_dom_block_local_slot.positive,
-                                        @s06_dom_block_local_slot.negative,
+                                        @current.positive,
+                                        @current.negative,
                                         inst.arg_a,
                                         inst.arg_b,
                                         false,
@@ -5207,7 +5203,7 @@ machine check_instruction(
                                 machine_idx,
                                 inst,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || sub_gap_fits_sum(
                                 program,
                                 facts,
@@ -5216,7 +5212,7 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || sub_gap_fits_sum(
                                 program,
                                 facts,
@@ -5225,7 +5221,7 @@ machine check_instruction(
                                 inst.arg_b,
                                 inst.arg_a,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || (carrier.known && carrier.maximum >= 0i128 && carrier.maximum <= 18446744073709551615i128 && (exact_sub_gap_fits_sum(
                                 program,
                                 facts,
@@ -5235,7 +5231,7 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || exact_sub_gap_fits_sum(
                                 program,
                                 facts,
@@ -5245,7 +5241,7 @@ machine check_instruction(
                                 inst.arg_b,
                                 inst.arg_a,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ))) || transitive_sub_gap_fits_sum(
                                 program,
                                 facts,
@@ -5255,7 +5251,7 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || transitive_sub_gap_fits_sum(
                                 program,
                                 facts,
@@ -5265,7 +5261,7 @@ machine check_instruction(
                                 inst.arg_b,
                                 inst.arg_a,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || callee_sub_bound_fits_sum(
                                 program,
                                 facts,
@@ -5275,7 +5271,7 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || callee_sub_bound_fits_sum(
                                 program,
                                 facts,
@@ -5285,7 +5281,7 @@ machine check_instruction(
                                 inst.arg_b,
                                 inst.arg_a,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || (carrier.known && carrier.maximum >= 0i128 && carrier.maximum <= 18446744073709551615i128 && (sub_upper_fits_sum(
                                 program,
                                 facts,
@@ -5295,7 +5291,7 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || sub_upper_fits_sum(
                                 program,
                                 facts,
@@ -5305,7 +5301,7 @@ machine check_instruction(
                                 inst.arg_b,
                                 inst.arg_a,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ))) || (inst.type_id == |lowered_types|::TYPE_U64 && (param_field_diff_fits_sum(
                                 program,
                                 facts,
@@ -5314,7 +5310,7 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || param_field_diff_fits_sum(
                                 program,
                                 facts,
@@ -5323,7 +5319,7 @@ machine check_instruction(
                                 inst.arg_b,
                                 inst.arg_a,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ))) || (inst.type_id == |lowered_types|::TYPE_U64 && (|collection_bounds|::window_sum(program, machine_idx, left, b)
                                 || |collection_bounds|::window_sum(program, machine_idx, right, a) || window_field_sum_ok(
                                 program,
@@ -5338,7 +5334,7 @@ machine check_instruction(
                                 inst,
                                 |record_index|::Use::Addition,
                                 |check_workspace|::branches_slice(workspace),
-                                @s06_dom_block_local_slot
+                                current
                             ) || branch_diff.proved);
                             let base_result: |cverdict|::Interval = match sum {
                                 true -> {
@@ -5406,7 +5402,7 @@ machine check_instruction(
                                         machine_idx,
                                         inst,
                                         |check_workspace|::branches_slice(workspace),
-                                        @s06_dom_block_local_slot
+                                        current
                                     ),
                                 false -> |record_index|::LinearSumUpper { .. }
                             };
@@ -5428,7 +5424,7 @@ machine check_instruction(
                                         @workspace.history,
                                         inst,
                                         |check_workspace|::branches_slice(workspace),
-                                        @s06_dom_block_local_slot,
+                                        current,
                                         pre_sub
                                     ),
                                 false -> pre_sub
@@ -5508,7 +5504,7 @@ machine check_instruction(
                                             inst.arg_a,
                                             inst.arg_b,
                                             |check_workspace|::branches_slice(workspace),
-                                            @s06_dom_block_local_slot
+                                            current
                                         )) || (!is_signed && bit_width == 128u32 && inst.imm_u64 == 0u64 && u128_exact_fits(program, verdict, inst, a, b))
                                             || embed_u64_mul_ok || disj_u64_add_ok {
                                         true -> {
@@ -5557,8 +5553,8 @@ machine check_instruction(
                                                 facts,
                                                 verdict,
                                                 |check_workspace|::branches_slice(workspace),
-                                                @s06_dom_block_local_slot.positive,
-                                                @s06_dom_block_local_slot.negative,
+                                                @current.positive,
+                                                @current.negative,
                                                 left,
                                                 right
                                             )
@@ -5736,8 +5732,8 @@ machine check_instruction(
                                             verdict,
                                             machine_idx,
                                             |check_workspace|::branches_slice(workspace),
-                                            @s06_dom_block_local_slot.positive,
-                                            @s06_dom_block_local_slot.negative,
+                                            @current.positive,
+                                            @current.negative,
                                             inst.arg_b,
                                             bit_width as u64
                                         ) {
@@ -5757,13 +5753,13 @@ machine check_instruction(
                                                         inst.arg_b,
                                                         bit_width as u64,
                                                         |check_workspace|::branches_slice(workspace),
-                                                        @s06_dom_block_local_slot
+                                                        current
                                                     ),
                                                 false -> |cverdict|::Interval { .. }
                                             };
                                             match {
                                                 cast_sub.known -> cast_sub,
-                                                !|integer_bounds|::within_extent(raw_count, bit_width as u64) && bit_width > 0u32 && (shift_sub_from_width_ok(program, facts, verdict, inst.arg_b, bit_width as u64, |check_workspace|::branches_slice(workspace), @s06_dom_block_local_slot) || phi_shift_below_width(program, facts, verdict, machine_idx, inst.arg_b, bit_width as u64, workspace)) ->
+                                                !|integer_bounds|::within_extent(raw_count, bit_width as u64) && bit_width > 0u32 && (shift_sub_from_width_ok(program, facts, verdict, inst.arg_b, bit_width as u64, |check_workspace|::branches_slice(workspace), current) || phi_shift_below_width(program, facts, verdict, machine_idx, inst.arg_b, bit_width as u64, workspace)) ->
                                                     |cverdict|::Interval {
                                                         known: true,
                                                         minimum: 0i128,
@@ -6200,8 +6196,8 @@ machine check_instruction(
                         extent,
                         @workspace.history,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_dom_block_local_slot.positive,
-                        @s06_dom_block_local_slot.negative
+                        @current.positive,
+                        @current.negative
                     );
                     match length.known {
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, inst.arg_b),
@@ -6304,8 +6300,8 @@ machine check_instruction(
                         program,
                         facts,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_dom_block_local_slot.positive,
-                        @s06_dom_block_local_slot.negative,
+                        @current.positive,
+                        @current.negative,
                         inst,
                         |projection_bounds|::unchanged_subject(program, @workspace.history, inst.arg_a)
                     );
@@ -6428,13 +6424,12 @@ machine check_instruction(
             |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, true, workspace, verdict);
             |ssa|::check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             |borrow_checks|::check_projected_write(program, inst, machine_idx, block_idx, inst_id, workspace, verdict);
-            let dom_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
             |field_restoration|::write(
                 block_idx,
                 program,
                 facts,
                 |dyn|::as_slice::<|branch_bounds|::Branch>(@workspace.branches),
-                @dom_slot,
+                current,
                 inst,
                 inst_id,
                 @mutable workspace.pending_fields,
@@ -7243,7 +7238,7 @@ machine check_instruction(
                                                     machine_idx,
                                                     |lpir|::CRASH_TRAP,
                                                     |check_workspace|::branches_slice(workspace),
-                                                    @s06_dom_block_local_slot.positive,
+                                                    @current.positive,
                                                     program.crash_route_count
                                                 ) && !|crash_conditions|::covered_call(
                                                     program,
@@ -7274,7 +7269,7 @@ machine check_instruction(
                                                             machine_idx,
                                                             |lpir|::CRASH_ABORT,
                                                             |check_workspace|::branches_slice(workspace),
-                                                            @s06_dom_block_local_slot.positive,
+                                                            @current.positive,
                                                             program.crash_route_count
                                                         ) && !|crash_conditions|::covered_call(
                                                             program,
@@ -7341,7 +7336,7 @@ machine check_instruction(
                         |check_workspace|::branches_slice(workspace),
                         |check_workspace|::state_ranges_slice(states),
                         states.local_base,
-                        @s06_dom_block_local_slot.negative,
+                        @current.negative,
                         machine_idx,
                         inst_id,
                         prior,
@@ -7395,8 +7390,8 @@ machine check_instruction(
                         inst_id,
                         |projection_bounds|::Observation::Value,
                         |check_workspace|::branches_slice(workspace),
-                        @s06_dom_block_local_slot.positive,
-                        @s06_dom_block_local_slot.negative,
+                        @current.positive,
+                        @current.negative,
                         |cverdict|::value_range_at(verdict, inst_slot)
                     );
                     |cverdict|::set_value_range_slot(verdict, inst_slot, proj_iv);
