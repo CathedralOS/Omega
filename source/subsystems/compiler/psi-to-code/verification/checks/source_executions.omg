@@ -136,7 +136,6 @@ machine replay(
     transition {
         derived.length != published.length -> false,
         entry_index == derived.length -> true,
-        entry_index >= published.length -> false,
         _ -> {
             let row: |imports|::AdmittedMechanismRow = derived[entry_index];
             let index: u64 = row.selected_row_idx;

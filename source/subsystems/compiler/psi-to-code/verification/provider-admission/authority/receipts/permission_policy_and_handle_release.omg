@@ -1544,56 +1544,247 @@ machine find_value_def(
     }
 }
 
-machine proves_bit_clear_in_ops(
+machine proves_bit_clear_step(
     ops: @[CfgHandleOp],
     bits_clear: @[u64],
-    value_id: u64,
     bit_mask: u64,
-    depth: u8
+    stack_val: @mutable [u64],
+    stack_depth: @mutable [u8],
+    stack_is_or: @mutable [bool8],
+    sp: u64,
+    value_id: u64,
+    depth: u8,
+    returning: bool8,
+    ret_val: bool8,
+    remaining: u64
 ) -> bool8
-    requires depth <= 9u8
-    terminates by 9u8 - depth {
-    transition depth > 8u8 || value_id >= MAX_HANDLE_VALUE_SLOTS || value_id >= bits_clear.length {
+    requires stack_val.length == 10u64 && stack_depth.length == 10u64 && stack_is_or.length == 10u64 && sp <= 10u64 && depth <= 9u8
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> false,
         false -> {
-            transition (bits_clear[value_id] & bit_mask) == bit_mask {
-                true -> true,
-                false -> {
-                    let def_index: u64 = find_value_def(ops, value_id, 0u64);
-                    transition def_index < ops.length {
-                        false -> false,
-                        true -> {
-                            let def_op: CfgHandleOp = ops[def_index];
+            transition returning {
+                true -> {
+                    transition sp == 0u64 {
+                        true -> ret_val,
+                        false -> {
+                            let top: u64 = sp - 1u64;
+                            let next_val: u64 = stack_val[top];
+                            let next_depth: u8 = stack_depth[top];
+                            let is_or: bool8 = stack_is_or[top];
                             transition {
-                                def_op.kind == CFG_OP_CONST_INT -> {
-                                    transition def_op.const_is_signed {
+                                is_or && ret_val ->
+                                    proves_bit_clear_step(
+                                        ops,
+                                        bits_clear,
+                                        bit_mask,
+                                        stack_val,
+                                        stack_depth,
+                                        stack_is_or,
+                                        top,
+                                        0u64,
+                                        0u8,
+                                        true,
+                                        true,
+                                        remaining - 1u64
+                                    ),
+                                !is_or && !ret_val ->
+                                    proves_bit_clear_step(
+                                        ops,
+                                        bits_clear,
+                                        bit_mask,
+                                        stack_val,
+                                        stack_depth,
+                                        stack_is_or,
+                                        top,
+                                        0u64,
+                                        0u8,
+                                        true,
+                                        false,
+                                        remaining - 1u64
+                                    ),
+                                next_depth <= 9u8 ->
+                                    proves_bit_clear_step(
+                                        ops,
+                                        bits_clear,
+                                        bit_mask,
+                                        stack_val,
+                                        stack_depth,
+                                        stack_is_or,
+                                        top,
+                                        next_val,
+                                        next_depth,
+                                        false,
+                                        false,
+                                        remaining - 1u64
+                                    ),
+                                _ ->
+                                    proves_bit_clear_step(
+                                        ops,
+                                        bits_clear,
+                                        bit_mask,
+                                        stack_val,
+                                        stack_depth,
+                                        stack_is_or,
+                                        top,
+                                        0u64,
+                                        0u8,
+                                        true,
+                                        false,
+                                        remaining - 1u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition depth > 8u8 || value_id >= MAX_HANDLE_VALUE_SLOTS || value_id >= bits_clear.length {
+                        true ->
+                            proves_bit_clear_step(ops, bits_clear, bit_mask, stack_val, stack_depth, stack_is_or, sp, 0u64, 0u8, true, false, remaining - 1u64),
+                        false -> {
+                            transition (bits_clear[value_id] & bit_mask) == bit_mask {
+                                true ->
+                                    proves_bit_clear_step(
+                                        ops,
+                                        bits_clear,
+                                        bit_mask,
+                                        stack_val,
+                                        stack_depth,
+                                        stack_is_or,
+                                        sp,
+                                        0u64,
+                                        0u8,
+                                        true,
+                                        true,
+                                        remaining - 1u64
+                                    ),
+                                false -> {
+                                    let def_index: u64 = find_value_def(ops, value_id, 0u64);
+                                    transition def_index < ops.length {
+                                        false ->
+                                            proves_bit_clear_step(
+                                                ops,
+                                                bits_clear,
+                                                bit_mask,
+                                                stack_val,
+                                                stack_depth,
+                                                stack_is_or,
+                                                sp,
+                                                0u64,
+                                                0u8,
+                                                true,
+                                                false,
+                                                remaining - 1u64
+                                            ),
                                         true -> {
-                                            transition def_op.const_i64 >= 0i64 {
-                                                true -> ((def_op.const_i64 as u64) & bit_mask) == 0u64,
-                                                false -> false
+                                            let def_op: CfgHandleOp = ops[def_index];
+                                            transition {
+                                                def_op.kind == CFG_OP_CONST_INT -> {
+                                                    let const_ok: bool8 = match def_op.const_is_signed {
+                                                        true ->
+                                                            match def_op.const_i64 >= 0i64 {
+                                                                true -> ((def_op.const_i64 as u64) & bit_mask) == 0u64,
+                                                                false -> false
+                                                            },
+                                                        false -> (def_op.const_u64 & bit_mask) == 0u64
+                                                    };
+                                                    proves_bit_clear_step(
+                                                        ops,
+                                                        bits_clear,
+                                                        bit_mask,
+                                                        stack_val,
+                                                        stack_depth,
+                                                        stack_is_or,
+                                                        sp,
+                                                        0u64,
+                                                        0u8,
+                                                        true,
+                                                        const_ok,
+                                                        remaining - 1u64
+                                                    )
+                                                },
+                                                def_op.kind == CFG_OP_BIT_AND -> {
+                                                    transition sp < 10u64 {
+                                                        false -> false,
+                                                        true -> {
+                                                            stack_val[sp] = def_op.right_id;
+                                                            stack_depth[sp] = depth + 1u8;
+                                                            stack_is_or[sp] = true;
+                                                            proves_bit_clear_step(
+                                                                ops,
+                                                                bits_clear,
+                                                                bit_mask,
+                                                                stack_val,
+                                                                stack_depth,
+                                                                stack_is_or,
+                                                                sp + 1u64,
+                                                                def_op.left_id,
+                                                                depth + 1u8,
+                                                                false,
+                                                                false,
+                                                                remaining - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                def_op.kind == CFG_OP_BIT_OR -> {
+                                                    transition sp < 10u64 {
+                                                        false -> false,
+                                                        true -> {
+                                                            stack_val[sp] = def_op.right_id;
+                                                            stack_depth[sp] = depth + 1u8;
+                                                            stack_is_or[sp] = false;
+                                                            proves_bit_clear_step(
+                                                                ops,
+                                                                bits_clear,
+                                                                bit_mask,
+                                                                stack_val,
+                                                                stack_depth,
+                                                                stack_is_or,
+                                                                sp + 1u64,
+                                                                def_op.left_id,
+                                                                depth + 1u8,
+                                                                false,
+                                                                false,
+                                                                remaining - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                def_op.kind == CFG_OP_VIEW ->
+                                                    proves_bit_clear_step(
+                                                        ops,
+                                                        bits_clear,
+                                                        bit_mask,
+                                                        stack_val,
+                                                        stack_depth,
+                                                        stack_is_or,
+                                                        sp,
+                                                        def_op.left_id,
+                                                        depth + 1u8,
+                                                        false,
+                                                        false,
+                                                        remaining - 1u64
+                                                    ),
+                                                _ ->
+                                                    proves_bit_clear_step(
+                                                        ops,
+                                                        bits_clear,
+                                                        bit_mask,
+                                                        stack_val,
+                                                        stack_depth,
+                                                        stack_is_or,
+                                                        sp,
+                                                        0u64,
+                                                        0u8,
+                                                        true,
+                                                        false,
+                                                        remaining - 1u64
+                                                    )
                                             }
-                                        },
-                                        false -> (def_op.const_u64 & bit_mask) == 0u64
+                                        }
                                     }
-                                },
-                                def_op.kind == CFG_OP_BIT_AND ->
-                                    proves_bit_clear_in_ops(ops, bits_clear, def_op.left_id, bit_mask, depth + 1u8) || proves_bit_clear_in_ops(
-                                        ops,
-                                        bits_clear,
-                                        def_op.right_id,
-                                        bit_mask,
-                                        depth + 1u8
-                                    ),
-                                def_op.kind == CFG_OP_BIT_OR ->
-                                    proves_bit_clear_in_ops(ops, bits_clear, def_op.left_id, bit_mask, depth + 1u8) && proves_bit_clear_in_ops(
-                                        ops,
-                                        bits_clear,
-                                        def_op.right_id,
-                                        bit_mask,
-                                        depth + 1u8
-                                    ),
-                                def_op.kind == CFG_OP_VIEW -> proves_bit_clear_in_ops(ops, bits_clear, def_op.left_id, bit_mask, depth + 1u8),
-                                _ -> false
+                                }
                             }
                         }
                     }
@@ -1601,6 +1792,33 @@ machine proves_bit_clear_in_ops(
             }
         }
     }
+}
+
+machine proves_bit_clear_in_ops(
+    ops: @[CfgHandleOp],
+    bits_clear: @[u64],
+    value_id: u64,
+    bit_mask: u64,
+    depth: u8
+) -> bool8
+    requires depth <= 9u8 {
+    mutable stack_val: [u64; 10];
+    mutable stack_depth: [u8; 10];
+    mutable stack_is_or: [bool8; 10];
+    proves_bit_clear_step(
+        ops,
+        bits_clear,
+        bit_mask,
+        @mutable stack_val[..],
+        @mutable stack_depth[..],
+        @mutable stack_is_or[..],
+        0u64,
+        value_id,
+        depth,
+        false,
+        false,
+        2048u64
+    )
 }
 
 machine record_and_zero_fact_into(
@@ -3453,40 +3671,30 @@ public machine verify_cfg_file_handle_releases(
                                                                             wl,
                                                                             tail
                                                                         );
-                                                                        transition head + 1u64 <= next_tail {
-                                                                            true ->
-                                                                                run_worklist(
-                                                                                    all_blocks,
-                                                                                    all_ops,
-                                                                                    val_count,
-                                                                                    target_boundary,
-                                                                                    meta,
-                                                                                    acq_count,
-                                                                                    visited,
-                                                                                    handles_slab,
-                                                                                    bits_slab,
-                                                                                    bools_slab,
-                                                                                    wl,
-                                                                                    head + 1u64,
-                                                                                    next_tail,
-                                                                                    steps + 1u64,
-                                                                                    max_steps,
-                                                                                    rel_seen,
-                                                                                    ch,
-                                                                                    cb,
-                                                                                    cf,
-                                                                                    eh,
-                                                                                    eb,
-                                                                                    ef
-                                                                                ),
-                                                                            false ->
-                                                                                verify_cfg_file_handle_releases_error(
-                                                                                    HVER_ERR_STEP_LIMIT,
-                                                                                    acq_count,
-                                                                                    block_index,
-                                                                                    0u64
-                                                                                )
-                                                                        }
+                                                                        run_worklist(
+                                                                            all_blocks,
+                                                                            all_ops,
+                                                                            val_count,
+                                                                            target_boundary,
+                                                                            meta,
+                                                                            acq_count,
+                                                                            visited,
+                                                                            handles_slab,
+                                                                            bits_slab,
+                                                                            bools_slab,
+                                                                            wl,
+                                                                            head + 1u64,
+                                                                            next_tail,
+                                                                            steps + 1u64,
+                                                                            max_steps,
+                                                                            rel_seen,
+                                                                            ch,
+                                                                            cb,
+                                                                            cf,
+                                                                            eh,
+                                                                            eb,
+                                                                            ef
+                                                                        )
                                                                     },
                                                                     block.term_kind == CFG_TERM_COND -> {
                                                                         copy_handles(@ch[..], eh, acq_count, 0u64);
@@ -3549,40 +3757,30 @@ public machine verify_cfg_file_handle_releases(
                                                                             wl,
                                                                             tail_after_true
                                                                         );
-                                                                        transition head + 1u64 <= next_tail {
-                                                                            true ->
-                                                                                run_worklist(
-                                                                                    all_blocks,
-                                                                                    all_ops,
-                                                                                    val_count,
-                                                                                    target_boundary,
-                                                                                    meta,
-                                                                                    acq_count,
-                                                                                    visited,
-                                                                                    handles_slab,
-                                                                                    bits_slab,
-                                                                                    bools_slab,
-                                                                                    wl,
-                                                                                    head + 1u64,
-                                                                                    next_tail,
-                                                                                    steps + 1u64,
-                                                                                    max_steps,
-                                                                                    rel_seen,
-                                                                                    ch,
-                                                                                    cb,
-                                                                                    cf,
-                                                                                    eh,
-                                                                                    eb,
-                                                                                    ef
-                                                                                ),
-                                                                            false ->
-                                                                                verify_cfg_file_handle_releases_error(
-                                                                                    HVER_ERR_STEP_LIMIT,
-                                                                                    acq_count,
-                                                                                    block_index,
-                                                                                    0u64
-                                                                                )
-                                                                        }
+                                                                        run_worklist(
+                                                                            all_blocks,
+                                                                            all_ops,
+                                                                            val_count,
+                                                                            target_boundary,
+                                                                            meta,
+                                                                            acq_count,
+                                                                            visited,
+                                                                            handles_slab,
+                                                                            bits_slab,
+                                                                            bools_slab,
+                                                                            wl,
+                                                                            head + 1u64,
+                                                                            next_tail,
+                                                                            steps + 1u64,
+                                                                            max_steps,
+                                                                            rel_seen,
+                                                                            ch,
+                                                                            cb,
+                                                                            cf,
+                                                                            eh,
+                                                                            eb,
+                                                                            ef
+                                                                        )
                                                                     },
                                                                     block.term_kind == CFG_TERM_STRUCTURAL_CASE -> {
                                                                         copy_handles(@ch[..], eh, acq_count, 0u64);

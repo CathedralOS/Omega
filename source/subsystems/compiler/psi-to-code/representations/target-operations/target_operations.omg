@@ -26,7 +26,6 @@ use {target_vocabulary}/calling/fixed_activation.omg as fa;
 use {target_vocabulary}/identity/identity_codec.omg as idc;
 use {target_vocabulary}/operations.omg as tvops;
 use {target_vocabulary}/facts/provenance.omg as prov;
-use {target_vocabulary}/publication.omg as pubf;
 use {target_vocabulary}/identity/structural_identity.omg as sid;
 use {target_vocabulary}/values.omg as vals;
 use {wire}/hashes/digest_encoder.omg as de;

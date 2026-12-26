@@ -84,10 +84,7 @@ public machine diagnose_function_loop_feature_probes(
             let rpo_len: u64 = compute_rpo(blocks, block_count, succ_targets, succ_target_count, entry_idx, visited, dfs_block, dfs_next, rpo);
             fill_order_of(@rpo[..], rpo_len, order_of, block_count, 0u64);
             idom[entry_idx] = entry_idx;
-            let dom_iters: u64 = match block_count == 0u64 {
-                true -> 0u64,
-                false -> block_count +| 1u64
-            };
+            let dom_iters: u64 = block_count +| 1u64;
             compute_idom_fixpoint(blocks, block_count, succ_targets, succ_target_count, @rpo[..], rpo_len, @order_of[..], idom, dom_iters);
             process_back_edges(
                 blocks,

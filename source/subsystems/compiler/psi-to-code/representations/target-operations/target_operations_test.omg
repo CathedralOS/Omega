@@ -13,7 +13,6 @@ use {target_vocabulary}/identity/calling_and_foreign_identity.omg as cfid;
 use {target_vocabulary}/identity/identity_codec.omg as idc;
 use {target_vocabulary}/operations.omg as tvops;
 use {target_vocabulary}/facts/provenance.omg as prov;
-use {target_vocabulary}/publication.omg as pubf;
 use {target_vocabulary}/values.omg as vals;
 use model/control_flow.omg as cf;
 use model/operations.omg as toops;

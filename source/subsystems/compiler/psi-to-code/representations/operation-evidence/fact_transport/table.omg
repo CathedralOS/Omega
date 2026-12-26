@@ -1175,26 +1175,22 @@ public machine merge_carrier_origin_batches(
                     subject_cnt,
                     proof_cnt
                 );
-                match next_end > cursor && next_end <= total && total - next_end < total - cursor {
-                    true ->
-                        group_loop(
-                            batches,
-                            total,
-                            next_end,
-                            raw_subjs,
-                            raw_prfs,
-                            entries_dst,
-                            subjects_dst,
-                            proofs_dst,
-                            scratch_subjs,
-                            scratch_prfs,
-                            ok_flag,
-                            entry_cnt,
-                            subject_cnt,
-                            proof_cnt
-                        ),
-                    false -> {}
-                }
+                group_loop(
+                    batches,
+                    total,
+                    next_end,
+                    raw_subjs,
+                    raw_prfs,
+                    entries_dst,
+                    subjects_dst,
+                    proofs_dst,
+                    scratch_subjs,
+                    scratch_prfs,
+                    ok_flag,
+                    entry_cnt,
+                    subject_cnt,
+                    proof_cnt
+                )
             },
             false -> {}
         }

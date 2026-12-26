@@ -1056,11 +1056,7 @@ public machine dom_solve_slices(
                     },
                     false -> pending
                 };
-                let clamped_pending: u64 = match next_pending <= count {
-                    true -> next_pending,
-                    false -> count
-                };
-                sweep_multi_word_u32(count, wc, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, next_row, rows, ord_i + 1u64, clamped_pending)
+                sweep_multi_word_u32(count, wc, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, next_row, rows, ord_i + 1u64, next_pending)
             },
             false -> pending
         }

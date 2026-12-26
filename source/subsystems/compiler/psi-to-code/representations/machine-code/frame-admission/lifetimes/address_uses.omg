@@ -534,15 +534,32 @@ machine csr_enqueue_successors(
                                     }
                                 },
                             false ->
-                                match next_block < visited.length {
-                                    false -> CsrEnqueueOutcome {
-                                            status: CSR_ADDR_CAPACITY,
-                                            pending_count: pending_count,
-                                            inline_visited: inline_visited
-                                        },
+                                match visited[next_block] != 0u8 {
                                     true ->
-                                        match visited[next_block] != 0u8 {
-                                            true ->
+                                        enqueue_loop(
+                                            edges,
+                                            edge_start,
+                                            edge_count,
+                                            index + 1u64,
+                                            block_count,
+                                            pointer_vreg,
+                                            use_inline_visited,
+                                            inline_visited,
+                                            visited,
+                                            pending,
+                                            pending_count
+                                        ),
+                                    false ->
+                                        match pending_count < pending.length {
+                                            false ->
+                                                CsrEnqueueOutcome {
+                                                    status: CSR_ADDR_CAPACITY,
+                                                    pending_count: pending_count,
+                                                    inline_visited: inline_visited
+                                                },
+                                            true -> {
+                                                visited[next_block] = 1u8;
+                                                pending[pending_count] = next_block;
                                                 enqueue_loop(
                                                     edges,
                                                     edge_start,
@@ -554,34 +571,9 @@ machine csr_enqueue_successors(
                                                     inline_visited,
                                                     visited,
                                                     pending,
-                                                    pending_count
-                                                ),
-                                            false ->
-                                                match pending_count < pending.length {
-                                                    false ->
-                                                        CsrEnqueueOutcome {
-                                                            status: CSR_ADDR_CAPACITY,
-                                                            pending_count: pending_count,
-                                                            inline_visited: inline_visited
-                                                        },
-                                                    true -> {
-                                                        visited[next_block] = 1u8;
-                                                        pending[pending_count] = next_block;
-                                                        enqueue_loop(
-                                                            edges,
-                                                            edge_start,
-                                                            edge_count,
-                                                            index + 1u64,
-                                                            block_count,
-                                                            pointer_vreg,
-                                                            use_inline_visited,
-                                                            inline_visited,
-                                                            visited,
-                                                            pending,
-                                                            pending_count + 1u64
-                                                        )
-                                                    }
-                                                }
+                                                    pending_count + 1u64
+                                                )
+                                            }
                                         }
                                 }
                         }
