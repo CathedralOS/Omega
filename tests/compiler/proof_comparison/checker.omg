@@ -1,0 +1,143 @@
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as pipeline;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {xtask_samples}/foundation/byte_text.omg as text;
+use {xtask_samples}/foundation/page_arena.omg as arena;
+use {xtask_samples}/foundation/process_runner.omg as runner;
+use {omega}/language/core/process/program_launch.omg as launch;
+use {system}/time/time_host.omg;
+
+// Only a completed Stage 06 verdict is comparable. Earlier phases, unsupported
+// checks and process failures must never be credited as matching rejections.
+public data Outcome [copy] {
+    case Accepted;
+    case Refused(kind: u8);
+    case Parse;
+    case Resolve;
+    case Type;
+    case Prepare;
+    case Lower;
+    case Unsupported;
+    case UnknownDiagnostic;
+    case Timeout;
+    case Failed;
+}
+
+public machine check_omega(
+    source: @[u8]
+) -> Outcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> Outcome::Failed,
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, @mutable workspace);
+            let outcome: Outcome = match result {
+                |pipeline|::ParseThroughCheckResult::Complete -> Outcome::Accepted,
+                |pipeline|::ParseThroughCheckResult::ParseFailed { .. } -> Outcome::Parse,
+                |pipeline|::ParseThroughCheckResult::ResolveRefused { .. } -> Outcome::Resolve,
+                |pipeline|::ParseThroughCheckResult::TypeRefused { .. } -> Outcome::Type,
+                |pipeline|::ParseThroughCheckResult::PrepareRefused { .. } -> Outcome::Prepare,
+                |pipeline|::ParseThroughCheckResult::LowerRefused { .. } -> Outcome::Lower,
+                |pipeline|::ParseThroughCheckResult::CheckRefused { refusal } ->
+                    match refusal.kind == |verdict|::CHECK_REFUSAL_CAPACITY || refusal.kind == |verdict|::CHECK_REFUSAL_NONE {
+                        true -> Outcome::Failed,
+                        false -> Outcome::Refused { kind: refusal.kind }
+                    }
+            };
+            |pipeline|::stage06_workspace_release(move workspace);
+            outcome
+        }
+    }
+}
+
+// Compare only the first error. Omega stops at its first failed obligation.
+machine first_error(
+    report: @[u8],
+    offset: u64
+) -> Outcome
+    requires offset <= report.length
+    terminates by report.length - offset {
+    transition offset < report.length {
+        false -> Outcome::UnknownDiagnostic,
+        true -> {
+            let boundary: |text|::LineBoundary = |text|::line_boundary(report, offset);
+            let raw: @[u8] = @report[offset..boundary.end];
+            let span: |text|::ByteSpan = |text|::trim_ascii_span(raw);
+            let line: @[u8] = @raw[span.start..span.end];
+            transition {
+                |text|::starts_with(line, "error: cannot prove requires contract for call ") -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_PRECONDITION },
+                |text|::starts_with(line, "error: cannot prove ensures contract for exit ") -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_POSTCONDITION },
+                |text|::starts_with(line, "error: cannot prove requires clause ") -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION },
+                |text|::starts_with(line, "error: exact arithmetic in machine ") && |text|::contains_bytes(line, " may overflow ") ->
+                    Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW },
+                (|text|::starts_with(line, "error: cannot prove operation safety in machine ") || |text|::starts_with(line, "error: cannot prove storage index bounds in machine ")) && |text|::contains_bytes(line, "cannot prove index is within length") ->
+                    Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS },
+                |text|::starts_with(line, "error:") -> Outcome::UnknownDiagnostic,
+                _ -> first_error(report, boundary.next)
+            }
+        }
+    }
+}
+
+machine classify(
+    capture: @|runner|::CommandCapture
+) -> Outcome {
+    transition capture {
+        |runner|::CommandCapture::Failed { .. } -> Outcome::Failed,
+        |runner|::CommandCapture::Completed { result } ->
+            match {
+                result.timed_out -> Outcome::Timeout,
+                !result.exited || result.signaled -> Outcome::Failed,
+                result.exit_code == 0u32 -> Outcome::Accepted,
+                result.exit_code == 1u32 -> first_error(|runner|::completed_capture_stderr_slice(result), 0u64),
+                result.exit_code == 2u32 -> Outcome::Unsupported,
+                _ -> Outcome::Failed
+            }
+    }
+}
+
+public machine check_rust(
+    executable: @[u8],
+    path: @[u8],
+    environment: @|arena|::TextList
+) -> Outcome
+    blocks?
+    terminates?
+    reaches |launch|::ProgramLaunch + |vm|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |arena|::text_list_open() {
+        |arena|::TextListOpenOutcome::Failed -> Outcome::Failed,
+        |arena|::TextListOpenOutcome::Ready { list } ->
+            match |arena|::text_list_push(move list, "--check") {
+                |arena|::TextListOutcome::Failed { list as failed } -> {
+                    |arena|::text_list_close(move failed);
+                    Outcome::Failed
+                },
+                |arena|::TextListOutcome::Ready { list as flags } ->
+                    match |arena|::text_list_push(move flags, path) {
+                        |arena|::TextListOutcome::Failed { list as failed } -> {
+                            |arena|::text_list_close(move failed);
+                            Outcome::Failed
+                        },
+                        |arena|::TextListOutcome::Ready { list as arguments } -> {
+                            let capture: |runner|::CommandCapture = blocks? |runner|::run_command_captured(
+                                executable,
+                                @arguments,
+                                ".",
+                                environment,
+                                "",
+                                30000u64,
+                                0u32
+                            );
+                            let result: Outcome = classify(@capture);
+                            |runner|::command_capture_close(move capture);
+                            |arena|::text_list_close(move arguments);
+                            result
+                        }
+                    }
+            }
+    }
+}
