@@ -43,51 +43,103 @@ pub struct CfgBlock<Op> {
     pub terminator: CfgTerminator<Op>,
 }
 
-/// Structured WebAssembly control tree emitted from a `CfgBlock` graph.
-#[derive(Debug, Clone)]
-pub enum StructuredNode<Op> {
-    Seq(Vec<StructuredNode<Op>>),
+/// Contiguous half-open slice range `[start .. start + len]` into a flat pool on [`StructuredFunctionCfg`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SliceRange {
+    pub start: u32,
+    pub len: u32,
+}
+
+impl SliceRange {
+    pub const EMPTY: Self = Self { start: 0, len: 0 };
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    fn slice<T>(self, pool: &[T]) -> &[T] {
+        let start = self.start as usize;
+        &pool[start..start + self.len as usize]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwitchCase {
+    pub key: i64,
+    pub dst_locals: SliceRange,
+    pub src_locals: SliceRange,
+    pub target: CfgLabelId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DispatchEdge {
+    pub target: CfgBlockId,
+    pub arg_locals: SliceRange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DispatchTerminator {
+    Goto(DispatchEdge),
+    Branch {
+        cond_ops: SliceRange,
+        then_edge: DispatchEdge,
+        else_edge: DispatchEdge,
+    },
+    Switch {
+        scrutinee_ops: SliceRange,
+        cases: SliceRange,
+        default_edge: DispatchEdge,
+    },
+    Terminal(SliceRange),
+}
+
+/// Structured WebAssembly control node backed by flat pools on [`StructuredFunctionCfg`].
+#[derive(Debug, Clone, Copy)]
+pub enum StructuredNode {
+    Seq(SliceRange),
     Block {
         label: CfgLabelId,
-        body: Vec<StructuredNode<Op>>,
+        body: SliceRange,
     },
     Loop {
         label: CfgLabelId,
-        body: Vec<StructuredNode<Op>>,
+        body: SliceRange,
     },
-    BasicBlockOps(Vec<Op>),
+    BasicBlockOps(SliceRange),
     EdgeCopyAndBranch {
-        dst_locals: Vec<(u32, ValType)>,
-        src_locals: Vec<u32>,
+        dst_locals: SliceRange,
+        src_locals: SliceRange,
         target: CfgLabelId,
     },
     BranchCond {
-        cond_ops: Vec<Op>,
-        then_dst: Vec<(u32, ValType)>,
-        then_src: Vec<u32>,
+        cond_ops: SliceRange,
+        then_dst: SliceRange,
+        then_src: SliceRange,
         then_target: CfgLabelId,
-        else_dst: Vec<(u32, ValType)>,
-        else_src: Vec<u32>,
+        else_dst: SliceRange,
+        else_src: SliceRange,
         else_target: CfgLabelId,
     },
     SwitchTable {
-        scrutinee_ops: Vec<Op>,
-        cases: Vec<(i64, Vec<(u32, ValType)>, Vec<u32>, CfgLabelId)>,
-        default_dst: Vec<(u32, ValType)>,
-        default_src: Vec<u32>,
+        scrutinee_ops: SliceRange,
+        cases: SliceRange,
+        default_dst: SliceRange,
+        default_src: SliceRange,
         default_target: CfgLabelId,
     },
     DispatchLoop {
         dispatch_local: u32,
-        blocks: Vec<DispatchArm<Op>>,
+        blocks: SliceRange,
     },
 }
 
-#[derive(Debug, Clone)]
-pub struct DispatchArm<Op> {
+#[derive(Debug, Clone, Copy)]
+pub struct DispatchArm {
     pub state_id: u32,
-    pub ops: Vec<Op>,
-    pub terminator: CfgTerminator<Op>,
+    pub ops: SliceRange,
+    pub terminator: DispatchTerminator,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,12 +150,67 @@ pub enum StructuringStrategy {
 
 pub struct StructuredFunctionCfg<Op> {
     pub strategy: StructuringStrategy,
-    pub root: StructuredNode<Op>,
+    pub root: StructuredNode,
+    pub(crate) nodes: Vec<StructuredNode>,
+    pub(crate) ops: Vec<Op>,
+    pub(crate) dst_locals: Vec<(u32, ValType)>,
+    pub(crate) src_locals: Vec<u32>,
+    pub(crate) switch_cases: Vec<SwitchCase>,
+    pub(crate) dispatch_arms: Vec<DispatchArm>,
+    pub(crate) dispatch_cases: Vec<(i64, DispatchEdge)>,
     // Empty when `strategy == Stackifier`; populated only for `IrreducibleDispatch`.
     /// Mapping from `CfgBlockId` -> dispatch state index when `IrreducibleDispatch` is used.
     pub(crate) block_state_ids: FlatIdMap<CfgBlockId, u32>,
-    /// Param locals per block id for copy resolution inside `DispatchLoop`.
-    pub(crate) block_params: FlatIdMap<CfgBlockId, Vec<(u32, ValType)>>,
+    /// Param locals range per block id for copy resolution inside `DispatchLoop`.
+    pub(crate) block_params: FlatIdMap<CfgBlockId, SliceRange>,
+}
+
+fn push_range<T>(pool: &mut Vec<T>, items: impl IntoIterator<Item = T>) -> SliceRange {
+    let start = u32::try_from(pool.len()).expect("structured CFG pool overflow");
+    pool.extend(items);
+    let len = u32::try_from(pool.len() - start as usize).expect("structured CFG slice overflow");
+    SliceRange { start, len }
+}
+
+impl<Op> StructuredFunctionCfg<Op> {
+    pub fn empty_stackifier() -> Self {
+        Self {
+            strategy: StructuringStrategy::Stackifier,
+            root: StructuredNode::Seq(SliceRange::EMPTY),
+            nodes: Vec::new(),
+            ops: Vec::new(),
+            dst_locals: Vec::new(),
+            src_locals: Vec::new(),
+            switch_cases: Vec::new(),
+            dispatch_arms: Vec::new(),
+            dispatch_cases: Vec::new(),
+            block_state_ids: FlatIdMap::new(),
+            block_params: FlatIdMap::new(),
+        }
+    }
+
+    pub fn push_nodes(&mut self, items: impl IntoIterator<Item = StructuredNode>) -> SliceRange {
+        push_range(&mut self.nodes, items)
+    }
+
+    pub fn push_ops(&mut self, items: impl IntoIterator<Item = Op>) -> SliceRange {
+        push_range(&mut self.ops, items)
+    }
+
+    pub fn push_dst_locals(
+        &mut self,
+        items: impl IntoIterator<Item = (u32, ValType)>,
+    ) -> SliceRange {
+        push_range(&mut self.dst_locals, items)
+    }
+
+    pub fn push_src_locals(&mut self, items: impl IntoIterator<Item = u32>) -> SliceRange {
+        push_range(&mut self.src_locals, items)
+    }
+
+    pub fn push_switch_cases(&mut self, items: impl IntoIterator<Item = SwitchCase>) -> SliceRange {
+        push_range(&mut self.switch_cases, items)
+    }
 }
 
 /// Structures a CFG rooted at `entry_id` using Stackifier if reducible or `$dispatch` fallback
@@ -132,12 +239,7 @@ pub fn structure_cfg<Op: Clone>(
         return dispatch();
     };
     if order.is_empty() {
-        return StructuredFunctionCfg {
-            strategy: StructuringStrategy::Stackifier,
-            root: StructuredNode::Seq(Vec::new()),
-            block_state_ids: FlatIdMap::new(),
-            block_params: FlatIdMap::new(),
-        };
+        return StructuredFunctionCfg::empty_stackifier();
     }
 
     let n_order = order.len();
@@ -353,38 +455,47 @@ pub fn structure_cfg<Op: Clone>(
         scope_opens.sort_unstable_by(scope_open_cmp);
     }
 
-    struct OpenContainer<Op> {
-        kind: ScopeKind,
-        nodes: Vec<StructuredNode<Op>>,
+    let mut cfg = StructuredFunctionCfg::empty_stackifier();
+    // Intern each reachable block's `param_locals` once so every edge targeting
+    // that block reuses the same `SliceRange` without cloning.
+    let mut block_param_ranges = vec![SliceRange::EMPTY; blocks.len()];
+    for &bid in &order {
+        let idx = by_id[&bid];
+        if !blocks[idx].param_locals.is_empty() {
+            block_param_ranges[idx] = cfg.push_dst_locals(blocks[idx].param_locals.iter().copied());
+        }
     }
 
-    let mut stack: Vec<OpenContainer<Op>> = vec![OpenContainer {
-        kind: ScopeKind::Forward {
+    let mut pending_nodes: Vec<StructuredNode> = Vec::new();
+    let mut stack: Vec<(ScopeKind, usize)> = vec![(
+        ScopeKind::Forward {
             target_pos: n_order,
             label: CfgLabelId(usize::MAX),
         },
-        nodes: Vec::new(),
-    }];
+        0,
+    )];
 
     let mut open_cursor = 0usize;
     for (order_position, &bid) in order.iter().enumerate() {
         while open_cursor < scope_opens.len() && scope_opens[open_cursor].0 == order_position {
-            stack.push(OpenContainer {
-                kind: scope_opens[open_cursor].3,
-                nodes: Vec::new(),
-            });
+            stack.push((scope_opens[open_cursor].3, pending_nodes.len()));
             open_cursor += 1;
         }
 
         let blk = &blocks[by_id[&bid]];
-        let body_mut = &mut stack.last_mut().unwrap().nodes;
         if !blk.ops.is_empty() {
-            body_mut.push(StructuredNode::BasicBlockOps(blk.ops.clone()));
+            let ops = cfg.push_ops(blk.ops.iter().cloned());
+            pending_nodes.push(StructuredNode::BasicBlockOps(ops));
         }
 
-        let resolve_edge = |edge: &CfgEdge| -> (Vec<(u32, ValType)>, Vec<u32>, Option<CfgLabelId>) {
+        let mut resolve_edge = |edge: &CfgEdge| -> (SliceRange, SliceRange, Option<CfgLabelId>) {
             let target_idx = by_id[&edge.target];
-            let destination = blocks[target_idx].param_locals.clone();
+            let destination = block_param_ranges[target_idx];
+            let source = if edge.arg_locals.is_empty() {
+                SliceRange::EMPTY
+            } else {
+                cfg.push_src_locals(edge.arg_locals.iter().copied())
+            };
             let raw_target_pos = rpo_pos_by_idx[target_idx];
             assert_ne!(
                 raw_target_pos, NO_INDEX,
@@ -395,25 +506,17 @@ pub fn structure_cfg<Op: Clone>(
                 // Backedge -> branch to Loop header label
                 let lbl = loop_labels[target_pos];
                 assert_ne!(lbl, NO_INDEX, "backedge target has loop label");
-                (
-                    destination,
-                    edge.arg_locals.clone(),
-                    Some(CfgLabelId(lbl as usize)),
-                )
+                (destination, source, Some(CfgLabelId(lbl as usize)))
             } else if target_pos == order_position + 1
                 && matches!(blk.terminator, CfgTerminator::Goto(_))
             {
                 // Immediate fallthrough -> just copy params, no `br` needed!
-                (destination, edge.arg_locals.clone(), None)
+                (destination, source, None)
             } else {
                 // Forward branch -> branch to ForwardBlock label closing right before target_pos
                 let lbl = fwd_labels[target_pos];
                 assert_ne!(lbl, NO_INDEX, "forward edge target has block label");
-                (
-                    destination,
-                    edge.arg_locals.clone(),
-                    Some(CfgLabelId(lbl as usize)),
-                )
+                (destination, source, Some(CfgLabelId(lbl as usize)))
             }
         };
 
@@ -421,14 +524,14 @@ pub fn structure_cfg<Op: Clone>(
             CfgTerminator::Goto(edge) => {
                 let (destination, source, maybe_lbl) = resolve_edge(edge);
                 if let Some(lbl) = maybe_lbl {
-                    body_mut.push(StructuredNode::EdgeCopyAndBranch {
+                    pending_nodes.push(StructuredNode::EdgeCopyAndBranch {
                         dst_locals: destination,
                         src_locals: source,
                         target: lbl,
                     });
                 } else if !destination.is_empty() {
                     // Fallthrough copy without branch
-                    body_mut.push(StructuredNode::EdgeCopyAndBranch {
+                    pending_nodes.push(StructuredNode::EdgeCopyAndBranch {
                         dst_locals: destination,
                         src_locals: source,
                         target: CfgLabelId(usize::MAX), // Sentinel: fallthrough copy only
@@ -442,8 +545,9 @@ pub fn structure_cfg<Op: Clone>(
             } => {
                 let (tdst, tsrc, tlbl) = resolve_edge(then_edge);
                 let (edst, esrc, elbl) = resolve_edge(else_edge);
-                body_mut.push(StructuredNode::BranchCond {
-                    cond_ops: cond_ops.clone(),
+                let cond_ops = cfg.push_ops(cond_ops.iter().cloned());
+                pending_nodes.push(StructuredNode::BranchCond {
+                    cond_ops,
                     then_dst: tdst,
                     then_src: tsrc,
                     then_target: tlbl.expect("branch edge always has label"),
@@ -460,17 +564,19 @@ pub fn structure_cfg<Op: Clone>(
                 let mut resolved_cases = Vec::with_capacity(cases.len());
                 for (case_value, edge) in cases {
                     let (destination, source, lbl) = resolve_edge(edge);
-                    resolved_cases.push((
-                        *case_value,
-                        destination,
-                        source,
-                        lbl.expect("switch edge has label"),
-                    ));
+                    resolved_cases.push(SwitchCase {
+                        key: *case_value,
+                        dst_locals: destination,
+                        src_locals: source,
+                        target: lbl.expect("switch edge has label"),
+                    });
                 }
                 let (ddst, dsrc, dlbl) = resolve_edge(default_edge);
-                body_mut.push(StructuredNode::SwitchTable {
-                    scrutinee_ops: scrutinee_ops.clone(),
-                    cases: resolved_cases,
+                let cases = cfg.push_switch_cases(resolved_cases);
+                let scrutinee_ops = cfg.push_ops(scrutinee_ops.iter().cloned());
+                pending_nodes.push(StructuredNode::SwitchTable {
+                    scrutinee_ops,
+                    cases,
                     default_dst: ddst,
                     default_src: dsrc,
                     default_target: dlbl.expect("switch default has label"),
@@ -478,14 +584,15 @@ pub fn structure_cfg<Op: Clone>(
             }
             CfgTerminator::Terminal(ops) => {
                 if !ops.is_empty() {
-                    body_mut.push(StructuredNode::BasicBlockOps(ops.clone()));
+                    let ops = cfg.push_ops(ops.iter().cloned());
+                    pending_nodes.push(StructuredNode::BasicBlockOps(ops));
                 }
             }
         }
 
         // Close any containers ending after `pos`.
         loop {
-            let should_close = match stack.last().unwrap().kind {
+            let should_close = match stack.last().unwrap().0 {
                 ScopeKind::Forward { target_pos, .. } => {
                     target_pos == order_position + 1 && target_pos < order.len()
                 }
@@ -494,30 +601,20 @@ pub fn structure_cfg<Op: Clone>(
             if !should_close {
                 break;
             }
-            let closed = stack.pop().unwrap();
-            let node = match closed.kind {
-                ScopeKind::Forward { label, .. } => StructuredNode::Block {
-                    label,
-                    body: closed.nodes,
-                },
-                ScopeKind::Loop { label, .. } => StructuredNode::Loop {
-                    label,
-                    body: closed.nodes,
-                },
+            let (kind, start_index) = stack.pop().unwrap();
+            let body = cfg.push_nodes(pending_nodes.drain(start_index..));
+            let node = match kind {
+                ScopeKind::Forward { label, .. } => StructuredNode::Block { label, body },
+                ScopeKind::Loop { label, .. } => StructuredNode::Loop { label, body },
             };
-            stack.last_mut().unwrap().nodes.push(node);
+            pending_nodes.push(node);
         }
     }
 
     assert_eq!(stack.len(), 1, "unclosed Stackifier control frames remain");
-    let root_nodes = stack.pop().unwrap().nodes;
-
-    StructuredFunctionCfg {
-        strategy: StructuringStrategy::Stackifier,
-        root: StructuredNode::Seq(root_nodes),
-        block_state_ids: FlatIdMap::new(),
-        block_params: FlatIdMap::new(),
-    }
+    let root_nodes = cfg.push_nodes(pending_nodes.drain(..));
+    cfg.root = StructuredNode::Seq(root_nodes);
+    cfg
 }
 
 fn build_dispatch_fallback<Op: Clone>(
@@ -539,34 +636,97 @@ fn build_dispatch_fallback<Op: Clone>(
             ordered_ids.push(block.id);
         }
     }
-    let mut state_ids = FlatIdMap::new();
+    let mut cfg = StructuredFunctionCfg::empty_stackifier();
+    cfg.strategy = StructuringStrategy::IrreducibleDispatch;
     for (state_index, &id) in ordered_ids.iter().enumerate() {
-        state_ids.insert(id, state_index as u32);
+        cfg.block_state_ids.insert(id, state_index as u32);
     }
 
-    let mut arms = Vec::with_capacity(ordered_ids.len());
-    let mut block_params = FlatIdMap::new();
+    let push_edge = |cfg: &mut StructuredFunctionCfg<Op>, edge: &CfgEdge| -> DispatchEdge {
+        let arg_locals = if edge.arg_locals.is_empty() {
+            SliceRange::EMPTY
+        } else {
+            cfg.push_src_locals(edge.arg_locals.iter().copied())
+        };
+        DispatchEdge {
+            target: edge.target,
+            arg_locals,
+        }
+    };
+
+    cfg.dispatch_arms.reserve(ordered_ids.len());
     for (state_index, &id) in ordered_ids.iter().enumerate() {
         let blk = &blocks[by_id[&id]];
         if !blk.param_locals.is_empty() {
-            block_params.insert(id, blk.param_locals.clone());
+            let params = cfg.push_dst_locals(blk.param_locals.iter().copied());
+            cfg.block_params.insert(id, params);
         }
-        arms.push(DispatchArm {
+        let ops = if blk.ops.is_empty() {
+            SliceRange::EMPTY
+        } else {
+            cfg.push_ops(blk.ops.iter().cloned())
+        };
+        let terminator = match &blk.terminator {
+            CfgTerminator::Goto(edge) => DispatchTerminator::Goto(push_edge(&mut cfg, edge)),
+            CfgTerminator::Branch {
+                cond_ops,
+                then_edge,
+                else_edge,
+            } => {
+                let cond_ops = cfg.push_ops(cond_ops.iter().cloned());
+                let then_edge = push_edge(&mut cfg, then_edge);
+                let else_edge = push_edge(&mut cfg, else_edge);
+                DispatchTerminator::Branch {
+                    cond_ops,
+                    then_edge,
+                    else_edge,
+                }
+            }
+            CfgTerminator::Switch {
+                scrutinee_ops,
+                cases,
+                default_edge,
+            } => {
+                let scrutinee_ops = cfg.push_ops(scrutinee_ops.iter().cloned());
+                let cases_start = u32::try_from(cfg.dispatch_cases.len())
+                    .expect("structured CFG dispatch switch overflow");
+                for (key, edge) in cases {
+                    let dispatch_edge = push_edge(&mut cfg, edge);
+                    cfg.dispatch_cases.push((*key, dispatch_edge));
+                }
+                let cases_len = u32::try_from(cfg.dispatch_cases.len() - cases_start as usize)
+                    .expect("structured CFG dispatch switch slice overflow");
+                let default_edge = push_edge(&mut cfg, default_edge);
+                DispatchTerminator::Switch {
+                    scrutinee_ops,
+                    cases: SliceRange {
+                        start: cases_start,
+                        len: cases_len,
+                    },
+                    default_edge,
+                }
+            }
+            CfgTerminator::Terminal(ops) => {
+                let ops = cfg.push_ops(ops.iter().cloned());
+                DispatchTerminator::Terminal(ops)
+            }
+        };
+        cfg.dispatch_arms.push(DispatchArm {
             state_id: state_index as u32,
-            ops: blk.ops.clone(),
-            terminator: blk.terminator.clone(),
+            ops,
+            terminator,
         });
     }
 
-    StructuredFunctionCfg {
-        strategy: StructuringStrategy::IrreducibleDispatch,
-        root: StructuredNode::DispatchLoop {
-            dispatch_local,
-            blocks: arms,
-        },
-        block_state_ids: state_ids,
-        block_params,
-    }
+    let blocks_range = SliceRange {
+        start: 0,
+        len: u32::try_from(cfg.dispatch_arms.len()).expect("dispatch arm count overflow"),
+    };
+    cfg.root = StructuredNode::DispatchLoop {
+        dispatch_local,
+        blocks: blocks_range,
+    };
+    cfg
 }
 
 #[inline]
@@ -1118,9 +1278,8 @@ pub fn emit_structured_cfg<Op>(
 ) {
     let mut label_stack: Vec<CfgLabelId> = Vec::new();
     emit_node(
-        &control_flow_graph.root,
-        &control_flow_graph.block_state_ids,
-        &control_flow_graph.block_params,
+        control_flow_graph,
+        control_flow_graph.root,
         &mut label_stack,
         alloc_temp,
         emit_ops,
@@ -1226,9 +1385,8 @@ fn emit_switch_arms(
 }
 
 fn emit_node<Op>(
-    node: &StructuredNode<Op>,
-    state_ids: &FlatIdMap<CfgBlockId, u32>,
-    block_params: &FlatIdMap<CfgBlockId, Vec<(u32, ValType)>>,
+    cfg: &StructuredFunctionCfg<Op>,
+    node: StructuredNode,
     label_stack: &mut Vec<CfgLabelId>,
     alloc_temp: &mut impl FnMut(ValType) -> u32,
     emit_ops: &mut impl FnMut(&[Op], &mut Vec<Instruction>),
@@ -1236,63 +1394,43 @@ fn emit_node<Op>(
 ) {
     match node {
         StructuredNode::Seq(items) => {
-            for item in items {
-                emit_node(
-                    item,
-                    state_ids,
-                    block_params,
-                    label_stack,
-                    alloc_temp,
-                    emit_ops,
-                    out,
-                );
+            for &item in items.slice(&cfg.nodes) {
+                emit_node(cfg, item, label_stack, alloc_temp, emit_ops, out);
             }
         }
         StructuredNode::Block { label, body } => {
             out.push(Instruction::Block(BlockType::Empty));
-            label_stack.push(*label);
-            for item in body {
-                emit_node(
-                    item,
-                    state_ids,
-                    block_params,
-                    label_stack,
-                    alloc_temp,
-                    emit_ops,
-                    out,
-                );
+            label_stack.push(label);
+            for &item in body.slice(&cfg.nodes) {
+                emit_node(cfg, item, label_stack, alloc_temp, emit_ops, out);
             }
             label_stack.pop();
             out.push(Instruction::End);
         }
         StructuredNode::Loop { label, body } => {
             out.push(Instruction::Loop(BlockType::Empty));
-            label_stack.push(*label);
-            for item in body {
-                emit_node(
-                    item,
-                    state_ids,
-                    block_params,
-                    label_stack,
-                    alloc_temp,
-                    emit_ops,
-                    out,
-                );
+            label_stack.push(label);
+            for &item in body.slice(&cfg.nodes) {
+                emit_node(cfg, item, label_stack, alloc_temp, emit_ops, out);
             }
             label_stack.pop();
             out.push(Instruction::End);
         }
         StructuredNode::BasicBlockOps(ops) => {
-            emit_ops(ops, out);
+            emit_ops(ops.slice(&cfg.ops), out);
         }
         StructuredNode::EdgeCopyAndBranch {
             dst_locals,
             src_locals,
             target,
         } => {
-            emit_parallel_edge_copies(dst_locals, src_locals, out);
+            emit_parallel_edge_copies(
+                dst_locals.slice(&cfg.dst_locals),
+                src_locals.slice(&cfg.src_locals),
+                out,
+            );
             if target.0 != usize::MAX {
-                out.push(Instruction::Br(br_depth(label_stack, *target)));
+                out.push(Instruction::Br(br_depth(label_stack, target)));
             }
         }
         StructuredNode::BranchCond {
@@ -1304,15 +1442,23 @@ fn emit_node<Op>(
             else_src,
             else_target,
         } => {
-            emit_ops(cond_ops, out);
+            emit_ops(cond_ops.slice(&cfg.ops), out);
             out.push(Instruction::If(BlockType::Empty));
             // Push a dummy label so `br_depth` accounts for the enclosing `if` frame's +1 depth.
             label_stack.push(CfgLabelId(usize::MAX - 1));
-            emit_parallel_edge_copies(then_dst, then_src, out);
-            out.push(Instruction::Br(br_depth(label_stack, *then_target)));
+            emit_parallel_edge_copies(
+                then_dst.slice(&cfg.dst_locals),
+                then_src.slice(&cfg.src_locals),
+                out,
+            );
+            out.push(Instruction::Br(br_depth(label_stack, then_target)));
             out.push(Instruction::Else);
-            emit_parallel_edge_copies(else_dst, else_src, out);
-            out.push(Instruction::Br(br_depth(label_stack, *else_target)));
+            emit_parallel_edge_copies(
+                else_dst.slice(&cfg.dst_locals),
+                else_src.slice(&cfg.src_locals),
+                out,
+            );
+            out.push(Instruction::Br(br_depth(label_stack, else_target)));
             label_stack.pop();
             out.push(Instruction::End);
         }
@@ -1323,19 +1469,20 @@ fn emit_node<Op>(
             default_src,
             default_target,
         } => {
-            emit_ops(scrutinee_ops, out);
-            let keys = cases.iter().map(|case| case.0);
+            emit_ops(scrutinee_ops.slice(&cfg.ops), out);
+            let cases = cases.slice(&cfg.switch_cases);
+            let keys = cases.iter().map(|case| case.key);
             let table = DenseSwitch::plan(keys.clone());
             if default_dst.is_empty()
                 && default_src.is_empty()
-                && cases.iter().all(|(_, destinations, sources, _)| {
-                    destinations.is_empty() && sources.is_empty()
-                })
+                && cases
+                    .iter()
+                    .all(|case| case.dst_locals.is_empty() && case.src_locals.is_empty())
                 && let Some(table) = table
             {
                 table.emit(
-                    br_depth(label_stack, *default_target),
-                    |index| br_depth(label_stack, cases[index].3),
+                    br_depth(label_stack, default_target),
+                    |index| br_depth(label_stack, cases[index].target),
                     out,
                 );
                 return;
@@ -1346,24 +1493,35 @@ fn emit_node<Op>(
                 alloc_temp(ValType::I32),
                 out,
                 |index, remaining, out| {
-                    let (_, destinations, sources, target) = &cases[index];
-                    emit_parallel_edge_copies(destinations, sources, out);
-                    out.push(Instruction::Br(br_depth(label_stack, *target) + remaining));
+                    let case = cases[index];
+                    emit_parallel_edge_copies(
+                        case.dst_locals.slice(&cfg.dst_locals),
+                        case.src_locals.slice(&cfg.src_locals),
+                        out,
+                    );
+                    out.push(Instruction::Br(
+                        br_depth(label_stack, case.target) + remaining,
+                    ));
                 },
             );
-            emit_parallel_edge_copies(default_dst, default_src, out);
-            out.push(Instruction::Br(br_depth(label_stack, *default_target)));
+            emit_parallel_edge_copies(
+                default_dst.slice(&cfg.dst_locals),
+                default_src.slice(&cfg.src_locals),
+                out,
+            );
+            out.push(Instruction::Br(br_depth(label_stack, default_target)));
         }
         StructuredNode::DispatchLoop {
             dispatch_local,
             blocks,
         } => {
+            let blocks = blocks.slice(&cfg.dispatch_arms);
             if blocks.is_empty() {
                 return;
             }
             // Start at state 0 (entry block).
             out.push(Instruction::I32Const(0));
-            out.push(Instruction::LocalSet(*dispatch_local));
+            out.push(Instruction::LocalSet(dispatch_local));
 
             // loop $disp
             out.push(Instruction::Loop(BlockType::Empty));
@@ -1372,60 +1530,52 @@ fn emit_node<Op>(
             for _ in 0..arm_count {
                 out.push(Instruction::Block(BlockType::Empty));
             }
-            out.push(Instruction::LocalGet(*dispatch_local));
+            out.push(Instruction::LocalGet(dispatch_local));
             out.push(Instruction::BrTable {
                 labels: (0..(arm_count - 1) as u32).collect(),
                 default: (arm_count - 1) as u32,
             });
-            for (arm_index, arm) in blocks.iter().enumerate() {
+            for (arm_index, &arm) in blocks.iter().enumerate() {
                 out.push(Instruction::End); // Close block #i
-                emit_ops(&arm.ops, out);
+                emit_ops(arm.ops.slice(&cfg.ops), out);
                 // Inside loop, depth to $disp is `(n - 1 - i)` + any `if` nesting!
                 let base_loop_depth = (arm_count - 1 - arm_index) as u32;
-                match &arm.terminator {
-                    CfgTerminator::Goto(edge) => {
-                        emit_dispatch_edge_jump(
-                            edge,
-                            base_loop_depth,
-                            state_ids,
-                            block_params,
-                            *dispatch_local,
-                            out,
-                        );
+                match arm.terminator {
+                    DispatchTerminator::Goto(edge) => {
+                        emit_dispatch_edge_jump(cfg, edge, base_loop_depth, dispatch_local, out);
                     }
-                    CfgTerminator::Branch {
+                    DispatchTerminator::Branch {
                         cond_ops,
                         then_edge,
                         else_edge,
                     } => {
-                        emit_ops(cond_ops, out);
+                        emit_ops(cond_ops.slice(&cfg.ops), out);
                         out.push(Instruction::If(BlockType::Empty));
                         emit_dispatch_edge_jump(
+                            cfg,
                             then_edge,
                             base_loop_depth + 1,
-                            state_ids,
-                            block_params,
-                            *dispatch_local,
+                            dispatch_local,
                             out,
                         );
                         out.push(Instruction::Else);
                         emit_dispatch_edge_jump(
+                            cfg,
                             else_edge,
                             base_loop_depth + 1,
-                            state_ids,
-                            block_params,
-                            *dispatch_local,
+                            dispatch_local,
                             out,
                         );
                         out.push(Instruction::End);
                     }
-                    CfgTerminator::Switch {
+                    DispatchTerminator::Switch {
                         scrutinee_ops,
                         cases,
                         default_edge,
                     } => {
                         let scrut = alloc_temp(ValType::I32);
-                        emit_ops(scrutinee_ops, out);
+                        emit_ops(scrutinee_ops.slice(&cfg.ops), out);
+                        let cases = cases.slice(&cfg.dispatch_cases);
                         let keys = cases.iter().map(|case| case.0);
                         emit_switch_arms(
                             DenseSwitch::plan(keys.clone()),
@@ -1434,26 +1584,24 @@ fn emit_node<Op>(
                             out,
                             |index, remaining, out| {
                                 emit_dispatch_edge_jump(
-                                    &cases[index].1,
+                                    cfg,
+                                    cases[index].1,
                                     base_loop_depth + remaining,
-                                    state_ids,
-                                    block_params,
-                                    *dispatch_local,
+                                    dispatch_local,
                                     out,
                                 );
                             },
                         );
                         emit_dispatch_edge_jump(
+                            cfg,
                             default_edge,
                             base_loop_depth,
-                            state_ids,
-                            block_params,
-                            *dispatch_local,
+                            dispatch_local,
                             out,
                         );
                     }
-                    CfgTerminator::Terminal(ops) => {
-                        emit_ops(ops, out);
+                    DispatchTerminator::Terminal(ops) => {
+                        emit_ops(ops.slice(&cfg.ops), out);
                     }
                 }
             }
@@ -1462,20 +1610,21 @@ fn emit_node<Op>(
     }
 }
 
-fn emit_dispatch_edge_jump(
-    edge: &CfgEdge,
+fn emit_dispatch_edge_jump<Op>(
+    cfg: &StructuredFunctionCfg<Op>,
+    edge: DispatchEdge,
     loop_depth: u32,
-    state_ids: &FlatIdMap<CfgBlockId, u32>,
-    block_params: &FlatIdMap<CfgBlockId, Vec<(u32, ValType)>>,
     dispatch_local: u32,
     out: &mut Vec<Instruction>,
 ) {
-    let destination = block_params
+    let destination = cfg
+        .block_params
         .get(&edge.target)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    emit_parallel_edge_copies(destination, &edge.arg_locals, out);
-    let next_state = state_ids[&edge.target];
+        .copied()
+        .unwrap_or(SliceRange::EMPTY)
+        .slice(&cfg.dst_locals);
+    emit_parallel_edge_copies(destination, edge.arg_locals.slice(&cfg.src_locals), out);
+    let next_state = cfg.block_state_ids[&edge.target];
     out.push(Instruction::I32Const(next_state as i32));
     out.push(Instruction::LocalSet(dispatch_local));
     out.push(Instruction::Br(loop_depth));
