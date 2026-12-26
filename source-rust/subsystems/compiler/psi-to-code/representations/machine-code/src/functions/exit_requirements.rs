@@ -245,14 +245,14 @@ impl ExitSourceRequirements {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrapRequirements {
     pub control: MachineEncodedControlEffect,
     pub trap: MachineEncodedTrapBehavior,
-    pub counter_units: Vec<RegisterUnitId>,
-    pub clobbers: Vec<RegisterUnitId>,
+    pub counter_units: register_model::RegisterUnitList,
+    pub clobbers: register_model::RegisterUnitList,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessExitRequirements {
     Hosted,
     Trap(TrapRequirements),

@@ -16,6 +16,7 @@ native-stack-demand = { path = "stack-demand" }
 operation-evidence = { path = "../operation-evidence" }
 operation-operands = { path = "../operation-operands" }
 register-environment = { path = "../../targets/register-environment" }
+arena = { path = "../../../../../foundation/arena" }
 record-storage = { path = "../../../../../foundation/record-storage" }
 wire = { path = "../../../../../foundation/wire" }
 target-vocabulary = { path = "../target-operations/target-vocabulary" }

@@ -481,9 +481,9 @@ pub(super) fn validate_trap_bytes(
         || effects.memory != MachineEncodedMemoryEffect::NoneV1
         || !effects.external_operand_reads.is_empty()
         || !effects.external_operand_writes.is_empty()
-        || effects.implicit_unit_uses != *counter_units
-        || effects.implicit_unit_defs != *counter_units
-        || effects.implicit_unit_clobbers != *clobbers
+        || effects.implicit_unit_uses.as_slice() != counter_units.as_slice()
+        || effects.implicit_unit_defs.as_slice() != counter_units.as_slice()
+        || effects.implicit_unit_clobbers.as_slice() != clobbers.as_slice()
     {
         return Err(Error::NonReturnControlEffect(instruction));
     }

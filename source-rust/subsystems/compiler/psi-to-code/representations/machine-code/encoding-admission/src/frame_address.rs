@@ -772,9 +772,111 @@ fn resolve_with_geometry_ordered(
     }))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LocalSlotKey(LocalStorageSlotId);
+
+impl arena::FnvKey for LocalSlotKey {
+    #[inline]
+    fn fnv1a_hash(self) -> u64 {
+        const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+        match self.0 {
+            LocalStorageSlotId::InvocationResult { edge } => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 0), edge.get())
+            }
+            LocalStorageSlotId::InvocationArgument {
+                edge,
+                argument_index,
+            } => arena::fnv1a_mix_u32(
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 1), edge.get()),
+                argument_index,
+            ),
+            LocalStorageSlotId::StructuralParameter { place } => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 2), place.get())
+            }
+            LocalStorageSlotId::StructuralBlockParameter { block, place } => arena::fnv1a_mix_u64(
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 3), block.get()),
+                place.get(),
+            ),
+            LocalStorageSlotId::Spill { register } => {
+                arena::fnv1a_mix_u32(arena::fnv1a_mix_u32(BASIS, 4), register.0)
+            }
+            LocalStorageSlotId::Structural { operation, place } => arena::fnv1a_mix_u64(
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 5), operation.get()),
+                place.get(),
+            ),
+            LocalStorageSlotId::StructuralCallArgument {
+                operation,
+                argument_index,
+            } => arena::fnv1a_mix_u32(
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 6), operation.get()),
+                argument_index,
+            ),
+            LocalStorageSlotId::EdgeSnapshot {
+                edge,
+                binding_index,
+            } => arena::fnv1a_mix_u32(
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 7), edge.get()),
+                binding_index,
+            ),
+            LocalStorageSlotId::Boundary { operation } => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 8), operation.get())
+            }
+            LocalStorageSlotId::BoundaryResult { operation } => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 9), operation.get())
+            }
+            LocalStorageSlotId::Inlined {
+                call_site,
+                slot_index,
+            } => arena::fnv1a_mix_u32(
+                arena::fnv1a_mix_u32(arena::fnv1a_mix_u32(BASIS, 10), call_site),
+                slot_index,
+            ),
+            LocalStorageSlotId::WideScalar { value } => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 11), value.get())
+            }
+            LocalStorageSlotId::WideScratch { operation, slot } => arena::fnv1a_mix_u32(
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 12), operation.get()),
+                slot,
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OutgoingSlotKey(selected_instructions::OutgoingArgumentSlotId);
+
+impl arena::FnvKey for OutgoingSlotKey {
+    #[inline]
+    fn fnv1a_hash(self) -> u64 {
+        const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+        let hash = match self.0.invocation_site {
+            semantic_vocabulary::InvocationSite::Operation(operation) => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 0), operation.get())
+            }
+            semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 1), edge.get())
+            }
+            semantic_vocabulary::InvocationSite::InvokeNoNormal(edge) => {
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 2), edge.get())
+            }
+            semantic_vocabulary::InvocationSite::Cleanup {
+                edge,
+                action_ordinal,
+            } => arena::fnv1a_mix_u32(
+                arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(BASIS, 3), edge.get()),
+                action_ordinal,
+            ),
+        };
+        let role_tag = match self.0.role {
+            selected_instructions::OutgoingArgumentSlotRole::Argument => 0u32,
+            selected_instructions::OutgoingArgumentSlotRole::ValueCopy => 1u32,
+        };
+        arena::fnv1a_mix_u32(arena::fnv1a_mix_u32(hash, self.0.argument_index), role_tag)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct LocalSlotInfo {
-    id: LocalStorageSlotId,
     frame_offset_bytes: u64,
     size_bytes: u32,
     frame_alignment_bytes: u16,
@@ -783,7 +885,6 @@ struct LocalSlotInfo {
 
 #[derive(Clone, Copy)]
 struct OutgoingSlotInfo {
-    id: selected_instructions::OutgoingArgumentSlotId,
     abi_stack_byte_offset: u64,
     byte_size: u32,
     frame_alignment_bytes: u16,
@@ -794,10 +895,8 @@ struct OutgoingSlotInfo {
 /// loan checks in a single lookup instead of scanning slot tables 3-4 times per row.
 #[derive(Default)]
 pub struct FunctionSlotTable {
-    locals: Vec<LocalSlotInfo>,
-    locals_sorted: bool,
-    outgoing: Vec<OutgoingSlotInfo>,
-    outgoing_sorted: bool,
+    locals: arena::FlatFnvMap<LocalSlotKey, LocalSlotInfo>,
+    outgoing: arena::FlatFnvMap<OutgoingSlotKey, OutgoingSlotInfo>,
     frame_size_bytes: u64,
     outgoing_area_bytes: u64,
     outgoing_shadow_bytes: u64,
@@ -818,8 +917,6 @@ impl FunctionSlotTable {
     ) {
         self.locals.clear();
         self.outgoing.clear();
-        self.locals_sorted = false;
-        self.outgoing_sorted = false;
         self.has_geometry = false;
         self.order = FunctionSlotOrder::of(function, geometry);
         let Some(geometry) = geometry.filter(|row| row.machine == function.machine) else {
@@ -833,8 +930,6 @@ impl FunctionSlotTable {
 
         let abi_align = geometry.abi_stack_alignment_bytes;
         let red_zone = geometry.red_zone_resident_bytes;
-        let mut locals_sorted = true;
-        let mut prev_local: Option<LocalStorageSlotId> = None;
         for entry in function.local_storage_slots {
             let Ok(position) = unique_by_id(
                 &geometry.local_storage_slots,
@@ -862,24 +957,20 @@ impl FunctionSlotTable {
                 continue;
             };
             let has_address_loan = check_address_loan(geometry, entry.id).is_ok();
-            if let Some(prev) = prev_local
-                && entry.id <= prev
-            {
-                locals_sorted = false;
+            let key = LocalSlotKey(entry.id);
+            if !self.locals.contains_key(key) {
+                self.locals.insert(
+                    key,
+                    LocalSlotInfo {
+                        frame_offset_bytes: position.frame_offset_bytes,
+                        size_bytes: entry.byte_size,
+                        frame_alignment_bytes,
+                        has_address_loan,
+                    },
+                );
             }
-            prev_local = Some(entry.id);
-            self.locals.push(LocalSlotInfo {
-                id: entry.id,
-                frame_offset_bytes: position.frame_offset_bytes,
-                size_bytes: entry.byte_size,
-                frame_alignment_bytes,
-                has_address_loan,
-            });
         }
-        self.locals_sorted = locals_sorted;
 
-        let mut outgoing_sorted = true;
-        let mut prev_out: Option<selected_instructions::OutgoingArgumentSlotId> = None;
         for entry in function.outgoing_arguments {
             let frame_alignment_bytes = if entry.id.role
                 == selected_instructions::OutgoingArgumentSlotRole::ValueCopy
@@ -897,32 +988,23 @@ impl FunctionSlotTable {
             } else {
                 1
             };
-            if let Some(prev) = prev_out
-                && entry.id <= prev
-            {
-                outgoing_sorted = false;
+            let key = OutgoingSlotKey(entry.id);
+            if !self.outgoing.contains_key(key) {
+                self.outgoing.insert(
+                    key,
+                    OutgoingSlotInfo {
+                        abi_stack_byte_offset: u64::from(entry.abi_stack_byte_offset),
+                        byte_size: entry.byte_size,
+                        frame_alignment_bytes,
+                    },
+                );
             }
-            prev_out = Some(entry.id);
-            self.outgoing.push(OutgoingSlotInfo {
-                id: entry.id,
-                abi_stack_byte_offset: u64::from(entry.abi_stack_byte_offset),
-                byte_size: entry.byte_size,
-                frame_alignment_bytes,
-            });
         }
-        self.outgoing_sorted = outgoing_sorted;
     }
 
     #[inline]
     fn find_local(&self, id: LocalStorageSlotId) -> Option<&LocalSlotInfo> {
-        if self.locals.len() > 8 && self.locals_sorted {
-            self.locals
-                .binary_search_by_key(&id, |entry| entry.id)
-                .ok()
-                .map(|index| &self.locals[index])
-        } else {
-            self.locals.iter().find(|entry| entry.id == id)
-        }
+        self.locals.get(LocalSlotKey(id))
     }
 
     #[inline]
@@ -930,14 +1012,7 @@ impl FunctionSlotTable {
         &self,
         id: selected_instructions::OutgoingArgumentSlotId,
     ) -> Option<&OutgoingSlotInfo> {
-        if self.outgoing.len() > 8 && self.outgoing_sorted {
-            self.outgoing
-                .binary_search_by_key(&id, |entry| entry.id)
-                .ok()
-                .map(|index| &self.outgoing[index])
-        } else {
-            self.outgoing.iter().find(|entry| entry.id == id)
-        }
+        self.outgoing.get(OutgoingSlotKey(id))
     }
 }
 
