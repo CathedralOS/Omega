@@ -1374,11 +1374,12 @@ mod pressure_span_tests {
                     &environment,
                     &dominance,
                     crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
-                        span_policy: RuntimeSpillSpanPolicy::UnitWriteBounded,
-                        budget,
                         pressure_block: Some(SelectedBlockId(1)),
-                        excluded_slots: &[],
                         ranges: Some(&ranges.plan().functions[0]),
+                        ..crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions::new(
+                            RuntimeSpillSpanPolicy::UnitWriteBounded,
+                            budget,
+                        )
                     },
                 )
                 .unwrap();

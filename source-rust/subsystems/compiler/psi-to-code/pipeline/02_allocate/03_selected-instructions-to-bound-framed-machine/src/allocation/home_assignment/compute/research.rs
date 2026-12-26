@@ -1,7 +1,7 @@
 // Research-only allocation capture and optimality-comparison harness
 // (`feature = "allocation-research"`).
 //
-// Wraps `placement::compute_function_with_avoided_views_and_scratch` so every
+// Wraps `placement::place_function` so every
 // live allocation attempt is logged to `attempts.csv`, failed pressure
 // attempts are recorded to `failures.csv`, and final admitted allocations are
 // re-projected via `capture` into `homes.csv`, `problems.csv`, and
@@ -22,21 +22,12 @@ use register_model::{RegisterUnitId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{FunctionLiveRanges, VirtualRegisterId};
 use solver::{Problem, View};
 
-pub(crate) fn compute_function_with_avoided_views(
-    inputs: placement::PlacementInputs<'_>,
-    pressure: Option<&mut Vec<RegisterHomeError>>,
-) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let mut scratch = placement::PlacementScratch::default();
-    compute_function_with_avoided_views_and_scratch(inputs, pressure, &mut scratch)
-}
-
-pub(crate) fn compute_function_with_avoided_views_and_scratch(
+pub(crate) fn place_function(
     inputs: placement::PlacementInputs<'_>,
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut placement::PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let result =
-        placement::compute_function_with_avoided_views_and_scratch(inputs, pressure, scratch);
+    let result = placement::place_function(inputs, pressure, scratch);
     if crate::measurements::enabled() {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);

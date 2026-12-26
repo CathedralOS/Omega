@@ -768,9 +768,11 @@ fn all_six_targets_every_register_class_forty_two_live_and_large_frame_matrix() 
                     0,
                     first_val,
                     &environment,
-                    RuntimeSpillSpanPolicy::PerUse,
-                    budget(),
                     &dom,
+                    super::runtime_spill::RuntimeSpillOptions::new(
+                        RuntimeSpillSpanPolicy::PerUse,
+                        budget(),
+                    ),
                 )
                 .unwrap_or_else(|err| {
                     panic!("{target:?} {class:?}: derive_runtime_spill failed: {err:?}")

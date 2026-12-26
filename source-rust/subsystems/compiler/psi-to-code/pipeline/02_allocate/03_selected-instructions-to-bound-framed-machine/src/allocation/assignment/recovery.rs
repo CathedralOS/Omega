@@ -4,7 +4,7 @@
 use crate::RegisterAllocationError;
 use crate::allocation::FixedViewCopyPolicy;
 use crate::allocation::home_assignment::compute::{
-    PlacementInputs, PlacementScratch, compute_function_with_avoided_views_and_scratch,
+    PlacementInputs, PlacementScratch, place_function,
 };
 use crate::allocation::output::StagedAllocation;
 use crate::allocation::stage_optimized_active_resident_rematerialization_pressure;
@@ -42,7 +42,7 @@ pub(crate) fn recover_without_candidate_views(
 /// Whether plain placement leaves this function short of registers, which sends
 /// the program to `recover_without_candidate_views`.
 pub(crate) fn exceeds_registers(function: AnalyzedFunction<'_>) -> bool {
-    compute_function_with_avoided_views_and_scratch(
+    place_function(
         PlacementInputs {
             function: 0,
             legality: function.legality,

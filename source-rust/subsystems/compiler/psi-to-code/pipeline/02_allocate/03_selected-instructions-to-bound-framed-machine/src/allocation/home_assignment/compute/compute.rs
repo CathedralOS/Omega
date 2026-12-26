@@ -46,16 +46,12 @@ use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRa
 use selected_instructions::{FunctionLiveRanges, SelectedFunction, SelectedInstructionPlan};
 
 #[cfg(not(feature = "allocation-research"))]
-pub(crate) use placement::compute_function_with_avoided_views;
-#[cfg(not(feature = "allocation-research"))]
-pub(crate) use placement::compute_function_with_avoided_views_and_scratch;
+pub(crate) use placement::place_function;
 pub(crate) use placement::{PlacementInputs, PlacementScratch, compute_function};
 #[cfg(feature = "allocation-research")]
 pub(crate) mod research;
 #[cfg(feature = "allocation-research")]
-pub(crate) use research::compute_function_with_avoided_views;
-#[cfg(feature = "allocation-research")]
-pub(crate) use research::compute_function_with_avoided_views_and_scratch;
+pub(crate) use research::place_function;
 
 #[derive(Default)]
 pub(crate) struct FunctionHomeReuse {
@@ -356,7 +352,7 @@ impl FunctionHomeReuse {
         }
         let effective = refined_ref.unwrap_or(legality.as_ref());
         let mut local_pressure = Vec::new();
-        let homes = match compute_function_with_avoided_views_and_scratch(
+        let homes = match place_function(
             PlacementInputs {
                 function: index,
                 legality: effective,
@@ -460,7 +456,7 @@ impl FunctionHomeReuse {
         let mut local_pressure = Vec::new();
         let effective_legality = refined_legality.unwrap_or(legality.as_ref());
         let stored_refined = refined_legality.map(|refined| Arc::new(refined.clone()));
-        let homes = match compute_function_with_avoided_views_and_scratch(
+        let homes = match place_function(
             PlacementInputs {
                 function: index,
                 legality: effective_legality,
@@ -690,7 +686,7 @@ fn compute_terminal_register_homes_mode(
                         )
                     });
                     let effective = refined.as_deref().unwrap_or(fn_legality.as_ref());
-                    let homes = compute_function_with_avoided_views_and_scratch(
+                    let homes = place_function(
                         PlacementInputs {
                             function: index,
                             legality: effective,
@@ -754,7 +750,7 @@ fn compute_terminal_register_homes_mode(
                         )?
                     }
                 }
-                None => compute_function_with_avoided_views_and_scratch(
+                None => place_function(
                     PlacementInputs {
                         function: index,
                         legality: fn_legality.as_ref(),
@@ -1119,7 +1115,8 @@ mod tests {
                 let capture = Arc::new(crate::HomeCapture::default());
                 let scope = worker_budget::begin_experiment(capture.clone()).unwrap();
                 let mut original = Vec::new();
-                let outcome = super::placement::compute_function_with_avoided_views(
+                let mut scratch = super::PlacementScratch::default();
+                let outcome = super::placement::place_function(
                     super::PlacementInputs {
                         function: 1,
                         legality,
@@ -1130,6 +1127,7 @@ mod tests {
                         avoid_views: &[],
                     },
                     Some(&mut original),
+                    &mut scratch,
                 );
                 assert!(outcome.is_err());
                 assert!(!original.is_empty());
