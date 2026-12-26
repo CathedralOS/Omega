@@ -2,9 +2,6 @@
 // and `ntdll.dll` calls directly against `WindowsFilesystem` directory mappings.
 
 #[cfg(windows)]
-use std::rc::Rc;
-
-#[cfg(windows)]
 use runtime_abi::NativeBorrowedStorageLayout;
 #[cfg(windows)]
 use semantic_vocabulary::{

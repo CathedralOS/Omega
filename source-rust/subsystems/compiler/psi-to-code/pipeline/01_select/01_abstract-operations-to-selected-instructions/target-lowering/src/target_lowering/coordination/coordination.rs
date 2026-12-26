@@ -366,3 +366,88 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
     assert!(serial.functions[1].mixed_structural_scalar_abi.is_some());
     assert_eq!(serial, lower(2));
 }
+
+#[test]
+fn case_payload_release_requires_a_live_reference_on_its_edge() {
+    use crate::test_support::*;
+    use abstract_operations::{AbstractOperation, AbstractStructuralCaseSuccessor};
+    use semantic_vocabulary::{StructuralFieldId, WorkScheduleIdentity};
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralPathSegment, TerminalAffineCleanupAction,
+    };
+
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let storage = sum_type(1, names.intern("Storage"), &mut names, &[]);
+    let reference = reference_type(2, names.intern("Reference"), storage.id);
+    let payload = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: StructuralFieldId::new(1).unwrap(),
+        identity: names.intern("inputs"),
+        relevance: BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(reference.id),
+        storage: None,
+    };
+    let path = vec![
+        StructuralPathSegment::Case(case_id(1)),
+        StructuralPathSegment::Field(payload.identity),
+    ];
+    let origin = sum_type(3, names.intern("Origin"), &mut names, &[payload]);
+    let mut parameter = parameter(origin.id);
+    parameter.access = StructuralAccess::Owned;
+    let source = parameter.place;
+    let successor = |case, target| AbstractStructuralCaseSuccessor {
+        psi_edge: edge(case),
+        target: block_id(target),
+        case: case_id(case),
+        payloads: Vec::new(),
+        structural_bindings: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    let finish = |exit| AbstractOperation::ReturnUnit {
+        psi_edge: edge(exit),
+        cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(source)],
+    };
+    let release = |operation| AbstractOperation::ReleaseReference {
+        psi_operation: op(operation),
+        source,
+        path: path.clone(),
+    };
+    let function = function_with_body(
+        vec![parameter],
+        vec![
+            entry(
+                1,
+                vec![AbstractOperation::StructuralCase {
+                    psi_block: block_id(1),
+                    source,
+                    path: Vec::new(),
+                    cases: vec![successor(1, 2), successor(2, 3)],
+                }],
+            ),
+            entry(2, vec![release(1), finish(3)]),
+            entry(3, vec![finish(4)]),
+        ],
+    );
+    let mut program = plan(names, vec![storage, reference, origin], function);
+    let lower = |program: &AbstractOperationPlan| {
+        let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
+            program,
+            WorkScheduleIdentity::new(1).unwrap(),
+        )
+        .unwrap();
+        lower_to_target_operations(
+            program,
+            &unit,
+            target::NativeTarget::macos_arm64(),
+            TargetLoweringOptions::default(),
+        )
+    };
+    lower(&program).unwrap();
+    program.functions[0].blocks[1].operations = vec![release(1), release(2), finish(3)];
+    assert!(matches!(
+        lower(&program),
+        Err(LoweringError::UnsupportedControlFlow { machine: owner, .. }) if owner == machine()
+    ));
+}
