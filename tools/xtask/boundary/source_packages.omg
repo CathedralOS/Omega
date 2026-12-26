@@ -550,9 +550,6 @@ machine shared_input_permits(
         "source/subsystems/compiler/psi/semantics/execution/control-graph"
     ) && |runtime|::under(file, "source/subsystems/compiler/psi/artifact/wire")) || (|byte_buffers|::slice_equal(
         dependency,
-        "source/subsystems/compiler/build/model"
-    ) && |runtime|::under(file, "source/subsystems/compiler/source-to-psi/representations/evaluation-receipts")) || (|byte_buffers|::slice_equal(
-        dependency,
         "source/subsystems/compiler/build/inputs/declarations/build-declarations-and-library"
     ) && |runtime|::under(file, "source/subsystems/package-manager/project/bundled-build-store")) || (|byte_buffers|::slice_equal(
         dependency,

@@ -757,62 +757,45 @@ machine permits_compiler_pair_part_one(
         imported,
         "/driver/source_batch/entry/entry_methods.omg",
         "commitment.omg"
-    )) || (|byte_buffers|::slice_equal(consumer, "source-to-psi/representations/evaluation-receipts") && |byte_buffers|::slice_equal(input, "build/build-time")
-        && reads_one(has_imported, imported, "receipts.omg")) || (|byte_buffers|::slice_equal(consumer, lowering_body_path()) && |byte_buffers|::slice_equal(
-        input,
-        inhabitation_path()
-    ) && (reads_from(owner, file, has_imported, imported, "/inhabitation.omg", "inhabitation.omg") || reads_from(
+    )) || (|byte_buffers|::slice_equal(consumer, lowering_body_path()) && |byte_buffers|::slice_equal(input, inhabitation_path()) && (reads_from(
         owner,
         file,
         has_imported,
         imported,
-        "/body_test.omg",
+        "/inhabitation.omg",
         "inhabitation.omg"
-    ))) || (|byte_buffers|::slice_equal(consumer, wasm_path()) && ((|byte_buffers|::slice_equal(input, "psi-to-code/representations/function-identity")
-        && !has_imported) || (|byte_buffers|::slice_equal(input, "psi-to-code/representations/abstract-operations") && reads_one(
-        has_imported,
-        imported,
-        "abstract_operation_program.omg"
-    )) || (|byte_buffers|::slice_equal(input, "psi-to-code/representations/operation-operands") && reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/integer_arithmetic.omg",
-        "integer_arithmetic.omg"
-    )) || (|byte_buffers|::slice_equal(input, "psi-to-code/representations/selected-instructions/analyses") && reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/lowering/vectorize/vectorize_schedule.omg",
-        "simd_cost.omg"
-    )) || (|byte_buffers|::slice_equal(input, "psi-to-code/representations/machine-forms") && reads_from(
-        owner,
-        file,
-        has_imported,
-        imported,
-        "/emit.omg",
-        "entry.omg"
-    )))) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-alpha") && |byte_buffers|::slice_equal(
+    ) || reads_from(owner, file, has_imported, imported, "/body_test.omg", "inhabitation.omg"))) || (|byte_buffers|::slice_equal(consumer, wasm_path())
+        && ((|byte_buffers|::slice_equal(input, "psi-to-code/representations/function-identity") && !has_imported) || (|byte_buffers|::slice_equal(
+        input,
+        "psi-to-code/representations/abstract-operations"
+    ) && reads_one(has_imported, imported, "abstract_operation_program.omg")) || (|byte_buffers|::slice_equal(
+        input,
+        "psi-to-code/representations/operation-operands"
+    ) && reads_from(owner, file, has_imported, imported, "/integer_arithmetic.omg", "integer_arithmetic.omg")) || (|byte_buffers|::slice_equal(
+        input,
+        "psi-to-code/representations/selected-instructions/analyses"
+    ) && reads_from(owner, file, has_imported, imported, "/lowering/vectorize/vectorize_schedule.omg", "simd_cost.omg")) || (|byte_buffers|::slice_equal(
         input,
         "psi-to-code/representations/machine-forms"
-    ) && (reads_two(has_imported, imported, "arithmetic.omg", "opcodes.omg") || reads_from(owner, file, has_imported, imported, "/encoding.omg", "literals.omg")
-        || reads_from(owner, file, has_imported, imported, "/lowering/frame_test.omg", "literals.omg"))) || (|byte_buffers|::slice_equal(
-        consumer,
-        "psi-to-code/targets/isa-aarch64"
-    ) && |byte_buffers|::slice_equal(input, "psi-to-code/representations/machine-forms") && reads_from(
+    ) && reads_from(owner, file, has_imported, imported, "/emit.omg", "entry.omg")))) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-alpha")
+        && |byte_buffers|::slice_equal(input, "psi-to-code/representations/machine-forms") && (reads_two(
+        has_imported,
+        imported,
+        "arithmetic.omg",
+        "opcodes.omg"
+    ) || reads_from(owner, file, has_imported, imported, "/encoding.omg", "literals.omg") || reads_from(
         owner,
         file,
         has_imported,
         imported,
-        "/encoding/scalar_float_and_system_forms.omg",
-        "aarch64_logical_immediate.omg"
-    )) || (is_build_execution_or_selection && |byte_buffers|::slice_equal(input, "source-to-psi/representations/source-files/custody") && reads_one(
-        has_imported,
-        imported,
-        "custody.omg"
-    )) || (|byte_buffers|::slice_equal(consumer, "build") && |byte_buffers|::slice_equal(input, "facade/build_inputs") && reads_one(
+        "/lowering/frame_test.omg",
+        "literals.omg"
+    ))) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/targets/isa-aarch64") && |byte_buffers|::slice_equal(
+        input,
+        "psi-to-code/representations/machine-forms"
+    ) && reads_from(owner, file, has_imported, imported, "/encoding/scalar_float_and_system_forms.omg", "aarch64_logical_immediate.omg")) || (is_build_execution_or_selection
+        && |byte_buffers|::slice_equal(input, "source-to-psi/representations/source-files/custody") && reads_one(has_imported, imported, "custody.omg"))
+        || (|byte_buffers|::slice_equal(consumer, "build") && |byte_buffers|::slice_equal(input, "facade/build_inputs") && reads_one(
         has_imported,
         imported,
         "selection.omg"
