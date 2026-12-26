@@ -27,6 +27,7 @@ use terminal_psi::{ProofCallableHeader, TerminalModule};
 use terminal_semantics::callable_values::{
     CallableBoundaryImplementation, reachable_callable_invocations,
 };
+use terminal_semantics::descriptor_results::{FlatIdSet, FlatIdSlices};
 
 fn error(message: impl Into<String>) -> Vec<Diagnostic> {
     vec![
@@ -59,102 +60,78 @@ fn name<'a>(
     Ok(identity)
 }
 
-pub(super) struct CallableHeaders<'a> {
-    machines: Vec<Option<&'a ProofCallableHeader>>,
-    boundaries: Vec<Option<&'a ProofCallableHeader>>,
+/// Direct-indexed dense storage partitioned by `Callable` kind (`0 = Machine`, `1 = Boundary`).
+struct CallableSlots<T> {
+    by_kind: [Vec<T>; 2],
 }
+
+impl<T> CallableSlots<T> {
+    const fn new() -> Self {
+        Self {
+            by_kind: [Vec::new(), Vec::new()],
+        }
+    }
+
+    #[inline]
+    fn key(callable: Callable) -> (usize, usize) {
+        match callable {
+            Callable::Machine(id) => (0, id.get() as usize),
+            Callable::Boundary(id) => (1, id.get() as usize),
+        }
+    }
+
+    #[inline]
+    fn get(&self, callable: Callable) -> Option<&T> {
+        let (kind, index) = Self::key(callable);
+        self.by_kind[kind].get(index)
+    }
+
+    #[inline]
+    fn get_or_grow(&mut self, callable: Callable, default: impl FnMut() -> T) -> &mut T {
+        let (kind, index) = Self::key(callable);
+        let table = &mut self.by_kind[kind];
+        if index >= table.len() {
+            table.resize_with(index + 1, default);
+        }
+        &mut table[index]
+    }
+}
+
+pub(super) struct CallableHeaders<'a>(CallableSlots<Option<&'a ProofCallableHeader>>);
 
 impl<'a> CallableHeaders<'a> {
     fn new() -> Self {
-        Self {
-            machines: Vec::new(),
-            boundaries: Vec::new(),
-        }
+        Self(CallableSlots::new())
     }
 
     fn contains(&self, callable: Callable) -> bool {
-        match callable {
-            Callable::Machine(id) => self
-                .machines
-                .get(id.get() as usize)
-                .is_some_and(Option::is_some),
-            Callable::Boundary(id) => self
-                .boundaries
-                .get(id.get() as usize)
-                .is_some_and(Option::is_some),
-        }
+        self.0.get(callable).is_some_and(Option::is_some)
     }
 
     fn insert(&mut self, callable: Callable, header: &'a ProofCallableHeader) {
-        let (table, entry_index) = match callable {
-            Callable::Machine(id) => (&mut self.machines, id.get() as usize),
-            Callable::Boundary(id) => (&mut self.boundaries, id.get() as usize),
-        };
-        if entry_index >= table.len() {
-            table.resize(entry_index + 1, None);
-        }
-        table[entry_index] = Some(header);
+        *self.0.get_or_grow(callable, || None) = Some(header);
     }
 
     pub(super) fn get(&self, callable: Callable) -> &'a ProofCallableHeader {
-        let found = match callable {
-            Callable::Machine(id) => self
-                .machines
-                .get(id.get() as usize)
-                .and_then(Option::as_ref),
-            Callable::Boundary(id) => self
-                .boundaries
-                .get(id.get() as usize)
-                .and_then(Option::as_ref),
-        };
-        found.expect("callable has a resolved proof header")
+        self.0
+            .get(callable)
+            .and_then(Option::as_ref)
+            .copied()
+            .expect("callable has a resolved proof header")
     }
 }
 
-/// Dense bitset + open-addressed overflow set for `MachineId` membership.
+/// Dense bitset + flat sorted overflow set for `MachineId` membership.
 /// IDs `< 65_536` use a packed `Vec<u64>` bitset with zero hashing; sparse
-/// IDs `>= 65_536` spill into an open-addressed table (`0` = empty sentinel,
-/// since `MachineId::get()` is `NonZeroU64`).
+/// IDs `>= 65_536` spill into `FlatIdSet<u64>`.
 #[derive(Default)]
 struct SeenMachineSet {
     dense_words: Vec<u64>, // Bitset for `MachineId::get() < MAX_DENSE_WORDS * 64` (65,536).
-    overflow_ids: Vec<u64>, // Open-addressed hash table for sparse IDs `>= 65,536`; `0` is empty sentinel.
-    overflow_occupied: usize, // Grows when `(overflow_occupied + 1) * 4 > overflow_ids.len() * 3` (75% load).
+    overflow_ids: FlatIdSet<u64>,
 }
 
 impl SeenMachineSet {
     const MAX_DENSE_WORDS: usize = 1024;
-    const INITIAL_OVERFLOW_SLOTS: usize = 16;
-
-    #[inline]
-    fn mix_id(raw_id: u64) -> usize {
-        let mut mixed = raw_id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        mixed ^= mixed >> 30;
-        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        (mixed ^ (mixed >> 27)) as usize
-    }
-
-    #[cold]
-    fn grow_overflow(&mut self) {
-        let next_slots = if self.overflow_ids.is_empty() {
-            Self::INITIAL_OVERFLOW_SLOTS
-        } else {
-            self.overflow_ids.len() * 2
-        };
-        let mask = next_slots - 1;
-        let mut next_ids = vec![0u64; next_slots];
-        for &existing in &self.overflow_ids {
-            if existing == 0 {
-                continue;
-            }
-            let mut slot_index = Self::mix_id(existing) & mask;
-            while next_ids[slot_index] != 0 {
-                slot_index = (slot_index + 1) & mask;
-            }
-            next_ids[slot_index] = existing;
-        }
-        self.overflow_ids = next_ids;
-    }
 
     #[inline]
     fn insert(&mut self, id: semantic_vocabulary::MachineId) -> bool {
@@ -173,23 +150,7 @@ impl SeenMachineSet {
             *word |= bit_mask;
             true
         } else {
-            if (self.overflow_occupied + 1) * 4 > self.overflow_ids.len() * 3 {
-                self.grow_overflow();
-            }
-            let mask = self.overflow_ids.len() - 1;
-            let mut slot_index = Self::mix_id(raw_id) & mask;
-            loop {
-                let existing = self.overflow_ids[slot_index];
-                if existing == raw_id {
-                    return false;
-                }
-                if existing == 0 {
-                    self.overflow_ids[slot_index] = raw_id;
-                    self.overflow_occupied += 1;
-                    return true;
-                }
-                slot_index = (slot_index + 1) & mask;
-            }
+            self.overflow_ids.insert(raw_id)
         }
     }
 }
@@ -236,31 +197,20 @@ type PendingCallEdges<'source> = Vec<(Callable, CallOrigin<'source>)>;
 /// construction and sorted/grouped once by `finalize()`, eliminating O(E^2)
 /// sorted `Vec::insert` shifts across targets and origins.
 pub(super) struct CallGraph<'source> {
-    machines: Vec<CallTargets<'source>>, // Finalized sorted/grouped callees indexed by `MachineId::get()`.
-    boundaries: Vec<CallTargets<'source>>, // Finalized sorted/grouped callees indexed by `BoundaryMachineId::get()`.
-    pending_machines: Vec<PendingCallEdges<'source>>, // Unsorted O(1) append buffers drained by `finalize()`.
-    pending_boundaries: Vec<PendingCallEdges<'source>>, // Unsorted O(1) append buffers drained by `finalize()`.
+    finalized: CallableSlots<CallTargets<'source>>, // Finalized sorted/grouped callees per caller.
+    pending: CallableSlots<PendingCallEdges<'source>>, // Unsorted O(1) append buffers drained by `finalize()`.
 }
 
 impl<'source> CallGraph<'source> {
     fn new() -> Self {
         Self {
-            machines: Vec::new(),
-            boundaries: Vec::new(),
-            pending_machines: Vec::new(),
-            pending_boundaries: Vec::new(),
+            finalized: CallableSlots::new(),
+            pending: CallableSlots::new(),
         }
     }
 
     fn pending_for_caller(&mut self, caller: Callable) -> &mut PendingCallEdges<'source> {
-        let (table, entry_index) = match caller {
-            Callable::Machine(id) => (&mut self.pending_machines, id.get() as usize),
-            Callable::Boundary(id) => (&mut self.pending_boundaries, id.get() as usize),
-        };
-        if entry_index >= table.len() {
-            table.resize_with(entry_index + 1, Vec::new);
-        }
-        &mut table[entry_index]
+        self.pending.get_or_grow(caller, Vec::new)
     }
 
     fn finalize_bucket(
@@ -301,44 +251,45 @@ impl<'source> CallGraph<'source> {
     }
 
     fn finalize(&mut self) {
-        Self::finalize_bucket(&mut self.pending_machines, &mut self.machines);
-        Self::finalize_bucket(&mut self.pending_boundaries, &mut self.boundaries);
+        for kind in 0..2 {
+            Self::finalize_bucket(
+                &mut self.pending.by_kind[kind],
+                &mut self.finalized.by_kind[kind],
+            );
+        }
     }
 
     pub(super) fn targets(
         &self,
         caller: Callable,
     ) -> Option<&[(Callable, Vec<CallOrigin<'source>>)]> {
-        let slice = match caller {
-            Callable::Machine(id) => self.machines.get(id.get() as usize)?,
-            Callable::Boundary(id) => self.boundaries.get(id.get() as usize)?,
-        };
+        let slice = self.finalized.get(caller)?;
         (!slice.is_empty()).then_some(slice.as_slice())
     }
 
     fn iter(&self) -> impl Iterator<Item = (Callable, &[(Callable, Vec<CallOrigin<'source>>)])> {
-        let machines = self
-            .machines
-            .iter()
-            .enumerate()
-            .filter_map(|(raw_index, targets)| {
-                if targets.is_empty() {
-                    return None;
-                }
-                let id = semantic_vocabulary::MachineId::new(raw_index as u64)?;
-                Some((Callable::Machine(id), targets.as_slice()))
-            });
-        let boundaries = self
-            .boundaries
-            .iter()
-            .enumerate()
-            .filter_map(|(raw_index, targets)| {
-                if targets.is_empty() {
-                    return None;
-                }
-                let id = semantic_vocabulary::BoundaryMachineId::new(raw_index as u64)?;
-                Some((Callable::Boundary(id), targets.as_slice()))
-            });
+        let machines =
+            self.finalized.by_kind[0]
+                .iter()
+                .enumerate()
+                .filter_map(|(raw_index, targets)| {
+                    if targets.is_empty() {
+                        return None;
+                    }
+                    let id = semantic_vocabulary::MachineId::new(raw_index as u64)?;
+                    Some((Callable::Machine(id), targets.as_slice()))
+                });
+        let boundaries =
+            self.finalized.by_kind[1]
+                .iter()
+                .enumerate()
+                .filter_map(|(raw_index, targets)| {
+                    if targets.is_empty() {
+                        return None;
+                    }
+                    let id = semantic_vocabulary::BoundaryMachineId::new(raw_index as u64)?;
+                    Some((Callable::Boundary(id), targets.as_slice()))
+                });
         machines.chain(boundaries)
     }
 }
@@ -504,54 +455,21 @@ pub fn check(
     )
 }
 
-/// Dense O(1) lookup from `Callable` -> `ProofDeclarationId` -> `&ProofCallableHeader`,
-/// built in one linear pass over `ProofApplicationScope` to eliminate quadratic scans.
+/// Dense O(1) lookup from `Callable` directly to `&ProofCallableHeader`,
+/// resolving `ProofDeclarationId` once during construction to avoid retaining
+/// intermediate declaration tables or performing two-stage lookups.
 struct ScopeHeaderIndex<'a> {
-    machine_decls: Vec<Option<terminal_psi::ProofDeclarationId>>,
-    boundary_decls: Vec<Option<terminal_psi::ProofDeclarationId>>,
-    sparse_callables: Vec<(Callable, terminal_psi::ProofDeclarationId)>,
-    decl_headers: Vec<Option<&'a ProofCallableHeader>>,
-    sparse_headers: Vec<(terminal_psi::ProofDeclarationId, &'a ProofCallableHeader)>,
+    dense: CallableSlots<Option<&'a ProofCallableHeader>>,
+    sparse: Vec<(Callable, &'a ProofCallableHeader)>,
 }
 
 impl<'a> ScopeHeaderIndex<'a> {
     const MAX_DENSE_INDEX: usize = 262_144;
 
     fn build(scope: &'a terminal_psi::ProofApplicationScope) -> Self {
-        let mut machine_decls = Vec::new();
-        let mut boundary_decls = Vec::new();
-        let mut sparse_callables = Vec::new();
-        for row in scope.callables.storage_slice() {
-            match row {
-                terminal_psi::ProofCallableAssociation::Callable {
-                    declaration,
-                    callable,
-                } => {
-                    let (table, raw_index) = match *callable {
-                        Callable::Machine(id) => (&mut machine_decls, id.get() as usize),
-                        Callable::Boundary(id) => (&mut boundary_decls, id.get() as usize),
-                    };
-                    if raw_index < Self::MAX_DENSE_INDEX {
-                        if raw_index >= table.len() {
-                            table.resize(raw_index + 1, None);
-                        }
-                        if table[raw_index].is_none() {
-                            table[raw_index] = Some(*declaration);
-                        }
-                    } else {
-                        sparse_callables.push((*callable, *declaration));
-                    }
-                }
-                terminal_psi::ProofCallableAssociation::Missing => {}
-            }
-        }
-        if sparse_callables.len() > 1 {
-            sparse_callables.sort_by_key(|&(callable, _)| callable);
-            sparse_callables.dedup_by_key(|entry| entry.0);
-        }
-
-        let mut decl_headers = Vec::new();
-        let mut sparse_headers = Vec::new();
+        let mut decl_headers: Vec<Option<&'a ProofCallableHeader>> = Vec::new();
+        let mut sparse_headers: Vec<(terminal_psi::ProofDeclarationId, &'a ProofCallableHeader)> =
+            Vec::new();
         for (_, header) in scope.callable_headers.iter() {
             let decl = header.declaration;
             let raw_index = decl.0 as usize;
@@ -570,49 +488,63 @@ impl<'a> ScopeHeaderIndex<'a> {
             sparse_headers.sort_by_key(|&(decl, _)| decl);
             sparse_headers.dedup_by_key(|entry| entry.0);
         }
+        let lookup_header =
+            |decl: terminal_psi::ProofDeclarationId| -> Option<&'a ProofCallableHeader> {
+                let raw_decl = decl.0 as usize;
+                if raw_decl < Self::MAX_DENSE_INDEX {
+                    decl_headers.get(raw_decl).copied().flatten()
+                } else {
+                    sparse_headers
+                        .binary_search_by_key(&decl, |&(candidate, _)| candidate)
+                        .ok()
+                        .map(|position| sparse_headers[position].1)
+                }
+            };
 
-        Self {
-            machine_decls,
-            boundary_decls,
-            sparse_callables,
-            decl_headers,
-            sparse_headers,
+        let mut dense: CallableSlots<Option<&'a ProofCallableHeader>> = CallableSlots::new();
+        let mut sparse_seen: Vec<(Callable, Option<&'a ProofCallableHeader>)> = Vec::new();
+        for row in scope.callables.storage_slice() {
+            let terminal_psi::ProofCallableAssociation::Callable {
+                declaration,
+                callable,
+            } = *row
+            else {
+                continue;
+            };
+            let (kind, raw_index) = CallableSlots::<Option<&'a ProofCallableHeader>>::key(callable);
+            if raw_index < Self::MAX_DENSE_INDEX {
+                let table = &mut dense.by_kind[kind];
+                if raw_index >= table.len() {
+                    table.resize(raw_index + 1, None);
+                }
+                if table[raw_index].is_none() {
+                    table[raw_index] = lookup_header(declaration);
+                }
+            } else {
+                sparse_seen.push((callable, lookup_header(declaration)));
+            }
         }
+        if sparse_seen.len() > 1 {
+            sparse_seen.sort_by_key(|&(callable, _)| callable);
+            sparse_seen.dedup_by_key(|entry| entry.0);
+        }
+        let sparse = sparse_seen
+            .into_iter()
+            .filter_map(|(callable, header)| header.map(|resolved| (callable, resolved)))
+            .collect();
+
+        Self { dense, sparse }
     }
 
     fn header(&self, callable: Callable) -> Option<&'a ProofCallableHeader> {
-        let symbol = match callable {
-            Callable::Machine(id) => {
-                let raw_index = id.get() as usize;
-                if raw_index < Self::MAX_DENSE_INDEX {
-                    self.machine_decls.get(raw_index).copied().flatten()
-                } else {
-                    self.sparse_callables
-                        .binary_search_by_key(&callable, |&(candidate, _)| candidate)
-                        .ok()
-                        .map(|position| self.sparse_callables[position].1)
-                }
-            }
-            Callable::Boundary(id) => {
-                let raw_index = id.get() as usize;
-                if raw_index < Self::MAX_DENSE_INDEX {
-                    self.boundary_decls.get(raw_index).copied().flatten()
-                } else {
-                    self.sparse_callables
-                        .binary_search_by_key(&callable, |&(candidate, _)| candidate)
-                        .ok()
-                        .map(|position| self.sparse_callables[position].1)
-                }
-            }
-        }?;
-        let raw_decl = symbol.0 as usize;
-        if raw_decl < Self::MAX_DENSE_INDEX {
-            self.decl_headers.get(raw_decl).copied().flatten()
+        let (_, raw_index) = CallableSlots::<Option<&'a ProofCallableHeader>>::key(callable);
+        if raw_index < Self::MAX_DENSE_INDEX {
+            self.dense.get(callable).copied().flatten()
         } else {
-            self.sparse_headers
-                .binary_search_by_key(&symbol, |&(candidate, _)| candidate)
+            self.sparse
+                .binary_search_by_key(&callable, |&(candidate, _)| candidate)
                 .ok()
-                .map(|position| self.sparse_headers[position].1)
+                .map(|position| self.sparse[position].1)
         }
     }
 }
@@ -659,20 +591,17 @@ struct CrossPackageEdge<'graph> {
     uses: &'graph [CallOrigin<'graph>],
 }
 
+#[derive(Clone, Copy)]
 struct BoundaryCallerSummary {
     boundary: Callable,
     has_caller: bool,
     has_unowned_caller: bool,
-    sorted_owners: Vec<semantic_vocabulary::PackageKeyIdentity>,
 }
 
 struct CrossPackageEdgeIndex<'graph> {
-    edges: Vec<CrossPackageEdge<'graph>>,
-    package_ranges: Vec<(
-        semantic_vocabulary::PackageKeyIdentity,
-        std::ops::Range<usize>,
-    )>,
+    edges: Vec<CrossPackageEdge<'graph>>, // Sorted stably by `edge.package`.
     boundary_callers: Vec<BoundaryCallerSummary>,
+    boundary_owners: FlatIdSlices<Callable, semantic_vocabulary::PackageKeyIdentity>,
 }
 
 impl<'graph> CrossPackageEdgeIndex<'graph> {
@@ -716,15 +645,9 @@ impl<'graph> CrossPackageEdgeIndex<'graph> {
         }
         // Stable sort preserves exact `(requester, callee)` discovery order inside each package.
         edges.sort_by_key(|edge| edge.package);
-        let mut package_ranges = Vec::new();
-        let mut offset = 0usize;
-        for chunk in edges.chunk_by(|left, right| left.package == right.package) {
-            let end = offset + chunk.len();
-            package_ranges.push((chunk[0].package, offset..end));
-            offset = end;
-        }
 
         let mut boundary_callers = Vec::new();
+        let mut boundary_owners = FlatIdSlices::new();
         if !unowned_boundary_requesters.is_empty() {
             unowned_boundary_requesters.sort_unstable();
             unowned_boundary_requesters.dedup();
@@ -734,9 +657,10 @@ impl<'graph> CrossPackageEdgeIndex<'graph> {
                     boundary,
                     has_caller: false,
                     has_unowned_caller: false,
-                    sorted_owners: Vec::new(),
                 })
                 .collect();
+            let mut raw_owners: Vec<(Callable, semantic_vocabulary::PackageKeyIdentity)> =
+                Vec::new();
             for (caller, targets) in calls.iter() {
                 let caller_owner = headers.get(caller).package;
                 if boundary_callers.len() <= 8 {
@@ -748,7 +672,7 @@ impl<'graph> CrossPackageEdgeIndex<'graph> {
                             summary.has_caller = true;
                             match caller_owner {
                                 None => summary.has_unowned_caller = true,
-                                Some(package) => summary.sorted_owners.push(package),
+                                Some(package) => raw_owners.push((summary.boundary, package)),
                             }
                         }
                     }
@@ -761,24 +685,27 @@ impl<'graph> CrossPackageEdgeIndex<'graph> {
                             summary.has_caller = true;
                             match caller_owner {
                                 None => summary.has_unowned_caller = true,
-                                Some(package) => summary.sorted_owners.push(package),
+                                Some(package) => raw_owners.push((summary.boundary, package)),
                             }
                         }
                     }
                 }
             }
-            for summary in &mut boundary_callers {
-                if summary.sorted_owners.len() > 1 {
-                    summary.sorted_owners.sort_unstable();
-                    summary.sorted_owners.dedup();
+            if !raw_owners.is_empty() {
+                if raw_owners.len() > 1 {
+                    raw_owners.sort_unstable();
+                    raw_owners.dedup();
+                }
+                for group in raw_owners.chunk_by(|left, right| left.0 == right.0) {
+                    boundary_owners.insert(group[0].0, group.iter().map(|&(_, pkg)| pkg));
                 }
             }
         }
 
         Self {
             edges,
-            package_ranges,
             boundary_callers,
+            boundary_owners,
         }
     }
 
@@ -786,10 +713,16 @@ impl<'graph> CrossPackageEdgeIndex<'graph> {
         &self,
         package: semantic_vocabulary::PackageKeyIdentity,
     ) -> Option<std::ops::Range<usize>> {
-        self.package_ranges
-            .binary_search_by_key(&package, |&(candidate, _)| candidate)
-            .ok()
-            .map(|position| self.package_ranges[position].1.clone())
+        let start = self.edges.partition_point(|edge| edge.package < package);
+        if self
+            .edges
+            .get(start)
+            .is_none_or(|edge| edge.package != package)
+        {
+            return None;
+        }
+        let end = start + self.edges[start..].partition_point(|edge| edge.package == package);
+        Some(start..end)
     }
 
     fn boundary_invoked_by_requester(
@@ -809,7 +742,10 @@ impl<'graph> CrossPackageEdgeIndex<'graph> {
         let summary = &self.boundary_callers[slot];
         !summary.has_caller
             || summary.has_unowned_caller
-            || summary.sorted_owners.binary_search(&req_package).is_ok()
+            || self
+                .boundary_owners
+                .get(&boundary)
+                .is_some_and(|owners| owners.binary_search(&req_package).is_ok())
     }
 }
 
@@ -845,25 +781,27 @@ fn collect_scalar_requesters(
     Ok(())
 }
 
+/// CSR parent graph for service declarations: `csr[..services.len() + 1]` holds
+/// offsets relative to the slots section and `csr[services.len() + 1..]` holds
+/// parent slot indices. Empty when zero services declare parents.
 struct DirectServiceParents<'module> {
     services: &'module [terminal_psi::ServiceDeclaration],
-    offsets: Vec<usize>,
-    slots: Vec<usize>,
+    csr: Vec<usize>,
 }
 
 impl<'module> DirectServiceParents<'module> {
     fn new(services: &'module [terminal_psi::ServiceDeclaration]) -> Option<Self> {
-        let edge_count = services.iter().map(|service| service.parents.len()).sum();
+        let edge_count: usize = services.iter().map(|service| service.parents.len()).sum();
         let mut graph = Self {
             services,
-            offsets: Vec::new(),
-            slots: Vec::with_capacity(edge_count),
+            csr: Vec::new(),
         };
         if edge_count == 0 {
             return Some(graph);
         }
-        graph.offsets.reserve_exact(services.len() + 1);
-        graph.offsets.push(0);
+        let header_len = services.len() + 1;
+        graph.csr.reserve_exact(header_len + edge_count);
+        graph.csr.resize(header_len, 0);
         let mut parents_first = true;
         for (slot, service) in services.iter().enumerate() {
             if service.parents.windows(2).any(|pair| pair[0] >= pair[1]) {
@@ -872,9 +810,9 @@ impl<'module> DirectServiceParents<'module> {
             for &parent in &service.parents {
                 let parent_slot = graph.position(parent)?;
                 parents_first &= parent_slot < slot;
-                graph.slots.push(parent_slot);
+                graph.csr.push(parent_slot);
             }
-            graph.offsets.push(graph.slots.len());
+            graph.csr[slot + 1] = graph.csr.len() - header_len;
         }
         if !parents_first && !graph.check_acyclic() {
             return None;
@@ -897,10 +835,11 @@ impl<'module> DirectServiceParents<'module> {
     }
 
     fn parents(&self, slot: usize) -> &[usize] {
-        if self.slots.is_empty() {
+        if self.csr.is_empty() {
             return &[];
         }
-        &self.slots[self.offsets[slot]..self.offsets[slot + 1]]
+        let base = self.services.len() + 1;
+        &self.csr[base + self.csr[slot]..base + self.csr[slot + 1]]
     }
 
     fn validate_row(&self, row: &[semantic_vocabulary::ServiceId]) -> bool {
@@ -960,9 +899,7 @@ impl<'module> DirectServiceParents<'module> {
 }
 
 struct DirectBodyServices {
-    machines: Vec<semantic_vocabulary::MachineId>,
-    row_offsets: Vec<usize>,
-    row_services: Vec<semantic_vocabulary::ServiceId>,
+    rows: FlatIdSlices<semantic_vocabulary::MachineId, semantic_vocabulary::ServiceId>,
 }
 
 impl DirectBodyServices {
@@ -970,12 +907,9 @@ impl DirectBodyServices {
         &self,
         machine: semantic_vocabulary::MachineId,
     ) -> Result<&[semantic_vocabulary::ServiceId], &'static str> {
-        let position = direct_machine_position(&self.machines, machine)
-            .ok_or("body service summary has no such machine")?;
-        if self.row_services.is_empty() {
-            return Ok(&[]);
-        }
-        Ok(&self.row_services[self.row_offsets[position]..self.row_offsets[position + 1]])
+        self.rows
+            .get(&machine)
+            .ok_or("body service summary has no such machine")
     }
 }
 
@@ -1548,40 +1482,23 @@ fn try_direct_collect_reach_and_services<'a>(
     }
 
     callers.propagate_bitsets(&mut bitsets, word_count);
-    let mut row_offsets = Vec::new();
-    let mut row_services = Vec::new();
-    if word_count > 0 {
-        let mut total_services = 0usize;
-        for row in bitsets.chunks_exact(word_count) {
-            total_services += row
-                .iter()
-                .map(|word| word.count_ones() as usize)
-                .sum::<usize>();
-        }
-        if total_services > 0 {
-            row_offsets.reserve_exact(machines.len() + 1);
-            row_services.reserve_exact(total_services);
-            row_offsets.push(0);
-            for row in bitsets.chunks_exact(word_count) {
-                for (word_index, mut word) in row.iter().copied().enumerate() {
-                    while word != 0 {
-                        let bit = word.trailing_zeros() as usize;
-                        word &= word - 1;
-                        row_services.push(module.interfaces.services[word_index * 64 + bit].id);
-                    }
+    let mut rows = FlatIdSlices::new();
+    let mut machine_services = Vec::new();
+    for (machine_index, &machine_id) in machines.iter().enumerate() {
+        machine_services.clear();
+        if word_count > 0 {
+            let row = &bitsets[machine_index * word_count..(machine_index + 1) * word_count];
+            for (word_index, mut word) in row.iter().copied().enumerate() {
+                while word != 0 {
+                    let bit = word.trailing_zeros() as usize;
+                    word &= word - 1;
+                    machine_services.push(module.interfaces.services[word_index * 64 + bit].id);
                 }
-                row_offsets.push(row_services.len());
             }
         }
+        rows.insert(machine_id, machine_services.iter().copied());
     }
-    Some((
-        entry_results,
-        DirectBodyServices {
-            machines,
-            row_offsets,
-            row_services,
-        },
-    ))
+    Some((entry_results, DirectBodyServices { rows }))
 }
 
 pub fn check_provider_reach(
@@ -1711,24 +1628,35 @@ pub fn check_provider_reach_roots(
             policy_packages.dedup();
         }
     }
+    #[derive(Clone, Copy)]
     struct CallableServiceInfo<'m> {
         published: &'m [semantic_vocabulary::ServiceId],
         body: &'m [semantic_vocabulary::ServiceId],
-        intrinsic: Vec<(semantic_vocabulary::ServiceId, &'static str)>,
+        intrinsic_start: u32,
+        intrinsic_len: u32,
         has_any_service: bool,
         has_audit_trigger: bool,
     }
     struct CallableServiceTable<'m> {
-        machines: Vec<Option<CallableServiceInfo<'m>>>,
-        boundaries: Vec<Option<CallableServiceInfo<'m>>>,
+        entries: CallableSlots<Option<CallableServiceInfo<'m>>>,
+        intrinsics: Vec<(semantic_vocabulary::ServiceId, &'static str)>,
     }
     impl<'m> CallableServiceTable<'m> {
         fn new() -> Self {
             Self {
-                machines: Vec::new(),
-                boundaries: Vec::new(),
+                entries: CallableSlots::new(),
+                intrinsics: Vec::new(),
             }
         }
+
+        fn intrinsics(
+            &self,
+            info: CallableServiceInfo<'m>,
+        ) -> &[(semantic_vocabulary::ServiceId, &'static str)] {
+            let start = info.intrinsic_start as usize;
+            &self.intrinsics[start..start + info.intrinsic_len as usize]
+        }
+
         fn get_or_compute(
             &mut self,
             callable: Callable,
@@ -1738,89 +1666,83 @@ pub fn check_provider_reach_roots(
             implementations_sorted: bool,
             atom_services: &[(UnsafeAtom, semantic_vocabulary::ServiceId)],
             unsafe_services: &UnsafeServices,
-        ) -> Result<&CallableServiceInfo<'m>, Vec<Diagnostic>> {
-            let (table, index) = match callable {
-                Callable::Machine(id) => (&mut self.machines, id.get() as usize),
-                Callable::Boundary(id) => (&mut self.boundaries, id.get() as usize),
-            };
-            if index >= table.len() {
-                table.resize_with(index + 1, || None);
+        ) -> Result<CallableServiceInfo<'m>, Vec<Diagnostic>> {
+            if let Some(info) = self.entries.get(callable).copied().flatten() {
+                return Ok(info);
             }
-            if table[index].is_none() {
-                let (published, body, current_machine): (&'m [_], &'m [_], Option<_>) =
-                    match callable {
-                        Callable::Machine(id) => {
-                            let machine = module
-                                .machine(id)
-                                .ok_or_else(|| error("dependency reach lost an invoked machine"))?;
-                            (
-                                &machine.published_service_ceiling,
-                                derived.get(id).map_err(error)?,
-                                Some(machine),
-                            )
-                        }
-                        Callable::Boundary(id) => {
-                            let boundary = module
-                                .boundary_machine(id)
-                                .ok_or_else(|| error("dependency reach lost a called boundary"))?;
-                            if boundary.service_reach_is_installation_bound
-                                && lookup_implementation(
-                                    implementations,
-                                    implementations_sorted,
-                                    id,
-                                )
-                                .is_some()
-                            {
-                                (&[], &[], None)
-                            } else {
-                                (&boundary.published_service_ceiling, &[], None)
-                            }
-                        }
-                    };
-                let mut intrinsic = Vec::new();
-                if let Some(machine) = current_machine {
-                    for operation in machine.operations() {
-                        if let Some((name, atoms)) =
-                            terminal_semantics::storage::native_borrows::required_authority(
-                                module, operation,
-                            )
-                            .map_err(error)?
-                        {
-                            for &atom in atoms {
-                                let service = atom_services
-                                    .iter()
-                                    .find_map(|&(known_atom, service)| {
-                                        (known_atom == atom).then_some(service)
-                                    })
-                                    .ok_or_else(|| {
-                                        error(format!(
-                                            "native operation `{name}` lacks its installed core {} service",
-                                            atom.name()
-                                        ))
-                                    })?;
-                                if !intrinsic.contains(&(service, name)) {
-                                    intrinsic.push((service, name));
-                                }
+            let (published, body, current_machine): (&'m [_], &'m [_], Option<_>) = match callable {
+                Callable::Machine(id) => {
+                    let machine = module
+                        .machine(id)
+                        .ok_or_else(|| error("dependency reach lost an invoked machine"))?;
+                    (
+                        &machine.published_service_ceiling,
+                        derived.get(id).map_err(error)?,
+                        Some(machine),
+                    )
+                }
+                Callable::Boundary(id) => {
+                    let boundary = module
+                        .boundary_machine(id)
+                        .ok_or_else(|| error("dependency reach lost a called boundary"))?;
+                    if boundary.service_reach_is_installation_bound
+                        && lookup_implementation(implementations, implementations_sorted, id)
+                            .is_some()
+                    {
+                        (&[], &[], None)
+                    } else {
+                        (&boundary.published_service_ceiling, &[], None)
+                    }
+                }
+            };
+            let intrinsic_start = self.intrinsics.len();
+            if let Some(machine) = current_machine {
+                for operation in machine.operations() {
+                    if let Some((name, atoms)) =
+                        terminal_semantics::storage::native_borrows::required_authority(
+                            module, operation,
+                        )
+                        .map_err(error)?
+                    {
+                        for &atom in atoms {
+                            let service = atom_services
+                                .iter()
+                                .find_map(|&(known_atom, service)| {
+                                    (known_atom == atom).then_some(service)
+                                })
+                                .ok_or_else(|| {
+                                    error(format!(
+                                        "native operation `{name}` lacks its installed core {} service",
+                                        atom.name()
+                                    ))
+                                })?;
+                            if !self.intrinsics[intrinsic_start..].contains(&(service, name)) {
+                                self.intrinsics.push((service, name));
                             }
                         }
                     }
                 }
-                let has_audit_trigger = !intrinsic.is_empty()
-                    || matches!(callable, Callable::Boundary(_))
-                        && published.iter().any(|service| {
-                            unsafe_services.get(*service).copied().flatten().is_some()
-                        });
-                let has_any_service =
-                    !intrinsic.is_empty() || !published.is_empty() || !body.is_empty();
-                table[index] = Some(CallableServiceInfo {
-                    published,
-                    body,
-                    intrinsic,
-                    has_any_service,
-                    has_audit_trigger,
-                });
             }
-            Ok(table[index].as_ref().expect("populated service info"))
+            let intrinsic_len = self.intrinsics.len() - intrinsic_start;
+            let has_intrinsic = intrinsic_len > 0;
+            let has_audit_trigger = has_intrinsic
+                || matches!(callable, Callable::Boundary(_))
+                    && published
+                        .iter()
+                        .any(|service| unsafe_services.get(*service).copied().flatten().is_some());
+            let has_any_service = has_intrinsic || !published.is_empty() || !body.is_empty();
+            let info = CallableServiceInfo {
+                published,
+                body,
+                intrinsic_start: u32::try_from(intrinsic_start)
+                    .expect("callable service intrinsic offset fits in u32"),
+                intrinsic_len: u32::try_from(intrinsic_len)
+                    .expect("callable service intrinsic count fits in u32"),
+                has_any_service,
+                has_audit_trigger,
+            };
+            *self.entries.get_or_grow(callable, || None) = Some(info);
+            Ok(info)
         }
     }
     let mut service_meta: Vec<Option<(&str, Option<UnsafeAtom>)>> = Vec::new();
@@ -2132,8 +2054,8 @@ pub fn check_provider_reach_roots(
                         calls: call_path(&paths, &root_paths, current),
                     });
                 }
-                let services = info
-                    .intrinsic
+                let intrinsic = service_table.intrinsics(info);
+                let services = intrinsic
                     .iter()
                     .map(|(id, _)| id)
                     .chain(info.published.iter())
@@ -2153,8 +2075,7 @@ pub fn check_provider_reach_roots(
                         callable: current,
                         service: atom,
                         required,
-                        intrinsic: info
-                            .intrinsic
+                        intrinsic: intrinsic
                             .iter()
                             .find_map(|(id, name)| (*id == service).then_some(*name)),
                         edge_withheld: withheld_by_edge.is_some(),
