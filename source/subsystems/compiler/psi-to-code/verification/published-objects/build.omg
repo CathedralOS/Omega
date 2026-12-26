@@ -1,5 +1,6 @@
 use published_objects_test.omg as test;
 use containers/obj_verify_test.omg as ovtest;
+use fact_transport/closed_constants_and_lengths_test.omg as ccltest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "published_object_verification" };
     _ = builder.tests.group::<|test|::PublishedObjectsTests::run, |test|::run_published_objects_test>();
     _ = builder.tests.group::<|ovtest|::ObjVerifyTests::run, |ovtest|::run_obj_verify_test>();
+    _ = builder.tests.group::<|ccltest|::ClosedConstantsAndLengthsTests::run, |ccltest|::run_closed_constants_and_lengths_test>();
 }

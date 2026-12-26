@@ -2091,3 +2091,123 @@ public machine collect_feature_probe_branch_blocks(
         }
     }
 }
+
+// Sealed core-resident slice projection tags (`fc1f82cf` / `#28720`).
+public const BOUNDARY_EXEC_OTHER: u8 = 0u8;
+public const BOUNDARY_EXEC_BORROW_SLICE: u8 = 1u8;
+public const BOUNDARY_EXEC_BORROW_SLICE_MUT: u8 = 2u8;
+
+public data BoundaryCallBorrowDesc [copy] {
+    boundary_execution: u8;
+    has_suspension_crossing: bool8;
+    has_completion_claim_sources: bool8;
+    has_completion_receipts: bool8;
+    has_result_claims: bool8;
+    result_is_structural: bool8;
+    structural_arg_count: u64;
+    custody_access: u8;
+    result_structural_type_id: u64;
+}
+
+public data CountedSliceBorrowAtDesc [copy] {
+    has_element_count: bool8;
+    result_structural_type_id: u64;
+    origin_resolved: bool8;
+    escapes: bool8;
+    has_opening: bool8;
+    has_claim_transfers: bool8;
+}
+
+public machine resident_slice_access(
+    execution: u8
+) -> u8 {
+    transition {
+        execution == BOUNDARY_EXEC_BORROW_SLICE -> ACCESS_SHARED_BORROW,
+        execution == BOUNDARY_EXEC_BORROW_SLICE_MUT -> ACCESS_MUTABLE_BORROW,
+        _ -> ACCESS_NONE
+    }
+}
+
+machine native_slice_access_for_type(
+    structural_types: @[StructuralTypeDesc],
+    type_id: u64
+) -> u8 {
+    let type_index: u64 = find_type_index(structural_types, type_id, 0u64);
+    transition type_index < structural_types.length {
+        false -> ACCESS_NONE,
+        true ->
+            match structural_types[type_index].shape == SHAPE_ELEMENT_VIEW {
+                true -> structural_types[type_index].element_access,
+                false -> ACCESS_NONE
+            }
+    }
+}
+
+// Admits `OP_BOUNDARY_CALL` only when it is a sealed `BorrowSlice` /
+// `BorrowSliceMut` resident projection with matching custody and slice access,
+// zero suspension crossings, and zero claims/receipts (`#28720`).
+public machine boundary_call_slice_borrow_sound(
+    call_desc: @BoundaryCallBorrowDesc,
+    structural_types: @[StructuralTypeDesc]
+) -> bool8 {
+    let access: u8 = resident_slice_access(call_desc.boundary_execution);
+    let shape_ok: bool8 = access != ACCESS_NONE && call_desc.result_is_structural && call_desc.structural_arg_count == 1u64;
+    let pure_ok: bool8 = !call_desc.has_suspension_crossing && !call_desc.has_completion_claim_sources && !call_desc.has_completion_receipts && !call_desc.has_result_claims;
+    let access_ok: bool8 = call_desc.custody_access == access && native_slice_access_for_type(structural_types, call_desc.result_structural_type_id) == access;
+    shape_ok && pure_ok && access_ok
+}
+
+// Counted slice `BorrowAt` (`element_count: Some(_)`) establishes a live view in
+// the caller from remapped address and count, provided its result is a native
+// slice (`SHAPE_ELEMENT_VIEW`). Uncounted single references require resolved
+// non-escaping native-root provenance (`#28720`).
+public machine borrow_at_counted_slice_sound(
+    borrow_desc: @CountedSliceBorrowAtDesc,
+    structural_types: @[StructuralTypeDesc]
+) -> bool8 {
+    transition borrow_desc.has_element_count {
+        true ->
+            native_slice_access_for_type(structural_types, borrow_desc.result_structural_type_id) != ACCESS_NONE && !borrow_desc.escapes && !borrow_desc.has_opening
+                && !borrow_desc.has_claim_transfers,
+        false -> borrow_desc.origin_resolved && !borrow_desc.escapes && !borrow_desc.has_opening && !borrow_desc.has_claim_transfers
+    }
+}
+
+machine any_arg_has_runtime_index(
+    args: @[CallSiteArgDesc],
+    segments: @[StructuralPathSegmentDesc],
+    index: u64
+) -> bool8
+    requires index <= args.length
+    terminates by args.length - index {
+    transition index >= args.length {
+        true -> false,
+        false ->
+            match path_has_runtime_index(segments, args[index].path_start, args[index].path_len, 0u64) {
+                true -> true,
+                false -> any_arg_has_runtime_index(args, segments, index + 1u64)
+            }
+    }
+}
+
+// Keep the extended accessor budget above `CALLER_MAX_OPS` strictly for calls
+// that substitute their borrow directly without runtime-indexed arguments
+// that could materialize a copy (`93bf1fe1` / `#28757`).
+public machine accessor_runtime_index_allowed(
+    caller_ops: u64,
+    caller_max_ops: u64,
+    callee_ops: u64,
+    tiny_wrapper_max_ops: u64,
+    callee_blocks: u64,
+    tiny_wrapper_max_blocks: u64,
+    is_simd_or_bitop: bool8,
+    args: @[CallSiteArgDesc],
+    segments: @[StructuralPathSegmentDesc]
+) -> bool8 {
+    let over_caller_ceiling: bool8 = caller_ops > caller_max_ops || callee_ops > caller_max_ops - caller_ops;
+    let larger_than_tiny: bool8 = callee_ops > tiny_wrapper_max_ops || callee_blocks > tiny_wrapper_max_blocks;
+    transition over_caller_ceiling && larger_than_tiny && !is_simd_or_bitop {
+        false -> true,
+        true -> !any_arg_has_runtime_index(args, segments, 0u64)
+    }
+}

@@ -1,0 +1,227 @@
+// Unit tests for closed private-callee direct-call constant derivation and
+// same-entry / cross-block whole-view parameter length forwarding (`#28682`).
+
+use fact_transport/bounds/lengths.omg as len;
+use fact_transport/tokens/legalized_tokens.omg as lt;
+
+public trait ClosedConstantsAndLengthsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data ClosedConstantsAndLengthsTestFn = machine() crashes? Trap;
+
+public machine run_closed_constants_and_lengths_test<const Test: ClosedConstantsAndLengthsTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine open_surface(
+) -> |lt|::ClosedConstantModuleSurface {
+    |lt|::ClosedConstantModuleSurface {
+        has_unresolved_calling_policy: false,
+        provider_exports_empty: true,
+        provider_candidates_empty: true,
+        callbacks_empty: true,
+        task_demands_empty: true
+    }
+}
+
+public machine test_closed_direct_call_constants_positive_and_fail_closed()
+    satisfies ClosedConstantsAndLengthsTests::run
+    crashes? Trap {
+    let surface: |lt|::ClosedConstantModuleSurface = open_surface();
+    let empty_init: [|lt|::IntegerConstantRow; 0] = [];
+    let term_ops: [|lt|::TerminalIntegerConstantOp; 3] = [
+        |lt|::TerminalIntegerConstantOp {
+            machine_id: 1u64,
+            result_value_id: 10u64,
+            has_scalar_result: true,
+            value_hi: 0i64,
+            value_lo: 64u64
+        },
+        |lt|::TerminalIntegerConstantOp {
+            machine_id: 1u64,
+            result_value_id: 11u64,
+            has_scalar_result: true,
+            value_hi: 0i64,
+            value_lo: 64u64
+        },
+        |lt|::TerminalIntegerConstantOp {
+            machine_id: 1u64,
+            result_value_id: 12u64,
+            has_scalar_result: true,
+            value_hi: 0i64,
+            value_lo: 99u64
+        }
+    ];
+    let machines: [|lt|::ClosedConstantMachineDesc; 3] = [
+        |lt|::ClosedConstantMachineDesc {
+            machine_id: 2u64,
+            is_lowered: true,
+            param_start: 0u64,
+            param_count: 1u64,
+            is_entry: false,
+            has_selected_application: false,
+            has_callable_descriptor: false,
+            is_program_entry_contract: false,
+            is_interrupt_registration: false,
+            has_declaration: true,
+            matches_callback_body: false,
+            matches_task_demand: false,
+            matches_calling_policy_target: false
+        },
+        |lt|::ClosedConstantMachineDesc {
+            machine_id: 3u64,
+            is_lowered: true,
+            param_start: 1u64,
+            param_count: 1u64,
+            is_entry: false,
+            has_selected_application: false,
+            has_callable_descriptor: false,
+            is_program_entry_contract: false,
+            is_interrupt_registration: false,
+            has_declaration: true,
+            matches_callback_body: false,
+            matches_task_demand: false,
+            matches_calling_policy_target: false
+        },
+        |lt|::ClosedConstantMachineDesc {
+            machine_id: 4u64,
+            is_lowered: true,
+            param_start: 2u64,
+            param_count: 1u64,
+            is_entry: false,
+            has_selected_application: false,
+            has_callable_descriptor: true,
+            is_program_entry_contract: false,
+            is_interrupt_registration: false,
+            has_declaration: true,
+            matches_callback_body: false,
+            matches_task_demand: false,
+            matches_calling_policy_target: false
+        }
+    ];
+    let param_ids: [u64; 3] = [20u64, 30u64, 40u64];
+    let sites: [|lt|::DirectCallSiteDesc; 5] = [
+        // machine 2 called twice with 64 -> derived (2, 20, 64)
+        |lt|::DirectCallSiteDesc {
+            callee_machine_id: 2u64,
+            caller_machine_id: 1u64,
+            arg_start: 0u64,
+            arg_count: 1u64
+        },
+        |lt|::DirectCallSiteDesc {
+            callee_machine_id: 2u64,
+            caller_machine_id: 1u64,
+            arg_start: 1u64,
+            arg_count: 1u64
+        },
+        // machine 3 called with 64 and 99 -> disagreeing, NOT derived
+        |lt|::DirectCallSiteDesc {
+            callee_machine_id: 3u64,
+            caller_machine_id: 1u64,
+            arg_start: 2u64,
+            arg_count: 1u64
+        },
+        |lt|::DirectCallSiteDesc {
+            callee_machine_id: 3u64,
+            caller_machine_id: 1u64,
+            arg_start: 3u64,
+            arg_count: 1u64
+        },
+        // machine 4 has callable descriptor -> externally reachable, NOT derived
+        |lt|::DirectCallSiteDesc {
+            callee_machine_id: 4u64,
+            caller_machine_id: 1u64,
+            arg_start: 4u64,
+            arg_count: 1u64
+        }
+    ];
+    let call_args: [u64; 5] = [10u64, 11u64, 10u64, 12u64, 10u64];
+    mutable base_scratch: [|lt|::IntegerConstantRow; 8];
+    mutable out_constants: [|lt|::IntegerConstantRow; 8];
+
+    let res: |lt|::ClosedConstantsResult = |lt|::collect_closed_direct_call_constants(
+        @surface,
+        @empty_init[..],
+        @term_ops[..],
+        @machines[..],
+        @param_ids[..],
+        @sites[..],
+        @call_args[..],
+        @mutable base_scratch[..],
+        @mutable out_constants[..]
+    );
+    require_true(res.ok && res.count == 1u64);
+    require_true(out_constants[0u64].machine_id == 2u64 && out_constants[0u64].value_id == 20u64 && out_constants[0u64].value_lo == 64u64);
+
+    // Negative twin: non-empty provider exports fail closed and derive nothing.
+    let provider_surface: |lt|::ClosedConstantModuleSurface = |lt|::ClosedConstantModuleSurface { provider_exports_empty: false, .. };
+    let res_blocked: |lt|::ClosedConstantsResult = |lt|::collect_closed_direct_call_constants(
+        @provider_surface,
+        @empty_init[..],
+        @term_ops[..],
+        @machines[..],
+        @param_ids[..],
+        @sites[..],
+        @call_args[..],
+        @mutable base_scratch[..],
+        @mutable out_constants[..]
+    );
+    require_true(res_blocked.ok && res_blocked.count == 0u64);
+
+    // Negative twin: unresolved calling policy fails closed.
+    let bad_policy_surface: |lt|::ClosedConstantModuleSurface = |lt|::ClosedConstantModuleSurface {
+        has_unresolved_calling_policy: true,
+        provider_exports_empty: true,
+        provider_candidates_empty: true,
+        callbacks_empty: true,
+        task_demands_empty: true
+    };
+    let res_policy: |lt|::ClosedConstantsResult = |lt|::collect_closed_direct_call_constants(
+        @bad_policy_surface,
+        @empty_init[..],
+        @term_ops[..],
+        @machines[..],
+        @param_ids[..],
+        @sites[..],
+        @call_args[..],
+        @mutable base_scratch[..],
+        @mutable out_constants[..]
+    );
+    require_true(res_policy.ok && res_policy.count == 0u64);
+}
+
+public machine test_entry_and_cross_block_parameter_length_forwarding()
+    satisfies ClosedConstantsAndLengthsTests::run
+    crashes? Trap {
+    let entries: [|len|::EntryParameterLength; 1] = [|len|::EntryParameterLength { place_id: 5u64, canonical_value_id: 100u64 }];
+    let reads: [|len|::BlockLengthRead; 4] = [
+        // Canonical entry read itself -> NOT forwarded (value == canonical).
+        |len|::BlockLengthRead { in_entry_block: true, place_id: 5u64, value_id: 100u64 },
+        // Duplicate entry-block read of the same immutable parameter -> forwarded (#28682).
+        |len|::BlockLengthRead { in_entry_block: true, place_id: 5u64, value_id: 101u64 },
+        // Non-entry block read of the same immutable parameter -> forwarded.
+        |len|::BlockLengthRead { in_entry_block: false, place_id: 5u64, value_id: 102u64 },
+        // Unrelated place -> NOT forwarded.
+        |len|::BlockLengthRead { in_entry_block: false, place_id: 9u64, value_id: 103u64 }
+    ];
+    mutable forwarded: [|len|::ForwardedLengthPair; 4];
+    let res: |len|::LengthForwardResult = |len|::record_parameter_lengths(7u64, @entries[..], 1u64, @reads[..], @mutable forwarded[..], 0u64);
+    require_true(res.ok && res.count == 2u64);
+    require_true(forwarded[0u64].machine_id == 7u64 && forwarded[0u64].value_id == 101u64 && forwarded[0u64].canonical_value_id == 100u64);
+    require_true(forwarded[1u64].machine_id == 7u64 && forwarded[1u64].value_id == 102u64 && forwarded[1u64].canonical_value_id == 100u64);
+}
