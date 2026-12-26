@@ -600,13 +600,24 @@ machine write_op_header_scalar(
     value_id: u64,
     scalar_type: |places|::ScalarTypeWire
 ) {
+    write_scalar_result(writer, buffer, op_id, value_id, scalar_type, 0);
+}
+
+machine write_scalar_result(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    op_id: u64,
+    value_id: u64,
+    scalar_type: |places|::ScalarTypeWire,
+    qualifications: u64
+) {
     _ = |wire|::write_id(writer, buffer, op_id);
     _ = |wire|::write_bool(writer, buffer, false);
     _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
     _ = |wire|::write_u8(writer, buffer, 1u8);
     _ = |wire|::write_id(writer, buffer, value_id);
     _ = |places|::encode_scalar_type_wire(writer, buffer, scalar_type);
-    _ = |wire|::write_u64(writer, buffer, 0u64);
+    _ = |wire|::write_u64(writer, buffer, qualifications);
 }
 
 machine write_op_header_struct(
@@ -7031,12 +7042,12 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     mutable path: [|fields|::CanonicalStructuralSegment; 1];
     path[0] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_CASE, value: 5017 };
-    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 103, 2, scalar_u32_type());
+    write_scalar_result(@mutable writer, @mutable bufs.semantic[..], 103, 2, scalar_u32_type(), 1);
     require_ok(|ops|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 7, @path[..], 81) == 0);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     // ProjectedPrimitiveLoad uses the storage identity (9) and an
     // explicit case, unlike the canonical declaration read above (81).
-    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 104, 3, scalar_u32_type());
+    write_scalar_result(@mutable writer, @mutable bufs.semantic[..], 104, 3, scalar_u32_type(), 2);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 89);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
@@ -7047,6 +7058,8 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
     register_entry_machine(bufs, 0, blocks, writer.offset);
     require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 1)));
     require_ok(vm_scalar(@bufs.vm, 1).lo == 29 && vm_scalar(@bufs.vm, 2).lo == 29);
+    require_ok(vm_scalar(@bufs.vm, 0).qualifications == 0);
+    require_ok(vm_scalar(@bufs.vm, 1).qualifications == 1 && vm_scalar(@bufs.vm, 2).qualifications == 2);
     let place: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 7);
     let other: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_CASE, 5018);
     let field: |st|::PathKey = |st|::path_append(other, |st|::SEG_KIND_FIELD, 9);
