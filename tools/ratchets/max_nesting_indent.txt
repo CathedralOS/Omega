@@ -959,12 +959,7 @@
 60 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/indices.omg
 52 source/subsystems/compiler/source-to-psi/representations/syntax-trees/storage/side_table.omg
 68 source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_index.omg
-60 source/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/machine_parameter_scope.omg
-64 source/subsystems/compiler/source-to-psi/representations/typed-trees/proofs/refinement_ceilings.omg
 56 source/subsystems/compiler/source-to-psi/representations/typed-trees/selection/selection_and_scoped_occurrences/declaration_selection.omg
-52 source/subsystems/compiler/source-to-psi/representations/typed-trees/selection/selection_exclusions.omg
-72 source/subsystems/compiler/source-to-psi/representations/typed-trees/services/service_reach.omg
-84 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_occurrences.omg
 64 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg
 56 source/subsystems/compiler/source-to-psi/source_to_psi_envelope.omg
 84 source/subsystems/interpreter/embedding/boundary-effects/boundary_results.omg
