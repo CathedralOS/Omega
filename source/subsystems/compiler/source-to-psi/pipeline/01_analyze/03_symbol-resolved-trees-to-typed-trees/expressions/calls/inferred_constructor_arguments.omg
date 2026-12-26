@@ -150,11 +150,24 @@ machine pair_type_pattern(
                 |dyn|::CreateOutcome::Ok { buffer as raw } -> {
                     mutable work_buf: |dyn|::DynamicBuffer<PatternPair> = move raw;
                     let slice: @mutable [PatternPair] = |dyn|::as_mut_slice::<PatternPair>(@mutable work_buf);
-                    slice[0] = PatternPair { pattern: pattern, concrete: concrete };
-                    drain(resolved, typed, arguments, slice, 1u64, need +| need);
+                    drain_seeded(resolved, typed, arguments, slice, pattern, concrete, need +| need);
                     |dyn|::release::<PatternPair>(move work_buf);
                 }
             }
+    }
+
+    machine drain_seeded(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        arguments: @mutable Arguments,
+        pending: @mutable [PatternPair],
+        pattern: u32,
+        concrete: u32,
+        fuel: u64
+    )
+        requires pending.length > 0 {
+        pending[0] = PatternPair { pattern: pattern, concrete: concrete };
+        drain(resolved, typed, arguments, pending, 1u64, fuel);
     }
 
     machine drain(

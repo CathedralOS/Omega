@@ -151,14 +151,25 @@ machine compatible_application(
                     |dyn|::CreateOutcome::Ok { buffer as pending_init } -> {
                         mutable pending: |dyn|::DynamicBuffer<ArgumentPair> = move pending_init;
                         let view: @mutable [ArgumentPair] = |dyn|::as_mut_slice::<ArgumentPair>(@mutable pending);
-                        view[0] = ArgumentPair { left: expected, right: actual };
-                        let res: bool8 = walk(pool, infer, view, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal;
+                        let res: bool8 = walk_seeded(pool, infer, view, expected, actual);
                         |dyn|::release::<ArgumentPair>(move pending);
                         res
                     }
                 }
             }
         }
+    }
+
+    machine walk_seeded(
+        pool: @|tside|::TypePool,
+        infer: bool8,
+        pending: @mutable [ArgumentPair],
+        expected: u32,
+        actual: u32
+    ) -> bool8
+        requires pending.length > 0 && pending.length <= |tside|::MAX_TYPE_ARGS {
+        pending[0] = ArgumentPair { left: expected, right: actual };
+        walk(pool, infer, pending, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
     }
 
     machine walk(

@@ -407,14 +407,28 @@ machine scalar(
                     |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
                         mutable stack: |dyn|::DynamicBuffer<Pair> = move stack_init;
                         let view: @mutable [Pair] = |dyn|::as_mut_slice::<Pair>(@mutable stack);
-                        view[0] = Pair { expected: expected, supplied: supplied };
-                        let res: bool8 = compare(tables, resolved, view, 1, carrier, typed, fuel) in ScalarMatch::Equal;
+                        let res: bool8 = compare_with_stack(tables, resolved, view, expected, supplied, carrier, typed, fuel);
                         |dyn|::release::<Pair>(move stack);
                         res
                     }
                 }
             }
         }
+    }
+
+    machine compare_with_stack(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        stack: @mutable [Pair],
+        expected: |rel|::PageHandle,
+        supplied: |rel|::PageHandle,
+        carrier: u32,
+        typed: @|types|::TypedSyntaxSideTable,
+        fuel: u64
+    ) -> bool8
+        requires stack.length > 0 && stack.length <= |exprs|::EXPRESSION_CAPACITY {
+        stack[0] = Pair { expected: expected, supplied: supplied };
+        compare(tables, resolved, stack, 1, carrier, typed, fuel) in ScalarMatch::Equal
     }
 
     // Replace the pair on top with its two operand pairs. A count past the end

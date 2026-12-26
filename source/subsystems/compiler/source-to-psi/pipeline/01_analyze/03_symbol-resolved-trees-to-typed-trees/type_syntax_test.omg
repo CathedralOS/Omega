@@ -78,7 +78,7 @@ machine shrink_test_tables_cap(
     shrink_test_buf::<|exprs|::TableCallExpression>(@mutable tables.expressions.call_expressions, 64u64);
     shrink_test_buf::<|exprs|::TableMemberExpression>(@mutable tables.expressions.member_expressions, 64u64);
     shrink_test_buf::<|exprs|::TableMembershipExpression>(@mutable tables.expressions.membership_expressions, 64u64);
-    shrink_test_buf::<|exprs|::TableMatchArm>(@mutable tables.expressions.arms, 64u64);
+    shrink_test_buf::<|exprs|::TableMatchArm>(@mutable tables.expressions.arms, 128u64);
     shrink_test_buf::<|flow|::DispatchPattern>(@mutable tables.statements.dispatches.patterns, 64u64);
     shrink_test_buf::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets, 64u64);
     shrink_test_buf::<|types|::DomainConstraint>(@mutable tables.type_references.constraints, 64u64);
@@ -981,7 +981,7 @@ public machine test_fixed_array_literals_use_their_declared_extent()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |rside|::init_side_table(@mutable resolved);
-            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            |rside|::begin_page(@mutable resolved, 1040u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
             _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
             _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
             _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
@@ -996,7 +996,7 @@ public machine test_fixed_array_literals_use_their_declared_extent()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
-                    shrink_test_tables(@mutable tables);
+                    shrink_test_tables_cap(@mutable tables, 1040u64);
                     |types|::tref_nodes_set(@mutable tables.type_references, 0, |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } });
                     tables.type_references.count = 2;
                     |exprs|::expr_nodes_set(@mutable tables.expressions, 0, |exprs|::ExpressionNode::Boolean { value: true });
@@ -1092,7 +1092,7 @@ public machine test_fixed_array_literals_use_their_declared_extent()
                                 ..
                             };
                             |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-                            |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            |tside|::begin_page(@mutable typed, 1040u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
                             _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
                             _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
                             |fixtures|::prepare(@mutable tables.spellings, "Flags");
@@ -1102,7 +1102,7 @@ public machine test_fixed_array_literals_use_their_declared_extent()
                             require_ok(|tside|::expr_types_get(@typed, 0) == |tside|::TYPE_BOOL && |tside|::expr_types_get(@typed, 1023) == |tside|::TYPE_BOOL);
                             tables.expressions.handle_count = 1023;
                             |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-                            |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            |tside|::begin_page(@mutable typed, 1040u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
                             _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
                             _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
                             |fixtures|::prepare(@mutable tables.spellings, "Flags");
@@ -1286,6 +1286,7 @@ public machine test_stored_applications_share_only_closed_children_and_keep_firs
         },
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 1u64);
             resolved.symbol_count = 1;
             |rside|::symbol_kind_set(@mutable resolved, 0, |rside|::KIND_DATA);
             |rside|::type_parameters_set(@mutable resolved, 0, make_span(0, 1));
@@ -1322,6 +1323,7 @@ public machine test_stored_applications_share_only_closed_children_and_keep_firs
                                     crash Trap;
                                 },
                                 true -> {
+                                    require_ok(|tside|::ensure_pool_rows(@mutable pool, slot + 1u64));
                                     |tside|::pool_kind_set(@mutable pool, slot, |tside|::TY_KIND_GENERIC_INSTANCE);
                                     |tside|::pool_data_a_set(@mutable pool, slot, 1);
                                     |tside|::pool_data_b_set(@mutable pool, slot, pool.args_count);
@@ -1475,7 +1477,7 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
                                             |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
                                             require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
 
-                                            resolved.atomic_outcomes[identity as u64] = owner;
+                                            resolved.atomic_outcomes = [owner, 0u32, 0u32, 0u32];
                                             |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
                                             |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
                                             _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
@@ -1616,7 +1618,7 @@ public machine test_direct_overloads_at_the_end_of_the_argument_pool()
                             |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
                             |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
                             _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
-                            _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
+                            _ = |tside|::ensure_type_args(@mutable typed.pool, |tside|::MAX_TYPE_ARGS);
                             |tside|::expr_types_set(@mutable typed, 0, |tside|::TYPE_STR);
                             let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 3 });
                             let last: u64 = |tside|::MAX_TYPE_ARGS - 1;
@@ -3316,7 +3318,7 @@ public machine test_expression_results_use_original_slots()
         |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
             |tside|::init_typed_side_table(@mutable typed);
-            |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            |tside|::begin_page(@mutable typed, |tside|::MAX_EXPR_TYPES, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
             _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
             _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
             let last: u64 = |tside|::MAX_EXPR_TYPES - 1;
@@ -7344,7 +7346,7 @@ public machine test_closed_extents_follow_page_dependencies()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
-            shrink_test_tables(@mutable tables);
+            shrink_test_tables_cap(@mutable tables, 256u64);
             build_right_deep_add_chain_step(@mutable tables.expressions, 0, 70);
             tables.expressions.count = 139;
             require_ok(
@@ -7537,7 +7539,7 @@ public machine test_literals_into_and_contract_operands_into_exceed_512_and_fail
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
-            shrink_test_tables(@mutable tables);
+            shrink_test_tables_cap(@mutable tables, 1040u64);
             // `visit` pops `pending[top - 1]` = left child first, so a left-deep chain of 520 leaves
             // keeps all 520 right leaves live on `pending` (depth 520 > legacy 512 cap).
             let leaf_count: u64 = 520u64;
@@ -14789,6 +14791,10 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |rside|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let owner_name: u32 = |rside|::intern_name(@mutable resolved.names, "owner");
             let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "worker");
             let trait_name: u32 = |rside|::intern_name(@mutable resolved.names, "Trait");
@@ -14806,6 +14812,7 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::UndeterminedNaN { format: 0u8 });
                     |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::UndeterminedNaN { format: 1u8 });
                     |exprs|::expr_nodes_set(
@@ -14856,6 +14863,7 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
                     |flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0));
                     |flow|::stmt_handles_set(@mutable tables.statements, 1u64, make_handle(1));
                     |flow|::stmt_handles_set(@mutable tables.statements, 2u64, make_handle(2));
+                    tables.statements.handle_count = 3u32;
 
                     match |tside|::typed_syntax_side_table_create() {
                         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
@@ -14874,6 +14882,7 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move params_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
                                             |machines|::parameter_page_release(move parameters);
@@ -14884,7 +14893,11 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                            |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
+                                            _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
                                             let worker_ty: u32 = |tside|::intern_type(
                                                 @mutable typed.pool,
                                                 |tside|::TY_KIND_MACHINE,
@@ -14907,6 +14920,9 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
                                                 |flow|::StatementNode::Expression { expression: make_handle(4) }
                                             );
                                             |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                            |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
+                                            _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
                                             |type_declarations|::set_sym_type(@mutable typed, worker, worker_ty);
                                             let decl_bad_nan: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
                                             |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, decl_bad_nan, owner, @mutable typed);
@@ -14919,6 +14935,9 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
                                                 |flow|::StatementNode::Expression { expression: make_handle(6) }
                                             );
                                             |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                            |tside|::begin_page(@mutable typed, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            _ = |tside|::ensure_symbol_len(@mutable typed, 256u64);
+                                            _ = |tside|::ensure_type_args(@mutable typed.pool, 64u64);
                                             let item_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, item_sym, 0u32, 0u32);
                                             |type_declarations|::set_sym_type(@mutable typed, item_sym, item_ty);
                                             |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, decl_bad_nan, owner, @mutable typed);
