@@ -1084,7 +1084,7 @@
 80 source/subsystems/package-manager/dependencies/subject-validation-and-pins/subject_validation.omg
 88 source/subsystems/package-manager/dependencies/subject-validation-and-pins/subject_walk.omg
 56 source/subsystems/package-manager/dependencies/workspace-path-and-acceptance/workspace_path_and_acceptance.omg
-88 source/subsystems/package-manager/driver/planning/cache_policy.omg
+72 source/subsystems/package-manager/driver/planning/cache_policy.omg
 72 source/subsystems/package-manager/driver/review/build_edit.omg
 52 source/subsystems/package-manager/driver/review/review_admission.omg
 56 source/subsystems/package-manager/driver/review/upgrade_compare.omg

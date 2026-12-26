@@ -1,5 +1,5 @@
-// Canonical cache custody, storage/LRU eviction, reviewed host package
-// admission, and restricted Build grant policy checks.
+// Canonical source-acquisition cache custody, storage-base, reviewed host
+// package admission, and restricted Build grant policy checks.
 // Composes:
 //   - `{package_manager_cache_custody_and_snapshot_address}/cache_custody_and_snapshot_address.omg`
 //   - `{package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg`
@@ -22,8 +22,6 @@ public const CACHE_POLICY_ACL_UNSAFE: u8 = 5u8;
 public const CACHE_POLICY_LOCK_IDENTITY_UNSAFE: u8 = 6u8;
 public const CACHE_POLICY_CAPACITY_EXCEEDED: u8 = 7u8;
 public const CACHE_POLICY_STORAGE_BASE_REJECTED: u8 = 8u8;
-public const CACHE_POLICY_READ_METADATA_REJECTED: u8 = 9u8;
-public const CACHE_POLICY_EVICTION_PLAN_INVALID: u8 = 10u8;
 
 public data CacheCustodyPolicyInput [copy] {
     is_unix: bool8;
@@ -52,22 +50,13 @@ public data CacheCustodyPolicyInput [copy] {
     override_absolute: bool8;
     has_storage_fallback: bool8;
     fallback_absolute: bool8;
-    artifact_exists: bool8;
-    artifact_is_symlink: bool8;
-    artifact_is_regular_file: bool8;
-    artifact_declared_bytes: u64;
-    artifact_read_bytes: u64;
-    artifact_max_bytes: u64;
 }
 
 public data CacheCustodyPolicySummary [copy] {
     status: u8;
     git_byte_limit: u64;
     local_byte_limit: u64;
-    high_water_bytes: u64;
     skipped_chmod_fast_path: bool8;
-    eviction_count: u64;
-    evicted_bytes: u64;
 }
 
 public data HostAndBuildAuditPolicySummary [copy] {
@@ -94,24 +83,16 @@ machine failed_cache_policy_summary(
         status: status,
         git_byte_limit: 0u64,
         local_byte_limit: 0u64,
-        high_water_bytes: 0u64,
-        skipped_chmod_fast_path: false,
-        eviction_count: 0u64,
-        evicted_bytes: 0u64
+        skipped_chmod_fast_path: false
     }
 }
 
-// Evaluates cache custody, storage base admission, private directory retention,
-// lockfile inode/ACL safety, artifact metadata checks, and slice-backed LRU
-// eviction planning without the legacy 8-entry cap.
-public machine evaluate_cache_custody_policy_with_scratch(
+// Evaluates source-acquisition cache custody, storage base admission, private
+// directory retention, and lockfile inode/ACL safety.
+public machine evaluate_cache_custody_policy(
     child_entry_name: @[u8],
     policy_input: @CacheCustodyPolicyInput,
-    lru_entries: @[|artifact_store|::LruEntry],
-    lru_entry_count: u64,
-    cache_max_bytes: u64,
-    lru_candidates_scratch: @mutable [|artifact_store|::LruCandidate],
-    lru_evicted_flags_out: @mutable [bool8]
+    cache_max_bytes: u64
 ) -> CacheCustodyPolicySummary {
     let storage_base: |artifact_store|::StorageBaseOutcome = |artifact_store|::resolve_user_storage_base(
         policy_input.has_storage_override,
@@ -193,45 +174,13 @@ public machine evaluate_cache_custody_policy_with_scratch(
                                                                     policy_input.pending_entries
                                                                 ) {
                                                                 true -> failed_cache_policy_summary(CACHE_POLICY_CAPACITY_EXCEEDED),
-                                                                false -> {
-                                                                    let read_status: u64 = |artifact_store|::validate_read_entry_metadata(
-                                                                        policy_input.artifact_exists,
-                                                                        policy_input.artifact_is_symlink,
-                                                                        policy_input.artifact_is_regular_file,
-                                                                        true,
-                                                                        true,
-                                                                        policy_input.artifact_is_regular_file,
-                                                                        policy_input.artifact_declared_bytes,
-                                                                        policy_input.artifact_read_bytes,
-                                                                        policy_input.artifact_max_bytes
-                                                                    );
-                                                                    let read_ok: bool8 = read_status == |artifact_store|::READ_STATUS_VALID || read_status == |artifact_store|::READ_STATUS_MISSING;
-                                                                    transition !read_ok {
-                                                                        true -> failed_cache_policy_summary(CACHE_POLICY_READ_METADATA_REJECTED),
-                                                                        false -> {
-                                                                            let eviction_plan: |artifact_store|::LruEvictionPlan = |artifact_store|::plan_lru_eviction_with_scratch(
-                                                                                lru_entries,
-                                                                                lru_entry_count,
-                                                                                cache_max_bytes,
-                                                                                lru_candidates_scratch,
-                                                                                lru_evicted_flags_out
-                                                                            );
-                                                                            transition !eviction_plan.valid {
-                                                                                true -> failed_cache_policy_summary(CACHE_POLICY_EVICTION_PLAN_INVALID),
-                                                                                false ->
-                                                                                    CacheCustodyPolicySummary {
-                                                                                        status: CACHE_POLICY_OK,
-                                                                                        git_byte_limit: |cache_custody|::git_cache_custody_byte_limit(cache_max_bytes),
-                                                                                        local_byte_limit: |cache_custody|::local_cache_custody_byte_limit(cache_max_bytes),
-                                                                                        high_water_bytes: |artifact_store|::cache_high_water_bytes(cache_max_bytes),
-                                                                                        skipped_chmod_fast_path: retain_plan.skipped_chmod_and_recheck,
-                                                                                        eviction_count: eviction_plan.evicted_count,
-                                                                                        evicted_bytes: eviction_plan.evicted_bytes
-                                                                                    }
-                                                                            }
-                                                                        }
+                                                                false ->
+                                                                    CacheCustodyPolicySummary {
+                                                                        status: CACHE_POLICY_OK,
+                                                                        git_byte_limit: |cache_custody|::git_cache_custody_byte_limit(cache_max_bytes),
+                                                                        local_byte_limit: |cache_custody|::local_cache_custody_byte_limit(cache_max_bytes),
+                                                                        skipped_chmod_fast_path: retain_plan.skipped_chmod_and_recheck
                                                                     }
-                                                                }
                                                             }
                                                         }
                                                     }
