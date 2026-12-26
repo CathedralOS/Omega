@@ -329,6 +329,7 @@ pub(super) fn collect_module_obligations(
     // absent from `lowered_machines`, yet their surviving inlined operations
     // legitimately carry `(origin_machine, origin_obligation)` provenance.
     let mut inlined_operations: Vec<(MachineId, OperationId)> = Vec::new();
+    let mut inlined_edges: Vec<(MachineId, semantic_vocabulary::EdgeId)> = Vec::new();
     let mut inlined_blocks: Vec<(MachineId, BlockId)> = Vec::new();
     let mut inlined_obligations: Vec<(MachineId, ObligationId)> = Vec::new();
     for function in &legalized_plan.scalar_functions {
@@ -341,6 +342,11 @@ pub(super) fn collect_module_obligations(
         for row in &origins.operations {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_operations.push((row.origin_machine, row.origin_operation));
+            }
+        }
+        for row in &origins.edges {
+            if lowered_machines.binary_search(&row.origin_machine).is_err() {
+                inlined_edges.push((row.origin_machine, row.origin_edge));
             }
         }
         for row in &origins.blocks {
@@ -356,6 +362,8 @@ pub(super) fn collect_module_obligations(
     }
     sort_if_needed(&mut inlined_operations);
     inlined_operations.dedup();
+    sort_if_needed(&mut inlined_edges);
+    inlined_edges.dedup();
     sort_if_needed(&mut inlined_blocks);
     inlined_blocks.dedup();
     sort_if_needed(&mut inlined_obligations);
@@ -378,6 +386,9 @@ pub(super) fn collect_module_obligations(
             && (inlined_operations
                 .binary_search_by_key(&machine.id, |&(m, _)| m)
                 .is_ok()
+                || inlined_edges
+                    .binary_search_by_key(&machine.id, |&(m, _)| m)
+                    .is_ok()
                 || inlined_blocks
                     .binary_search_by_key(&machine.id, |&(m, _)| m)
                     .is_ok()
@@ -463,13 +474,62 @@ pub(super) fn collect_module_obligations(
                     );
                 }
             }
+            let site_inlined = |site: semantic_vocabulary::InvocationSite| match site {
+                semantic_vocabulary::InvocationSite::Operation(op_id) => inlined_operations
+                    .binary_search(&(machine.id, op_id))
+                    .is_ok(),
+                semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id)
+                | semantic_vocabulary::InvocationSite::ExternalCompletion(edge_id)
+                | semantic_vocabulary::InvocationSite::Cleanup { edge: edge_id, .. } => {
+                    inlined_edges.binary_search(&(machine.id, edge_id)).is_ok()
+                }
+            };
+            for invocation in machine.module_invocations() {
+                if site_inlined(invocation.site) {
+                    for &obligation_id in invocation.inputs.requirement_obligations {
+                        obligations.push((machine.id, obligation_id));
+                    }
+                }
+            }
+            for invocation in machine.boundary_invocations() {
+                if site_inlined(invocation.site) {
+                    for &obligation_id in invocation.requirement_obligations {
+                        obligations.push((machine.id, obligation_id));
+                    }
+                }
+            }
+            for invocation in machine.callable_invocations() {
+                if site_inlined(invocation.site) {
+                    for &obligation_id in invocation.inputs.requirement_obligations {
+                        obligations.push((machine.id, obligation_id));
+                    }
+                }
+            }
             if inlined_obligations
                 .binary_search_by_key(&machine.id, |&(m, _)| m)
                 .is_ok()
             {
                 let mut machine_obligations = Vec::new();
+                for sealed in abstract_ranges.sealed_index_orders(machine.id) {
+                    machine_obligations.push((machine.id, sealed.obligation));
+                }
                 for ensures_clause in &machine.contract.ensures {
                     machine_obligations.push((machine.id, ensures_clause.obligation));
+                }
+                for invocation in machine.module_invocations() {
+                    for &obligation_id in invocation.inputs.requirement_obligations {
+                        machine_obligations.push((machine.id, obligation_id));
+                    }
+                }
+                for invocation in machine.boundary_invocations() {
+                    for &obligation_id in invocation.requirement_obligations {
+                        machine_obligations.push((machine.id, obligation_id));
+                    }
+                }
+                for invocation in machine.callable_invocations() {
+                    for &obligation_id in invocation.inputs.requirement_obligations {
+                        machine_obligations.push((machine.id, obligation_id));
+                    }
                 }
                 for block in &machine.blocks {
                     for projection in block.terminator.storage_uses() {

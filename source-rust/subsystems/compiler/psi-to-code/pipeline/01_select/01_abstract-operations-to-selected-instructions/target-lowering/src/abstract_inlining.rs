@@ -596,6 +596,7 @@ pub(crate) fn inline_acyclic_calls(
         modified_machines.sort_unstable();
     }
     modified_machines.dedup();
+    let keep = compute_reachable_machines(plan, lowering_facts, &excluded_machines);
     if take_blocks {
         optimization_unit::refresh_functions_after_abstract_inlining_taking(
             unit,
@@ -609,7 +610,244 @@ pub(crate) fn inline_acyclic_calls(
             &modified_machines,
         )?;
     }
+    if let Some(keep) = keep
+        && keep.iter().any(|&flag| !flag)
+    {
+        let mut pruned_machines = Vec::new();
+        for (index, function) in plan.functions.iter().enumerate() {
+            if !keep[index] {
+                pruned_machines.push(function.machine);
+            }
+        }
+        optimization_unit::prune_unreachable_functions_after_abstract_inlining(unit, plan, &keep);
+        if !pruned_machines.is_empty() {
+            pruned_machines.sort_unstable();
+            modified_machines.retain(|machine| pruned_machines.binary_search(machine).is_err());
+        }
+    }
     Ok(modified_machines)
+}
+
+fn compute_reachable_machines(
+    plan: &AbstractOperationPlan,
+    lowering_facts: &AdmittedLoweringFacts,
+    excluded_machines: &DenseIdMap<MachineId, ()>,
+) -> Option<Vec<bool>> {
+    if plan.functions.len() <= 1 {
+        return None;
+    }
+    let mut roots = Vec::new();
+    roots.push(plan.entry);
+    roots.extend_from_slice(lowering_facts.additional_exports());
+    for entry in lowering_facts.installed_interrupts().entries() {
+        roots.push(entry.machine);
+        roots.push(entry.entry().shared_contract().machine);
+    }
+    for helper in lowering_facts.installed_interrupts().helpers() {
+        roots.push(helper.machine());
+        roots.push(helper.installation_machine());
+    }
+    for callback in lowering_facts.native_callbacks().callbacks() {
+        roots.push(callback.registrar_machine);
+        roots.push(callback.entry().shared_contract().machine);
+    }
+    for body in lowering_facts.checked_bodies() {
+        roots.push(body.machine);
+    }
+    for root in lowering_facts.private_entry_roots() {
+        roots.push(root.caller);
+        roots.extend_from_slice(&root.entries);
+    }
+    for function in &plan.functions {
+        if excluded_machines.contains_key(&function.machine)
+            || lowering_facts
+                .assembly_hardware_entry(function.machine)
+                .is_some()
+            || lowering_facts
+                .assembly_call_plan(function.machine)
+                .is_some()
+        {
+            roots.push(function.machine);
+        }
+    }
+    compute_reachable_from_roots(&plan.functions, &plan.callables, &roots)
+}
+
+fn compute_reachable_from_roots(
+    functions: &[AbstractFunction],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    roots: &[MachineId],
+) -> Option<Vec<bool>> {
+    let function_count = functions.len();
+    if function_count <= 1 {
+        return None;
+    }
+    let mut index_by_machine: DenseIdMap<MachineId, usize> = DenseIdMap::new();
+    for (index, function) in functions.iter().enumerate() {
+        index_by_machine.insert(function.machine, index);
+    }
+    let mut reachable = vec![false; function_count];
+    let mut worklist = Vec::new();
+    for &machine in roots {
+        if let Some(&index) = index_by_machine.get(&machine)
+            && !reachable[index]
+        {
+            reachable[index] = true;
+            worklist.push(index);
+        }
+    }
+    let mut references = Vec::new();
+    while let Some(function_index) = worklist.pop() {
+        for block in &functions[function_index].blocks {
+            for operation in &block.operations {
+                references.clear();
+                if !collect_referenced_machines(operation, callables, &mut references) {
+                    return None;
+                }
+                for &callee in &references {
+                    if let Some(&index) = index_by_machine.get(&callee)
+                        && !reachable[index]
+                    {
+                        reachable[index] = true;
+                        worklist.push(index);
+                    }
+                }
+            }
+        }
+    }
+    Some(reachable)
+}
+
+/// Exhaustively collect every machine referenced by an `AbstractOperation`.
+/// Returns `false` if a `SelectMachine` descriptor is missing so pruning fails closed.
+fn collect_referenced_machines(
+    operation: &AbstractOperation,
+    callables: &terminal_psi::TerminalCallableCatalog,
+    out: &mut Vec<MachineId>,
+) -> bool {
+    match operation {
+        AbstractOperation::Call { callee, .. } => out.push(*callee),
+        AbstractOperation::CallStructural {
+            callee: AbstractCallTarget::Machine(callee),
+            ..
+        } => out.push(*callee),
+        AbstractOperation::InvokeNoNormal { callee, .. } => out.push(*callee),
+        AbstractOperation::MachineAddress { machine, .. }
+        | AbstractOperation::EstablishNativeCodeLayout { machine, .. } => out.push(*machine),
+        AbstractOperation::SelectMachine { descriptor, .. } => {
+            let Some(selected) = callables.descriptor(*descriptor) else {
+                return false;
+            };
+            out.push(selected.machine);
+        }
+        AbstractOperation::RegisterAccess {
+            event: terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { target, .. },
+            ..
+        } => out.push(*target),
+        AbstractOperation::RegisterAccess { .. }
+        | AbstractOperation::CallStructural {
+            callee: AbstractCallTarget::Callable { .. },
+            ..
+        }
+        | AbstractOperation::EstablishActivationClaim { .. }
+        | AbstractOperation::ReleaseActivationClaim { .. }
+        | AbstractOperation::SplitActivationClaim { .. }
+        | AbstractOperation::MergeActivationClaim { .. }
+        | AbstractOperation::ActivateTaskRegister { .. }
+        | AbstractOperation::ReloadSegmentDescriptors { .. }
+        | AbstractOperation::ReadSegmentSelector { .. }
+        | AbstractOperation::ReadTaskRegister { .. }
+        | AbstractOperation::GlobalDescriptorTable { .. }
+        | AbstractOperation::FxState { .. }
+        | AbstractOperation::ObserveStorageLocation { .. }
+        | AbstractOperation::EstablishScalarArray { .. }
+        | AbstractOperation::EstablishStructuralArray { .. }
+        | AbstractOperation::EstablishPrimitiveLocal { .. }
+        | AbstractOperation::PrimitiveLocalStore { .. }
+        | AbstractOperation::PrimitiveScalarRead { .. }
+        | AbstractOperation::StructuralCaseMembership { .. }
+        | AbstractOperation::ByteSequenceSubslice { .. }
+        | AbstractOperation::ByteSequenceRead { .. }
+        | AbstractOperation::ByteSequencePredicate { .. }
+        | AbstractOperation::ByteSequenceEqual { .. }
+        | AbstractOperation::ByteSequenceWrite { .. }
+        | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+        | AbstractOperation::ByteSequenceStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+        | AbstractOperation::StructuralByteViewFieldStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+        | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+        | AbstractOperation::ByteSequenceLength { .. }
+        | AbstractOperation::EstablishElementView { .. }
+        | AbstractOperation::ElementViewLength { .. }
+        | AbstractOperation::ElementViewRead { .. }
+        | AbstractOperation::ElementViewWrite { .. }
+        | AbstractOperation::ElementViewSubslice { .. }
+        | AbstractOperation::ElementViewFixedArray { .. }
+        | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+        | AbstractOperation::StructuralScalarFieldStore { .. }
+        | AbstractOperation::MoveStructuralField { .. }
+        | AbstractOperation::MoveStructuralValue { .. }
+        | AbstractOperation::DecomposeStructuralValue { .. }
+        | AbstractOperation::TransformContent { .. }
+        | AbstractOperation::PackedIntegerUnary { .. }
+        | AbstractOperation::PackedIntegerBinary { .. }
+        | AbstractOperation::PackedIntegerTernary { .. }
+        | AbstractOperation::PackedFloatUnary { .. }
+        | AbstractOperation::PackedFloatBinary { .. }
+        | AbstractOperation::PackedFloatTernary { .. }
+        | AbstractOperation::StructuralLeafCopy { .. }
+        | AbstractOperation::StoreStructuralField { .. }
+        | AbstractOperation::AtomicEvent { .. }
+        | AbstractOperation::EstablishCase { .. }
+        | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+        | AbstractOperation::EstablishByteSequenceLiteral { .. }
+        | AbstractOperation::EstablishTrivialAffineLocal { .. }
+        | AbstractOperation::EstablishZeroedStructural { .. }
+        | AbstractOperation::EstablishStructuralLocal { .. }
+        | AbstractOperation::EstablishRecord { .. }
+        | AbstractOperation::BoundaryCall { .. }
+        | AbstractOperation::PortWrite { .. }
+        | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::IeeeFloatConstant { .. }
+        | AbstractOperation::FloatResultPolicy { .. }
+        | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | AbstractOperation::IeeeFloatCompare { .. }
+        | AbstractOperation::BooleanConstant { .. }
+        | AbstractOperation::StructuralScalarFieldRead { .. }
+        | AbstractOperation::BooleanNot { .. }
+        | AbstractOperation::BooleanEqual { .. }
+        | AbstractOperation::IntegerEqual { .. }
+        | AbstractOperation::IntegerLessThan { .. }
+        | AbstractOperation::IntegerLessOrEqual { .. }
+        | AbstractOperation::IntegerBitwiseNot { .. }
+        | AbstractOperation::IntegerBitOp { .. }
+        | AbstractOperation::IntegerWiden { .. }
+        | AbstractOperation::IntegerExactCast { .. }
+        | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::IntegerBitwiseAnd { .. }
+        | AbstractOperation::IntegerBitwiseOr { .. }
+        | AbstractOperation::IntegerBitwiseXor { .. }
+        | AbstractOperation::IntegerShift { .. }
+        | AbstractOperation::IntegerArithmetic { .. }
+        | AbstractOperation::TrappingInteger { .. }
+        | AbstractOperation::Jump { .. }
+        | AbstractOperation::Conditional { .. }
+        | AbstractOperation::StructuralCase { .. }
+        | AbstractOperation::Return { .. }
+        | AbstractOperation::ReturnUnit { .. }
+        | AbstractOperation::ReturnStructural { .. }
+        | AbstractOperation::EstablishAccessReference { .. }
+        | AbstractOperation::BorrowAt { .. }
+        | AbstractOperation::UpgradeMutability { .. }
+        | AbstractOperation::EstablishReference { .. }
+        | AbstractOperation::ReleaseReference { .. }
+        | AbstractOperation::EliminateEmpty { .. }
+        | AbstractOperation::ExternalCompletion { .. }
+        | AbstractOperation::Crash { .. }
+        | AbstractOperation::PrivilegeExit { .. } => {}
+    }
+    true
 }
 
 fn direct_callee_machine(operation: &AbstractOperation) -> Option<MachineId> {

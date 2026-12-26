@@ -1389,157 +1389,356 @@ fn cpu_feature_impossible_on_target(
     }
 }
 
+fn operation_introduced_places(operation: &AbstractOperation, out: &mut Vec<PlaceId>) {
+    match operation {
+        AbstractOperation::EstablishRecord { result, .. }
+        | AbstractOperation::EstablishCase { result, .. }
+        | AbstractOperation::EstablishScalarArray { result, .. }
+        | AbstractOperation::EstablishStructuralArray { result, .. }
+        | AbstractOperation::EstablishZeroedStructural { result, .. }
+        | AbstractOperation::EstablishStructuralLocal { result, .. }
+        | AbstractOperation::EstablishPrimitiveLocal { result, .. }
+        | AbstractOperation::PackedIntegerUnary { result, .. }
+        | AbstractOperation::PackedIntegerBinary { result, .. }
+        | AbstractOperation::PackedIntegerTernary { result, .. }
+        | AbstractOperation::PackedFloatUnary { result, .. }
+        | AbstractOperation::PackedFloatBinary { result, .. }
+        | AbstractOperation::PackedFloatTernary { result, .. }
+        | AbstractOperation::StructuralLeafCopy { result, .. }
+        | AbstractOperation::MoveStructuralField { result, .. }
+        | AbstractOperation::MoveStructuralValue { result, .. }
+        | AbstractOperation::EstablishByteSequenceConcatenation { result, .. }
+        | AbstractOperation::EstablishNativeCodeLayout { result, .. }
+        | AbstractOperation::EstablishActivationClaim { result, .. }
+        | AbstractOperation::SplitActivationClaim { result, .. }
+        | AbstractOperation::MergeActivationClaim { result, .. }
+        | AbstractOperation::TransformContent { result, .. }
+        | AbstractOperation::EstablishElementView { result, .. }
+        | AbstractOperation::ByteSequenceSubslice { result, .. }
+        | AbstractOperation::ElementViewSubslice { result, .. }
+        | AbstractOperation::ElementViewFixedArray { result, .. }
+        | AbstractOperation::EstablishReference { result, .. }
+        | AbstractOperation::EstablishAccessReference { result, .. }
+        | AbstractOperation::UpgradeMutability { result, .. }
+        | AbstractOperation::BorrowAt { result, .. } => {
+            out.push(result.place);
+        }
+        AbstractOperation::EstablishByteSequenceLiteral { place, .. }
+        | AbstractOperation::EstablishTrivialAffineLocal { place, .. } => {
+            out.push(place.id);
+        }
+        AbstractOperation::CallStructural { result, .. } => {
+            if let AbstractStructuralCallResult::Structural { result, .. } = result {
+                out.push(result.place);
+            }
+        }
+        AbstractOperation::BoundaryCall { result, .. } => {
+            if let AbstractBoundaryResult::Structural(result) = result {
+                out.push(result.place);
+            }
+        }
+        AbstractOperation::AtomicEvent { event, .. } => {
+            if let AbstractAtomicEvent::CompareExchangeOnce { outcome, .. } = event {
+                out.push(outcome.place);
+            }
+        }
+        AbstractOperation::ReturnStructural {
+            trivial_affine_locals,
+            ..
+        } => {
+            for (_, place, _) in trivial_affine_locals {
+                out.push(place.id);
+            }
+        }
+        AbstractOperation::ReleaseActivationClaim { .. }
+        | AbstractOperation::MachineAddress { .. }
+        | AbstractOperation::ActivateTaskRegister { .. }
+        | AbstractOperation::ReloadSegmentDescriptors { .. }
+        | AbstractOperation::ReadSegmentSelector { .. }
+        | AbstractOperation::ReadTaskRegister { .. }
+        | AbstractOperation::GlobalDescriptorTable { .. }
+        | AbstractOperation::FxState { .. }
+        | AbstractOperation::ObserveStorageLocation { .. }
+        | AbstractOperation::PrimitiveLocalStore { .. }
+        | AbstractOperation::PrimitiveScalarRead { .. }
+        | AbstractOperation::StructuralCaseMembership { .. }
+        | AbstractOperation::ByteSequenceRead { .. }
+        | AbstractOperation::ByteSequencePredicate { .. }
+        | AbstractOperation::ByteSequenceEqual { .. }
+        | AbstractOperation::ByteSequenceWrite { .. }
+        | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+        | AbstractOperation::ByteSequenceStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+        | AbstractOperation::StructuralByteViewFieldStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+        | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+        | AbstractOperation::ByteSequenceLength { .. }
+        | AbstractOperation::ElementViewLength { .. }
+        | AbstractOperation::ElementViewRead { .. }
+        | AbstractOperation::ElementViewWrite { .. }
+        | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+        | AbstractOperation::StructuralScalarFieldStore { .. }
+        | AbstractOperation::DecomposeStructuralValue { .. }
+        | AbstractOperation::StoreStructuralField { .. }
+        | AbstractOperation::SelectMachine { .. }
+        | AbstractOperation::PortWrite { .. }
+        | AbstractOperation::RegisterAccess { .. }
+        | AbstractOperation::Call { .. }
+        | AbstractOperation::InvokeNoNormal { .. }
+        | AbstractOperation::ExternalCompletion { .. }
+        | AbstractOperation::PrivilegeExit { .. }
+        | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::IeeeFloatConstant { .. }
+        | AbstractOperation::FloatResultPolicy { .. }
+        | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | AbstractOperation::IeeeFloatCompare { .. }
+        | AbstractOperation::BooleanConstant { .. }
+        | AbstractOperation::StructuralScalarFieldRead { .. }
+        | AbstractOperation::BooleanNot { .. }
+        | AbstractOperation::BooleanEqual { .. }
+        | AbstractOperation::IntegerEqual { .. }
+        | AbstractOperation::IntegerLessThan { .. }
+        | AbstractOperation::IntegerLessOrEqual { .. }
+        | AbstractOperation::IntegerBitwiseNot { .. }
+        | AbstractOperation::IntegerBitOp { .. }
+        | AbstractOperation::IntegerWiden { .. }
+        | AbstractOperation::IntegerExactCast { .. }
+        | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::IntegerBitwiseAnd { .. }
+        | AbstractOperation::IntegerBitwiseOr { .. }
+        | AbstractOperation::IntegerBitwiseXor { .. }
+        | AbstractOperation::IntegerShift { .. }
+        | AbstractOperation::IntegerArithmetic { .. }
+        | AbstractOperation::TrappingInteger { .. }
+        | AbstractOperation::Jump { .. }
+        | AbstractOperation::Conditional { .. }
+        | AbstractOperation::StructuralCase { .. }
+        | AbstractOperation::Return { .. }
+        | AbstractOperation::ReturnUnit { .. }
+        | AbstractOperation::ReleaseReference { .. }
+        | AbstractOperation::EliminateEmpty { .. }
+        | AbstractOperation::Crash { .. } => {}
+    }
+}
+
 pub(super) fn fold_impossible_cpu_feature_probes(
     function: &mut AbstractFunction,
     target: target::NativeTarget,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
-    if !function.block_entry_claims.is_empty() {
-        return false;
-    }
-    let mut folded_probe = false;
+    let claim_rollback = (!function.block_entry_claims.is_empty())
+        .then(|| (function.blocks.clone(), function.inlined_origins.clone()));
+    let mut any_folded_probe = false;
+    let mut any_folded_branch = false;
     let mut const_bools: DenseIdMap<ValueId, bool> = DenseIdMap::new();
-    for block in &mut function.blocks {
-        for operation in &mut block.operations {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "only CpuFeatureProbe and BooleanConstant feed target-impossible probe folding"
-            )]
-            match operation {
-                AbstractOperation::RegisterAccess {
-                    psi_operation,
-                    event: RegisterAccessEvent::CpuFeatureProbe(feature),
-                    result: Some(result_value),
-                    ..
-                } if cpu_feature_impossible_on_target(*feature, target) => {
-                    let psi_op = *psi_operation;
-                    let result_val = result_value.value;
-                    let result_type = result_value.scalar_type;
-                    *operation = AbstractOperation::BooleanConstant {
-                        psi_operation: psi_op,
-                        result: result_val,
-                        result_type,
-                        value: false,
-                    };
-                    const_bools.insert(result_val, false);
-                    folded_probe = true;
-                }
-                AbstractOperation::BooleanConstant { result, value, .. } => {
-                    const_bools.insert(*result, *value);
-                }
-                _ => {}
-            }
-        }
-    }
-    if const_bools.is_empty() {
-        return false;
-    }
-    for _ in 0..4 {
-        let mut progressed = false;
-        for block in &function.blocks {
-            for operation in &block.operations {
+    let mut targets = Vec::new();
+    let mut eliminated_places = Vec::new();
+
+    for _ in 0..8 {
+        let mut folded_probe = false;
+        let mut propagated = false;
+        for block in &mut function.blocks {
+            for operation in &mut block.operations {
                 #[allow(
                     clippy::wildcard_enum_match_arm,
-                    reason = "only BooleanNot and BooleanEqual propagate constant boolean probes"
+                    reason = "only CpuFeatureProbe and BooleanConstant feed target-impossible probe folding"
                 )]
                 match operation {
-                    AbstractOperation::BooleanNot {
-                        result, operand, ..
-                    } => {
-                        if !const_bools.contains_key(result)
-                            && let Some(&value) = const_bools.get(operand)
-                        {
-                            const_bools.insert(*result, !value);
-                            progressed = true;
-                        }
-                    }
-                    AbstractOperation::BooleanEqual {
-                        result,
-                        left,
-                        right,
+                    AbstractOperation::RegisterAccess {
+                        psi_operation,
+                        event: RegisterAccessEvent::CpuFeatureProbe(feature),
+                        result: Some(result_value),
                         ..
-                    } => {
-                        if !const_bools.contains_key(result)
-                            && let (Some(&left_bool), Some(&right_bool)) =
-                                (const_bools.get(left), const_bools.get(right))
-                        {
-                            const_bools.insert(*result, left_bool == right_bool);
-                            progressed = true;
-                        }
+                    } if cpu_feature_impossible_on_target(*feature, target) => {
+                        let psi_op = *psi_operation;
+                        let result_val = result_value.value;
+                        let result_type = result_value.scalar_type;
+                        *operation = AbstractOperation::BooleanConstant {
+                            psi_operation: psi_op,
+                            result: result_val,
+                            result_type,
+                            value: false,
+                        };
+                        const_bools.insert(result_val, false);
+                        folded_probe = true;
+                        any_folded_probe = true;
+                    }
+                    AbstractOperation::BooleanConstant { result, value, .. }
+                        if !const_bools.contains_key(result) =>
+                    {
+                        const_bools.insert(*result, *value);
                     }
                     _ => {}
                 }
             }
         }
-        if !progressed {
+        if const_bools.is_empty() {
+            return false;
+        }
+        let mut pred_counts: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+        for block in &function.blocks {
+            targets.clear();
+            block_successor_targets(block, &mut targets);
+            for target_block in &targets {
+                let count = pred_counts.get(target_block).copied().unwrap_or(0) + 1;
+                pred_counts.insert(*target_block, count);
+            }
+        }
+        for _ in 0..4 {
+            let mut inner_progressed = false;
+            for block in &function.blocks {
+                for operation in &block.operations {
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "only BooleanNot and BooleanEqual propagate constant boolean probes"
+                    )]
+                    match operation {
+                        AbstractOperation::BooleanNot {
+                            result, operand, ..
+                        } => {
+                            if !const_bools.contains_key(result)
+                                && let Some(&value) = const_bools.get(operand)
+                            {
+                                const_bools.insert(*result, !value);
+                                inner_progressed = true;
+                            }
+                        }
+                        AbstractOperation::BooleanEqual {
+                            result,
+                            left,
+                            right,
+                            ..
+                        } => {
+                            if !const_bools.contains_key(result)
+                                && let (Some(&left_bool), Some(&right_bool)) =
+                                    (const_bools.get(left), const_bools.get(right))
+                            {
+                                const_bools.insert(*result, left_bool == right_bool);
+                                inner_progressed = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(AbstractOperation::Jump {
+                    target: jump_target,
+                    bindings,
+                    ..
+                }) = block.operations.last()
+                    && *jump_target != function.entry
+                    && pred_counts.get(jump_target).copied().unwrap_or(0) == 1
+                {
+                    for binding in bindings {
+                        if !const_bools.contains_key(&binding.parameter)
+                            && let Some(&value) = const_bools.get(&binding.argument)
+                        {
+                            const_bools.insert(binding.parameter, value);
+                            inner_progressed = true;
+                        }
+                    }
+                }
+            }
+            if !inner_progressed {
+                break;
+            }
+            propagated = true;
+        }
+        let mut folded_branch = false;
+        for block in &mut function.blocks {
+            let constant_cond = match block.operations.last() {
+                Some(AbstractOperation::Conditional { condition, .. }) => {
+                    const_bools.get(condition).copied()
+                }
+                _ => None,
+            };
+            if let Some(cond) = constant_cond
+                && let Some(AbstractOperation::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                }) = block.operations.pop()
+            {
+                let chosen = if cond { when_true } else { when_false };
+                block.operations.push(AbstractOperation::Jump {
+                    psi_edge: chosen.psi_edge,
+                    target: chosen.target,
+                    bindings: chosen.bindings,
+                    structural_bindings: chosen.structural_bindings,
+                    cleanup_actions: chosen.cleanup_actions,
+                });
+                folded_branch = true;
+                any_folded_branch = true;
+            }
+        }
+        if folded_branch {
+            let mut block_pos: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                block_pos.insert(block.block, block_index);
+            }
+            let mut reachable = vec![false; function.blocks.len()];
+            let mut worklist = Vec::new();
+            if let Some(&entry_idx) = block_pos.get(&function.entry) {
+                reachable[entry_idx] = true;
+                worklist.push(entry_idx);
+            }
+            while let Some(block_index) = worklist.pop() {
+                targets.clear();
+                block_successor_targets(&function.blocks[block_index], &mut targets);
+                for target_block in &targets {
+                    if let Some(&next_idx) = block_pos.get(target_block)
+                        && !reachable[next_idx]
+                    {
+                        reachable[next_idx] = true;
+                        worklist.push(next_idx);
+                    }
+                }
+            }
+            if reachable.iter().any(|&keep| !keep) {
+                if !function.block_entry_claims.is_empty() {
+                    eliminated_places.clear();
+                    for (block_index, block) in function.blocks.iter().enumerate() {
+                        if !reachable[block_index] {
+                            for parameter in &block.structural_parameters {
+                                eliminated_places.push(parameter.place);
+                            }
+                            for operation in &block.operations {
+                                operation_introduced_places(operation, &mut eliminated_places);
+                            }
+                        }
+                    }
+                    if function
+                        .block_entry_claims
+                        .iter()
+                        .any(|claim| eliminated_places.contains(&claim.input))
+                    {
+                        if let Some((orig_blocks, orig_origins)) = claim_rollback {
+                            function.blocks = orig_blocks;
+                            function.inlined_origins = orig_origins;
+                        }
+                        return false;
+                    }
+                }
+                let mut cursor = 0usize;
+                function.blocks.retain(|_| {
+                    let keep = reachable[cursor];
+                    cursor += 1;
+                    keep
+                });
+            }
+            merge_trivial_jump_blocks(function);
+        }
+        if !folded_probe && !propagated && !folded_branch {
             break;
         }
     }
-    let mut folded_branch = false;
-    for block in &mut function.blocks {
-        let constant_cond = match block.operations.last() {
-            Some(AbstractOperation::Conditional { condition, .. }) => {
-                const_bools.get(condition).copied()
-            }
-            _ => None,
-        };
-        if let Some(cond) = constant_cond
-            && let Some(AbstractOperation::Conditional {
-                when_true,
-                when_false,
-                ..
-            }) = block.operations.pop()
-        {
-            let chosen = if cond { when_true } else { when_false };
-            block.operations.push(AbstractOperation::Jump {
-                psi_edge: chosen.psi_edge,
-                target: chosen.target,
-                bindings: chosen.bindings,
-                structural_bindings: chosen.structural_bindings,
-                cleanup_actions: chosen.cleanup_actions,
-            });
-            folded_branch = true;
-        }
-    }
-    if !folded_probe && !folded_branch {
+    if !any_folded_probe && !any_folded_branch {
         return false;
     }
-    if folded_branch {
-        let mut block_pos: DenseIdMap<BlockId, usize> = DenseIdMap::new();
-        for (block_index, block) in function.blocks.iter().enumerate() {
-            block_pos.insert(block.block, block_index);
-        }
-        let mut reachable = vec![false; function.blocks.len()];
-        let mut worklist = Vec::new();
-        if let Some(&entry_idx) = block_pos.get(&function.entry) {
-            reachable[entry_idx] = true;
-            worklist.push(entry_idx);
-        }
-        let mut targets = Vec::new();
-        while let Some(block_index) = worklist.pop() {
-            targets.clear();
-            block_successor_targets(&function.blocks[block_index], &mut targets);
-            for target_block in &targets {
-                if let Some(&next_idx) = block_pos.get(target_block)
-                    && !reachable[next_idx]
-                {
-                    reachable[next_idx] = true;
-                    worklist.push(next_idx);
-                }
-            }
-        }
-        if reachable.iter().any(|&keep| !keep) {
-            let mut cursor = 0usize;
-            function.blocks.retain(|_| {
-                let keep = reachable[cursor];
-                cursor += 1;
-                keep
-            });
-        }
-        merge_trivial_jump_blocks(function);
-        if function.blocks.len() > 1 && !function.blocks.is_sorted_by_key(|block| block.block) {
-            function.blocks.sort_by_key(|block| block.block);
-        }
+    if any_folded_branch
+        && function.blocks.len() > 1
+        && !function.blocks.is_sorted_by_key(|block| block.block)
+    {
+        function.blocks.sort_by_key(|block| block.block);
     }
     function.place_facts = compute_function_place_facts(function, structural_types);
     true
