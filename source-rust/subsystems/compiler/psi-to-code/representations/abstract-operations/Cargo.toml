@@ -11,6 +11,7 @@ path = "src/lib.rs"
 [dependencies]
 operation-evidence = { path = "../operation-evidence" }
 operation-operands = { path = "../operation-operands" }
+arena = { path = "../../../../../foundation/arena" }
 record-storage = { path = "../../../../../foundation/record-storage" }
 structural-storage = { path = "../structural-storage" }
 language-core = { path = "../../../foundation/language-core" }
