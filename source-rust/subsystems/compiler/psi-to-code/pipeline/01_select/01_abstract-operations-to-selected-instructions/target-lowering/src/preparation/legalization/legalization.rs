@@ -43,12 +43,10 @@ pub struct PreparationEvidence<'input> {
 /// These are the only facts from instruction rows that plan sealing needs.
 /// Collect them before projection consumes each function's control graph.
 struct OperationUses {
-    installations: Box<
-        [(
-            semantic_vocabulary::MachineId,
-            semantic_vocabulary::OperationId,
-        )],
-    >,
+    installations: arena::NormalizedIdentitySet<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )>,
     workers: arena::IdSet<semantic_vocabulary::MachineId>,
 }
 
@@ -74,12 +72,8 @@ impl OperationUses {
                 }
             }
         }
-        if !installations.is_sorted() {
-            installations.sort_unstable();
-        }
-        installations.dedup();
         Self {
-            installations: installations.into_boxed_slice(),
+            installations: arena::NormalizedIdentitySet::from_normalized_identities(installations),
             workers,
         }
     }
@@ -376,7 +370,7 @@ pub(crate) fn seal_execution_plan_taking(
         entry: target.entry,
         scalar_functions: rosters.scalar_functions,
         invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
-        installation_operations: rosters.uses.installations.into_vec(),
+        installation_operations: rosters.uses.installations.as_slice().to_vec(),
         function_abis: function_abis(&rosters.uses.workers, target, types)?,
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
         publication: target.publication.clone(),
@@ -411,7 +405,7 @@ pub(crate) fn seal_execution_plan(
         entry: target.entry,
         scalar_functions: rosters.scalar_functions,
         invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
-        installation_operations: rosters.uses.installations.into_vec(),
+        installation_operations: rosters.uses.installations.as_slice().to_vec(),
         function_abis: function_abis(&rosters.uses.workers, target, types)?,
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
         publication: target.publication.clone(),
@@ -595,7 +589,7 @@ pub fn verify_execution_plan(
         return Err(mismatch(None, "the plan header differs from its sources"));
     }
     let uses = OperationUses::collect(target);
-    if plan.installation_operations.as_slice() != uses.installations.as_ref() {
+    if plan.installation_operations.as_slice() != uses.installations.as_slice() {
         return Err(mismatch(
             None,
             "the surviving installations differ from the target's",
