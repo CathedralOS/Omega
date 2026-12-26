@@ -30,7 +30,7 @@ mod machine_contracts;
 mod math_and_types;
 mod propositions;
 
-use boundary_delegation::apply_boundary_delegations;
+use boundary_delegation::{BoundaryDelegationContext, apply_boundary_delegations};
 pub(super) use boundary_delegation::{
     BoundaryDelegationEvaluation, DelegatedBoundaryRecord, finalize_delegated_boundaries,
 };
@@ -45,9 +45,9 @@ pub(crate) use inheritance::propagate_conformance_trait_bound_contracts;
 pub(super) use inlining::{carrier_name_for_type_reference, resolved_inline_machine};
 pub(super) use machine_contracts::format_domain_qualified_name;
 pub(crate) use machine_contracts::{
-    format_domain_membership_statement, format_scalar_carrier_name, integer_carrier_width,
-    lower_machine_contracts, lower_machine_contracts_with_signatures,
-    lower_state_signature_contracts, lower_state_signature_contracts_with_signatures,
+    MachineContractTarget, StateSignatureContractTarget, format_domain_membership_statement,
+    format_scalar_carrier_name, integer_carrier_width, lower_machine_contracts,
+    lower_state_signature_contracts,
 };
 pub(super) use math_and_types::{
     callback_result_relation_declaration, callback_subject_record_type, static_callback,

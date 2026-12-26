@@ -1707,14 +1707,16 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 if let Some(Intrinsic::CoreEach(each_op)) = intrinsic {
                     let each_result = validate_and_constrain_core_each(
                         context,
-                        bootstrap_machine,
-                        call_source,
-                        &machine_decl,
-                        &type_args,
-                        &type_arg_refs,
-                        &caller_spec_args,
-                        caller_tparams_span,
-                        each_op,
+                        CoreEachCallSite {
+                            bootstrap_machine,
+                            call_source,
+                            machine_decl: &machine_decl,
+                            type_args: &type_args,
+                            type_arg_refs: &type_arg_refs,
+                            caller_spec_args: &caller_spec_args,
+                            caller_tparams_span,
+                            each_op,
+                        },
                         &mut signature,
                     );
                     if let Err(error) = each_result {
@@ -2152,19 +2154,33 @@ pub(super) fn check_static_callback_reach_bounds(
 /// structural record and synthesizes affine value-index equations connecting
 /// indexed elements (`ElementObligation`) to `(base, stride, index)` on `Each`,
 /// `EachAt`, `SparseEach`, and `SparseEachAt`.
-#[allow(clippy::too_many_arguments)]
-fn validate_and_constrain_core_each(
-    context: &mut SideTableContext<'_>,
+#[derive(Clone, Copy)]
+struct CoreEachCallSite<'a> {
     bootstrap_machine: MachineId,
     call_source: crate::SourceOrigin,
-    machine_decl: &Machine,
-    type_args: &[u32],
-    type_arg_refs: &[TypeReferenceHandle],
-    caller_spec_args: &[u32],
+    machine_decl: &'a Machine,
+    type_args: &'a [u32],
+    type_arg_refs: &'a [TypeReferenceHandle],
+    caller_spec_args: &'a [u32],
     caller_tparams_span: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
     each_op: language_core::sealed_intrinsics::CoreEachOperation,
+}
+
+fn validate_and_constrain_core_each(
+    context: &mut SideTableContext<'_>,
+    site: CoreEachCallSite<'_>,
     signature: &mut crate::body::Signature,
 ) -> Checked<()> {
+    let CoreEachCallSite {
+        bootstrap_machine,
+        call_source,
+        machine_decl,
+        type_args,
+        type_arg_refs,
+        caller_spec_args,
+        caller_tparams_span,
+        each_op,
+    } = site;
     use language_core::sealed_intrinsics::CoreEachOperation as Op;
     use semantic_vocabulary::{
         CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerMathTerm, IntegerSign, PlaceId,

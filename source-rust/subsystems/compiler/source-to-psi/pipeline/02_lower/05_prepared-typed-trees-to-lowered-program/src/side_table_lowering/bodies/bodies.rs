@@ -373,39 +373,18 @@ pub(crate) fn lower_open_generic_callback_body(
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct OpenGenericLayoutTarget<'a> {
+    pub machine_id: MachineId,
+    pub source: MachineSource,
+    pub state: &'a syntax_trees::item::State,
+    pub spec_type_args: &'a [u32],
+}
+
 pub(crate) fn lower_open_generic_layout_body(
     context: &mut SideTableContext<'_>,
     signatures: &IdTable<MachineId, Signature>,
-    machine_id: MachineId,
-    item_handle: syntax_trees::item::ItemHandle,
-    state: &syntax_trees::item::State,
-    spec_type_args: &[u32],
-    open_generic_layout_slots: Vec<(
-        symbol_resolved_trees::side_table::SymbolId,
-        terminal_psi::LayoutMeasurement,
-        usize,
-    )>,
-) -> Checked<Body> {
-    lower_open_generic_layout_body_with_formals(
-        context,
-        signatures,
-        machine_id,
-        MachineSource::Item(item_handle),
-        state,
-        spec_type_args,
-        &[],
-        open_generic_layout_slots,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_open_generic_layout_body_with_formals(
-    context: &mut SideTableContext<'_>,
-    signatures: &IdTable<MachineId, Signature>,
-    machine_id: MachineId,
-    source: MachineSource,
-    state: &syntax_trees::item::State,
-    spec_type_args: &[u32],
+    target: OpenGenericLayoutTarget<'_>,
     extra_formals: &[(Option<u32>, String)],
     open_generic_layout_slots: Vec<(
         symbol_resolved_trees::side_table::SymbolId,
@@ -413,6 +392,12 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
         usize,
     )>,
 ) -> Checked<Body> {
+    let OpenGenericLayoutTarget {
+        machine_id,
+        source,
+        state,
+        spec_type_args,
+    } = target;
     let mut scratch = BodyLoweringScratch::default();
     let Some(signature) = signatures.get(machine_id) else {
         return Err(refuse(

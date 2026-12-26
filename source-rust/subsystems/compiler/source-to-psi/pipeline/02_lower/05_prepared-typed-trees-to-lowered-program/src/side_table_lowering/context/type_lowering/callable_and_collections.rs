@@ -203,9 +203,13 @@ impl<'a> SideTableContext<'a> {
             requires_origins =
                 crate::side_table_lowering::contracts::lower_state_signature_contracts(
                     self,
-                    machine_id,
-                    spec_type_args,
-                    sig_handle,
+                    crate::side_table_lowering::contracts::StateSignatureContractTarget {
+                        signatures: None,
+                        type_param_names: &[],
+                        machine_id,
+                        spec_type_args,
+                        state_sig_handle: sig_handle,
+                    },
                     &mut contract_sig,
                     None,
                 )?;

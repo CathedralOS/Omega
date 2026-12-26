@@ -428,14 +428,14 @@ impl DeclaredBoundaryMethod {
         let mut visited = Vec::new();
         let mut methods = Vec::new();
         let mut trait_by_symbol = None;
-        Self::collect_with_parents(
-            syntax,
-            dense_index,
-            resolved,
-            owner,
-            definition,
-            owner,
-            definition,
+        Self::collect_trait_hierarchy(
+            TraitMethodLookup {
+                syntax,
+                dense_index,
+                resolved,
+            },
+            TraitSlot { owner, definition },
+            TraitSlot { owner, definition },
             &mut trait_by_symbol,
             &mut visited,
             &mut methods,
@@ -443,19 +443,24 @@ impl DeclaredBoundaryMethod {
         Ok(methods)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn collect_with_parents(
-        syntax: &SyntaxTrees,
-        dense_index: &syntax_trees::DenseSyntaxIndex,
-        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-        slot_owner: SymbolId,
-        slot_definition: &syntax_trees::item::TraitDefinition,
-        owner: SymbolId,
-        definition: &syntax_trees::item::TraitDefinition,
+    fn collect_trait_hierarchy(
+        lookup: TraitMethodLookup<'_>,
+        slot: TraitSlot<'_>,
+        current: TraitSlot<'_>,
         trait_by_symbol: &mut Option<arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>>,
         visited: &mut Vec<SymbolId>,
         methods: &mut Vec<Self>,
     ) -> Result<(), &'static str> {
+        let TraitMethodLookup {
+            syntax,
+            dense_index,
+            resolved,
+        } = lookup;
+        let TraitSlot {
+            owner: slot_owner,
+            definition: slot_definition,
+        } = slot;
+        let TraitSlot { owner, definition } = current;
         if visited.contains(&owner) {
             return Ok(());
         }
@@ -522,19 +527,21 @@ impl DeclaredBoundaryMethod {
             else {
                 continue;
             };
-            let (next_slot_owner, next_slot_def) = if parent_definition.is_boundary {
-                (parent_symbol, parent_definition)
+            let next_slot = if parent_definition.is_boundary {
+                TraitSlot {
+                    owner: parent_symbol,
+                    definition: parent_definition,
+                }
             } else {
-                (slot_owner, slot_definition)
+                slot
             };
-            Self::collect_with_parents(
-                syntax,
-                dense_index,
-                resolved,
-                next_slot_owner,
-                next_slot_def,
-                parent_symbol,
-                parent_definition,
+            Self::collect_trait_hierarchy(
+                lookup,
+                next_slot,
+                TraitSlot {
+                    owner: parent_symbol,
+                    definition: parent_definition,
+                },
                 trait_by_symbol,
                 visited,
                 methods,
@@ -542,6 +549,19 @@ impl DeclaredBoundaryMethod {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy)]
+struct TraitMethodLookup<'a> {
+    syntax: &'a SyntaxTrees,
+    dense_index: &'a syntax_trees::DenseSyntaxIndex,
+    resolved: &'a symbol_resolved_trees::side_table::ResolvedSideTable,
+}
+
+#[derive(Clone, Copy)]
+struct TraitSlot<'a> {
+    owner: SymbolId,
+    definition: &'a syntax_trees::item::TraitDefinition,
 }
 
 /// The path names the declared method, including any overload signature.
