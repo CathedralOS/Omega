@@ -2145,22 +2145,25 @@ machine complete_transaction(
                 |recovery|::Request::Discard -> |console|::Console::write_line(|tx_driver|::discard_report(false)),
                 _ -> |console|::Console::write_line("Recovered the reviewed build.omg and omega.lock.")
             },
-        _ -> {
-            |err|::ErrorConsole::write_line(
-                match result {
-                    |publication|::Outcome::Busy -> "another package operation holds the project lock",
-                    |publication|::Outcome::PendingPublication ->
-                        "omega packages: pending publication recovery required, use --resume with the original command",
-                    |publication|::Outcome::Review { state } -> review_error(state),
-                    |publication|::Outcome::DifferentCommand -> "omega packages: --resume must match the pending install or update",
-                    |publication|::Outcome::InvalidIntent -> "omega packages: invalid publication journal",
-                    |publication|::Outcome::Conflict -> "omega packages: cannot confirm the reviewed files, publication remains pending",
-                    _ -> "omega packages: could not verify or synchronize the package transaction"
-                }
-            );
-            |process_exit|::ProcessExit::exit_process(1);
-        }
+        |publication|::Outcome::Busy -> report_transaction_failure("another package operation holds the project lock"),
+        |publication|::Outcome::PendingPublication ->
+            report_transaction_failure("omega packages: pending publication recovery required, use --resume with the original command"),
+        |publication|::Outcome::Review { state } -> report_transaction_failure(review_error(state)),
+        |publication|::Outcome::DifferentCommand -> report_transaction_failure("omega packages: --resume must match the pending install or update"),
+        |publication|::Outcome::InvalidIntent -> report_transaction_failure("omega packages: invalid publication journal"),
+        |publication|::Outcome::Conflict -> report_transaction_failure("omega packages: cannot confirm the reviewed files, publication remains pending"),
+        |publication|::Outcome::Unavailable -> report_transaction_failure("omega packages: could not verify or synchronize the package transaction")
     }
+}
+
+machine report_transaction_failure(
+    message: @[u8]
+)
+    reaches |process|::StandardError + |process_exit|::ProcessExit
+    crashes? Trap
+    crashes? Abort {
+    |err|::ErrorConsole::write_line(message);
+    |process_exit|::ProcessExit::exit_process(1);
 }
 
 machine report_build_edit(
@@ -2190,8 +2193,7 @@ machine report_build_edit(
             |err|::ErrorConsole::write_line("--to requires a root-authored Git dependency; transitive requests belong to their declaring package and local paths have no Git revision"),
         |build_edit|::BuildEditResult::InvalidAcceptedGraph ->
             |err|::ErrorConsole::write_line("cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed"),
-        |build_edit|::BuildEditResult::Ready { .. } ->
-            |err|::ErrorConsole::write_line("omega packages: could not verify or synchronize the package transaction"),
+        |build_edit|::BuildEditResult::Ready { .. } -> |err|::ErrorConsole::write_line("omega packages: unexpected unapplied dependency edit"),
         |build_edit|::BuildEditResult::Unavailable -> |err|::ErrorConsole::write_line("omega packages: could not verify or synchronize the package transaction")
     }
 }
@@ -2272,7 +2274,10 @@ machine report_plan(
             |err|::ErrorConsole::write_line(" was selected more than once");
         },
         |planning|::Plan::InvalidArguments -> |err|::ErrorConsole::write_line("omega packages: incomplete selection"),
-        _ -> |err|::ErrorConsole::write_line("omega packages: could not verify or synchronize the package transaction")
+        |planning|::Plan::RefreshAll -> |err|::ErrorConsole::write_line("omega packages: unexpected non-refusal plan in package command"),
+        |planning|::Plan::SelectUpdates -> |err|::ErrorConsole::write_line("omega packages: unexpected non-refusal plan in package command"),
+        |planning|::Plan::GitRequest -> |err|::ErrorConsole::write_line("omega packages: unexpected non-refusal plan in package command"),
+        |planning|::Plan::LocalRequest { .. } -> |err|::ErrorConsole::write_line("omega packages: unexpected non-refusal plan in package command")
     }
 }
 
