@@ -589,16 +589,36 @@ machine conflict_for_access_pair(
     }
 }
 
+machine region_provider_exceeds(
+    access: u64,
+    region: LoanRegionSpec
+) -> bool8 {
+    match {
+        region.kind == REGION_IMMUTABLE_IMAGE_BYTES -> access_is_exclusive(access),
+        region.kind == REGION_PROVIDER && region.provider_access == STRUCT_SHARED_BORROW -> access_is_exclusive(access),
+        region.kind == REGION_PROVIDER && region.provider_access == STRUCT_WRITE_ONLY_BORROW -> access != REF_WRITE_ONLY,
+        _ -> false
+    }
+}
+
+machine region_spec_valid(
+    region: LoanRegionSpec
+) -> bool8 {
+    match {
+        region.kind == REGION_PROVIDER || region.kind == REGION_PROVIDER_AND_STORAGE -> region.provider_access <= STRUCT_WRITE_ONLY_BORROW,
+        region.kind <= REGION_PROVIDER_AND_STORAGE -> true,
+        _ -> false
+    }
+}
+
 machine competing_provider_only(
     left_access: u64,
     left_region: LoanRegionSpec,
     right_access: u64,
     right_region: LoanRegionSpec
 ) -> u64 {
-    let left_exceeds: bool8 = (left_region.kind == REGION_IMMUTABLE_IMAGE_BYTES || (left_region.kind == REGION_PROVIDER && left_region.provider_access == STRUCT_SHARED_BORROW))
-        && access_is_exclusive(left_access);
-    let right_exceeds: bool8 = (right_region.kind == REGION_IMMUTABLE_IMAGE_BYTES || (right_region.kind == REGION_PROVIDER && right_region.provider_access == STRUCT_SHARED_BORROW))
-        && access_is_exclusive(right_access);
+    let left_exceeds: bool8 = region_provider_exceeds(left_access, left_region);
+    let right_exceeds: bool8 = region_provider_exceeds(right_access, right_region);
     match left_exceeds || right_exceeds {
         true -> CONFLICT_ACCESS_EXCEEDS_PARENT,
         false ->
@@ -643,7 +663,8 @@ machine region_as_provider(
     }
 }
 
-// 1:1 port of `loans.rs::competing_borrows`.
+// 1:1 port of `loans.rs::competing_borrows`, extended to fail closed on
+// read/mutable borrows over write-only providers and invalid provider tags.
 public machine competing_borrows(
     left_access: u64,
     left_region: LoanRegionSpec,
@@ -652,7 +673,7 @@ public machine competing_borrows(
     segments: @[PathSegment]
 ) -> u64 {
     let access_valid: bool8 = left_access >= REF_SHARED && left_access <= REF_WRITE_ONLY && right_access >= REF_SHARED && right_access <= REF_WRITE_ONLY;
-    let region_valid: bool8 = left_region.kind <= REGION_PROVIDER_AND_STORAGE && right_region.kind <= REGION_PROVIDER_AND_STORAGE;
+    let region_valid: bool8 = region_spec_valid(left_region) && region_spec_valid(right_region);
     match access_valid && region_valid {
         false -> CONFLICT_ACCESS_EXCEEDS_PARENT,
         true -> {

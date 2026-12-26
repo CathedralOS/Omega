@@ -591,3 +591,57 @@ public machine test_empty_loan_records_and_access()
     let record: |sf|::FormedLoanRecord = |sf|::empty_formed_loan_record();
     assert_true(record.obligation == 0u64 && !record.has_invocation);
 }
+
+public machine test_write_only_and_invalid_provider_access_fail_closed()
+    satisfies StorageLoansTests::run
+    crashes? Trap {
+    let segs: [|conf|::PathSegment; 2] = [
+        |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 0u64 },
+        |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 1u64 }
+    ];
+    let storage_f1: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
+        kind: |conf|::REGION_STORAGE,
+        provider_access: |conf|::STRUCT_OWNED,
+        root_place: 10u64,
+        path_start: 1u64,
+        path_len: 1u64
+    };
+    let prov_wo: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
+        kind: |conf|::REGION_PROVIDER,
+        provider_access: |conf|::STRUCT_WRITE_ONLY_BORROW,
+        root_place: 0u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let prov_store_wo_f0: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
+        kind: |conf|::REGION_PROVIDER_AND_STORAGE,
+        provider_access: |conf|::STRUCT_WRITE_ONLY_BORROW,
+        root_place: 10u64,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    let prov_bad: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
+        kind: |conf|::REGION_PROVIDER,
+        provider_access: 99u64,
+        root_place: 0u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let prov_store_bad: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
+        kind: |conf|::REGION_PROVIDER_AND_STORAGE,
+        provider_access: 99u64,
+        root_place: 10u64,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    // Negative twins: write-only providers refuse shared/mutable borrows and invalid tags fail closed.
+    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, prov_wo, |conf|::REF_SHARED, storage_f1, @segs[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, prov_wo, |conf|::REF_SHARED, storage_f1, @segs[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, prov_store_wo_f0, |conf|::REF_SHARED, storage_f1, @segs[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, prov_bad, |conf|::REF_SHARED, storage_f1, @segs[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, prov_store_bad, |conf|::REF_SHARED, storage_f1, @segs[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    // Positive twins: write-only borrow over write-only provider succeeds against disjoint storage and conflicts with itself.
+    assert_true(|conf|::competing_borrows(|conf|::REF_WRITE_ONLY, prov_wo, |conf|::REF_SHARED, storage_f1, @segs[..]) == |conf|::CONFLICT_NONE);
+    assert_true(|conf|::competing_borrows(|conf|::REF_WRITE_ONLY, prov_store_wo_f0, |conf|::REF_MUTABLE, storage_f1, @segs[..]) == |conf|::CONFLICT_NONE);
+    assert_true(|conf|::competing_borrows(|conf|::REF_WRITE_ONLY, prov_wo, |conf|::REF_WRITE_ONLY, prov_wo, @segs[..]) == |conf|::CONFLICT_TWICE_EXCLUSIVE);
+}
