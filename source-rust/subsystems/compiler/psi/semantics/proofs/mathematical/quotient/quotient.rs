@@ -7,10 +7,7 @@
 // coverage, uniqueness, and lift-beta). `QuotientFamily` instantiates those
 // declaration slots at a concrete carrier `A`, relation `R`, and universe levels.
 
-use super::scheme_dsl::{
-    Syntax, app, apps, assume, box_elim, box_intro, boxed, id, jelim, lam, lams, pair, pi, pis,
-    refl, scheme_at, sigma, sort, squash, squash_intro, strict, theorem, ty, v,
-};
+use super::scheme_dsl::{Syntax, SyntaxArena};
 use super::signature::Declaration;
 use super::term::{Level, Term, TermArena, TermHandle};
 
@@ -43,69 +40,82 @@ fn carrier_level() -> Level {
     Level::Maximum(Box::new(Level::Parameter(0)), Box::new(Level::Parameter(1)))
 }
 
-fn uv() -> Vec<Level> {
-    vec![Level::Parameter(0), Level::Parameter(1)]
+fn uv() -> [Level; 2] {
+    [Level::Parameter(0), Level::Parameter(1)]
 }
 
-fn uvw() -> Vec<Level> {
-    vec![
+fn uvw() -> [Level; 3] {
+    [
         Level::Parameter(0),
         Level::Parameter(1),
         Level::Parameter(2),
     ]
 }
 
-fn carrier_scheme(declaration: u32) -> Syntax {
-    scheme_at(declaration, uv())
+fn carrier_scheme(s: &mut SyntaxArena, declaration: u32) -> Syntax {
+    s.scheme_at(declaration, uv())
 }
 
-fn motive_scheme(declaration: u32) -> Syntax {
-    scheme_at(declaration, uvw())
+fn motive_scheme(s: &mut SyntaxArena, declaration: u32) -> Syntax {
+    s.scheme_at(declaration, uvw())
 }
 
-fn quotient_of() -> Syntax {
-    apps(carrier_scheme(QUOTIENT), [v("A"), v("R")])
+fn quotient_of(s: &mut SyntaxArena) -> Syntax {
+    let head = carrier_scheme(s, QUOTIENT);
+    let a = s.v("A");
+    let r = s.v("R");
+    s.apps(head, [a, r])
 }
 
-fn project_of(representative: Syntax) -> Syntax {
-    apps(
-        carrier_scheme(QUOTIENT_PROJECT),
-        [v("A"), v("R"), representative],
-    )
+fn project_of(s: &mut SyntaxArena, representative: Syntax) -> Syntax {
+    let head = carrier_scheme(s, QUOTIENT_PROJECT);
+    let a = s.v("A");
+    let r = s.v("R");
+    s.apps(head, [a, r, representative])
 }
 
-fn related(left: Syntax, right: Syntax) -> Syntax {
-    app(app(v("R"), left), right)
+fn related(s: &mut SyntaxArena, left: Syntax, right: Syntax) -> Syntax {
+    let r = s.v("R");
+    let r_left = s.app(r, left);
+    s.app(r_left, right)
 }
 
-fn is_set(level: Level, ty: Syntax) -> Syntax {
-    app(scheme_at(QUOTIENT_IS_SET, vec![level]), ty)
+fn is_set(s: &mut SyntaxArena, level: Level, ty: Syntax) -> Syntax {
+    let head = s.scheme_at(QUOTIENT_IS_SET, [level]);
+    s.app(head, ty)
 }
 
-fn sound_of(left: Syntax, right: Syntax, evidence: Syntax) -> Syntax {
-    apps(
-        carrier_scheme(QUOTIENT_SOUND),
-        [v("A"), v("R"), left, right, evidence],
-    )
+fn sound_of(s: &mut SyntaxArena, left: Syntax, right: Syntax, evidence: Syntax) -> Syntax {
+    let head = carrier_scheme(s, QUOTIENT_SOUND);
+    let a = s.v("A");
+    let r = s.v("R");
+    s.apps(head, [a, r, left, right, evidence])
 }
 
 /// The carrier `A` and relation `R` every quotient law binds first,
 /// followed by `rest`.
-fn described(rest: Vec<(&'static str, Syntax)>) -> Vec<(&'static str, Syntax)> {
-    let relation = pi("_", v("A"), pi("_", v("A"), ty(1)));
+fn described(s: &mut SyntaxArena, rest: &[(&'static str, Syntax)]) -> Vec<(&'static str, Syntax)> {
+    let a = s.v("A");
+    let u1 = s.ty(1);
+    let inner = s.pi("_", a, u1);
+    let relation = s.pi("_", a, inner);
+    let u0 = s.ty(0);
     let mut parameters = Vec::with_capacity(2 + rest.len());
-    parameters.push(("A", ty(0)));
+    parameters.push(("A", u0));
     parameters.push(("R", relation));
-    parameters.extend(rest);
+    parameters.extend_from_slice(rest);
     parameters
 }
 
-fn pi_description(rest: Syntax) -> Syntax {
-    pis(described(Vec::new()), rest)
+fn pi_description(s: &mut SyntaxArena, rest: Syntax) -> Syntax {
+    let binders = described(s, &[]);
+    s.pis(binders, rest)
 }
 
-fn motive_type() -> Syntax {
-    pi("_", quotient_of(), ty(2))
+fn motive_type(s: &mut SyntaxArena) -> Syntax {
+    let q = quotient_of(s);
+    let u2 = s.ty(2);
+    s.pi("_", q, u2)
 }
 
 /// Proofs that a quotient's relation `R` is a mere proposition at every
