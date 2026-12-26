@@ -212,19 +212,6 @@ impl SideTableCompiledProduct {
             self.psi.semantic_module(),
         )
     }
-
-    /// Emits and retains this compiled Product's verified Section 6 interface summary
-    /// in the in-process [`crate::driver::interface_summary_store`].
-    pub fn store_section6_interface_summary(
-        &self,
-        package_name: &str,
-        upstream_sources: &[crate::UpstreamSourceUnit<'_>],
-    ) -> Result<Arc<crate::RetainedUpstreamInterface>, crate::InterfaceStoreMissReason> {
-        let bundle = self
-            .emit_section6_interface_bundle()
-            .map_err(crate::InterfaceStoreMissReason::SummaryVerificationFailed)?;
-        crate::store_retained_upstream_interface(package_name, upstream_sources, &bundle)
-    }
 }
 
 pub(in super::super) fn contains_native_borrows(psi: &crate::PublishedPsi) -> bool {

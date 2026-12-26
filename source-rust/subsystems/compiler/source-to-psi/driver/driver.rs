@@ -45,8 +45,6 @@ pub mod compile_time_invocations;
 pub(crate) mod declaration_usage;
 #[path = "stores/frontend_stats.rs"]
 pub mod frontend_stats;
-#[path = "stores/interface_summary_store.rs"]
-pub mod interface_summary_store;
 #[path = "preparation/package_handoff.rs"]
 pub(crate) mod package_handoff;
 #[path = "parse_source_batch/parse_source_batch.rs"]

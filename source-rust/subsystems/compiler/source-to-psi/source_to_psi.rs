@@ -29,13 +29,6 @@ pub use driver::frontend_stats::{
     FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
     StageBaselineSnapshot, SyntaxStageCounts, TypedStageCounts,
 };
-pub use driver::interface_summary_store::{
-    InterfaceStoreMissReason, RetainedUpstreamInterface, UpstreamInterfaceLoadOutcome,
-    UpstreamSourceUnit, admit_section6_interface_bytes, clear_in_process_interface_summaries,
-    compiler_binary_identity, core_artifact_digest, load_or_compile_upstream_interface,
-    load_retained_upstream_interface, package_interface_source_key,
-    store_retained_upstream_interface,
-};
 pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{
     CompilationSources, FileImportAdvisories, ParsedSourceBatch, ParsedSourceSummary,

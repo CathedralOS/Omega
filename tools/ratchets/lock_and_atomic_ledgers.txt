@@ -52,7 +52,6 @@
 2 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_unit_table.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/toolchain_store.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/preparation/stage_sources.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/stores/interface_summary_store.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/stores/side_table_core_store.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/simd_compact.rs

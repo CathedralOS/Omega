@@ -20,7 +20,6 @@ build-time-evaluation = { path = "../build/build-time" }
 build-model = { path = "../build/model" }
 retained-product-selections = { path = "representations/retained-product-selections" }
 artifacts = { path = "../foundation/measurements" }
-compiler-identity = { path = "../foundation/compiler-identity" }
 psi-authorization = { path = "../psi/artifact/authorization" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-scalar-applications = { path = "../psi/execution-inputs/scalar-applications" }

@@ -793,7 +793,6 @@
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_shapes.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/authored_requests/authored_requests.omg
 60 source/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/provider_form_and_record.omg
-52 source/subsystems/compiler/source-to-psi/driver/core_store/interface_summary_store.omg
 60 source/subsystems/compiler/source-to-psi/driver/declaration_usage_and_native_exports/declaration_usage.omg
 64 source/subsystems/compiler/source-to-psi/driver/declaration_usage_and_native_exports/native_exports.omg
 68 source/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_files/parsed_unit_table.omg

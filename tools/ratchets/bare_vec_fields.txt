@@ -1117,7 +1117,6 @@
 3 source-rust/subsystems/compiler/source-to-psi/driver/preparation/stage_sources.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline/manifest.rs
 7 source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline/side_table_pipeline.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/stores/interface_summary_store.rs
 7 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/bitmask_index.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs
 3 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/pull_cursor.rs
