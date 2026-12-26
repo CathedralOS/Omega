@@ -154,14 +154,11 @@ enum Occupancy {
     Unknown,
 }
 
-/// Reusable scratch buffers for O(N + M) sorted state merges without `Vec::insert`.
-#[derive(Default)]
-struct JoinScratch {
-    origins: Vec<(PlaceId, OriginHandle)>,
-    fields: Vec<FieldEntry>,
-    task_pools: Vec<(OriginHandle, OriginHandle)>,
-    occupancy: Vec<(OriginHandle, Occupancy)>,
-    live: Vec<(PlaceId, HeldKey)>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OriginMeta {
+    key: OriginHandle,
+    task_pool: Option<OriginHandle>,
+    occupancy: Option<Occupancy>,
 }
 
 /// Keep all tables sorted by key so lookups are O(log N) and CFG merges are O(N + M).
@@ -177,8 +174,7 @@ struct State {
     live: Vec<(PlaceId, HeldKey)>,
     origins: Vec<(PlaceId, OriginHandle)>,
     fields: Vec<FieldEntry>,
-    task_pools: Vec<(OriginHandle, OriginHandle)>,
-    occupancy: Vec<(OriginHandle, Occupancy)>,
+    origin_meta: Vec<OriginMeta>,
 }
 
 impl State {
@@ -202,13 +198,21 @@ impl State {
         if !pool.must_equal(path) {
             return;
         }
-        match self.occupancy.binary_search_by_key(&path, |(key, _)| *key) {
-            Ok(index) => self.occupancy[index].1 = next,
+        match self
+            .origin_meta
+            .binary_search_by_key(&path, |entry| entry.key)
+        {
+            Ok(index) => self.origin_meta[index].occupancy = Some(next),
             Err(position) => {
-                if position == self.occupancy.len() {
-                    self.occupancy.push((path, next));
+                let entry = OriginMeta {
+                    key: path,
+                    task_pool: None,
+                    occupancy: Some(next),
+                };
+                if position == self.origin_meta.len() {
+                    self.origin_meta.push(entry);
                 } else {
-                    insert_sorted(&mut self.occupancy, position, (path, next));
+                    insert_sorted(&mut self.origin_meta, position, entry);
                 }
             }
         }
@@ -218,19 +222,23 @@ impl State {
         if !pool.must_equal(path) {
             return Occupancy::Unknown;
         }
-        self.occupancy
-            .binary_search_by_key(&path, |(key, _)| *key)
-            .map_or(Occupancy::Unknown, |index| self.occupancy[index].1)
+        self.origin_meta
+            .binary_search_by_key(&path, |entry| entry.key)
+            .ok()
+            .and_then(|index| self.origin_meta[index].occupancy)
+            .unwrap_or(Occupancy::Unknown)
     }
 
     fn degrade_occupancy_for(&mut self, pool: &OriginArena, path: OriginHandle) {
-        if self.occupancy.is_empty() {
+        if self.origin_meta.is_empty() {
             return;
         }
         let target_root = pool.root_of(path);
-        for (slot, state) in &mut self.occupancy {
-            if target_root.is_none() || pool.root_of(*slot) == target_root {
-                *state = Occupancy::Unknown;
+        for entry in &mut self.origin_meta {
+            if entry.occupancy.is_some()
+                && (target_root.is_none() || pool.root_of(entry.key) == target_root)
+            {
+                entry.occupancy = Some(Occupancy::Unknown);
             }
         }
     }
@@ -263,23 +271,31 @@ impl State {
     }
 
     fn bind_task_pool(&mut self, task: OriginHandle, task_pool: OriginHandle) {
-        match self.task_pools.binary_search_by_key(&task, |(key, _)| *key) {
-            Ok(index) => self.task_pools[index].1 = task_pool,
+        match self
+            .origin_meta
+            .binary_search_by_key(&task, |entry| entry.key)
+        {
+            Ok(index) => self.origin_meta[index].task_pool = Some(task_pool),
             Err(position) => {
-                if position == self.task_pools.len() {
-                    self.task_pools.push((task, task_pool));
+                let entry = OriginMeta {
+                    key: task,
+                    task_pool: Some(task_pool),
+                    occupancy: None,
+                };
+                if position == self.origin_meta.len() {
+                    self.origin_meta.push(entry);
                 } else {
-                    insert_sorted(&mut self.task_pools, position, (task, task_pool));
+                    insert_sorted(&mut self.origin_meta, position, entry);
                 }
             }
         }
     }
 
     fn lookup_task_pool(&self, task: OriginHandle) -> Option<OriginHandle> {
-        self.task_pools
-            .binary_search_by_key(&task, |(key, _)| *key)
+        self.origin_meta
+            .binary_search_by_key(&task, |entry| entry.key)
             .ok()
-            .map(|index| self.task_pools[index].1)
+            .and_then(|index| self.origin_meta[index].task_pool)
     }
 
     fn resolve_field(&self, pool: &mut OriginArena, mut path: OriginHandle) -> OriginHandle {
@@ -348,7 +364,7 @@ impl State {
         }
     }
 
-    fn join(&mut self, pool: &OriginArena, scratch: &mut JoinScratch, other: &Self) -> bool {
+    fn join(&mut self, pool: &OriginArena, scratch: &mut Self, other: &Self) -> bool {
         let mut changed = false;
 
         // Origins: keep entries unique to either side; widen mismatches to Unknown.
@@ -457,118 +473,121 @@ impl State {
             std::mem::swap(&mut self.fields, &mut scratch.fields);
         }
 
-        // Task pools: missing in either side or differing pool widens to Unknown.
-        if !self.task_pools.is_empty() || !other.task_pools.is_empty() {
-            scratch.task_pools.clear();
-            scratch
-                .task_pools
-                .reserve(self.task_pools.len() + other.task_pools.len());
-            let (mut left_index, mut right_index) = (0usize, 0usize);
-            while left_index < self.task_pools.len() && right_index < other.task_pools.len() {
-                let (left_key, left_pool) = self.task_pools[left_index];
-                let (right_key, right_pool) = other.task_pools[right_index];
-                match left_key.cmp(&right_key) {
-                    std::cmp::Ordering::Less => {
-                        let merged = if pool.has_root(left_pool) {
-                            changed = true;
-                            OriginHandle::Unknown
-                        } else {
-                            left_pool
-                        };
-                        scratch.task_pools.push((left_key, merged));
-                        left_index += 1;
-                    }
-                    std::cmp::Ordering::Greater => {
-                        scratch.task_pools.push((right_key, OriginHandle::Unknown));
-                        changed = true;
-                        right_index += 1;
-                    }
-                    std::cmp::Ordering::Equal => {
-                        let merged = if pool.has_root(left_pool) && left_pool != right_pool {
-                            changed = true;
-                            OriginHandle::Unknown
-                        } else {
-                            left_pool
-                        };
-                        scratch.task_pools.push((left_key, merged));
-                        left_index += 1;
-                        right_index += 1;
+        // Task pools and channel occupancy: missing on either side or differing values widen to Unknown.
+        if !self.origin_meta.is_empty() || !other.origin_meta.is_empty() {
+            let merge_task_pool = |left: Option<OriginHandle>,
+                                   right: Option<OriginHandle>,
+                                   changed: &mut bool| match (
+                left, right,
+            ) {
+                (Some(left_pool), Some(right_pool)) => {
+                    if pool.has_root(left_pool) && left_pool != right_pool {
+                        *changed = true;
+                        Some(OriginHandle::Unknown)
+                    } else {
+                        Some(left_pool)
                     }
                 }
-            }
-            for &(left_key, left_pool) in &self.task_pools[left_index..] {
-                let merged = if pool.has_root(left_pool) {
-                    changed = true;
-                    OriginHandle::Unknown
-                } else {
-                    left_pool
+                (Some(left_pool), None) => {
+                    if pool.has_root(left_pool) {
+                        *changed = true;
+                        Some(OriginHandle::Unknown)
+                    } else {
+                        Some(left_pool)
+                    }
+                }
+                (None, Some(_)) => {
+                    *changed = true;
+                    Some(OriginHandle::Unknown)
+                }
+                (None, None) => None,
+            };
+            let merge_occupancy =
+                |left: Option<Occupancy>, right: Option<Occupancy>, changed: &mut bool| match (
+                    left, right,
+                ) {
+                    (Some(left_occ), Some(right_occ)) => {
+                        if left_occ != Occupancy::Unknown && left_occ != right_occ {
+                            *changed = true;
+                            Some(Occupancy::Unknown)
+                        } else {
+                            Some(left_occ)
+                        }
+                    }
+                    (Some(left_occ), None) => {
+                        if left_occ != Occupancy::Unknown {
+                            *changed = true;
+                            Some(Occupancy::Unknown)
+                        } else {
+                            Some(left_occ)
+                        }
+                    }
+                    (None, Some(_)) => {
+                        *changed = true;
+                        Some(Occupancy::Unknown)
+                    }
+                    (None, None) => None,
                 };
-                scratch.task_pools.push((left_key, merged));
-            }
-            if right_index < other.task_pools.len() {
-                for &(right_key, _) in &other.task_pools[right_index..] {
-                    scratch.task_pools.push((right_key, OriginHandle::Unknown));
-                }
-                changed = true;
-            }
-            std::mem::swap(&mut self.task_pools, &mut scratch.task_pools);
-        }
 
-        // Occupancy: missing in either side or differing state widens to Unknown.
-        if !self.occupancy.is_empty() || !other.occupancy.is_empty() {
-            scratch.occupancy.clear();
+            scratch.origin_meta.clear();
             scratch
-                .occupancy
-                .reserve(self.occupancy.len() + other.occupancy.len());
+                .origin_meta
+                .reserve(self.origin_meta.len() + other.origin_meta.len());
             let (mut left_index, mut right_index) = (0usize, 0usize);
-            while left_index < self.occupancy.len() && right_index < other.occupancy.len() {
-                let (left_key, left_occ) = self.occupancy[left_index];
-                let (right_key, right_occ) = other.occupancy[right_index];
-                match left_key.cmp(&right_key) {
+            while left_index < self.origin_meta.len() && right_index < other.origin_meta.len() {
+                let left = self.origin_meta[left_index];
+                let right = other.origin_meta[right_index];
+                match left.key.cmp(&right.key) {
                     std::cmp::Ordering::Less => {
-                        let merged = if left_occ != Occupancy::Unknown {
-                            changed = true;
-                            Occupancy::Unknown
-                        } else {
-                            left_occ
-                        };
-                        scratch.occupancy.push((left_key, merged));
+                        scratch.origin_meta.push(OriginMeta {
+                            key: left.key,
+                            task_pool: merge_task_pool(left.task_pool, None, &mut changed),
+                            occupancy: merge_occupancy(left.occupancy, None, &mut changed),
+                        });
                         left_index += 1;
                     }
                     std::cmp::Ordering::Greater => {
-                        scratch.occupancy.push((right_key, Occupancy::Unknown));
-                        changed = true;
+                        scratch.origin_meta.push(OriginMeta {
+                            key: right.key,
+                            task_pool: merge_task_pool(None, right.task_pool, &mut changed),
+                            occupancy: merge_occupancy(None, right.occupancy, &mut changed),
+                        });
                         right_index += 1;
                     }
                     std::cmp::Ordering::Equal => {
-                        let merged = if left_occ != Occupancy::Unknown && left_occ != right_occ {
-                            changed = true;
-                            Occupancy::Unknown
-                        } else {
-                            left_occ
-                        };
-                        scratch.occupancy.push((left_key, merged));
+                        scratch.origin_meta.push(OriginMeta {
+                            key: left.key,
+                            task_pool: merge_task_pool(
+                                left.task_pool,
+                                right.task_pool,
+                                &mut changed,
+                            ),
+                            occupancy: merge_occupancy(
+                                left.occupancy,
+                                right.occupancy,
+                                &mut changed,
+                            ),
+                        });
                         left_index += 1;
                         right_index += 1;
                     }
                 }
             }
-            for &(left_key, left_occ) in &self.occupancy[left_index..] {
-                let merged = if left_occ != Occupancy::Unknown {
-                    changed = true;
-                    Occupancy::Unknown
-                } else {
-                    left_occ
-                };
-                scratch.occupancy.push((left_key, merged));
+            for &left in &self.origin_meta[left_index..] {
+                scratch.origin_meta.push(OriginMeta {
+                    key: left.key,
+                    task_pool: merge_task_pool(left.task_pool, None, &mut changed),
+                    occupancy: merge_occupancy(left.occupancy, None, &mut changed),
+                });
             }
-            if right_index < other.occupancy.len() {
-                for &(right_key, _) in &other.occupancy[right_index..] {
-                    scratch.occupancy.push((right_key, Occupancy::Unknown));
-                }
-                changed = true;
+            for &right in &other.origin_meta[right_index..] {
+                scratch.origin_meta.push(OriginMeta {
+                    key: right.key,
+                    task_pool: merge_task_pool(None, right.task_pool, &mut changed),
+                    occupancy: merge_occupancy(None, right.occupancy, &mut changed),
+                });
             }
-            std::mem::swap(&mut self.occupancy, &mut scratch.occupancy);
+            std::mem::swap(&mut self.origin_meta, &mut scratch.origin_meta);
         }
 
         // Live tokens: union of sorted sets.
@@ -666,19 +685,28 @@ type CallbackProgram<'a> = (
     Option<terminal_psi::execution::callable_reach::ReachableCallableInvocations>,
 );
 
+struct MachineFlowMeta {
+    summary: Option<TokenSummary>,
+    offset: usize,
+    core_op: Option<CoreOperation>,
+}
+
+#[derive(Clone, Copy)]
+struct TypeSlotMeta {
+    token_kinds: &'static [Kind],
+    carries_token: bool,
+    is_task: bool,
+}
+
 struct Analysis<'a, F> {
     slots: MachineSlots,
     module: &'a TerminalModule,
     entry: Option<MachineId>,
     resolve: F,
-    summaries: Vec<Option<TokenSummary>>,
-    offsets: Vec<usize>,
+    machines: Vec<MachineFlowMeta>,
     task_offset: usize,
     callable_values: std::cell::OnceCell<Option<CallbackProgram<'a>>>,
-    token_kinds_by_slot: Vec<&'static [Kind]>,
-    carries_token_by_slot: Vec<bool>,
-    is_task_by_slot: Vec<bool>,
-    core_op_by_machine: Vec<Option<CoreOperation>>,
+    type_slots: Vec<TypeSlotMeta>,
     token_free_module: bool, // True when zero token types, task types, core sync ops, or owned-activation boundaries exist.
 }
 
@@ -691,14 +719,14 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
     #[inline]
     fn token_kinds(&self, identity: StructuralTypeId) -> &'static [Kind] {
         self.type_slot(identity)
-            .map_or(&[], |slot| self.token_kinds_by_slot[slot])
+            .map_or(&[], |slot| self.type_slots[slot].token_kinds)
     }
 
     #[inline]
     fn carries_token(&self, identity: StructuralTypeId) -> bool {
         // Unknown structural types conservatively report carrying a token (fail closed).
         if let Some(slot) = self.type_slot(identity) {
-            self.carries_token_by_slot[slot]
+            self.type_slots[slot].carries_token
         } else {
             true
         }
@@ -707,14 +735,14 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
     #[inline]
     fn is_task_type(&self, identity: StructuralTypeId) -> bool {
         self.type_slot(identity)
-            .is_some_and(|slot| self.is_task_by_slot[slot])
+            .is_some_and(|slot| self.type_slots[slot].is_task)
     }
 
     #[inline]
     fn core_operation(&self, machine_id: MachineId) -> Option<CoreOperation> {
         self.slots
             .slot(machine_id)
-            .and_then(|slot| self.core_op_by_machine[slot])
+            .and_then(|slot| self.machines[slot].core_op)
     }
 
     fn task_completion_root(&self, worker: MachineId) -> Option<PlacePath> {
@@ -796,7 +824,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
     ) -> OriginHandle {
         let bound_origin = state.origin(place);
         let mut origin = bound_origin.unwrap_or_else(|| {
-            OriginHandle::Root(self.offsets[machine_slot] + place.get() as usize)
+            OriginHandle::Root(self.machines[machine_slot].offset + place.get() as usize)
         });
         if !path.is_empty() {
             let Some(identity) = machine.structural_place_type(place) else {
@@ -1221,7 +1249,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                 let Some(summary) = self
                     .slots
                     .slot(*callee)
-                    .and_then(|slot| self.summaries[slot].as_ref())
+                    .and_then(|slot| self.machines[slot].summary.as_ref())
                 else {
                     let action = match self.module.machine(*callee) {
                         Some(body)
@@ -1358,7 +1386,7 @@ pub(super) fn collect(
         .map(|machine| machine.structural_parameters.len())
         .max()
         .unwrap_or(0);
-    let offsets = module
+    let machines: Vec<MachineFlowMeta> = module
         .machines
         .iter()
         .map(|machine| {
@@ -1370,7 +1398,11 @@ pub(super) fn collect(
                 .max()
                 .unwrap_or(0)
                 + 1;
-            first
+            MachineFlowMeta {
+                summary: None,
+                offset: first,
+                core_op: core_operation(module, machine),
+            }
         })
         .collect();
     let task_offset = offset;
@@ -1387,23 +1419,22 @@ pub(super) fn collect(
         return result;
     };
     let catalog = &module.types.structural_types;
-    let token_kinds_by_slot: Vec<&'static [Kind]> = catalog
+    let mut type_slots: Vec<TypeSlotMeta> = catalog
         .iter()
-        .map(|row| token_kinds(module, row.id))
-        .collect();
-    let is_task_by_slot: Vec<bool> = catalog
-        .iter()
-        .map(|row| is_task_type(module, row.id))
-        .collect();
-    let mut carries_token_by_slot: Vec<bool> = token_kinds_by_slot
-        .iter()
-        .map(|kinds| !kinds.is_empty())
+        .map(|row| {
+            let kinds = token_kinds(module, row.id);
+            TypeSlotMeta {
+                token_kinds: kinds,
+                carries_token: !kinds.is_empty(),
+                is_task: is_task_type(module, row.id),
+            }
+        })
         .collect();
     let mut reverse_edges: Vec<Vec<usize>> = vec![Vec::new(); catalog.len()];
-    let mut bfs_queue: Vec<usize> = carries_token_by_slot
+    let mut bfs_queue: Vec<usize> = type_slots
         .iter()
         .enumerate()
-        .filter_map(|(slot, &has)| has.then_some(slot))
+        .filter_map(|(slot, meta)| meta.carries_token.then_some(slot))
         .collect();
     for (slot, row) in catalog.iter().enumerate() {
         if let StructuralTypeShape::FixedArray { element, .. }
@@ -1425,20 +1456,16 @@ pub(super) fn collect(
     }
     while let Some(child_slot) = bfs_queue.pop() {
         for &parent_slot in &reverse_edges[child_slot] {
-            if !carries_token_by_slot[parent_slot] {
-                carries_token_by_slot[parent_slot] = true;
+            if !type_slots[parent_slot].carries_token {
+                type_slots[parent_slot].carries_token = true;
                 bfs_queue.push(parent_slot);
             }
         }
     }
-    let core_op_by_machine: Vec<Option<CoreOperation>> = module
-        .machines
+    let token_free_module = !type_slots
         .iter()
-        .map(|machine| core_operation(module, machine))
-        .collect();
-    let token_free_module = !carries_token_by_slot.iter().any(|&has| has)
-        && !is_task_by_slot.iter().any(|&has| has)
-        && !core_op_by_machine.iter().any(Option::is_some)
+        .any(|meta| meta.carries_token || meta.is_task)
+        && !machines.iter().any(|meta| meta.core_op.is_some())
         && !module.interfaces.boundary_machines.iter().any(|boundary| {
             task_boundary(module, boundary).is_some()
                 || matches!(
@@ -1451,22 +1478,18 @@ pub(super) fn collect(
         module,
         entry,
         resolve,
-        summaries: vec![None; module.machines.len()],
-        offsets,
+        machines,
         task_offset,
         callable_values: std::cell::OnceCell::new(),
-        token_kinds_by_slot,
-        carries_token_by_slot,
-        is_task_by_slot,
+        type_slots,
         token_free_module,
-        core_op_by_machine,
     };
     if let Some(entry) = entry {
         analysis.build(entry);
         if let Some(summary) = analysis
             .slots
             .slot(entry)
-            .and_then(|slot| analysis.summaries[slot].as_ref())
+            .and_then(|slot| analysis.machines[slot].summary.as_ref())
         {
             result = summary.clone();
         } else {

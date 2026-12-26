@@ -2,9 +2,9 @@
 
 use super::super::*;
 use super::{
-    Analysis, CoreOperation, JoinScratch, Occupancy, OriginArena, OriginHandle, State,
-    TaskBoundary, carries_token, kind, location, owner, root, start_outcome_task_path,
-    task_boundary, task_worker,
+    Analysis, CoreOperation, Occupancy, OriginArena, OriginHandle, State, TaskBoundary,
+    carries_token, kind, location, owner, root, start_outcome_task_path, task_boundary,
+    task_worker,
 };
 use semantic_vocabulary::{CrashCause, Termination};
 use terminal_psi::{
@@ -22,7 +22,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             ..Default::default()
         };
         let machine_slot = self.slots.slot(machine.id).expect("checked machine");
-        if let Some(primitive) = self.core_op_by_machine[machine_slot] {
+        if let Some(primitive) = self.machines[machine_slot].core_op {
             let payload_carries_token = machine
                 .structural_parameters
                 .iter()
@@ -69,7 +69,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             return summary;
         }
         let mut pool = OriginArena::default();
-        let mut join_scratch = JoinScratch::default();
+        let mut join_scratch = State::default();
         let mut initial = State::default();
         for (index, input) in machine.structural_parameters.iter().enumerate() {
             let input_root = OriginHandle::Root(index);
@@ -507,7 +507,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                             && let Some(callee_summary) = self
                                 .slots
                                 .slot(callee_id)
-                                .and_then(|slot| self.summaries[slot].as_ref())
+                                .and_then(|slot| self.machines[slot].summary.as_ref())
                             && let Some(returned) = &callee_summary.returned_origin
                         {
                             let materialized_actuals = self.materialize_keys(&pool, &actuals);
@@ -941,7 +941,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
         let Some(summary) = self
             .slots
             .slot(worker)
-            .and_then(|slot| self.summaries[slot].as_ref())
+            .and_then(|slot| self.machines[slot].summary.as_ref())
         else {
             // Recursive spawn cycle (e.g., worker spawns itself directly or
             // mutually recursively). If the worker has no termination guarantee
@@ -1027,7 +1027,7 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                 let Some(summary) = self
                     .slots
                     .slot(*machine)
-                    .and_then(|slot| self.summaries[slot].as_ref())
+                    .and_then(|slot| self.machines[slot].summary.as_ref())
                 else {
                     caller.action = match self.module.machine(*machine) {
                         Some(body)
@@ -1195,7 +1195,10 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
     ) {
         self.build(machine.id);
         let slot = self.slots.slot(machine.id).expect("checked registration");
-        let summary = self.summaries[slot].as_ref().expect("built registration");
+        let summary = self.machines[slot]
+            .summary
+            .as_ref()
+            .expect("built registration");
         for site in &summary.sites {
             let mut snapshot = site.clone();
             snapshot.record_paired_channel_slots();
@@ -1222,11 +1225,12 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                 continue;
             };
             let machine = &self.module.machines[index];
-            if self.summaries[index].is_some() {
+            if self.machines[index].summary.is_some() {
                 continue;
             }
             if finish {
-                self.summaries[index] = Some(self.body(machine));
+                let built = self.body(machine);
+                self.machines[index].summary = Some(built);
                 active[index] = false;
             } else if !active[index] {
                 active[index] = true;
