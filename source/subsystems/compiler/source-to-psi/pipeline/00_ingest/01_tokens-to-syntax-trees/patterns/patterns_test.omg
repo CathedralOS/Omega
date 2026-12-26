@@ -27,8 +27,17 @@ public data PatternsTestFn = machine(bufs: @mutable PatternsTestBufs) crashes? T
 
 public machine with_patterns_bufs<const Test: PatternsTestFn>()
     crashes? Trap {
-    mutable bufs: PatternsTestBufs;
-    Test(@mutable bufs);
+    match |cm|::compact_token_stream_create() {
+        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable empty_rows: [|values|::TableMatchField; 17];
+            mutable bufs: PatternsTestBufs = PatternsTestBufs { stream: move stream_init, rows: empty_rows };
+            Test(@mutable bufs);
+            |cm|::compact_token_stream_release(move bufs.stream);
+        }
+    };
 }
 
 machine require_true(
