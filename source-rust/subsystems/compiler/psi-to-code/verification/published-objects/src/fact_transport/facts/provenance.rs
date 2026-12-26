@@ -348,7 +348,7 @@ pub(super) fn collect_module_obligations(
                 inlined_blocks.push((row.origin_machine, row.origin_block));
             }
         }
-        for row in &origins.obligations {
+        for row in origins.obligations.iter() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_obligations.push((row.origin_machine, row.origin_obligation));
             }
