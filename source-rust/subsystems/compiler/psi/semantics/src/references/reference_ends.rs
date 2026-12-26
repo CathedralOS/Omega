@@ -587,22 +587,34 @@ pub use block_graph_and_cutoff::{
 use dependencies_and_windows::*;
 use machine_candidates::*;
 
+const BLOCK_IN_CYCLE: u8 = 1 << 0;
+const BLOCK_UNSAFE: u8 = 1 << 1;
+
 struct BlockGraphCycles {
     is_acyclic: bool,
     dense: bool,
     ids: Vec<BlockId>,
-    /// True when the block can reach itself in the block graph (part of a loop).
-    in_cycle: Vec<bool>,
-    /// True when the block has an internal backward edge or an inter-block entry
+    /// Bit 0 (`BLOCK_IN_CYCLE`): block can reach itself in the block graph.
+    /// Bit 1 (`BLOCK_UNSAFE`): block has an internal backward edge or an inter-block entry
     /// at ordinal > 0, disqualifying single-block dead-tail cutoffs in it.
-    unsafe_block: Vec<bool>,
+    flags: Vec<u8>,
 }
 
 impl BlockGraphCycles {
+    #[inline]
+    fn is_in_cycle(&self, slot: usize) -> bool {
+        (self.flags[slot] & BLOCK_IN_CYCLE) != 0
+    }
+
+    #[inline]
+    fn is_unsafe_block(&self, slot: usize) -> bool {
+        (self.flags[slot] & BLOCK_UNSAFE) != 0
+    }
+
     fn slot_of(&self, id: BlockId) -> Option<usize> {
         if self.dense {
             let slot = usize::try_from(id.get().checked_sub(1)?).ok()?;
-            (slot < self.in_cycle.len()).then_some(slot)
+            (slot < self.flags.len()).then_some(slot)
         } else {
             let &first = self.ids.first()?;
             if id <= first {
@@ -915,12 +927,11 @@ impl ResolvedSegmentTable {
 
 /// Direct-indexed dense + open-addressed overflow table keyed by `StructuralTypeId`.
 /// Dense IDs (`< 4096`) index directly into `dense` in O(1); sparse IDs spill
-/// into a Structure-of-Arrays open-addressed table (`0` = empty sentinel since
+/// into a packed open-addressed table (`0` = empty sentinel since
 /// `StructuralTypeId` wraps `NonZeroU64`).
 struct StructuralTypeTable<V> {
     dense: Vec<Option<V>>,
-    overflow_keys: Vec<u64>,
-    overflow_values: Vec<Option<V>>,
+    overflow: Vec<(u64, Option<V>)>,
     overflow_occupied: usize,
 }
 
@@ -931,8 +942,7 @@ impl<V> StructuralTypeTable<V> {
     fn new() -> Self {
         Self {
             dense: Vec::new(),
-            overflow_keys: Vec::new(),
-            overflow_values: Vec::new(),
+            overflow: Vec::new(),
             overflow_occupied: 0,
         }
     }
@@ -947,32 +957,25 @@ impl<V> StructuralTypeTable<V> {
 
     #[cold]
     fn grow_overflow(&mut self) {
-        let next_slots = if self.overflow_keys.is_empty() {
+        let next_slots = if self.overflow.is_empty() {
             Self::INITIAL_OVERFLOW_SLOTS
         } else {
-            self.overflow_keys.len() * 2
+            self.overflow.len() * 2
         };
         let mask = next_slots - 1;
-        let mut next_keys = vec![0u64; next_slots];
-        let mut next_values = Vec::with_capacity(next_slots);
-        next_values.resize_with(next_slots, || None);
-        for (existing_key, existing_value) in self
-            .overflow_keys
-            .drain(..)
-            .zip(self.overflow_values.drain(..))
-        {
+        let mut next_overflow = Vec::with_capacity(next_slots);
+        next_overflow.resize_with(next_slots, || (0u64, None));
+        for (existing_key, existing_value) in self.overflow.drain(..) {
             if existing_key == 0 {
                 continue;
             }
             let mut slot_index = Self::mix_type_id(existing_key) & mask;
-            while next_keys[slot_index] != 0 {
+            while next_overflow[slot_index].0 != 0 {
                 slot_index = (slot_index + 1) & mask;
             }
-            next_keys[slot_index] = existing_key;
-            next_values[slot_index] = existing_value;
+            next_overflow[slot_index] = (existing_key, existing_value);
         }
-        self.overflow_keys = next_keys;
-        self.overflow_values = next_values;
+        self.overflow = next_overflow;
     }
 
     fn get_or_insert_with(
@@ -988,23 +991,24 @@ impl<V> StructuralTypeTable<V> {
             }
             return self.dense[dense_index].get_or_insert_with(init);
         }
-        if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+        if (self.overflow_occupied + 1) * 4 > self.overflow.len() * 3 {
             self.grow_overflow();
         }
-        let mask = self.overflow_keys.len() - 1;
+        let mask = self.overflow.len() - 1;
         let mut slot_index = Self::mix_type_id(raw_id) & mask;
         loop {
-            let existing = self.overflow_keys[slot_index];
+            let existing = self.overflow[slot_index].0;
             if existing == raw_id {
-                return self.overflow_values[slot_index]
+                return self.overflow[slot_index]
+                    .1
                     .as_mut()
                     .expect("structural type overflow slot initialized");
             }
             if existing == 0 {
-                self.overflow_keys[slot_index] = raw_id;
-                self.overflow_values[slot_index] = Some(init());
+                self.overflow[slot_index] = (raw_id, Some(init()));
                 self.overflow_occupied += 1;
-                return self.overflow_values[slot_index]
+                return self.overflow[slot_index]
+                    .1
                     .as_mut()
                     .expect("structural type overflow slot initialized");
             }
@@ -1030,24 +1034,25 @@ impl<V> StructuralTypeTable<V> {
                 .as_ref()
                 .expect("structural type dense slot initialized"));
         }
-        if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+        if (self.overflow_occupied + 1) * 4 > self.overflow.len() * 3 {
             self.grow_overflow();
         }
-        let mask = self.overflow_keys.len() - 1;
+        let mask = self.overflow.len() - 1;
         let mut slot_index = Self::mix_type_id(raw_id) & mask;
         loop {
-            let existing = self.overflow_keys[slot_index];
+            let existing = self.overflow[slot_index].0;
             if existing == raw_id {
-                return Ok(self.overflow_values[slot_index]
+                return Ok(self.overflow[slot_index]
+                    .1
                     .as_ref()
                     .expect("structural type overflow slot initialized"));
             }
             if existing == 0 {
                 let value = init()?;
-                self.overflow_keys[slot_index] = raw_id;
-                self.overflow_values[slot_index] = Some(value);
+                self.overflow[slot_index] = (raw_id, Some(value));
                 self.overflow_occupied += 1;
-                return Ok(self.overflow_values[slot_index]
+                return Ok(self.overflow[slot_index]
+                    .1
                     .as_ref()
                     .expect("structural type overflow slot initialized"));
             }
@@ -1083,8 +1088,7 @@ fn mix_descriptor_position(position: DescriptorPosition) -> usize {
 
 struct PositionMap<T> {
     by_pos: Vec<T>, // Direct-indexed by `FlowPredecessors::position_index` for known flow cuts.
-    overflow_keys: Vec<Option<DescriptorPosition>>, // Open-addressed table for positions outside `predecessors`.
-    overflow_values: Vec<T>,                        // Parallel to `overflow_keys`.
+    overflow: Vec<(Option<DescriptorPosition>, T)>, // Open-addressed table for positions outside `predecessors`.
     overflow_occupied: usize, // Grows when load exceeds 75% (`(occupied + 1) * 4 > len * 3`).
 }
 
@@ -1093,53 +1097,46 @@ impl<T: Default> PositionMap<T> {
 
     #[cold]
     fn grow_overflow(&mut self) {
-        let next_slots = if self.overflow_keys.is_empty() {
+        let next_slots = if self.overflow.is_empty() {
             Self::INITIAL_OVERFLOW_SLOTS
         } else {
-            self.overflow_keys.len() * 2
+            self.overflow.len() * 2
         };
         let mask = next_slots - 1;
-        let mut next_keys = vec![None; next_slots];
-        let mut next_values = Vec::with_capacity(next_slots);
-        next_values.resize_with(next_slots, T::default);
-        for (existing_key, existing_value) in self
-            .overflow_keys
-            .drain(..)
-            .zip(self.overflow_values.drain(..))
-        {
+        let mut next_overflow = Vec::with_capacity(next_slots);
+        next_overflow.resize_with(next_slots, || (None, T::default()));
+        for (existing_key, existing_value) in self.overflow.drain(..) {
             let Some(position) = existing_key else {
                 continue;
             };
             let mut slot_index = mix_descriptor_position(position) & mask;
-            while next_keys[slot_index].is_some() {
+            while next_overflow[slot_index].0.is_some() {
                 slot_index = (slot_index + 1) & mask;
             }
-            next_keys[slot_index] = Some(position);
-            next_values[slot_index] = existing_value;
+            next_overflow[slot_index] = (Some(position), existing_value);
         }
-        self.overflow_keys = next_keys;
-        self.overflow_values = next_values;
+        self.overflow = next_overflow;
     }
 
     fn entry_mut(&mut self, at: DescriptorPosition, predecessors: &FlowPredecessors<'_>) -> &mut T {
         if let Some(idx) = predecessors.position_index(at) {
             &mut self.by_pos[idx as usize]
         } else {
-            if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+            if (self.overflow_occupied + 1) * 4 > self.overflow.len() * 3 {
                 self.grow_overflow();
             }
-            let mask = self.overflow_keys.len() - 1;
+            let mask = self.overflow.len() - 1;
             let mut slot_index = mix_descriptor_position(at) & mask;
             loop {
-                match self.overflow_keys[slot_index] {
+                match self.overflow[slot_index].0 {
                     Some(existing) if existing == at => {
-                        return &mut self.overflow_values[slot_index];
+                        return &mut self.overflow[slot_index].1;
                     }
                     Some(_) => slot_index = (slot_index + 1) & mask,
                     None => {
-                        self.overflow_keys[slot_index] = Some(at);
+                        self.overflow[slot_index].0 = Some(at);
                         self.overflow_occupied += 1;
-                        return &mut self.overflow_values[slot_index];
+                        return &mut self.overflow[slot_index].1;
                     }
                 }
             }
@@ -1150,12 +1147,12 @@ impl<T: Default> PositionMap<T> {
         if let Some(idx) = predecessors.position_index(at) {
             Some(&self.by_pos[idx as usize])
         } else if self.overflow_occupied > 0 {
-            let mask = self.overflow_keys.len() - 1;
+            let mask = self.overflow.len() - 1;
             let mut slot_index = mix_descriptor_position(at) & mask;
             loop {
-                match self.overflow_keys[slot_index] {
+                match self.overflow[slot_index].0 {
                     Some(existing) if existing == at => {
-                        return Some(&self.overflow_values[slot_index]);
+                        return Some(&self.overflow[slot_index].1);
                     }
                     Some(_) => slot_index = (slot_index + 1) & mask,
                     None => return None,
@@ -1177,11 +1174,7 @@ impl<T: Default> PositionMap<T> {
             self.by_pos.resize_with(len, T::default);
         }
         if self.overflow_occupied > 0 {
-            for (key, value) in self
-                .overflow_keys
-                .iter_mut()
-                .zip(self.overflow_values.iter_mut())
-            {
+            for (key, value) in &mut self.overflow {
                 if key.take().is_some() {
                     value.clear_bucket();
                 }
@@ -1191,9 +1184,8 @@ impl<T: Default> PositionMap<T> {
     }
 
     fn iter_overflow_mut(&mut self) -> impl Iterator<Item = (DescriptorPosition, &mut T)> {
-        self.overflow_keys
-            .iter()
-            .zip(self.overflow_values.iter_mut())
+        self.overflow
+            .iter_mut()
             .filter_map(|(key, value)| key.map(|position| (position, value)))
     }
 }
@@ -1213,8 +1205,7 @@ impl<T: Default> Default for PositionMap<T> {
     fn default() -> Self {
         Self {
             by_pos: Vec::new(),
-            overflow_keys: Vec::new(),
-            overflow_values: Vec::new(),
+            overflow: Vec::new(),
             overflow_occupied: 0,
         }
     }

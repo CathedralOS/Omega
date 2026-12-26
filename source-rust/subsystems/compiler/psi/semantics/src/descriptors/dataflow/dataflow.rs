@@ -101,19 +101,17 @@ pub struct DescriptorResultContents {
 /// Flat CSR table of sorted unique `(path, sources)` rows for worker result slots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WorkerResultTable<Source> {
-    path_segments: Vec<DescriptorPathSegment>, // Concatenated paths for all rows; row `i` spans `path_ends[i - 1]..path_ends[i]`.
-    path_ends: Vec<u32>, // Exclusive end offsets into `path_segments`; strictly sorted by row path for binary search.
-    sources: Vec<Source>, // Concatenated origins for all rows; row `i` spans `source_ends[i - 1]..source_ends[i]`.
-    source_ends: Vec<u32>, // Exclusive end offsets into `sources`; always same length as `path_ends`.
+    path_segments: Vec<DescriptorPathSegment>, // Concatenated paths for all rows; row `i` spans `row_ends[i - 1].0..row_ends[i].0`.
+    sources: Vec<Source>, // Concatenated origins for all rows; row `i` spans `row_ends[i - 1].1..row_ends[i].1`.
+    row_ends: Vec<(u32, u32)>, // Exclusive `(path_end, source_end)` offsets per row; strictly sorted by row path for binary search.
 }
 
 impl<Source> Default for WorkerResultTable<Source> {
     fn default() -> Self {
         Self {
             path_segments: Vec::new(),
-            path_ends: Vec::new(),
             sources: Vec::new(),
-            source_ends: Vec::new(),
+            row_ends: Vec::new(),
         }
     }
 }
@@ -132,20 +130,20 @@ impl<Source: Ord> Ord for WorkerResultTable<Source> {
 
 impl<Source> WorkerResultTable<Source> {
     pub(crate) fn len(&self) -> usize {
-        self.path_ends.len()
+        self.row_ends.len()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.path_ends.is_empty()
+        self.row_ends.is_empty()
     }
 
     pub(crate) fn path(&self, index: usize) -> &[DescriptorPathSegment] {
         let start = if index == 0 {
             0
         } else {
-            self.path_ends[index - 1] as usize
+            self.row_ends[index - 1].0 as usize
         };
-        let end = self.path_ends[index] as usize;
+        let end = self.row_ends[index].0 as usize;
         &self.path_segments[start..end]
     }
 
@@ -153,21 +151,21 @@ impl<Source> WorkerResultTable<Source> {
         let start = if index == 0 {
             0
         } else {
-            self.source_ends[index - 1] as usize
+            self.row_ends[index - 1].1 as usize
         };
-        let end = self.source_ends[index] as usize;
+        let end = self.row_ends[index].1 as usize;
         &self.sources[start..end]
     }
 
     pub(crate) fn iter(
         &self,
     ) -> impl ExactSizeIterator<Item = (&[DescriptorPathSegment], &[Source])> + '_ {
-        (0..self.path_ends.len()).map(|index| (self.path(index), self.sources(index)))
+        (0..self.row_ends.len()).map(|index| (self.path(index), self.sources(index)))
     }
 
     pub(crate) fn index_of(&self, path: &[DescriptorPathSegment]) -> Option<usize> {
         let mut low = 0usize;
-        let mut high = self.path_ends.len();
+        let mut high = self.row_ends.len();
         while low < high {
             let mid = low + (high - low) / 2;
             match self.path(mid).cmp(path) {
@@ -185,14 +183,12 @@ impl<Source> WorkerResultTable<Source> {
         sources: impl IntoIterator<Item = Source>,
     ) {
         self.path_segments.extend_from_slice(path);
-        self.path_ends.push(
-            u32::try_from(self.path_segments.len())
-                .expect("WorkerResultTable path offset fits u32"),
-        );
+        let path_end = u32::try_from(self.path_segments.len())
+            .expect("WorkerResultTable path offset fits u32");
         self.sources.extend(sources);
-        self.source_ends.push(
-            u32::try_from(self.sources.len()).expect("WorkerResultTable source offset fits u32"),
-        );
+        let source_end =
+            u32::try_from(self.sources.len()).expect("WorkerResultTable source offset fits u32");
+        self.row_ends.push((path_end, source_end));
     }
 
     pub(crate) fn try_map_sources<Out>(
@@ -205,9 +201,8 @@ impl<Source> WorkerResultTable<Source> {
         }
         Some(WorkerResultTable {
             path_segments: self.path_segments.clone(),
-            path_ends: self.path_ends.clone(),
             sources: mapped_sources,
-            source_ends: self.source_ends.clone(),
+            row_ends: self.row_ends.clone(),
         })
     }
 
@@ -222,15 +217,16 @@ impl<Source> WorkerResultTable<Source> {
         if total_added == 0 {
             return;
         }
-        let row_count = self.path_ends.len();
+        let row_count = self.row_ends.len();
         let mut row_starts = Vec::with_capacity(row_count);
-        let mut new_ends = Vec::with_capacity(row_count);
+        let mut new_source_ends = Vec::with_capacity(row_count);
         let mut cursor = 0usize;
         for (row_index, &added) in additions.iter().enumerate() {
             let old_len = self.sources(row_index).len();
             row_starts.push(cursor);
             cursor += old_len + added;
-            new_ends.push(u32::try_from(cursor).expect("WorkerResultTable source offset fits u32"));
+            new_source_ends
+                .push(u32::try_from(cursor).expect("WorkerResultTable source offset fits u32"));
         }
         let mut write_cursors = row_starts;
         let mut merged: Vec<Option<Source>> = vec![None; cursor];
@@ -251,7 +247,9 @@ impl<Source> WorkerResultTable<Source> {
             .into_iter()
             .map(|entry| entry.expect("WorkerResultTable row slot initialized"))
             .collect();
-        self.source_ends = new_ends;
+        for (row_end, new_source_end) in self.row_ends.iter_mut().zip(new_source_ends) {
+            row_end.1 = new_source_end;
+        }
     }
 }
 
