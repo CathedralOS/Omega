@@ -7476,7 +7476,12 @@ machine lower_instance(
                         true -> {
                             program.refusal.span_start = declaration.span.span.start as u64;
                             program.refusal.span_end = declaration.span.span.end as u64;
-                            program.refusal.related_symbol = machine_sym;
+                            match program.refusal.related_symbol == 0u32 {
+                                true -> {
+                                    program.refusal.related_symbol = machine_sym;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };

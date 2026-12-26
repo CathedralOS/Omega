@@ -1204,9 +1204,9 @@ machine collect_field_edges(
                                         };
                                     },
                                     false ->
-                                        match kind {
-                                            0u8 | |types|::TY_KIND_UNIT | |types|::TY_KIND_BOOL | |types|::TY_KIND_NEVER | |types|::TY_KIND_STR | |types|::TY_KIND_INT | |types|::TY_KIND_FLOAT | |types|::TY_KIND_UNTYPED_INT | |types|::TY_KIND_UNTYPED_FLOAT | |types|::TY_KIND_DATA | |types|::TY_KIND_GENERIC_PARAM | |types|::TY_KIND_MATHEMATICAL_SORT | |types|::TY_KIND_MATHEMATICAL_INTEGER | |types|::TY_KIND_POLICY_INTEGER | |types|::TY_KIND_CONST_INTEGER | |types|::TY_KIND_CONST_IMPLEMENTATION | |types|::TY_KIND_INPUT_INDEX | |types|::TY_KIND_ATOMIC -> {},
-                                            _ -> {
+                                        match kind == 0u8 || leaf(kind) {
+                                            true -> {},
+                                            false -> {
                                                 state.full = true;
                                             }
                                         }
