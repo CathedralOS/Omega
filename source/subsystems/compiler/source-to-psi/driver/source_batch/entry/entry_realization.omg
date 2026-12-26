@@ -61,7 +61,7 @@ machine select(
     transition {
         owner >= roots.count || owner >= roots.items.length || member >= roots.conformances.used as u64 || member >= roots.conformances.items.length -> missing,
         _ -> {
-            let root: |parser|::Root = |parser|::root_items_get(@(roots), owner);
+            let root: |parser|::Root = |parser|::root_items_get(roots, owner);
             let conform: |machines|::ConformanceItem = match root {
                 |parser|::Root::Conformance { declaration } -> declaration,
                 _ -> |machines|::ConformanceItem { .. }
