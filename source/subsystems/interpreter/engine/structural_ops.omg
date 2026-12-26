@@ -543,13 +543,9 @@ machine exec_projected_prim_store(
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 80u8 }),
         true -> {
             let root_id: u64 = places[slot.index].binding.root_id;
-            let stored: bool8 = match places[slot.index].binding.path.len == 0u8 {
-                true -> |st|::cell_set_ref(vm, root_id, @pr.path, got.val),
-                false -> {
-                    let full_p: |st|::PathKey = |st|::path_concat_loop(places[slot.index].binding.path, pr.path, 0u64);
-                    |st|::cell_set_ref(vm, root_id, @full_p, got.val)
-                }
-            };
+            let path: |st|::PathKey = |st|::path_concat_loop(places[slot.index].binding.path, pr.path, 0u64);
+            let leaf: |st|::PathKey = |st|::primitive_cell_path(vm, root_id, path);
+            let stored: bool8 = |st|::path_is_valid(@leaf) && |st|::cell_set_ref(vm, root_id, @leaf, got.val);
             match stored {
                 true -> |eng|::cont_op(),
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 81u8 })

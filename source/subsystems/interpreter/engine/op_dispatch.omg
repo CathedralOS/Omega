@@ -460,13 +460,14 @@ machine exec_op_payload(
                     transition pr.status == |codec|::CODEC_OK {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
                         true -> {
-                            let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
-                            let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, full_p);
+                            let path: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+                            let leaf: |st|::PathKey = |st|::primitive_cell_path(vm, pl.binding.root_id, path);
+                            let cell: |st|::ScalarLookupResult = |st|::cell_get_ref(vm, pl.binding.root_id, @leaf);
                             let current_value: |vals|::ScalarVal = match cell.found {
                                 true -> cell.val,
                                 false -> |idx|::zero_scalar_for_type(sres_ty)
                             };
-                            match current_value.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, current_value) {
+                            match |st|::path_is_valid(@leaf) && current_value.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, current_value) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 53u8 })
                             }

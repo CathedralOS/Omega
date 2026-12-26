@@ -7009,7 +7009,7 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 1, 5017, 3, 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 81, 9, 0);
     let blocks: u64 = writer.offset;
-    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 3);
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 101, 1, scalar_u32_type(), 29, 0);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 102, 7, 21);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 42);
@@ -7024,10 +7024,24 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 103, 2, scalar_u32_type());
     require_ok(|ops|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 7, @path[..], 81) == 0);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    // ProjectedPrimitiveLoad uses the storage identity (9) and an
+    // explicit case, unlike the canonical declaration read above (81).
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 104, 3, scalar_u32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 89);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_CASE, u64_a: 5017, .. });
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 9, .. });
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
     register_entry_machine(bufs, 0, blocks, writer.offset);
     require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 1)));
-    require_ok(vm_scalar(@bufs.vm, 1).lo == 29);
+    require_ok(vm_scalar(@bufs.vm, 1).lo == 29 && vm_scalar(@bufs.vm, 2).lo == 29);
+    let place: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 7);
+    let other: |st|::PathKey = |st|::single_seg_path(|st|::SEG_KIND_CASE, 5018);
+    let field: |st|::PathKey = |st|::path_append(other, |st|::SEG_KIND_FIELD, 9);
+    let invalid: |st|::PathKey = |st|::primitive_cell_path(@bufs.vm, place.binding.root_id, field);
+    require_ok(!|st|::path_is_valid(@invalid));
 }
 
 public machine test_structural_types(
