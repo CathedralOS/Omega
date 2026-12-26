@@ -5030,8 +5030,8 @@ public machine test_emit_field_load_store_and_byte_scan_equal(
     require_ok(bad_width.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
     ab_operations[6].storage_access_bytes = 4u8;
 
-    // Negative twin 3: SCAN_PRED_VALID_UTF8 fails closed until UTF-8 scan loop is wired.
-    ab_operations[9].immediate_magnitude = |ir|::SCAN_PRED_VALID_UTF8 as u64;
+    // Negative twin 3: out-of-range scan predicate fails closed.
+    ab_operations[9].immediate_magnitude = 4u64;
     let bad_scan: |emit|::CompiledWasmModule = |emit|::emit_program(
         |emit|::CoreEntry::Process { memory64: false },
         "mem",
@@ -5110,6 +5110,301 @@ public machine test_emit_field_load_store_and_byte_scan_equal(
         @mutable ctrl_frames[..]
     );
     require_ok(abs_mem_err == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
+}
+
+public machine test_emit_frame_address_utf8_and_memory64_byte_ops(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable ab_functions: [|ir|::AbstractFunctionEntry; 2];
+    mutable ab_blocks: [|ir|::AbstractBlockEntry; 2];
+    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 2];
+    mutable ab_operations: [|ir|::AbstractOperationEntry; 14];
+    mutable ab_bindings: [|ir|::ScalarBinding; 1];
+    mutable ab_arguments: [u32; 8];
+    mutable ab_types: [u8; 8];
+    mutable workspace: |emit|::WasmWorkspace;
+    mutable out_bytes: [u8; 4096];
+
+    // fn0() -> u32 calls fn1(len: u64, val: u32) -> u32.
+    // fn1 allocates two aligned stack slots (9B and 24B -> 48B aligned frame),
+    // stores/loads in linear memory, runs NO_NUL, ASCII_ONLY, 3x VALID_UTF8,
+    // and 2x BYTE_SEQUENCE_EQUAL (>1200 WasmOps, proving exact per-op sizing).
+    ab_types[0] = |ir|::SCALAR_TYPE_U64;
+    ab_types[1] = |ir|::SCALAR_TYPE_U32;
+    ab_functions[0].row.machine_id = 1u64;
+    ab_functions[0].row.entry_block_id = 1u32;
+    ab_functions[0].row.blocks_start = 0u32;
+    ab_functions[0].row.blocks_len = 1u32;
+    ab_functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 0u32);
+    ab_functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    ab_functions[1].row.machine_id = 2u64;
+    ab_functions[1].row.entry_block_id = 2u32;
+    ab_functions[1].row.blocks_start = 1u32;
+    ab_functions[1].row.blocks_len = 1u32;
+    ab_functions[1].signature.scalar_params = |ir|::scalar_type_span(0u32, 2u32);
+    ab_functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    ab_blocks[0].row.block_id = 1u32;
+    ab_blocks[0].operations_start = 0u32;
+    ab_blocks[0].operations_len = 3u32;
+    ab_blocks[1].row.block_id = 2u32;
+    ab_blocks[1].operations_start = 3u32;
+    ab_blocks[1].operations_len = 11u32;
+    ab_operations[0] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        immediate_magnitude: 4u64,
+        ..
+    };
+    ab_operations[1] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        immediate_magnitude: 65u64,
+        ..
+    };
+    ab_arguments[0] = 1u32;
+    ab_arguments[1] = 2u32;
+    ab_operations[2] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        call_target_id: 2u64,
+        arguments: |ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
+        ..
+    };
+    ab_terminators[0] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 3u32,
+        ..
+    };
+
+    // fn1 params: v1=len(u64), v2=val(u32).
+    ab_operations[3] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_FRAME_ADDRESS,
+        result_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        local_storage_bytes: 9u32,
+        ..
+    };
+    ab_operations[4] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_FRAME_ADDRESS,
+        result_value_id: 4u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        local_storage_bytes: 24u32,
+        ..
+    };
+    ab_operations[5] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_STORE_FIELD,
+        left_value_id: 3u64,
+        right_value_id: 2u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 4u8,
+        result_scalar_type: |ir|::SCALAR_TYPE_UNIT,
+        ..
+    };
+    ab_operations[6] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_LOAD_FIELD,
+        result_value_id: 5u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        left_value_id: 3u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 4u8,
+        ..
+    };
+    ab_operations[7] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+        result_value_id: 6u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+        left_value_id: 3u64,
+        right_value_id: 1u64,
+        immediate_magnitude: |ir|::SCAN_PRED_NO_NUL as u64,
+        ..
+    };
+    ab_operations[8] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+        result_value_id: 7u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+        left_value_id: 3u64,
+        right_value_id: 1u64,
+        immediate_magnitude: |ir|::SCAN_PRED_ASCII_ONLY as u64,
+        ..
+    };
+    ab_operations[9] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+        result_value_id: 8u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+        left_value_id: 3u64,
+        right_value_id: 1u64,
+        immediate_magnitude: |ir|::SCAN_PRED_VALID_UTF8 as u64,
+        ..
+    };
+    ab_operations[10] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+        result_value_id: 9u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+        left_value_id: 4u64,
+        right_value_id: 1u64,
+        immediate_magnitude: |ir|::SCAN_PRED_VALID_UTF8 as u64,
+        ..
+    };
+    ab_operations[11] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+        result_value_id: 10u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+        left_value_id: 3u64,
+        right_value_id: 1u64,
+        immediate_magnitude: |ir|::SCAN_PRED_VALID_UTF8 as u64,
+        ..
+    };
+    ab_arguments[2] = 1u32;
+    ab_arguments[3] = 1u32;
+    ab_operations[12] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
+        result_value_id: 11u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        arguments: |ir|::CallArgumentSpan { start: 2u32, count: 2u32 },
+        ..
+    };
+    ab_arguments[4] = 1u32;
+    ab_arguments[5] = 1u32;
+    ab_operations[13] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
+        result_value_id: 12u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        arguments: |ir|::CallArgumentSpan { start: 4u32, count: 2u32 },
+        ..
+    };
+    ab_terminators[1] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 5u32,
+        ..
+    };
+
+    mutable program: |ir|::AbstractOperationProgram;
+    program.admitted = true;
+    program.target_arch = |ir|::TARGET_ARCH_WASM;
+    program.entry_machine_id = 1u64;
+    program.function_count = 2u64;
+    program.block_count = 2u64;
+    program.operation_count = 14u64;
+    program.scalar_types.count = 2u64;
+    program.arguments.count = 6u64;
+
+    // 1. Positive wasm32: global.get(0x23), global.set(0x24), i64.extend_i32_u(0xAD),
+    //    i32.le_u(0x4D), i32.lt_u(0x49) emitted and stack-validated.
+    let mod32: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Process { memory64: false },
+        "f32",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(mod32.status == |emit|::WASM_COMPILE_OK && mod32.validator_status == |vb|::VALIDATE_OK);
+    let mod32_ops_ok: bool8 = match mod32.wasm_byte_length <= out_bytes.length {
+        false -> false,
+        true ->
+            bytes_contain(@out_bytes[..], mod32.wasm_byte_length, 0x23u8) && bytes_contain(@out_bytes[..], mod32.wasm_byte_length, 0x24u8) && bytes_contain(
+                @out_bytes[..],
+                mod32.wasm_byte_length,
+                0xADu8
+            ) && bytes_contain(@out_bytes[..], mod32.wasm_byte_length, 0x4Du8) && bytes_contain(@out_bytes[..], mod32.wasm_byte_length, 0x49u8)
+    };
+    require_ok(mod32_ops_ok);
+
+    // 2. Positive memory64: same frame + UTF-8 + byte-equal + NO_NUL/ASCII loops validate cleanly.
+    let mod64: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Process { memory64: true },
+        "f64",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(mod64.status == |emit|::WASM_COMPILE_OK && mod64.validator_status == |vb|::VALIDATE_OK);
+    require_ok(mod64.lowered_op_count > 512u64);
+
+    // 3. Negative twin: ADMIT_OP_FRAME_ADDRESS fails closed without linear memory.
+    let no_mem: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "fnomem",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(no_mem.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+
+    // 4. Negative twin: zero-byte ADMIT_OP_FRAME_ADDRESS fails closed.
+    ab_operations[3].local_storage_bytes = 0u32;
+    let zero_frame: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Process { memory64: false },
+        "fzero",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(zero_frame.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+    ab_operations[3].local_storage_bytes = 9u32;
+
+    // 5. Negative twin: recursive cycle carrying a non-zero frame is rejected by WCSU verifier.
+    ab_operations[13] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 12u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        call_target_id: 2u64,
+        arguments: |ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
+        ..
+    };
+    let rec_mod: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Process { memory64: false },
+        "frec",
+        @program,
+        @ab_functions[..],
+        @ab_blocks[..],
+        @ab_terminators[..],
+        @ab_operations[..],
+        @ab_bindings[..],
+        @ab_arguments[..],
+        @ab_types[..],
+        @mutable workspace,
+        @mutable out_bytes[..]
+    );
+    require_ok(rec_mod.status == |emit|::WASM_COMPILE_ERR_SHADOW_STACK_CYCLE);
+    let _unused: u64 = bufs.ops.length;
 }
 
 machine bytes_contain(
