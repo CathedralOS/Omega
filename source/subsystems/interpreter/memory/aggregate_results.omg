@@ -161,26 +161,21 @@ machine write_field(
                                     false,
                                 _ -> {
                                     let arena_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
-                                    transition block.offset <= arena_mut.length && length <= arena_mut.length - block.offset {
-                                        false -> false,
-                                        true -> {
-                                            |storage|::copy_slice_to_out(@bytes[offset..offset + length], arena_mut, block.offset, 0);
-                                            |storage|::byte_field_set(
-                                                vm,
-                                                root,
-                                                path,
-                                                |storage|::PlaceBinding {
-                                                    kind: |storage|::PLACE_BYTES_ARENA,
-                                                    access: |tags|::ACCESS_SHARED_BORROW,
-                                                    type_id: field.header.inline_carrier,
-                                                    offset: block.offset,
-                                                    len: length,
-                                                    cap: length,
-                                                    ..
-                                                }
-                                            )
+                                    |storage|::copy_slice_to_out(@bytes[offset..offset + length], arena_mut, block.offset, 0);
+                                    |storage|::byte_field_set(
+                                        vm,
+                                        root,
+                                        path,
+                                        |storage|::PlaceBinding {
+                                            kind: |storage|::PLACE_BYTES_ARENA,
+                                            access: |tags|::ACCESS_SHARED_BORROW,
+                                            type_id: field.header.inline_carrier,
+                                            offset: block.offset,
+                                            len: length,
+                                            cap: length,
+                                            ..
                                         }
-                                    }
+                                    )
                                 }
                             }
                         }

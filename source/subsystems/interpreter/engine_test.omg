@@ -990,38 +990,21 @@ machine fixture_operation(
                     transition fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 1u8 }),
                         true ->
-                            match site.tag == 35u8 {
-                                true ->
-                                    |eng|::exec_boundary_call_op(
-                                        @mutable reader,
-                                        semantic,
-                                        summary,
-                                        tables,
-                                        catalog_bufs,
-                                        |st|::catalog_structural_types_prefix(catalog_bufs, count),
-                                        vm,
-                                        fidx,
-                                        site.scalar.identity != 0,
-                                        site.scalar.identity,
-                                        site.scalar.scalar_type,
-                                        site.place != 0,
-                                        site.place
-                                    ),
-                                false ->
-                                    |eng_scalar|::exec_atomic_access_op(
-                                        @mutable reader,
-                                        semantic,
-                                        |st|::catalog_structural_types_prefix(catalog_bufs, count),
-                                        vm,
-                                        site.tag == 131u8,
-                                        site.scalar.identity != 0,
-                                        site.scalar.identity,
-                                        site.scalar.scalar_type,
-                                        site.place != 0,
-                                        site.place,
-                                        site.structural_type
-                                    )
-                            }
+                            |eng|::exec_boundary_call_op(
+                                @mutable reader,
+                                semantic,
+                                summary,
+                                tables,
+                                catalog_bufs,
+                                |st|::catalog_structural_types_prefix(catalog_bufs, count),
+                                vm,
+                                fidx,
+                                site.scalar.identity != 0,
+                                site.scalar.identity,
+                                site.scalar.scalar_type,
+                                site.place != 0,
+                                site.place
+                            )
                     }
                 }
             }
