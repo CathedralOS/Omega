@@ -570,51 +570,6 @@ machine optimize_locals_step(
     }
 }
 
-machine optimize_locals_iter_loop(
-    ops: @mutable [|am|::WasmOp],
-    op_count: u64,
-    param_count: u64,
-    total_locals: u64,
-    slots: @mutable [LocalPropSlot],
-    scope_stack: @mutable [u32],
-    dead_mask: @mutable [bool8],
-    remaining: u64
-) -> u64
-    requires op_count <= ops.length
-        && param_count <= total_locals
-        && total_locals <= 0xFFFFFFFFu64
-        && total_locals <= slots.length
-        && scope_stack.length >= 1u64
-        && op_count <= dead_mask.length
-    ensures result <= op_count
-    terminates by remaining {
-    transition remaining == 0u64 {
-        true -> op_count,
-        false -> {
-            let step: LocalPassOutcome = optimize_locals_step(ops, op_count, param_count, total_locals, slots, scope_stack, dead_mask);
-            transition !step.changed || step.ops_count > op_count {
-                true -> op_count,
-                false -> {
-                    let next_count: u64 = optimize_locals_iter_loop(
-                        ops,
-                        step.ops_count,
-                        param_count,
-                        total_locals,
-                        slots,
-                        scope_stack,
-                        dead_mask,
-                        remaining - 1u64
-                    );
-                    match next_count > op_count {
-                        true -> op_count,
-                        false -> next_count
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine reset_used_remap_loop(
     slots: @mutable [LocalPropSlot],
     total_locals: u64,
@@ -750,7 +705,20 @@ machine optimize_locals_body(
         && scope_stack.length >= 1u64
         && op_count <= dead_mask.length
     ensures result.ops_count <= op_count && result.locals_count <= locals_count {
-    let final_ops: u64 = optimize_locals_iter_loop(body, op_count, param_count, total_locals, slots, scope_stack, dead_mask, 2u64);
+    // As in optimize_function_locals, allow one further pass when the
+    // first exposes new opportunities. Both passes only shrink the body.
+    let first: LocalPassOutcome = optimize_locals_step(body, op_count, param_count, total_locals, slots, scope_stack, dead_mask);
+    let count: u64 = match first.changed {
+        false -> first.ops_count,
+        true -> {
+            let second: LocalPassOutcome = optimize_locals_step(body, first.ops_count, param_count, total_locals, slots, scope_stack, dead_mask);
+            second.ops_count
+        }
+    };
+    let final_ops: u64 = match count <= op_count {
+        true -> count,
+        false -> op_count
+    };
     reset_used_remap_loop(slots, total_locals, param_count, 0u64);
     mark_used_locals_loop(@body[..], final_ops, total_locals, slots, 0u64);
     let kept_locals: u64 = build_local_remap_loop(locals_pool, locals_start, locals_count, param_count, slots, 0u64, 0u64);
