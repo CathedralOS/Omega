@@ -458,16 +458,11 @@ public machine finish_zero_value(
         depth >= |dyn|::len::<u32>(@stack.starts) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         _ -> {
             let starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
-            transition depth < starts.length {
-                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                true -> {
-                    let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, starts[depth], closing);
-                    let node: |values|::ExpressionNode = |values|::ExpressionNode::ZeroValue { type_reference: type_reference };
-                    |st|::Step::Value {
-                        result: |st|::insert(table, type_reference.generation, location, node, |input|::cursor_advance(stream, closing)),
-                        depth: depth
-                    }
-                }
+            let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, starts[depth], closing);
+            let node: |values|::ExpressionNode = |values|::ExpressionNode::ZeroValue { type_reference: type_reference };
+            |st|::Step::Value {
+                result: |st|::insert(table, type_reference.generation, location, node, |input|::cursor_advance(stream, closing)),
+                depth: depth
             }
         }
     }

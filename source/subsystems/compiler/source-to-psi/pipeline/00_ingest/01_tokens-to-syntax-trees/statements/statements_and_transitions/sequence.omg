@@ -1255,13 +1255,8 @@ machine publish(
                                 true -> set_refused(stack, Issue::BlockStatement, stack.site),
                                 false -> {
                                     let blocks_view: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable stack.blocks);
-                                    transition depth <= blocks_view.length {
-                                        false -> set_incomplete(stack),
-                                        true -> {
-                                            blocks_view[depth - 1].tail = expression;
-                                            next_tag
-                                        }
-                                    }
+                                    blocks_view[depth - 1].tail = expression;
+                                    next_tag
                                 }
                             }
                         },

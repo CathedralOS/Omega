@@ -52,7 +52,9 @@ public machine handle_list_create(
     transition |dyn|::allocate::<|spans|::PageHandle>(0u64) {
         |dyn|::CreateOutcome::Failed -> HandleListCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as arguments } ->
-            HandleListCreateOutcome::Ok { handles: HandleList { arguments: move arguments, argument_count: 0u64 } }
+            HandleListCreateOutcome::Ok {
+                handles: HandleList { arguments: move arguments, argument_count: 0u64 }
+            }
     }
 }
 
@@ -108,14 +110,9 @@ public machine push_argument(
                 false -> false,
                 true -> {
                     let view: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable pending.arguments);
-                    transition slot < view.length {
-                        false -> false,
-                        true -> {
-                            view[slot] = value;
-                            pending.argument_count = slot + 1u64;
-                            true
-                        }
-                    }
+                    view[slot] = value;
+                    pending.argument_count = slot + 1u64;
+                    true
                 }
             }
         }
