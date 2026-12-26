@@ -159,8 +159,13 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     );
     mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
-    check(builtin > 0 && (builtin as u64) <= typed.sym_types.length && reference.arena_index == 1);
-    check(owner > 0 && (owner as u64) <= typed.sym_types.length && field > 0 && (field as u64) <= typed.sym_types.length);
+    check(builtin > 0);
+    check((builtin as u64) <= typed.sym_types.length);
+    check(reference.arena_index == 1);
+    check(owner > 0);
+    check((owner as u64) <= typed.sym_types.length);
+    check(field > 0);
+    check((field as u64) <= typed.sym_types.length);
     |symbols|::type_syms_set(product, 0, builtin);
     |typing|::sym_types_set(@mutable typed, (builtin - 1) as u64, |typing|::TYPE_ADDRESS);
     |typing|::sym_types_set(@mutable typed, (owner - 1) as u64, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0));
@@ -200,7 +205,8 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
         |answers|::Answer::Described { record, written } ->
             match record {
                 |contents|::Description::Field { record as item } -> {
-                    check(written > 0 && written <= payload.length && item.declaration_position == 0 && item.source_revision.len > 32);
+                    check(written <= payload.length);
+                    check(written > 0 && item.declaration_position == 0 && item.source_revision.len > 32);
                     check(equal(
                         @payload[..written],
                         item.owner_identity,
@@ -236,7 +242,11 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
 
     definition.members = first;
     definition.name = name(12, 18);
-    check(sum > 0 && (sum as u64) <= typed.sym_types.length && variant > 0 && (variant as u64) <= typed.sym_types.length && (variant as u64) <= typed.variant_owner.length);
+    check(sum > 0);
+    check((sum as u64) <= typed.sym_types.length);
+    check(variant > 0);
+    check((variant as u64) <= typed.sym_types.length);
+    check((variant as u64) <= typed.variant_owner.length);
     let sum_type: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, sum, 0, 0);
     |typing|::sym_types_set(@mutable typed, (sum - 1) as u64, sum_type);
     |typing|::sym_types_set(@mutable typed, (variant - 1) as u64, sum_type);
@@ -301,9 +311,15 @@ public machine test_field_type_uses_the_imported_record_declaration(
     let record: u32 = insert(product, "Header", scope, |symbols|::KIND_DATA, 0, 12);
     mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
-    check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= product.module_filename.length && reference.arena_index == 1);
-    check(owner > 0 && (owner as u64) <= typed.sym_types.length && field > 0 && (field as u64) <= typed.sym_types.length);
-    check(record > scope && (record as u64) <= typed.sym_types.length);
+    check(scope > |symbols|::ROOT_SYMBOL);
+    check((scope as u64) <= product.module_filename.length);
+    check(reference.arena_index == 1);
+    check(owner > 0);
+    check((owner as u64) <= typed.sym_types.length);
+    check(field > 0);
+    check((field as u64) <= typed.sym_types.length);
+    check(record > scope);
+    check((record as u64) <= typed.sym_types.length);
     let filename: u32 = |symbols|::intern_name(@mutable product.names, "types/header.omg");
     let alias: u32 = |symbols|::intern_name(@mutable product.names, "doc");
     product.active_module = |symbols|::ROOT_SYMBOL;
@@ -428,9 +444,17 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     );
     mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
-    check(builtin > 0 && (builtin as u64) <= typed.sym_types.length && reference.arena_index == 1);
-    check(owner > 0 && (owner as u64) <= typed.sym_types.length && field > 0 && (field as u64) <= typed.sym_types.length);
-    check(variant > 0 && (variant as u64) <= typed.sym_types.length && (variant as u64) <= typed.variant_owner.length && (variant as u64) <= typed.variant_arity.length);
+    check(builtin > 0);
+    check((builtin as u64) <= typed.sym_types.length);
+    check(reference.arena_index == 1);
+    check(owner > 0);
+    check((owner as u64) <= typed.sym_types.length);
+    check(field > 0);
+    check((field as u64) <= typed.sym_types.length);
+    check(variant > 0);
+    check((variant as u64) <= typed.sym_types.length);
+    check((variant as u64) <= typed.variant_owner.length);
+    check((variant as u64) <= typed.variant_arity.length);
     |symbols|::type_syms_set(product, 0, builtin);
     let data_type: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0);
     |typing|::sym_types_set(@mutable typed, (builtin - 1) as u64, |typing|::TYPE_ADDRESS);

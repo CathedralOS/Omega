@@ -1,3 +1,5 @@
+use {build_entry}/activation/decode_storage.omg as decode;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -168,16 +170,6 @@ public machine activate(
     }
 }
 
-// Alpha cannot allocate host pages for raw byte pools directly. Tier the
-// per-file side tables and source byte pools from the live request size so
-// small and medium standalone builds avoid zero-initializing 153+ MiB frames,
-// while large builds still reserve the full Product budget.
-const FILES: u64 = |page_slabs|::PRODUCT_PAGE_CAPACITY;
-const FILES_SMALL: u64 = 64u64;
-const FILES_MEDIUM: u64 = 256u64;
-const SMALL_REQUEST_BYTES: u64 = 32768u64;
-const MEDIUM_REQUEST_BYTES: u64 = 524288u64;
-
 machine with_pages(
     bytes: @[u8],
     subject: |request|::BuildSubject,
@@ -197,150 +189,14 @@ machine with_pages(
         |packed|::BlockCreateOutcome::Failed -> Result::Incomplete,
         |packed|::BlockCreateOutcome::Ok { block as owned_additional } -> {
             mutable additional: |packed|::Block = move owned_additional;
-            let result: Result = dispatch_with_pages(bytes, subject, sources, order, output, application, buffers, @mutable additional);
+            let result: Result = evaluate_pages(bytes, subject, sources, order, output, application, buffers, @mutable additional);
             |packed|::block_release(move additional);
             result
         }
     }
 }
 
-machine dispatch_with_pages(
-    bytes: @[u8],
-    subject: |request|::BuildSubject,
-    sources: @|request|::BuildSources,
-    order: @[u32],
-    output: @mutable [u8],
-    application: @mutable |bound|::Workspace,
-    buffers: @mutable StandaloneBuffers,
-    additional: @mutable |packed|::Block
-) -> Result
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    transition {
-        bytes.length <= SMALL_REQUEST_BYTES && subject.member_count <= 32u64 ->
-            with_pages_small(bytes, subject, sources, order, output, application, buffers, additional),
-        bytes.length <= MEDIUM_REQUEST_BYTES && subject.member_count <= 256u64 ->
-            with_pages_medium(bytes, subject, sources, order, output, application, buffers, additional),
-        _ -> with_pages_large(bytes, subject, sources, order, output, application, buffers, additional)
-    }
-}
-
-machine with_pages_small(
-    bytes: @[u8],
-    subject: |request|::BuildSubject,
-    sources: @|request|::BuildSources,
-    order: @[u32],
-    output: @mutable [u8],
-    application: @mutable |bound|::Workspace,
-    buffers: @mutable StandaloneBuffers,
-    additional: @mutable |packed|::Block
-) -> Result
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    mutable additional_bindings: [|resolver|::ResolvedPage; FILES_SMALL];
-    transition |typing|::create_batch() {
-        |typing|::BatchAllocation::Failed -> Result::Incomplete,
-        |typing|::BatchAllocation::Ready { storage as owned_types } -> {
-            mutable typed_pages: |typing|::TypedBatch = move owned_types;
-            transition |preparation|::create_batch() {
-                |preparation|::BatchAllocation::Failed -> {
-                    |typing|::release_batch(move typed_pages);
-                    Result::Incomplete
-                },
-                |preparation|::BatchAllocation::Ready { storage } -> {
-                    mutable prepared_pages: |preparation|::PreparedBatch = move storage;
-                    mutable product_pool: [u8; 131072];
-                    mutable successor_pool: [u8; 65536];
-                    mutable original_pool: [u8; 65536];
-                    mutable bound_pool: [u8; 65536];
-                    mutable dec_scratch: [u8; 65536];
-                    let result: Result = with_publication(
-                        bytes,
-                        subject,
-                        sources,
-                        order,
-                        output,
-                        application,
-                        buffers,
-                        additional,
-                        @mutable additional_bindings[..],
-                        @mutable typed_pages,
-                        @mutable prepared_pages,
-                        @mutable product_pool[..],
-                        @mutable successor_pool[..],
-                        @mutable original_pool[..],
-                        @mutable bound_pool[..],
-                        @mutable dec_scratch[..]
-                    );
-                    |preparation|::release_batch(move prepared_pages);
-                    |typing|::release_batch(move typed_pages);
-                    result
-                }
-            }
-        }
-    }
-}
-
-machine with_pages_medium(
-    bytes: @[u8],
-    subject: |request|::BuildSubject,
-    sources: @|request|::BuildSources,
-    order: @[u32],
-    output: @mutable [u8],
-    application: @mutable |bound|::Workspace,
-    buffers: @mutable StandaloneBuffers,
-    additional: @mutable |packed|::Block
-) -> Result
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    mutable additional_bindings: [|resolver|::ResolvedPage; FILES_MEDIUM];
-    transition |typing|::create_batch() {
-        |typing|::BatchAllocation::Failed -> Result::Incomplete,
-        |typing|::BatchAllocation::Ready { storage as owned_types } -> {
-            mutable typed_pages: |typing|::TypedBatch = move owned_types;
-            transition |preparation|::create_batch() {
-                |preparation|::BatchAllocation::Failed -> {
-                    |typing|::release_batch(move typed_pages);
-                    Result::Incomplete
-                },
-                |preparation|::BatchAllocation::Ready { storage } -> {
-                    mutable prepared_pages: |preparation|::PreparedBatch = move storage;
-                    mutable product_pool: [u8; 2097152];
-                    mutable successor_pool: [u8; 1048576];
-                    mutable original_pool: [u8; 1048576];
-                    mutable bound_pool: [u8; 1048576];
-                    mutable dec_scratch: [u8; 262144];
-                    let result: Result = with_publication(
-                        bytes,
-                        subject,
-                        sources,
-                        order,
-                        output,
-                        application,
-                        buffers,
-                        additional,
-                        @mutable additional_bindings[..],
-                        @mutable typed_pages,
-                        @mutable prepared_pages,
-                        @mutable product_pool[..],
-                        @mutable successor_pool[..],
-                        @mutable original_pool[..],
-                        @mutable bound_pool[..],
-                        @mutable dec_scratch[..]
-                    );
-                    |preparation|::release_batch(move prepared_pages);
-                    |typing|::release_batch(move typed_pages);
-                    result
-                }
-            }
-        }
-    }
-}
-
-data LargePageBuffers [linear] {
+data PageBuffers [linear] {
     additional_bindings: |vm_pages|::PageBuffer<|resolver|::ResolvedPage>;
     typed_pages: |typing|::TypedBatch;
     prepared_pages: |preparation|::PreparedBatch;
@@ -348,86 +204,92 @@ data LargePageBuffers [linear] {
     successor_pool: |db|::DynamicBuffer<u8>;
     original_pool: |db|::DynamicBuffer<u8>;
     bound_pool: |db|::DynamicBuffer<u8>;
-    dec_scratch: |db|::DynamicBuffer<u8>;
+    dec_scratch: |decode|::Storage;
 }
 
-data LargePageBuffersOutcome {
-    case Ok(buffers: LargePageBuffers);
+data PageBuffersOutcome {
+    case Ok(buffers: PageBuffers);
     case Failed;
 }
 
-machine allocate_large_page_buffers(
-) -> LargePageBuffersOutcome
+machine allocate_page_buffers(
+    length: u64,
+    extent: u64
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|resolver|::ResolvedPage>(FILES) {
-        |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> LargePageBuffersOutcome::Failed,
+    transition |page_slabs|::empty_bindings() {
+        |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> PageBuffersOutcome::Failed,
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Ready { storage as additional_bindings } ->
             match |typing|::create_batch() {
                 |typing|::BatchAllocation::Failed -> {
                     |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move additional_bindings);
-                    LargePageBuffersOutcome::Failed
+                    PageBuffersOutcome::Failed
                 },
                 |typing|::BatchAllocation::Ready { storage as typed_pages } ->
                     match |preparation|::create_batch() {
                         |preparation|::BatchAllocation::Failed -> {
                             |typing|::release_batch(move typed_pages);
                             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move additional_bindings);
-                            LargePageBuffersOutcome::Failed
+                            PageBuffersOutcome::Failed
                         },
                         |preparation|::BatchAllocation::Ready { storage as prepared_pages } ->
-                            allocate_large_page_pools(move additional_bindings, move typed_pages, move prepared_pages)
+                            allocate_page_pools(length, extent, move additional_bindings, move typed_pages, move prepared_pages)
                     }
             }
     }
 }
 
-machine allocate_large_page_pools(
+machine allocate_page_pools(
+    length: u64,
+    extent: u64,
     additional_bindings: |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch
-) -> LargePageBuffersOutcome
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<u8>(|page_slabs|::PRODUCT_POOL_BYTES) {
+    transition |db|::allocate_zeroed::<u8>(extent) {
         |db|::CreateOutcome::<u8>::Failed -> {
             |preparation|::release_batch(move prepared_pages);
             |typing|::release_batch(move typed_pages);
             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move additional_bindings);
-            LargePageBuffersOutcome::Failed
+            PageBuffersOutcome::Failed
         },
         |db|::CreateOutcome::<u8>::Ok { buffer as product_pool } ->
-            match |db|::allocate_zeroed::<u8>(|page_slabs|::SUCCESSOR_POOL_BYTES) {
+            match |db|::allocate_zeroed::<u8>(length) {
                 |db|::CreateOutcome::<u8>::Failed -> {
                     |db|::release::<u8>(move product_pool);
                     |preparation|::release_batch(move prepared_pages);
                     |typing|::release_batch(move typed_pages);
                     |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move additional_bindings);
-                    LargePageBuffersOutcome::Failed
+                    PageBuffersOutcome::Failed
                 },
                 |db|::CreateOutcome::<u8>::Ok { buffer as successor_pool } ->
-                    allocate_large_page_tail(move additional_bindings, move typed_pages, move prepared_pages, move product_pool, move successor_pool)
+                    allocate_page_tail(length, extent, move additional_bindings, move typed_pages, move prepared_pages, move product_pool, move successor_pool)
             }
     }
 }
 
-machine allocate_large_page_tail(
+machine allocate_page_tail(
+    length: u64,
+    extent: u64,
     additional_bindings: |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch,
     product_pool: |db|::DynamicBuffer<u8>,
     successor_pool: |db|::DynamicBuffer<u8>
-) -> LargePageBuffersOutcome
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<u8>(|page_slabs|::ORIGINAL_POOL_BYTES) {
+    transition |db|::allocate_zeroed::<u8>(extent) {
         |db|::CreateOutcome::<u8>::Failed -> {
             |db|::release::<u8>(move successor_pool);
             |db|::release::<u8>(move product_pool);
             |preparation|::release_batch(move prepared_pages);
             |typing|::release_batch(move typed_pages);
             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move additional_bindings);
-            LargePageBuffersOutcome::Failed
+            PageBuffersOutcome::Failed
         },
         |db|::CreateOutcome::<u8>::Ok { buffer as original_pool } ->
-            match |db|::allocate_zeroed::<u8>(|page_slabs|::BOUND_POOL_BYTES) {
+            match |db|::allocate_zeroed::<u8>(length) {
                 |db|::CreateOutcome::<u8>::Failed -> {
                     |db|::release::<u8>(move original_pool);
                     |db|::release::<u8>(move successor_pool);
@@ -435,11 +297,11 @@ machine allocate_large_page_tail(
                     |preparation|::release_batch(move prepared_pages);
                     |typing|::release_batch(move typed_pages);
                     |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move additional_bindings);
-                    LargePageBuffersOutcome::Failed
+                    PageBuffersOutcome::Failed
                 },
                 |db|::CreateOutcome::<u8>::Ok { buffer as bound_pool } ->
-                    match |db|::allocate_zeroed::<u8>(|page_slabs|::DEC_SCRATCH_BYTES) {
-                        |db|::CreateOutcome::<u8>::Failed -> {
+                    match |decode|::allocate() {
+                        |decode|::Allocation::Failed -> {
                             |db|::release::<u8>(move bound_pool);
                             |db|::release::<u8>(move original_pool);
                             |db|::release::<u8>(move successor_pool);
@@ -447,11 +309,11 @@ machine allocate_large_page_tail(
                             |preparation|::release_batch(move prepared_pages);
                             |typing|::release_batch(move typed_pages);
                             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move additional_bindings);
-                            LargePageBuffersOutcome::Failed
+                            PageBuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::<u8>::Ok { buffer as dec_scratch } ->
-                            LargePageBuffersOutcome::Ok {
-                                buffers: LargePageBuffers {
+                        |decode|::Allocation::Ready { storage as dec_scratch } ->
+                            PageBuffersOutcome::Ok {
+                                buffers: PageBuffers {
                                     additional_bindings: move additional_bindings,
                                     typed_pages: move typed_pages,
                                     prepared_pages: move prepared_pages,
@@ -467,7 +329,7 @@ machine allocate_large_page_tail(
     }
 }
 
-machine with_pages_large(
+machine evaluate_pages(
     bytes: @[u8],
     subject: |request|::BuildSubject,
     sources: @|request|::BuildSources,
@@ -480,9 +342,9 @@ machine with_pages_large(
     reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
-    transition allocate_large_page_buffers() {
-        LargePageBuffersOutcome::Failed -> Result::Incomplete,
-        LargePageBuffersOutcome::Ok { buffers as owned_pages } -> {
+    transition allocate_page_buffers(bytes.length, |build_sources|::snapshot_bytes(bytes.length)) {
+        PageBuffersOutcome::Failed -> Result::Incomplete,
+        PageBuffersOutcome::Ok { buffers as owned_pages } -> {
             let {
                 additional_bindings as owned_bindings,
                 typed_pages as owned_typed,
@@ -500,7 +362,7 @@ machine with_pages_large(
             mutable successor_pool: |db|::DynamicBuffer<u8> = move owned_successor;
             mutable original_pool: |db|::DynamicBuffer<u8> = move owned_original;
             mutable bound_pool: |db|::DynamicBuffer<u8> = move owned_bound;
-            mutable dec_scratch: |db|::DynamicBuffer<u8> = move owned_dec;
+            mutable dec_scratch: |decode|::Storage = move owned_dec;
             let result: Result = with_publication(
                 bytes,
                 subject,
@@ -510,16 +372,16 @@ machine with_pages_large(
                 application,
                 buffers,
                 additional,
-                |vm_pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable additional_bindings),
+                @mutable additional_bindings,
                 @mutable typed_pages,
                 @mutable prepared_pages,
                 |db|::as_mut_slice::<u8>(@mutable product_pool),
                 |db|::as_mut_slice::<u8>(@mutable successor_pool),
                 |db|::as_mut_slice::<u8>(@mutable original_pool),
                 |db|::as_mut_slice::<u8>(@mutable bound_pool),
-                |db|::as_mut_slice::<u8>(@mutable dec_scratch)
+                @mutable dec_scratch
             );
-            |db|::release::<u8>(move dec_scratch);
+            |decode|::release(move dec_scratch);
             |db|::release::<u8>(move bound_pool);
             |db|::release::<u8>(move original_pool);
             |db|::release::<u8>(move successor_pool);
@@ -543,14 +405,14 @@ machine with_publication(
     application: @mutable |bound|::Workspace,
     buffers: @mutable StandaloneBuffers,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     product_pool: @mutable [u8],
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
     bound_pool: @mutable [u8],
-    dec_scratch: @mutable [u8]
+    dec_scratch: @mutable |decode|::Storage
 ) -> Result
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -599,7 +461,7 @@ machine evaluate(
     order: @[u32],
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |page_slabs|::Scratch,
@@ -607,7 +469,7 @@ machine evaluate(
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
     bound_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     execution: @mutable |activation|::InterpreterWorkspace,
     output: @mutable [u8],
@@ -628,7 +490,7 @@ machine evaluate(
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_bound_checked } -> {
                     mutable checked: |frontend|::Stage06Workspace = move owned_checked;
                     mutable bound_checked: |frontend|::Stage06Workspace = move owned_bound_checked;
-                    let result: Result = dispatch_evaluate_artifact(
+                    let result: Result = evaluate_in_publication_buffer(
                         bytes,
                         subject,
                         sources,
@@ -661,14 +523,14 @@ machine evaluate(
     }
 }
 
-machine dispatch_evaluate_artifact(
+machine evaluate_in_publication_buffer(
     bytes: @[u8],
     subject: |request|::BuildSubject,
     sources: @|request|::BuildSources,
     order: @[u32],
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |page_slabs|::Scratch,
@@ -676,7 +538,7 @@ machine dispatch_evaluate_artifact(
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
     bound_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     execution: @mutable |activation|::InterpreterWorkspace,
@@ -688,9 +550,13 @@ machine dispatch_evaluate_artifact(
     reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
-    transition {
-        bytes.length <= SMALL_REQUEST_BYTES ->
-            evaluate_artifact_small(
+    // Publication takes one output slice and exposes no sizing pass. Use the
+    // codec's output extent just as the hosted child publisher does.
+    transition |db|::allocate_zeroed::<u8>(|canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
+        |db|::CreateOutcome::Failed -> Result::Incomplete,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable artifact: |db|::DynamicBuffer<u8> = move buffer;
+            let result: Result = evaluate_with_artifact(
                 bytes,
                 subject,
                 sources,
@@ -708,228 +574,17 @@ machine dispatch_evaluate_artifact(
                 dec_scratch,
                 checked,
                 publication,
+                |db|::as_mut_slice::<u8>(@mutable artifact),
                 execution,
                 output,
                 application,
                 buffers,
                 bound_checked
-            ),
-        bytes.length <= MEDIUM_REQUEST_BYTES ->
-            evaluate_artifact_medium(
-                bytes,
-                subject,
-                sources,
-                order,
-                inputs,
-                additional,
-                additional_bindings,
-                typed_pages,
-                prepared_pages,
-                scratch,
-                product_pool,
-                successor_pool,
-                original_pool,
-                bound_pool,
-                dec_scratch,
-                checked,
-                publication,
-                execution,
-                output,
-                application,
-                buffers,
-                bound_checked
-            ),
-        _ ->
-            evaluate_artifact_large(
-                bytes,
-                subject,
-                sources,
-                order,
-                inputs,
-                additional,
-                additional_bindings,
-                typed_pages,
-                prepared_pages,
-                scratch,
-                product_pool,
-                successor_pool,
-                original_pool,
-                bound_pool,
-                dec_scratch,
-                checked,
-                publication,
-                execution,
-                output,
-                application,
-                buffers,
-                bound_checked
-            )
+            );
+            |db|::release::<u8>(move artifact);
+            result
+        }
     }
-}
-
-machine evaluate_artifact_small(
-    bytes: @[u8],
-    subject: |request|::BuildSubject,
-    sources: @|request|::BuildSources,
-    order: @[u32],
-    inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable |typing|::TypedBatch,
-    prepared_pages: @mutable |preparation|::PreparedBatch,
-    scratch: @mutable |page_slabs|::Scratch,
-    product_pool: @mutable [u8],
-    successor_pool: @mutable [u8],
-    original_pool: @mutable [u8],
-    bound_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
-    checked: @mutable |frontend|::Stage06Workspace,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    execution: @mutable |activation|::InterpreterWorkspace,
-    output: @mutable [u8],
-    application: @mutable |bound|::Workspace,
-    buffers: @mutable StandaloneBuffers,
-    bound_checked: @mutable |frontend|::Stage06Workspace
-) -> Result
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    mutable artifact: [u8; 262144];
-    evaluate_with_artifact(
-        bytes,
-        subject,
-        sources,
-        order,
-        inputs,
-        additional,
-        additional_bindings,
-        typed_pages,
-        prepared_pages,
-        scratch,
-        product_pool,
-        successor_pool,
-        original_pool,
-        bound_pool,
-        dec_scratch,
-        checked,
-        publication,
-        @mutable artifact[..],
-        execution,
-        output,
-        application,
-        buffers,
-        bound_checked
-    )
-}
-
-machine evaluate_artifact_medium(
-    bytes: @[u8],
-    subject: |request|::BuildSubject,
-    sources: @|request|::BuildSources,
-    order: @[u32],
-    inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable |typing|::TypedBatch,
-    prepared_pages: @mutable |preparation|::PreparedBatch,
-    scratch: @mutable |page_slabs|::Scratch,
-    product_pool: @mutable [u8],
-    successor_pool: @mutable [u8],
-    original_pool: @mutable [u8],
-    bound_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
-    checked: @mutable |frontend|::Stage06Workspace,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    execution: @mutable |activation|::InterpreterWorkspace,
-    output: @mutable [u8],
-    application: @mutable |bound|::Workspace,
-    buffers: @mutable StandaloneBuffers,
-    bound_checked: @mutable |frontend|::Stage06Workspace
-) -> Result
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    mutable artifact: [u8; 2097152];
-    evaluate_with_artifact(
-        bytes,
-        subject,
-        sources,
-        order,
-        inputs,
-        additional,
-        additional_bindings,
-        typed_pages,
-        prepared_pages,
-        scratch,
-        product_pool,
-        successor_pool,
-        original_pool,
-        bound_pool,
-        dec_scratch,
-        checked,
-        publication,
-        @mutable artifact[..],
-        execution,
-        output,
-        application,
-        buffers,
-        bound_checked
-    )
-}
-
-machine evaluate_artifact_large(
-    bytes: @[u8],
-    subject: |request|::BuildSubject,
-    sources: @|request|::BuildSources,
-    order: @[u32],
-    inputs: @mutable |build_sources|::Workspace,
-    additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
-    typed_pages: @mutable |typing|::TypedBatch,
-    prepared_pages: @mutable |preparation|::PreparedBatch,
-    scratch: @mutable |page_slabs|::Scratch,
-    product_pool: @mutable [u8],
-    successor_pool: @mutable [u8],
-    original_pool: @mutable [u8],
-    bound_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
-    checked: @mutable |frontend|::Stage06Workspace,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    execution: @mutable |activation|::InterpreterWorkspace,
-    output: @mutable [u8],
-    application: @mutable |bound|::Workspace,
-    buffers: @mutable StandaloneBuffers,
-    bound_checked: @mutable |frontend|::Stage06Workspace
-) -> Result
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    mutable artifact: [u8; 8388608];
-    evaluate_with_artifact(
-        bytes,
-        subject,
-        sources,
-        order,
-        inputs,
-        additional,
-        additional_bindings,
-        typed_pages,
-        prepared_pages,
-        scratch,
-        product_pool,
-        successor_pool,
-        original_pool,
-        bound_pool,
-        dec_scratch,
-        checked,
-        publication,
-        @mutable artifact[..],
-        execution,
-        output,
-        application,
-        buffers,
-        bound_checked
-    )
 }
 
 machine evaluate_with_artifact(
@@ -939,7 +594,7 @@ machine evaluate_with_artifact(
     order: @[u32],
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |page_slabs|::Scratch,
@@ -947,7 +602,7 @@ machine evaluate_with_artifact(
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
     bound_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1108,14 +763,14 @@ machine evaluate_and_resume_owner(
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1176,6 +831,7 @@ machine evaluate_and_resume_owner(
                         checked,
                         publication,
                         artifact,
+                        @$dec_scratch,
                         execution,
                         @mutable owner_vm,
                         @mutable buffers.session
@@ -1201,6 +857,7 @@ machine finish_owner_invocation(
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     owner_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
@@ -1231,6 +888,7 @@ machine finish_owner_invocation(
                                 bytes,
                                 @members[..subject.member_count],
                                 range,
+                                decoded,
                                 execution,
                                 owner_vm,
                                 session_buffers
@@ -1256,7 +914,7 @@ machine owners(
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |page_slabs|::Scratch,
@@ -1264,7 +922,7 @@ machine owners(
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
     bound_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1407,14 +1065,14 @@ machine evaluate_owner(
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
-    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: @mutable |typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @mutable [u8],
     original_pool: @mutable [u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1571,6 +1229,7 @@ machine resume_supplier(
     bytes: @[u8],
     inventory: @[|member|::Entry],
     range: |request|::BuildRange,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
@@ -1597,8 +1256,7 @@ machine resume_supplier(
                                 },
                                 |page_slabs|::ScratchOutcome::Ok { scratch as owned_scratch } -> {
                                     mutable scratch: |page_slabs|::Scratch = move owned_scratch;
-                                    let range_files: u64 = range.end - range.first;
-                                    let answered: |receiver|::Invocation = dispatch_resume_supplier(
+                                    let answered: |receiver|::Invocation = answer_supplier(
                                         paused,
                                         entry,
                                         @artifact[..written],
@@ -1611,7 +1269,7 @@ machine resume_supplier(
                                         directory,
                                         bytes,
                                         @inventory[range.first..range.end],
-                                        range_files,
+                                        decoded,
                                         execution,
                                         vm,
                                         session_buffers,
@@ -1630,7 +1288,7 @@ machine resume_supplier(
     }
 }
 
-machine dispatch_resume_supplier(
+machine answer_supplier(
     paused: |receiver|::Invocation,
     entry: u64,
     artifact: @[u8],
@@ -1643,7 +1301,7 @@ machine dispatch_resume_supplier(
     directory: |query_pages|::Directory,
     bytes: @[u8],
     inventory: @[|member|::Entry],
-    range_files: u64,
+    decoded: @|decode|::Storage,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -1653,205 +1311,7 @@ machine dispatch_resume_supplier(
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    transition {
-        bytes.length <= SMALL_REQUEST_BYTES && range_files <= 32u64 ->
-            resume_supplier_small(
-                paused,
-                entry,
-                artifact,
-                publication,
-                checked,
-                inputs,
-                page_additional,
-                page_typed_pages,
-                page_product_pool,
-                directory,
-                bytes,
-                inventory,
-                execution,
-                vm,
-                session_buffers,
-                additional,
-                scratch
-            ),
-        bytes.length <= MEDIUM_REQUEST_BYTES && range_files <= 256u64 ->
-            resume_supplier_medium(
-                paused,
-                entry,
-                artifact,
-                publication,
-                checked,
-                inputs,
-                page_additional,
-                page_typed_pages,
-                page_product_pool,
-                directory,
-                bytes,
-                inventory,
-                execution,
-                vm,
-                session_buffers,
-                additional,
-                scratch
-            ),
-        _ ->
-            resume_supplier_large(
-                paused,
-                entry,
-                artifact,
-                publication,
-                checked,
-                inputs,
-                page_additional,
-                page_typed_pages,
-                page_product_pool,
-                directory,
-                bytes,
-                inventory,
-                execution,
-                vm,
-                session_buffers,
-                additional,
-                scratch
-            )
-    }
-}
-
-machine resume_supplier_small(
-    paused: |receiver|::Invocation,
-    entry: u64,
-    artifact: @[u8],
-    publication: @|frontend|::ApplicationPublicationWorkspace,
-    checked: @|frontend|::Stage06Workspace,
-    inputs: @|build_sources|::Workspace,
-    page_additional: @|packed|::Block,
-    page_typed_pages: @|typing|::TypedBatch,
-    page_product_pool: @[u8],
-    directory: |query_pages|::Directory,
-    bytes: @[u8],
-    inventory: @[|member|::Entry],
-    execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
-    session_buffers: @mutable |installed|::SessionBuffers,
-    additional: @mutable |packed|::Block,
-    scratch: @mutable |page_slabs|::Scratch
-) -> |receiver|::Invocation
-    reaches |vm|::OsPageMemory
-    terminates?
-    crashes? Trap {
-    mutable bindings: [|resolver|::ResolvedPage; FILES_SMALL];
-    transition |typing|::create_batch() {
-        |typing|::BatchAllocation::Failed -> |receiver|::Invocation::Capacity,
-        |typing|::BatchAllocation::Ready { storage as owned_typed } -> {
-            mutable typed: |typing|::TypedBatch = move owned_typed;
-            mutable product_pool: [u8; 131072];
-            let result: |receiver|::Invocation = |queries|::answer_captured(
-                paused,
-                entry,
-                artifact,
-                publication,
-                @checked.parsed.roots,
-                inputs,
-                page_additional,
-                page_typed_pages,
-                page_product_pool,
-                directory,
-                bytes,
-                inventory,
-                execution,
-                vm,
-                session_buffers,
-                additional,
-                @mutable bindings[..],
-                @mutable typed,
-                scratch,
-                @mutable product_pool[..]
-            );
-            |typing|::release_batch(move typed);
-            result
-        }
-    }
-}
-
-machine resume_supplier_medium(
-    paused: |receiver|::Invocation,
-    entry: u64,
-    artifact: @[u8],
-    publication: @|frontend|::ApplicationPublicationWorkspace,
-    checked: @|frontend|::Stage06Workspace,
-    inputs: @|build_sources|::Workspace,
-    page_additional: @|packed|::Block,
-    page_typed_pages: @|typing|::TypedBatch,
-    page_product_pool: @[u8],
-    directory: |query_pages|::Directory,
-    bytes: @[u8],
-    inventory: @[|member|::Entry],
-    execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
-    session_buffers: @mutable |installed|::SessionBuffers,
-    additional: @mutable |packed|::Block,
-    scratch: @mutable |page_slabs|::Scratch
-) -> |receiver|::Invocation
-    reaches |vm|::OsPageMemory
-    terminates?
-    crashes? Trap {
-    mutable bindings: [|resolver|::ResolvedPage; FILES_MEDIUM];
-    transition |typing|::create_batch() {
-        |typing|::BatchAllocation::Failed -> |receiver|::Invocation::Capacity,
-        |typing|::BatchAllocation::Ready { storage as owned_typed } -> {
-            mutable typed: |typing|::TypedBatch = move owned_typed;
-            mutable product_pool: [u8; 2097152];
-            let result: |receiver|::Invocation = |queries|::answer_captured(
-                paused,
-                entry,
-                artifact,
-                publication,
-                @checked.parsed.roots,
-                inputs,
-                page_additional,
-                page_typed_pages,
-                page_product_pool,
-                directory,
-                bytes,
-                inventory,
-                execution,
-                vm,
-                session_buffers,
-                additional,
-                @mutable bindings[..],
-                @mutable typed,
-                scratch,
-                @mutable product_pool[..]
-            );
-            |typing|::release_batch(move typed);
-            result
-        }
-    }
-}
-
-machine resume_supplier_large(
-    paused: |receiver|::Invocation,
-    entry: u64,
-    artifact: @[u8],
-    publication: @|frontend|::ApplicationPublicationWorkspace,
-    checked: @|frontend|::Stage06Workspace,
-    inputs: @|build_sources|::Workspace,
-    page_additional: @|packed|::Block,
-    page_typed_pages: @|typing|::TypedBatch,
-    page_product_pool: @[u8],
-    directory: |query_pages|::Directory,
-    bytes: @[u8],
-    inventory: @[|member|::Entry],
-    execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState,
-    session_buffers: @mutable |installed|::SessionBuffers,
-    additional: @mutable |packed|::Block,
-    scratch: @mutable |page_slabs|::Scratch
-) -> |receiver|::Invocation
-    reaches |vm|::OsPageMemory
-    terminates?
-    crashes? Trap {
-    transition |vm_pages|::allocate_zeroed::<|resolver|::ResolvedPage>(FILES) {
+    transition |page_slabs|::empty_bindings() {
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> |receiver|::Invocation::Capacity,
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Ready { storage as owned_bindings } ->
             match |typing|::create_batch() {
@@ -1860,7 +1320,7 @@ machine resume_supplier_large(
                     |receiver|::Invocation::Capacity
                 },
                 |typing|::BatchAllocation::Ready { storage as owned_typed } ->
-                    match |db|::allocate_zeroed::<u8>(|page_slabs|::PRODUCT_POOL_BYTES) {
+                    match |db|::allocate_zeroed::<u8>(bytes.length) {
                         |db|::CreateOutcome::<u8>::Failed -> {
                             |typing|::release_batch(move owned_typed);
                             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move owned_bindings);
@@ -1883,11 +1343,12 @@ machine resume_supplier_large(
                                 directory,
                                 bytes,
                                 inventory,
+                                decoded,
                                 execution,
                                 vm,
                                 session_buffers,
                                 additional,
-                                |vm_pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable bindings),
+                                @mutable bindings,
                                 @mutable typed,
                                 scratch,
                                 |db|::as_mut_slice::<u8>(@mutable product_pool)
@@ -2134,7 +1595,7 @@ machine plan(
                                         },
                                         |page_slabs|::ScratchOutcome::Ok { scratch as owned_prod_scratch } -> {
                                             mutable product_scratch: |page_slabs|::Scratch = move owned_prod_scratch;
-                                            let checked_sel: Selection = dispatch_check_snapshot(
+                                            let checked_sel: Selection = check_snapshot(
                                                 inputs,
                                                 @page_product_pool[..],
                                                 checked,
@@ -2170,245 +1631,7 @@ machine plan(
     }
 }
 
-machine dispatch_check_snapshot(
-    inputs: @|build_sources|::Workspace,
-    page_product_pool: @[u8],
-    checked: @|frontend|::Stage06Workspace,
-    bytes: @[u8],
-    root: @[|member|::Entry],
-    inventory: @[|member|::Entry],
-    target: u8,
-    product_additional: @mutable |packed|::Block,
-    product_scratch: @mutable |page_slabs|::Scratch,
-    pages: @mutable |build_sources|::Workspace,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
-    selections: @|child_selections|::Retained,
-    application: @mutable |bound|::Workspace,
-    policy_names: @|retained_inputs|::CompanionNames,
-    policy_bufs: @|returned_providers|::ExecutedBuffers,
-    page_bound_pool: @[u8],
-    plan: @|planner|::DynamicPlanBuffers,
-    bound_checked: @mutable |frontend|::Stage06Workspace
-) -> Selection
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    transition {
-        bytes.length <= SMALL_REQUEST_BYTES && inventory.length <= 32u64 ->
-            check_snapshot_small(
-                inputs,
-                page_product_pool,
-                checked,
-                bytes,
-                root,
-                inventory,
-                target,
-                product_additional,
-                product_scratch,
-                pages,
-                packages_bufs,
-                selections,
-                application,
-                policy_names,
-                policy_bufs,
-                page_bound_pool,
-                plan,
-                bound_checked
-            ),
-        bytes.length <= MEDIUM_REQUEST_BYTES && inventory.length <= 256u64 ->
-            check_snapshot_medium(
-                inputs,
-                page_product_pool,
-                checked,
-                bytes,
-                root,
-                inventory,
-                target,
-                product_additional,
-                product_scratch,
-                pages,
-                packages_bufs,
-                selections,
-                application,
-                policy_names,
-                policy_bufs,
-                page_bound_pool,
-                plan,
-                bound_checked
-            ),
-        _ ->
-            check_snapshot_large(
-                inputs,
-                page_product_pool,
-                checked,
-                bytes,
-                root,
-                inventory,
-                target,
-                product_additional,
-                product_scratch,
-                pages,
-                packages_bufs,
-                selections,
-                application,
-                policy_names,
-                policy_bufs,
-                page_bound_pool,
-                plan,
-                bound_checked
-            )
-    }
-}
-
-machine check_snapshot_small(
-    inputs: @|build_sources|::Workspace,
-    page_product_pool: @[u8],
-    checked: @|frontend|::Stage06Workspace,
-    bytes: @[u8],
-    root: @[|member|::Entry],
-    inventory: @[|member|::Entry],
-    target: u8,
-    product_additional: @mutable |packed|::Block,
-    product_scratch: @mutable |page_slabs|::Scratch,
-    pages: @mutable |build_sources|::Workspace,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
-    selections: @|child_selections|::Retained,
-    application: @mutable |bound|::Workspace,
-    policy_names: @|retained_inputs|::CompanionNames,
-    policy_bufs: @|returned_providers|::ExecutedBuffers,
-    page_bound_pool: @[u8],
-    plan: @|planner|::DynamicPlanBuffers,
-    bound_checked: @mutable |frontend|::Stage06Workspace
-) -> Selection
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    mutable product_bindings: [|resolver|::ResolvedPage; FILES_SMALL];
-    transition |typing|::create_batch() {
-        |typing|::BatchAllocation::Failed -> Selection::Incomplete,
-        |typing|::BatchAllocation::Ready { storage as owned_types } -> {
-            mutable product_typed: |typing|::TypedBatch = move owned_types;
-            transition |preparation|::create_batch() {
-                |preparation|::BatchAllocation::Failed -> {
-                    |typing|::release_batch(move product_typed);
-                    Selection::Incomplete
-                },
-                |preparation|::BatchAllocation::Ready { storage } -> {
-                    mutable product_prepared: |preparation|::PreparedBatch = move storage;
-                    mutable product_pool: [u8; 131072];
-                    mutable product_successor_pool: [u8; 65536];
-                    let result: Selection = match |project|::check_snapshot(
-                            inputs,
-                            page_product_pool,
-                            @checked.parsed.roots,
-                            bytes,
-                            root,
-                            inventory,
-                            target,
-                            product_additional,
-                            @mutable product_bindings[..],
-                            @mutable product_typed,
-                            @mutable product_prepared,
-                            product_scratch,
-                            @mutable product_pool[..],
-                            @product_successor_pool[..],
-                            pages,
-                            packages_bufs,
-                            selections,
-                            application,
-                            policy_names,
-                            policy_bufs,
-                            page_bound_pool,
-                            plan,
-                            bound_checked
-                        ) {
-                        |bound|::Preparation::Ready -> Selection::Checked,
-                        _ -> Selection::Incomplete
-                    };
-                    |preparation|::release_batch(move product_prepared);
-                    |typing|::release_batch(move product_typed);
-                    result
-                }
-            }
-        }
-    }
-}
-
-machine check_snapshot_medium(
-    inputs: @|build_sources|::Workspace,
-    page_product_pool: @[u8],
-    checked: @|frontend|::Stage06Workspace,
-    bytes: @[u8],
-    root: @[|member|::Entry],
-    inventory: @[|member|::Entry],
-    target: u8,
-    product_additional: @mutable |packed|::Block,
-    product_scratch: @mutable |page_slabs|::Scratch,
-    pages: @mutable |build_sources|::Workspace,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
-    selections: @|child_selections|::Retained,
-    application: @mutable |bound|::Workspace,
-    policy_names: @|retained_inputs|::CompanionNames,
-    policy_bufs: @|returned_providers|::ExecutedBuffers,
-    page_bound_pool: @[u8],
-    plan: @|planner|::DynamicPlanBuffers,
-    bound_checked: @mutable |frontend|::Stage06Workspace
-) -> Selection
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    terminates? {
-    mutable product_bindings: [|resolver|::ResolvedPage; FILES_MEDIUM];
-    transition |typing|::create_batch() {
-        |typing|::BatchAllocation::Failed -> Selection::Incomplete,
-        |typing|::BatchAllocation::Ready { storage as owned_types } -> {
-            mutable product_typed: |typing|::TypedBatch = move owned_types;
-            transition |preparation|::create_batch() {
-                |preparation|::BatchAllocation::Failed -> {
-                    |typing|::release_batch(move product_typed);
-                    Selection::Incomplete
-                },
-                |preparation|::BatchAllocation::Ready { storage } -> {
-                    mutable product_prepared: |preparation|::PreparedBatch = move storage;
-                    mutable product_pool: [u8; 2097152];
-                    mutable product_successor_pool: [u8; 1048576];
-                    let result: Selection = match |project|::check_snapshot(
-                            inputs,
-                            page_product_pool,
-                            @checked.parsed.roots,
-                            bytes,
-                            root,
-                            inventory,
-                            target,
-                            product_additional,
-                            @mutable product_bindings[..],
-                            @mutable product_typed,
-                            @mutable product_prepared,
-                            product_scratch,
-                            @mutable product_pool[..],
-                            @product_successor_pool[..],
-                            pages,
-                            packages_bufs,
-                            selections,
-                            application,
-                            policy_names,
-                            policy_bufs,
-                            page_bound_pool,
-                            plan,
-                            bound_checked
-                        ) {
-                        |bound|::Preparation::Ready -> Selection::Checked,
-                        _ -> Selection::Incomplete
-                    };
-                    |preparation|::release_batch(move product_prepared);
-                    |typing|::release_batch(move product_typed);
-                    result
-                }
-            }
-        }
-    }
-}
-
-data LargeSnapshotBuffers [linear] {
+data SnapshotBuffers [linear] {
     product_bindings: |vm_pages|::PageBuffer<|resolver|::ResolvedPage>;
     product_typed: |typing|::TypedBatch;
     product_prepared: |preparation|::PreparedBatch;
@@ -2416,58 +1639,60 @@ data LargeSnapshotBuffers [linear] {
     product_successor_pool: |db|::DynamicBuffer<u8>;
 }
 
-data LargeSnapshotBuffersOutcome {
-    case Ok(buffers: LargeSnapshotBuffers);
+data SnapshotBuffersOutcome {
+    case Ok(buffers: SnapshotBuffers);
     case Failed;
 }
 
-machine allocate_large_snapshot_buffers(
-) -> LargeSnapshotBuffersOutcome
+machine allocate_snapshot_buffers(
+    length: u64
+) -> SnapshotBuffersOutcome
     reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|resolver|::ResolvedPage>(FILES) {
-        |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> LargeSnapshotBuffersOutcome::Failed,
+    transition |page_slabs|::empty_bindings() {
+        |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> SnapshotBuffersOutcome::Failed,
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Ready { storage as product_bindings } ->
             match |typing|::create_batch() {
                 |typing|::BatchAllocation::Failed -> {
                     |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move product_bindings);
-                    LargeSnapshotBuffersOutcome::Failed
+                    SnapshotBuffersOutcome::Failed
                 },
-                |typing|::BatchAllocation::Ready { storage as product_typed } -> allocate_large_snapshot_tail(move product_bindings, move product_typed)
+                |typing|::BatchAllocation::Ready { storage as product_typed } -> allocate_snapshot_tail(length, move product_bindings, move product_typed)
             }
     }
 }
 
-machine allocate_large_snapshot_tail(
+machine allocate_snapshot_tail(
+    length: u64,
     product_bindings: |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     product_typed: |typing|::TypedBatch
-) -> LargeSnapshotBuffersOutcome
+) -> SnapshotBuffersOutcome
     reaches |vm|::OsPageMemory {
     transition |preparation|::create_batch() {
         |preparation|::BatchAllocation::Failed -> {
             |typing|::release_batch(move product_typed);
             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move product_bindings);
-            LargeSnapshotBuffersOutcome::Failed
+            SnapshotBuffersOutcome::Failed
         },
         |preparation|::BatchAllocation::Ready { storage as product_prepared } ->
-            match |db|::allocate_zeroed::<u8>(|page_slabs|::PRODUCT_POOL_BYTES) {
+            match |db|::allocate_zeroed::<u8>(length) {
                 |db|::CreateOutcome::<u8>::Failed -> {
                     |preparation|::release_batch(move product_prepared);
                     |typing|::release_batch(move product_typed);
                     |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move product_bindings);
-                    LargeSnapshotBuffersOutcome::Failed
+                    SnapshotBuffersOutcome::Failed
                 },
                 |db|::CreateOutcome::<u8>::Ok { buffer as product_pool } ->
-                    match |db|::allocate_zeroed::<u8>(|page_slabs|::SUCCESSOR_POOL_BYTES) {
+                    match |db|::allocate_zeroed::<u8>(0u64) {
                         |db|::CreateOutcome::<u8>::Failed -> {
                             |db|::release::<u8>(move product_pool);
                             |preparation|::release_batch(move product_prepared);
                             |typing|::release_batch(move product_typed);
                             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move product_bindings);
-                            LargeSnapshotBuffersOutcome::Failed
+                            SnapshotBuffersOutcome::Failed
                         },
                         |db|::CreateOutcome::<u8>::Ok { buffer as product_successor_pool } ->
-                            LargeSnapshotBuffersOutcome::Ok {
-                                buffers: LargeSnapshotBuffers {
+                            SnapshotBuffersOutcome::Ok {
+                                buffers: SnapshotBuffers {
                                     product_bindings: move product_bindings,
                                     product_typed: move product_typed,
                                     product_prepared: move product_prepared,
@@ -2480,7 +1705,7 @@ machine allocate_large_snapshot_tail(
     }
 }
 
-machine check_snapshot_large(
+machine check_snapshot(
     inputs: @|build_sources|::Workspace,
     page_product_pool: @[u8],
     checked: @|frontend|::Stage06Workspace,
@@ -2503,9 +1728,9 @@ machine check_snapshot_large(
     reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
-    transition allocate_large_snapshot_buffers() {
-        LargeSnapshotBuffersOutcome::Failed -> Selection::Incomplete,
-        LargeSnapshotBuffersOutcome::Ok { buffers as owned_snap } -> {
+    transition allocate_snapshot_buffers(bytes.length) {
+        SnapshotBuffersOutcome::Failed -> Selection::Incomplete,
+        SnapshotBuffersOutcome::Ok { buffers as owned_snap } -> {
             let {
                 product_bindings as owned_bindings,
                 product_typed as owned_typed,
@@ -2527,7 +1752,7 @@ machine check_snapshot_large(
                     inventory,
                     target,
                     product_additional,
-                    |vm_pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable product_bindings),
+                    @mutable product_bindings,
                     @mutable product_typed,
                     @mutable product_prepared,
                     product_scratch,

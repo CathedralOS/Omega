@@ -254,11 +254,22 @@ machine check_formal(
     );
     mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
+    check(|symbols|::ensure_type_sym_len(product, 2u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 2u64));
     check(left.arena_index == 1 && right.arena_index == 2);
-    check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS && requirement > 0 && (requirement as u64) <= |symbols|::MAX_SYMBOLS);
+    check(owner > 0);
+    check((owner as u64) <= |symbols|::MAX_SYMBOLS);
+    check(requirement > 0);
+    check((requirement as u64) <= |symbols|::MAX_SYMBOLS);
     check((requirement as u64) <= typed.sym_types.length && (requirement as u64) <= typed.boundary_owner.length);
-    check(seed > 0 && (seed as u64) <= typed.sym_types.length && formal > 0 && (formal as u64) <= typed.sym_types.length);
-    check(number > 0 && (number as u64) <= typed.sym_types.length && address_id > 0 && (address_id as u64) <= typed.sym_types.length);
+    check(seed > 0);
+    check((seed as u64) <= typed.sym_types.length);
+    check(formal > 0);
+    check((formal as u64) <= typed.sym_types.length);
+    check(number > 0);
+    check((number as u64) <= typed.sym_types.length);
+    check(address_id > 0);
+    check((address_id as u64) <= typed.sym_types.length);
     let index: u64 = (requirement - 1) as u64;
     |symbols|::symbol_is_boundary_trait_set(product, (owner - 1) as u64, true);
     |symbols|::machine_name_spans_set(product, index, members[1].source_span);
@@ -304,6 +315,7 @@ machine check_formal(
             |machines|::param_items_set(@mutable parameters, 2, formal_param);
             let input: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_ADDRESS, |typing|::REF_ACCESS_SHARED, 0);
             let destination: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_U64, |typing|::REF_ACCESS_MUTABLE, 0);
+            check(|typing|::ensure_type_ref_len(@mutable typed, 4u64));
             |typing|::type_ref_types_set(@mutable typed, 2, input);
             |typing|::type_ref_types_set(@mutable typed, 3, destination);
             |typing|::sym_types_set(@mutable typed, (seed - 1) as u64, input);
@@ -446,6 +458,9 @@ machine check_formal_verify(
     mutable page: |machines|::MachinePage = move page_in;
     mutable parameters: |machines|::ParameterPage = move parameters_in;
     mutable typed: |typing|::TypedSyntaxSideTable = move typed_in;
+    check(seed > 0u32);
+    check(formal > 0u32);
+    check(|typing|::ensure_type_args(@mutable typed.pool, 3u64));
     typed.pool.args_count = 3;
     |typing|::pool_args_set(@mutable typed.pool, 1, |typing|::sym_types_get(@typed, (seed - 1) as u64));
     |typing|::pool_args_set(@mutable typed.pool, 2, |typing|::sym_types_get(@typed, (formal - 1) as u64));
@@ -499,7 +514,10 @@ machine check_formal_verify(
         |answers|::Answer::Described { record, written } ->
             match record {
                 |contents|::Description::Parameter { record as item } -> {
-                    check(written > 0 && written <= payload.length && item.declaration_position == 1 && item.source_revision.len > 32);
+                    check(written > 0);
+                    check(written <= payload.length);
+                    check(item.declaration_position == 1);
+                    check(item.source_revision.len > 32);
                     check(
                         equal(
                             @payload[..written],
@@ -778,7 +796,11 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     let record: u32 = insert(product, "Header", scope, |symbols|::KIND_DATA, 0, 12);
     mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
-    check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= product.module_filename.length);
+    check(|symbols|::ensure_type_sym_len(product, 1u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 1u64));
+    check(|symbols|::ensure_file_alias_len(product, 1u64));
+    check(scope > |symbols|::ROOT_SYMBOL);
+    check((scope as u64) <= product.module_filename.length);
     check(record > scope && (record as u64) <= typed.sym_types.length);
     let slot: u64 = (scope - 1) as u64;
     let imported: u32 = |symbols|::intern_name(@mutable product.names, "types/header.omg");
@@ -795,6 +817,7 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     };
     |symbols|::file_aliases_set(product, 0, file_alias);
     |symbols|::module_filename_set(product, slot, imported);
+    check(record > 0u32);
     |symbols|::type_syms_set(product, 0, record);
     let value: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
     |typing|::type_ref_types_set(@mutable typed, 0, value);
@@ -932,6 +955,7 @@ machine check_domains(
     product.active_module = |symbols|::ROOT_SYMBOL;
     product.has_file_selection = true;
     product.file_alias_count = 2;
+    check(|symbols|::ensure_file_alias_len(product, 2u64));
     |symbols|::file_aliases_set(product, 0, |symbols|::FileAlias { importer: 4, name: doc, scope: data_scope, same_instance: true,.. });
     mutable view_alias: |symbols|::FileAlias = |symbols|::FileAlias {
         importer: 4,
@@ -941,8 +965,10 @@ machine check_domains(
         ..
     };
     |symbols|::file_aliases_set(product, 1, view_alias);
-    check(data_scope > |symbols|::ROOT_SYMBOL && (data_scope as u64) <= product.module_filename.length);
-    check(view_scope > data_scope && (view_scope as u64) <= product.module_filename.length);
+    check(data_scope > |symbols|::ROOT_SYMBOL);
+    check((data_scope as u64) <= product.module_filename.length);
+    check(view_scope > data_scope);
+    check((view_scope as u64) <= product.module_filename.length);
     |symbols|::module_filename_set(product, (data_scope - 1) as u64, |symbols|::intern_name(@mutable product.names, "types/header.omg"));
     |symbols|::module_filename_set(product, (view_scope - 1) as u64, |symbols|::intern_name(@mutable product.names, "checks/views.omg"));
     let valid_domain: |symbols|::MembershipDomain = |symbols|::MembershipDomain {
@@ -963,7 +989,12 @@ machine check_domains(
     check(|symbols|::domain_push(product, small_domain));
     mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
-    check(record > 0 && (record as u64) <= typed.sym_types.length && basic.arena_index == 1 && reference.arena_index == 2);
+    check(|symbols|::ensure_type_sym_len(product, 1u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 2u64));
+    check(record > 0);
+    check((record as u64) <= typed.sym_types.length);
+    check(basic.arena_index == 1);
+    check(reference.arena_index == 2);
     let value: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
     |symbols|::type_syms_set(product, 0, record);
     |typing|::type_ref_types_set(@mutable typed, 0, value);
@@ -1048,7 +1079,8 @@ machine check_domains(
             |types|::tref_constraints_set(@mutable tables.type_references, 1, mutated_constraint);
             writer = |encoding|::start();
             check(|applications|::parameter(@file, local, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
-            check(small > 0 && (small as u64) <= product.symbol_parent.length);
+            check(small > 0);
+            check((small as u64) <= product.symbol_parent.length);
             |symbols|::symbol_parent_set(product, (small - 1) as u64, |symbols|::ROOT_SYMBOL);
             writer = |encoding|::start();
             let description: |records|::ByteSpan = |applications|::parameter(
@@ -1115,15 +1147,25 @@ machine check_provider(
     let template: u32 = insert(product, "CLayout", policy, |symbols|::KIND_TYPE_ALIAS, 0, 10);
     let provider: u32 = insert(product, "CAbiPolicy", policy, |symbols|::KIND_CONFORMANCE, 0, 25);
     let alias: u32 = insert(product, "Stored", data_scope, |symbols|::KIND_TYPE_ALIAS, 1, 62);
-    check(library > |symbols|::ROOT_SYMBOL && (library as u64) <= product.module_is_toolchain.length);
-    check(policy > |symbols|::ROOT_SYMBOL && (policy as u64) <= product.module_is_toolchain.length);
+    check(library > |symbols|::ROOT_SYMBOL);
+    check((library as u64) <= product.module_is_toolchain.length);
+    check(policy > |symbols|::ROOT_SYMBOL);
+    check((policy as u64) <= product.module_is_toolchain.length);
     |symbols|::module_is_toolchain_set(product, (library -1) as u64, true);
     |symbols|::module_is_toolchain_set(product, (policy - 1) as u64, true);
-    check(owner > 0 && (owner as u64) <= product.type_parameters.length);
-    check(required > 0 && (required as u64) <= product.type_parameters.length);
-    check(template > 0 && (template as u64) <= product.type_parameters.length && (template as u64) <= product.provider_aliases.length);
-    check(provider > 0 && (provider as u64) <= product.type_parameters.length);
-    check(alias > 0 && (alias as u64) <= typed.sym_types.length && (alias as u64) <= typed.provider_alias_targets.length && (alias as u64) <= typed.direct_provider_targets.length);
+    check(owner > 0);
+    check((owner as u64) <= product.type_parameters.length);
+    check(required > 0);
+    check((required as u64) <= product.type_parameters.length);
+    check(template > 0);
+    check((template as u64) <= product.type_parameters.length);
+    check((template as u64) <= product.provider_aliases.length);
+    check(provider > 0);
+    check((provider as u64) <= product.type_parameters.length);
+    check(alias > 0);
+    check((alias as u64) <= typed.sym_types.length);
+    check((alias as u64) <= typed.provider_alias_targets.length);
+    check((alias as u64) <= typed.direct_provider_targets.length);
     mutable owner_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (owner - 1) as u64);
     owner_params.count = 2;
     |symbols|::type_parameters_set(product, (owner - 1) as u64, owner_params);

@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Capture newly discovered files relative to their selected Build roots.
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 
@@ -58,5 +60,21 @@ public machine store(
                 }
             }
         }
+    }
+}
+
+public machine store_growing(
+    name: @[u8],
+    source: @[u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
+    captured: @mutable Captured,
+    slot: u64
+) -> Stored
+    reaches |vm|::OsPageMemory {
+    let needed: u64 = captured.used +| name.length +| source.length;
+    transition {
+        slot >= captured.files.length || captured.used > pool.length -> Stored::Capacity,
+        !|db|::ensure_len_zeroed_in_place::<u8>(pool, needed) -> Stored::Capacity,
+        _ -> store(name, source, |db|::as_mut_slice::<u8>(pool), captured, slot)
     }
 }

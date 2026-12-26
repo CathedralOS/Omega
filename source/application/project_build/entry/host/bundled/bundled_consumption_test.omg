@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use host/bundled/bundled_consumption.omg as consumed;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
 use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
@@ -12,8 +13,28 @@ use {source_admission}/custody.omg;
 use {wire}/record_views.omg as views;
 
 public trait BundledConsumptionTests {
-    machine run()
+    machine run(
+        work: @mutable |consumed|::Workspace
+    )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
+}
+
+public data ConsumptionTest = machine(work: @mutable |consumed|::Workspace) reaches |vm|::OsPageMemory crashes? Trap;
+
+public machine with_workspace<const Test: ConsumptionTest>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |consumed|::allocate() {
+        |consumed|::Allocation::Failed -> {
+            crash Trap;
+        },
+        |consumed|::Allocation::Ready { workspace } -> {
+            mutable work: |consumed|::Workspace = move workspace;
+            Test(@mutable work);
+            |consumed|::release(move work);
+        }
+    }
 }
 
 machine check(
@@ -90,10 +111,12 @@ machine retain(
     |entered|::retain(snapshot(), entry, selected(), candidate(), |symbols|::KIND_MACHINE, page(), page_bytes())
 }
 
-public machine test_child_commitment_requires_selected_pages()
+public machine test_child_commitment_requires_selected_pages(
+    work: @mutable |consumed|::Workspace
+)
     satisfies BundledConsumptionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable work: |consumed|::Workspace;
     mutable selection: |sources|::SourceSelection;
     mutable units: |prelude|::PreludeSources;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
@@ -103,16 +126,18 @@ public machine test_child_commitment_requires_selected_pages()
     check(evidence in |entered|::Evidence::Entered);
     selection.kind = |sources|::SEL_EXPLICIT;
     selection.flag_len = files.length;
-    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, work) in |consumed|::Seed::Invalid);
     selection.flags[0] = true;
-    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
-    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..1], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Pending);
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, work) in |consumed|::Seed::Invalid);
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..1], page_bytes(), @units, @selection, work) in |consumed|::Seed::Pending);
 }
 
-public machine test_child_must_retain_entry_bytes_and_valid_installed_ids()
+public machine test_child_must_retain_entry_bytes_and_valid_installed_ids(
+    work: @mutable |consumed|::Workspace
+)
     satisfies BundledConsumptionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable work: |consumed|::Workspace;
     mutable selection: |sources|::SourceSelection;
     selection.kind = |sources|::SEL_ALL;
     mutable units: |prelude|::PreludeSources;
@@ -121,13 +146,13 @@ public machine test_child_must_retain_entry_bytes_and_valid_installed_ids()
     files[0] = page();
     let rows: [|member|::Entry; 2] = members();
     let evidence: |entered|::Evidence = retain();
-    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], snapshot(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], snapshot(), @units, @selection, work) in |consumed|::Seed::Invalid);
     check(work.count == 0);
-    check(|consumed|::capture(snapshot(), @rows[..1], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Pending);
+    check(|consumed|::capture(snapshot(), @rows[..1], key(), evidence, @files[..], page_bytes(), @units, @selection, work) in |consumed|::Seed::Pending);
     check(work.count == 1);
     // The first installed ID aliases source zero. Reject it after both
     // authored files are joined and before a digest can be issued.
-    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, work) in |consumed|::Seed::Invalid);
     check(work.count == 2 && work.length == 2 && work.used == 17);
 }
 
@@ -177,7 +202,8 @@ machine copy(
 
 machine start_union(
     work: @mutable |consumed|::Workspace
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     mutable selection: |sources|::SourceSelection;
     selection.kind = |sources|::SEL_ALL;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
@@ -194,25 +220,27 @@ machine start_union(
     }
 }
 
-public machine test_product_union_is_independent_of_batch_order_and_source_ids()
+public machine test_product_union_is_independent_of_batch_order_and_source_ids(
+    work: @mutable |consumed|::Workspace
+)
     satisfies BundledConsumptionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable work: |consumed|::Workspace;
     let rows: [|member|::Entry; 4] = inventory();
     let pages: [|custody|::SourceFile; 2] = [product(0, 0, 5), product(1, 8, 7)];
     let reverse: [|custody|::SourceFile; 2] = [product(0, 0, 7), product(1, 10, 5)];
-    check(start_union(@mutable work));
-    check(|consumed|::absorb(@pages[..1], "z.omg//z", @mutable work));
-    check(|consumed|::absorb(@reverse[..], "p/a.omg//az.omg//z", @mutable work));
+    check(start_union(work));
+    check(|consumed|::absorb(@pages[..1], "z.omg//z", work));
+    check(|consumed|::absorb(@reverse[..], "p/a.omg//az.omg//z", work));
     let used: u64 = work.used;
     let length: u64 = work.length;
-    check(|consumed|::absorb(@pages[..], "z.omg//zp/a.omg//a", @mutable work));
+    check(|consumed|::absorb(@pages[..], "z.omg//zp/a.omg//a", work));
     check(work.product_files == 2 && work.used == used && work.length == length);
-    let first: |consumed|::Seed = |consumed|::finish(extended(), @rows[..], @mutable work);
-    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
-    check(start_union(@mutable work));
-    check(|consumed|::absorb(@pages[..], "z.omg//zp/a.omg//a", @mutable work));
-    let second: |consumed|::Seed = |consumed|::finish(extended(), @rows[..], @mutable work);
+    let first: |consumed|::Seed = |consumed|::finish(extended(), @rows[..], work);
+    check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
+    check(start_union(work));
+    check(|consumed|::absorb(@pages[..], "z.omg//zp/a.omg//a", work));
+    let second: |consumed|::Seed = |consumed|::finish(extended(), @rows[..], work);
     transition first {
         |consumed|::Seed::Captured { digest, count,.. } -> {
             check(count == |prelude|::PRELUDE_UNIT_COUNT + 4);
@@ -227,32 +255,36 @@ public machine test_product_union_is_independent_of_batch_order_and_source_ids()
     }
 }
 
-public machine test_product_union_refuses_duplicates_conflicts_and_unpinned_pages()
+public machine test_product_union_refuses_duplicates_conflicts_and_unpinned_pages(
+    work: @mutable |consumed|::Workspace
+)
     satisfies BundledConsumptionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable work: |consumed|::Workspace;
     let rows: [|member|::Entry; 4] = inventory();
     let duplicate: [|custody|::SourceFile; 2] = [product(0, 0, 5), product(1, 8, 5)];
-    check(start_union(@mutable work));
-    check(!|consumed|::absorb(@duplicate[..], "z.omg//zz.omg//z", @mutable work));
-    check(!|consumed|::absorb(@duplicate[..1], "z.omg//z", @mutable work));
-    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
-    check(start_union(@mutable work));
-    check(|consumed|::absorb(@duplicate[..1], "z.omg//z", @mutable work));
-    check(!|consumed|::absorb(@duplicate[..1], "z.omg//x", @mutable work));
-    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
-    check(start_union(@mutable work));
-    check(|consumed|::absorb(@duplicate[..1], "z.omg//x", @mutable work));
-    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+    check(start_union(work));
+    check(!|consumed|::absorb(@duplicate[..], "z.omg//zz.omg//z", work));
+    check(!|consumed|::absorb(@duplicate[..1], "z.omg//z", work));
+    check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
+    check(start_union(work));
+    check(|consumed|::absorb(@duplicate[..1], "z.omg//z", work));
+    check(!|consumed|::absorb(@duplicate[..1], "z.omg//x", work));
+    check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
+    check(start_union(work));
+    check(|consumed|::absorb(@duplicate[..1], "z.omg//x", work));
+    check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
     let invalid: [|custody|::SourceFile; 1] = [product(0, 0, 8)];
-    check(start_union(@mutable work));
-    check(!|consumed|::absorb(@invalid[..], "../z.omg//z", @mutable work));
+    check(start_union(work));
+    check(!|consumed|::absorb(@invalid[..], "../z.omg//z", work));
 }
 
-public machine test_product_union_authenticates_optional_core_on_every_batch()
+public machine test_product_union_authenticates_optional_core_on_every_batch(
+    work: @mutable |consumed|::Workspace
+)
     satisfies BundledConsumptionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable work: |consumed|::Workspace;
     let rows: [|member|::Entry; 4] = inventory();
     // First optional core slot after the eight installed Build library files.
     let slot: u64 = |prelude|::PRELUDE_UNIT_COUNT + 8;
@@ -273,16 +305,16 @@ public machine test_product_union_authenticates_optional_core_on_every_batch()
         false -> check(false),
         true -> {
             check(copy(text, @mutable pool[first..]));
-            check(start_union(@mutable work));
-            check(|consumed|::absorb(@files[..], @pool[..], @mutable work));
-            check(|consumed|::absorb(@files[..], @pool[..], @mutable work));
+            check(start_union(work));
+            check(|consumed|::absorb(@files[..], @pool[..], work));
+            check(|consumed|::absorb(@files[..], @pool[..], work));
             check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 1 && work.product_files == 1);
-            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Captured);
-            check(start_union(@mutable work));
-            check(|consumed|::absorb(@files[..], @pool[..], @mutable work));
+            check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Captured);
+            check(start_union(work));
+            check(|consumed|::absorb(@files[..], @pool[..], work));
             pool[first] = 0;
-            check(!|consumed|::absorb(@files[..], @pool[..], @mutable work));
-            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+            check(!|consumed|::absorb(@files[..], @pool[..], work));
+            check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
         }
     }
 }
@@ -328,7 +360,8 @@ machine begin_suffix(
     selection: @|sources|::SourceSelection,
     prepared: @|prelude|::PreparedSources,
     work: @mutable |consumed|::Workspace
-) -> |consumed|::Start {
+) -> |consumed|::Start
+    reaches |vm|::OsPageMemory {
     let rows: [|member|::Entry; 4] = inventory();
     transition {
         prepared.file_count != files.length || prepared.byte_count > pool.length -> |consumed|::Start::Invalid,
@@ -336,10 +369,12 @@ machine begin_suffix(
     }
 }
 
-public machine test_selected_build_core_is_reused_by_product()
+public machine test_selected_build_core_is_reused_by_product(
+    work: @mutable |consumed|::Workspace
+)
     satisfies BundledConsumptionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 1];
     mutable selection: |sources|::SourceSelection;
     mutable pool: [u8; 393216];
@@ -352,7 +387,7 @@ public machine test_selected_build_core_is_reused_by_product()
         |views|::FieldSpan { offset: binding.path.start, length: binding.path.len },
         "language/core/process/external_binding.omg"
     ));
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Open);
     check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 1);
     // Reuse the first eight bytes of the scratch pool for the Product
     // root. The old Build entry was already captured in the accumulator.
@@ -360,19 +395,21 @@ public machine test_selected_build_core_is_reused_by_product()
     pages[1].source_id.index = 1;
     pages[1].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     check(copy("z.omg//z", @mutable pool[..]));
-    check(|consumed|::absorb(@pages[..], @pool[..], @mutable work));
+    check(|consumed|::absorb(@pages[..], @pool[..], work));
     check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 1 && work.product_files == 1);
     let rows: [|member|::Entry; 4] = inventory();
-    transition |consumed|::finish(extended(), @rows[..], @mutable work) {
+    transition |consumed|::finish(extended(), @rows[..], work) {
         |consumed|::Seed::Captured { count,.. } -> check(count == |prelude|::PRELUDE_UNIT_COUNT + 4),
         _ -> check(false)
     }
 }
 
-public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
+public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes(
+    work: @mutable |consumed|::Workspace
+)
     satisfies BundledConsumptionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
     mutable selection: |sources|::SourceSelection;
     mutable pool: [u8; 393216];
@@ -380,39 +417,41 @@ public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
     let first: u64 = |prelude|::LOCAL_BASE;
     let last: u64 = first + 1;
     check(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == last + 1);
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Open);
     check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 2);
     let lower: |custody|::SourceFile = files[first];
     let higher: |custody|::SourceFile = files[last];
     selection.flags[last] = false;
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Invalid);
     selection.flags[last] = true;
     files[last] = lower;
     files[last].source_id.index = last;
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Invalid);
     files[first] = higher;
     files[first].source_id.index = first;
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Invalid);
     files[first] = lower;
     files[last] = higher;
     files[last].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
-    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Invalid);
     files[last] = higher;
     transition higher.source.start < pool.length {
         false -> check(false),
         true -> {
             pool[higher.source.start] = 0;
-            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Invalid);
             let rows: [|member|::Entry; 4] = inventory();
-            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+            check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
         }
     }
 }
 
-public machine test_build_helpers_share_the_pinned_product_source_set()
+public machine test_build_helpers_share_the_pinned_product_source_set(
+    work: @mutable |consumed|::Workspace
+)
     satisfies BundledConsumptionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
     mutable selection: |sources|::SourceSelection;
     mutable pool: [u8; 393216];
@@ -434,21 +473,21 @@ public machine test_build_helpers_share_the_pinned_product_source_set()
             prepared.byte_count = first + 8;
             selection.flag_len = id + 2;
             selection.flags[id + 1] = true;
-            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Open);
             let pages: [|custody|::SourceFile; 1] = [product(0, 0, 5)];
-            check(|consumed|::absorb(@pages[..], "z.omg//z", @mutable work));
+            check(|consumed|::absorb(@pages[..], "z.omg//z", work));
             check(work.build_files == 1 && work.product_files == 0);
             let rows: [|member|::Entry; 4] = inventory();
-            match |consumed|::finish(extended(), @rows[..], @mutable work) {
+            match |consumed|::finish(extended(), @rows[..], work) {
                 |consumed|::Seed::Captured { count,.. } -> check(count == |prelude|::PRELUDE_UNIT_COUNT + 4),
                 _ -> check(false)
             };
             files[id].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
-            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Invalid);
             files[id].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
             check(copy("z.omg//x", @mutable pool[first..]));
-            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
-            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Open);
+            check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
         }
     }
 }

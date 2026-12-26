@@ -1013,42 +1013,35 @@ machine check_pages_with_buffers<'q>(
     reaches |vm|::OsPageMemory
     crashes? Abort
     crashes? Trap {
-    match |db|::allocate::<u8>(|contracts|::CONTRACT_BYTES_CAPACITY) {
+    match |db|::allocate_zeroed::<u8>(0u64) {
         |db|::CreateOutcome::Failed -> false,
-        |db|::CreateOutcome::Ok { buffer as contract_init } ->
-            match |db|::resize_zeroed::<u8>(move contract_init, |contracts|::CONTRACT_BYTES_CAPACITY) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    false
-                },
-                |db|::GrowOutcome::Ok { buffer as contract_sized } -> {
-                    mutable contract_bytes: |db|::DynamicBuffer<u8> = move contract_sized;
-                    let ok: bool8 = run_batched_native_verification(
-                        slot,
-                        variant,
-                        name,
-                        library,
-                        library_buffers,
-                        library_bytes,
-                        execution,
-                        session_buffers,
-                        build,
-                        inputs,
-                        input_slabs,
-                        scratch,
-                        scratch_slabs,
-                        product,
-                        queue,
-                        qslices,
-                        limit,
-                        unique_targets,
-                        page_source_ids,
-                        |db|::as_mut_slice::<u8>(@mutable contract_bytes)
-                    );
-                    |db|::release::<u8>(move contract_bytes);
-                    ok
-                }
-            }
+        |db|::CreateOutcome::Ok { buffer as contract_sized } -> {
+            mutable contract_bytes: |db|::DynamicBuffer<u8> = move contract_sized;
+            let ok: bool8 = run_batched_native_verification(
+                slot,
+                variant,
+                name,
+                library,
+                library_buffers,
+                library_bytes,
+                execution,
+                session_buffers,
+                build,
+                inputs,
+                input_slabs,
+                scratch,
+                scratch_slabs,
+                product,
+                queue,
+                qslices,
+                limit,
+                unique_targets,
+                page_source_ids,
+                @mutable contract_bytes
+            );
+            |db|::release::<u8>(move contract_bytes);
+            ok
+        }
     }
 }
 
@@ -1072,7 +1065,7 @@ machine run_batched_native_verification<'q>(
     limit: u64,
     unique_targets: @mutable [|member|::Entry],
     page_source_ids: @mutable [u64],
-    contract_bytes: @mutable [u8]
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Abort
@@ -1150,29 +1143,11 @@ machine run_batched_native_verification<'q>(
                                                 contract_bytes,
                                                 0u64,
                                                 limit
-                                            ) && absorb(scratch, |page_slabs|::slice_bytes(@scratch_slabs.product_pool)),
-                                        |query|::CheckedPages::Expanded { storage as owned } -> {
-                                            mutable storage: |page_slabs|::PageStorage = move owned;
-                                            let verified: bool8 = verify_all_batched(
-                                                sources_view[0].package_key,
-                                                execution,
-                                                session_buffers,
-                                                build,
-                                                inputs,
-                                                input_slabs,
+                                            ) && absorb(
                                                 scratch,
-                                                @mutable storage,
-                                                product,
-                                                queue,
-                                                qslices,
-                                                @page_source_ids[..limit],
-                                                contract_bytes,
-                                                0u64,
-                                                limit
-                                            ) && absorb(scratch, |page_slabs|::slice_bytes(@storage.product_pool));
-                                            |page_slabs|::release(move storage);
-                                            verified
-                                        }
+                                                |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
+                                                @mutable scratch_slabs.scratch.consumption
+                                            )
                                     };
                                     |packages|::release_closure_buffers(move dep_packages_bufs);
                                     checked_ok
@@ -1287,7 +1262,7 @@ machine collect_batch_targets<'q>(
             let cursor: u64 = page.first;
             let used: u64 = inputs.prepared.byte_count;
             transition {
-                id >= inputs.files.length || used > input_slabs.product_pool.count || cursor >= qslices.native_formations.length -> false,
+                id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= qslices.native_formations.length -> false,
                 cursor >= qslices.formations.length || qslices.formations[cursor].page != index -> false,
                 _ -> {
                     let row: |sites|::Selection = qslices.native_formations[cursor];
@@ -1370,10 +1345,11 @@ machine verify_all_batched<'q>(
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
     page_source_ids: @[u64],
-    contract_bytes: @mutable [u8],
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>,
     index: u64,
     limit: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires index <= limit && limit <= page_source_ids.length
     terminates by limit - index
     crashes? Trap {
@@ -1387,7 +1363,7 @@ machine verify_all_batched<'q>(
             let used: u64 = inputs.prepared.byte_count;
             let target_source_id: u64 = page_source_ids[index];
             transition {
-                id >= inputs.files.length || used > input_slabs.product_pool.count || cursor >= qslices.native_formations.length -> false,
+                id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= qslices.native_formations.length -> false,
                 cursor >= qslices.formations.length || qslices.formations[cursor].page != index -> false,
                 _ -> {
                     let row: |sites|::Selection = qslices.native_formations[cursor];
@@ -1479,8 +1455,9 @@ machine verify_batched_page_entry<'q, 'a>(
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
-    contract_bytes: @mutable [u8]
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> bool8
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let total: u64 = execution.dependencies.native.formation_count;
     let page: |typing|::TypedPage = |typing|::page_at(typed_pages, target_source_id);
@@ -1564,10 +1541,11 @@ machine verify_group_batched_entry0<'q>(
     product: @|frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
-    contract_bytes: @mutable [u8],
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>,
     cursor: u64,
     count: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires cursor <= count
     terminates by count - cursor
     crashes? Trap {
@@ -1640,10 +1618,11 @@ machine verify_group_batched_additional<'q>(
     product: @|frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
-    contract_bytes: @mutable [u8],
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>,
     cursor: u64,
     count: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires cursor <= count
     terminates by count - cursor
     crashes? Trap {
@@ -1712,14 +1691,16 @@ machine verify_group_batched_additional<'q>(
 // An unsupported Build closure cannot supply a package commitment.
 machine absorb(
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_pool: @[u8]
-) -> bool8 {
+    scratch_pool: @[u8],
+    consumption: @mutable |consumed|::Workspace
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let count: u64 = scratch.inputs.prepared.file_count;
     let used: u64 = scratch.inputs.prepared.byte_count;
     transition {
         scratch.capture in |consumed|::Start::Pending -> true,
         !(scratch.capture in |consumed|::Start::Open) -> false,
         count == 0 || count > scratch.inputs.files.length || used == 0 || used > scratch_pool.length -> false,
-        _ -> |consumed|::absorb(@scratch.inputs.files[..count], @scratch_pool[..used], @mutable scratch.consumption)
+        _ -> |consumed|::absorb(@scratch.inputs.files[..count], @scratch_pool[..used], consumption)
     }
 }

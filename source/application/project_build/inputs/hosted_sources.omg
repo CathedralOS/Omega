@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use project_build/inputs/page_slabs.omg as hosted_pages;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
@@ -182,35 +183,43 @@ machine retain_with_supply_unbound<'stage, 'library, 'extras>(
         Origin::Bound { entries,.. } -> entries,
         _ -> Entries::Empty
     };
-    let start: |shared|::Seed = match captured {
-        Entries::Captured { files, bytes, primary } ->
-            |shared|::seed_with_supply_unbound(
-                source,
-                parsed,
-                logical_path,
-                stage,
-                true,
-                files,
-                bytes,
-                primary,
-                extras,
-                workspace,
-                |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
-            ),
-        Entries::Empty ->
-            |shared|::seed_with_supply_unbound(
-                source,
-                parsed,
-                logical_path,
-                stage,
-                false,
-                @empty[..],
-                "",
-                0,
-                extras,
-                workspace,
-                |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
-            )
+    let needed: u64 = match stage in |shared|::Origin::Build {
+        true -> |shared|::snapshot_bytes(source.length +| logical_path.length),
+        false -> source.length +| logical_path.length
+    };
+    let start: |shared|::Seed = match !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, needed) {
+        true -> |shared|::Seed::Capacity,
+        false ->
+            match captured {
+                Entries::Captured { files, bytes, primary } ->
+                    |shared|::seed_with_supply_unbound(
+                        source,
+                        parsed,
+                        logical_path,
+                        stage,
+                        true,
+                        files,
+                        bytes,
+                        primary,
+                        extras,
+                        workspace,
+                        |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
+                    ),
+                Entries::Empty ->
+                    |shared|::seed_with_supply_unbound(
+                        source,
+                        parsed,
+                        logical_path,
+                        stage,
+                        false,
+                        @empty[..],
+                        "",
+                        0,
+                        extras,
+                        workspace,
+                        |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
+                    )
+            }
     };
     transition start {
         |shared|::Seed::Invalid -> |batch|::BatchResult::InvalidSource,
@@ -219,16 +228,17 @@ machine retain_with_supply_unbound<'stage, 'library, 'extras>(
             let result: |batch|::BatchResult = blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, 0);
             transition result {
                 |batch|::BatchResult::Complete { count } -> {
-                    let captured_successors: bool8 = match workspace.successors.reservations.requests.local_count == 0u64 {
-                        true -> true,
-                        false ->
+                    let captured_successors: bool8 = match {
+                        !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, workspace.captured.used +| logical_path.length) -> false,
+                        workspace.successors.reservations.requests.local_count == 0u64 -> true,
+                        _ ->
                             blocks? capture_successors(
                                 logical_path,
                                 prefix,
                                 inventory,
                                 workspace,
                                 |hosted_pages|::slice_bytes(@slabs.product_pool),
-                                |hosted_pages|::borrow_bytes(@mutable slabs.successor_pool),
+                                @mutable slabs.successor_pool,
                                 0
                             )
                     };
@@ -282,37 +292,45 @@ machine retain_with_supply<'stage, 'library, 'extras>(
         Origin::Bound { entries,.. } -> entries,
         _ -> Entries::Empty
     };
-    let start: |shared|::Seed = match captured {
-        Entries::Captured { files, bytes, primary } ->
-            |shared|::seed_with_supply(
-                source,
-                parsed,
-                logical_path,
-                stage,
-                true,
-                files,
-                bytes,
-                primary,
-                extras,
-                workspace,
-                packages_bufs,
-                |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
-            ),
-        Entries::Empty ->
-            |shared|::seed_with_supply(
-                source,
-                parsed,
-                logical_path,
-                stage,
-                false,
-                @empty[..],
-                "",
-                0,
-                extras,
-                workspace,
-                packages_bufs,
-                |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
-            )
+    let needed: u64 = match stage in |shared|::Origin::Build {
+        true -> |shared|::snapshot_bytes(source.length +| logical_path.length),
+        false -> source.length +| logical_path.length
+    };
+    let start: |shared|::Seed = match !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, needed) {
+        true -> |shared|::Seed::Capacity,
+        false ->
+            match captured {
+                Entries::Captured { files, bytes, primary } ->
+                    |shared|::seed_with_supply(
+                        source,
+                        parsed,
+                        logical_path,
+                        stage,
+                        true,
+                        files,
+                        bytes,
+                        primary,
+                        extras,
+                        workspace,
+                        packages_bufs,
+                        |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
+                    ),
+                Entries::Empty ->
+                    |shared|::seed_with_supply(
+                        source,
+                        parsed,
+                        logical_path,
+                        stage,
+                        false,
+                        @empty[..],
+                        "",
+                        0,
+                        extras,
+                        workspace,
+                        packages_bufs,
+                        |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
+                    )
+            }
     };
     transition start {
         |shared|::Seed::Invalid -> |batch|::BatchResult::InvalidSource,
@@ -321,16 +339,17 @@ machine retain_with_supply<'stage, 'library, 'extras>(
             let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, packages_bufs, slabs, 0);
             transition result {
                 |batch|::BatchResult::Complete { count } -> {
-                    let captured_successors: bool8 = match workspace.successors.reservations.requests.local_count == 0u64 {
-                        true -> true,
-                        false ->
+                    let captured_successors: bool8 = match {
+                        !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, workspace.captured.used +| logical_path.length) -> false,
+                        workspace.successors.reservations.requests.local_count == 0u64 -> true,
+                        _ ->
                             blocks? capture_successors(
                                 logical_path,
                                 prefix,
                                 inventory,
                                 workspace,
                                 |hosted_pages|::slice_bytes(@slabs.product_pool),
-                                |hosted_pages|::borrow_bytes(@mutable slabs.successor_pool),
+                                @mutable slabs.successor_pool,
                                 0
                             )
                     };
@@ -382,7 +401,7 @@ machine discover_unbound<'stage, 'library>(
         |shared|::Discovery::Read { limit, first, end } -> {
             transition {
                 cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
-                !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, |hosted_pages|::borrow_bytes(@mutable slabs.product_pool), @mutable workspace.captured, cursor) ->
+                !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, @mutable slabs.product_pool, @mutable workspace.captured, cursor) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let parsed: |batch|::BatchResult = |shared|::admit_pages(
@@ -425,7 +444,7 @@ machine discover<'stage, 'library>(
         |shared|::Discovery::Read { limit, first, end } -> {
             transition {
                 cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
-                !blocks? read_with_packages(origin, @workspace.packages, packages_bufs, @workspace.requests, inventory, prefix, |hosted_pages|::borrow_bytes(@mutable slabs.product_pool), @mutable workspace.captured, cursor) ->
+                !blocks? read_with_packages(origin, @workspace.packages, packages_bufs, @workspace.requests, inventory, prefix, @mutable slabs.product_pool, @mutable workspace.captured, cursor) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let parsed: |batch|::BatchResult = |shared|::admit_pages_with_packages(
@@ -456,7 +475,7 @@ public machine read<'stage, 'library>(
     imports: @|authored|::EntryImports,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
@@ -506,7 +525,7 @@ public machine read_with_packages<'stage, 'library>(
     imports: @|authored|::EntryImports,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
@@ -555,7 +574,7 @@ machine read_selected_unbound<'stage, 'library>(
     owner: u64,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
@@ -607,7 +626,7 @@ machine read_selected<'stage, 'library>(
     owner: u64,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
@@ -661,7 +680,7 @@ machine bound_file(
     name: @[u8],
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     files: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
@@ -679,7 +698,14 @@ machine bound_file(
         |tokens|::bytes_equal(name, @inputs_pool[root.start..root.start + root.len]) -> false,
         prior > inputs.requests.local_count || reserved > inputs.successors.reservations.requests.local_count -> false,
         frozen || (prior == inputs.requests.local_count && reserved < inputs.successors.reservations.requests.local_count) ->
-            |shared|::store_captured(@inputs.successors, inputs_successor_pool, name, pool, files, slot),
+            |db|::ensure_len_zeroed_in_place::<u8>(pool, files.used +| name.length +| inputs.successors.captured.used) && |shared|::store_captured(
+                @inputs.successors,
+                inputs_successor_pool,
+                name,
+                |db|::as_mut_slice::<u8>(pool),
+                files,
+                slot
+            ),
         prior < inputs.requests.local_count ->
             prior < inputs.captured.files.length && inputs.captured.used <= inputs_pool.length && inputs.captured.files[prior].dependency_scope == |provenance|::DEP_SCOPE_BUILD
                 && reuse_member(name, inputs.captured.files[prior], @inputs_pool[..inputs.captured.used], pool, files, slot),
@@ -691,10 +717,11 @@ machine reuse_member(
     name: @[u8],
     file: |custody|::SourceFile,
     bytes: @[u8],
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     files: @mutable |local|::Captured,
     output: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let first: u64 = file.path.start;
     let body: u64 = file.source.start;
     let end: u64 = body +| file.source.len;
@@ -703,7 +730,7 @@ machine reuse_member(
         first >= body || body > bytes.length || body >= end || end > bytes.length -> false,
         body - first != file.path.len || end - body != file.source.len -> false,
         !|tokens|::bytes_equal(name, @bytes[first..body]) -> false,
-        _ -> |local|::store(name, @bytes[body..end], pool, files, output) in |local|::Stored::Present
+        _ -> |local|::store_growing(name, @bytes[body..end], pool, files, output) in |local|::Stored::Present
     }
 }
 
@@ -713,7 +740,7 @@ machine capture_successors(
     inventory: @|capture|::Inventory,
     workspace: @mutable |shared|::Workspace,
     product_pool: @[u8],
-    successor_pool: @mutable [u8],
+    successor_pool: @mutable |db|::DynamicBuffer<u8>,
     slot: u64
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -757,7 +784,12 @@ machine capture_successors(
                                 |syntax|::ParsedTextCreateOutcome::Failed -> false,
                                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_page } -> {
                                     mutable page: |syntax|::ParsedText = move owned_page;
-                                    let scanned: bool8 = scan_successor(@mutable workspace.successors, @successor_pool[..], @mutable page, slot);
+                                    let scanned: bool8 = scan_successor(
+                                        @mutable workspace.successors,
+                                        |db|::as_slice::<u8>(@$successor_pool),
+                                        @mutable page,
+                                        slot
+                                    );
                                     |syntax|::parsed_text_release(move page);
                                     scanned
                                 }
@@ -786,7 +818,7 @@ machine capture_file(
     captured: @|local|::Captured,
     bytes: @[u8],
     length: u64,
-    pool: @mutable [u8],
+    pool: @mutable |db|::DynamicBuffer<u8>,
     future: @mutable |local|::Captured,
     slot: u64
 ) -> |local|::Stored
@@ -798,7 +830,7 @@ machine capture_file(
     let prior: u64 = |authored|::local_slot(active, name);
     transition {
         slot >= future.files.length || future.used > pool.length || length > bytes.length -> |local|::Stored::Capacity,
-        |tokens|::bytes_equal(name, logical_path) -> |local|::store(name, @bytes[..length], pool, future, slot),
+        |tokens|::bytes_equal(name, logical_path) -> |local|::store_growing(name, @bytes[..length], pool, future, slot),
         prior == active.local_count -> blocks? |hosted_imports|::read_file(inventory, prefix, name, pool, future, slot),
         prior >= captured.files.length -> |local|::Stored::Capacity,
         _ -> {
@@ -807,7 +839,7 @@ machine capture_file(
             let end: u64 = first +| span.len;
             transition first <= end && end <= captured.used && end <= bytes.length && end - first == span.len {
                 false -> |local|::Stored::Capacity,
-                true -> |local|::store(name, @bytes[first..end], pool, future, slot)
+                true -> |local|::store_growing(name, @bytes[first..end], pool, future, slot)
             }
         }
     }

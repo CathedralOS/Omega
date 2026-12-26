@@ -92,8 +92,10 @@ machine verify(
     let owner: u32 = |fixtures|::insert(@mutable page, "LinuxClockWait", |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 0, 458);
     page.roots[0] = owner;
     let symbol: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
-    |fixtures|::check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
-    |fixtures|::check(symbol > 0 && (symbol as u64) <= page.typed.boundary_owner.length);
+    |fixtures|::check(owner > 0);
+    |fixtures|::check((owner as u64) <= |symbols|::MAX_SYMBOLS);
+    |fixtures|::check(symbol > 0);
+    |fixtures|::check((symbol as u64) <= page.typed.boundary_owner.length);
     let outer: u64 = (owner - 1) as u64;
     let slot: u64 = (symbol - 1) as u64;
     |symbols|::symbol_is_public_set(@mutable page.product, outer, false);
@@ -169,7 +171,8 @@ machine verify(
     // Two symbols match the complete owner and method path.
     let duplicate: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
     |fixtures|::check(duplicate != symbol && |symbols|::is_ok(@page.product));
-    |fixtures|::check(duplicate > 0 && (duplicate as u64) <= page.typed.boundary_owner.length);
+    |fixtures|::check(duplicate > 0);
+    |fixtures|::check((duplicate as u64) <= page.typed.boundary_owner.length);
     |typing|::boundary_owner_set(@mutable page.typed, (duplicate - 1) as u64, owner);
     |fixtures|::check(select(session, buffers, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     |fixtures|::page_release(move page);

@@ -1,3 +1,5 @@
+use {build_entry}/activation/decode_storage.omg as decode;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {build_evaluation_host_results}/group_streams.omg;
 use {application_test_groups}/admission/registered_sources.omg;
 use {application_test_groups}/admission/product_pages.omg;
@@ -84,7 +86,6 @@ data StreamBuffers {
     psi_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
     native_stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
     native_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
-    dec_scratch: [u8; 1048576];
 }
 
 machine allocate_and_run<'a>(
@@ -112,20 +113,21 @@ machine allocate_and_run<'a>(
         |vm_pages|::ZeroedAllocation::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<StreamBuffers> = move owned;
-            transition |db|::allocate::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
-                |db|::CreateOutcome::Failed -> {
+            transition |decode|::allocate() {
+                |decode|::Allocation::Failed -> {
                     |vm_pages|::release_plain::<StreamBuffers>(move storage);
                     |test_entries|::GroupRunResult::DiscoveryFailed
                 },
-                |db|::CreateOutcome::Ok { buffer } ->
-                    match |db|::resize_zeroed::<u8>(move buffer, |executable|::MAX_ARTIFACT_BYTES) {
-                        |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                            |db|::release::<u8>(move unchanged);
+                |decode|::Allocation::Ready { storage as owned_scratch } ->
+                    match |db|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
+                        |db|::CreateOutcome::Failed -> {
+                            |decode|::release(move owned_scratch);
                             |vm_pages|::release_plain::<StreamBuffers>(move storage);
                             |test_entries|::GroupRunResult::DiscoveryFailed
                         },
-                        |db|::GrowOutcome::Ok { buffer as sized } -> {
-                            mutable artifact_buf: |db|::DynamicBuffer<u8> = move sized;
+                        |db|::CreateOutcome::Ok { buffer } -> {
+                            mutable scratch: |decode|::Storage = move owned_scratch;
+                            mutable artifact_buf: |db|::DynamicBuffer<u8> = move buffer;
                             let slots: @mutable [StreamBuffers] = |vm_pages|::as_mut_slice::<StreamBuffers>(@mutable storage);
                             let result: |test_entries|::GroupRunResult = blocks? run_roster(
                                 report,
@@ -144,9 +146,11 @@ machine allocate_and_run<'a>(
                                 execution,
                                 groups_streams,
                                 slots,
+                                @mutable scratch,
                                 |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
                             );
                             |db|::release::<u8>(move artifact_buf);
+                            |decode|::release(move scratch);
                             |vm_pages|::release_plain::<StreamBuffers>(move storage);
                             result
                         }
@@ -173,6 +177,7 @@ machine run_roster<'a>(
     execution: @mutable |activation|::InterpreterWorkspace,
     groups_streams: @|group_streams|::Expectations,
     slots: @mutable [StreamBuffers],
+    scratch: @mutable |decode|::Storage,
     cursor: |roster|::Cursor
 ) -> |test_entries|::GroupRunResult
     reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -219,7 +224,7 @@ machine run_roster<'a>(
                                 @mutable slots[0].psi_stderr[..],
                                 @mutable slots[0].native_stdout[..],
                                 @mutable slots[0].native_stderr[..],
-                                @mutable slots[0].dec_scratch[..]
+                                scratch
                             )
                     };
                     transition |outcomes|::append(report, after.registration, symbol, verdict) {
@@ -242,6 +247,7 @@ machine run_roster<'a>(
                                 execution,
                                 groups_streams,
                                 slots,
+                                scratch,
                                 |roster|::record(after, symbol, |outcomes|::failure(verdict))
                             )
                     }
@@ -262,7 +268,7 @@ machine run_psi_capture(
     execution: @mutable |activation|::InterpreterWorkspace,
     psi_stdout: @mutable [u8],
     psi_stderr: @mutable [u8],
-    dec_scratch: @mutable [u8]
+    scratch: @mutable |decode|::Storage
 ) -> |results|::Psi
     reaches |vm|::OsPageMemory
     terminates?
@@ -296,8 +302,8 @@ machine run_psi_capture(
                                 entry_machine_id,
                                 target_name,
                                 work_budget,
-                                @mutable execution.identities[..],
-                                dec_scratch,
+                                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable scratch.identities),
+                                |db|::as_mut_slice::<u8>(@mutable scratch.declarations),
                                 @mutable execution.metadata,
                                 @mutable execution.tables,
                                 @mutable catalog_bufs,
@@ -323,7 +329,7 @@ machine inspect_native_admission(
     published: |frontend|::ApplicationPublication,
     publication: @|frontend|::ApplicationPublicationWorkspace,
     execution: @mutable |activation|::InterpreterWorkspace,
-    dec_scratch: @mutable [u8]
+    scratch: @mutable |decode|::Storage
 ) -> |native_admission|::Result
     reaches |vm|::OsPageMemory {
     transition |storage|::create_catalog_buffers() {
@@ -334,8 +340,8 @@ machine inspect_native_admission(
                 artifact,
                 published,
                 publication,
-                @mutable execution.identities[..],
-                dec_scratch,
+                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable scratch.identities),
+                |db|::as_mut_slice::<u8>(@mutable scratch.declarations),
                 @mutable execution.metadata,
                 @mutable execution.tables,
                 @mutable catalog_bufs
@@ -400,7 +406,7 @@ machine run_single_entry<'a>(
     psi_stderr: @mutable [u8],
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8],
-    dec_scratch: @mutable [u8]
+    scratch: @mutable |decode|::Storage
 ) -> |
     outcomes|::Verdict
     reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -421,7 +427,10 @@ machine run_single_entry<'a>(
         @mutable emission.publication,
         artifact_buf
     );
-    transition !published.ok || published.written == 0 || published.written > artifact_buf.length || published.entry_machine_id == 0 {
+    transition !published.ok || published.written == 0 || published.written > artifact_buf.length || published.entry_machine_id == 0 || !|decode|::prepare(
+            scratch,
+            @artifact_buf[..published.written]
+        ) {
         true -> |outcomes|::Verdict::Failed { reason: |diagnostic|::Failure::PsiFailed },
         false -> {
             let host: u8 = |hosted|::HostTarget::profile();
@@ -440,7 +449,7 @@ machine run_single_entry<'a>(
                         execution,
                         psi_stdout,
                         psi_stderr,
-                        dec_scratch
+                        scratch
                     )
             };
             let native: |results|::Native = match {
@@ -466,7 +475,7 @@ machine run_single_entry<'a>(
                         published,
                         @emission.publication,
                         execution,
-                        dec_scratch
+                        scratch
                     );
                     match admission {
                         |native_admission|::Result::Invalid -> |results|::Native::EmissionFailed,

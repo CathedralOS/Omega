@@ -417,7 +417,6 @@ machine load(
             let storage: @[u8] = |input|::as_slice(@buffer);
             let result: |batch|::BatchResult = match {
                 length == 0 || length > storage.length -> |batch|::BatchResult::InvalidSource,
-                length > slabs.product_pool.count -> |batch|::BatchResult::PageCapacity,
                 _ -> {
                     let source: @[u8] = @storage[..length];
                     match |src|::validate_source_encoding(source) {

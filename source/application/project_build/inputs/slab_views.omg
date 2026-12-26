@@ -1,28 +1,53 @@
-// Capacity constants and per-page scratch shared by hosted and standalone builds.
+use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
+// Storage shared by hosted and standalone builds.
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use {symbol_table}/source_selection.omg as sources;
+use {system}/virtual_memory/pages.omg;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 
-public const DEFAULT_PAGE_CAPACITY: u64 = 128u64;
-public const CHILD_PAGE_CAPACITY: u64 = 128u64;
-public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
-public const PRODUCT_PAGE_CAPACITY: u64 = 2432u64;
-public const MAX_PAGE_CAPACITY: u64 = |sources|::SRC_MAX_FILES;
-// Active Product workspaces can span 2,200+ source files (~70+ MiB).
-public const PRODUCT_POOL_BYTES: u64 = 134217728u64;
-// The frozen snapshot spans the successor and all its local imports.
-public const SUCCESSOR_POOL_BYTES: u64 = 8388608u64;
-// Preserve the root input before the first handoff reuses its storage.
-public const ORIGINAL_POOL_BYTES: u64 = 8388608u64;
-// Bound Product source pool backed by OS pages in hosted builds.
-public const BOUND_POOL_BYTES: u64 = 8388608u64;
-// Interpreter decode scratch backed by OS pages in hosted builds.
-public const DEC_SCRATCH_BYTES: u64 = 1048576u64;
+public machine empty_bindings(
+) -> |pages|::ZeroedAllocation<|resolver|::ResolvedPage>
+    reaches |vm|::OsPageMemory {
+    |pages|::allocate_empty_zeroed::<|resolver|::ResolvedPage>()
+}
+
+// ResolvedPage is not Copy. Each fresh resolution writes the full suffix,
+// so growth can retire the previous mapping without copying stale handles.
+// Deferred bodies and later stages only borrow the completed generation.
+machine replace_bindings(
+    slot: @mutable |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    replacement: |pages|::PageBuffer<|resolver|::ResolvedPage>
+) -> |pages|::PageBuffer<|resolver|::ResolvedPage>
+    reaches none {
+    let previous: |pages|::PageBuffer<|resolver|::ResolvedPage> = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine prepare_bindings(
+    slot: @mutable |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition count <= slot.count {
+        true -> true,
+        false ->
+            match |pages|::allocate_zeroed::<|resolver|::ResolvedPage>(count) {
+                |pages|::ZeroedAllocation::Failed -> false,
+                |pages|::ZeroedAllocation::Ready { storage } -> {
+                    let previous: |pages|::PageBuffer<|resolver|::ResolvedPage> = replace_bindings(slot, move storage);
+                    |pages|::release_plain::<|resolver|::ResolvedPage>(move previous);
+                    true
+                }
+            }
+    }
+}
 
 // Reuse parsed syntax and both snapshots across stage visits.
 public data Scratch [linear] {
+    consumption: |consumed|::Workspace;
     parsed: |syntax|::ParsedText;
     saved_types: |typing|::TypedBatch;
     saved_facts: |preparation|::PreparedBatch;
@@ -89,12 +114,22 @@ public machine create_scratch(
                     ScratchOutcome::Failed
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-                    let { saved_types, saved_facts } = move buffers;
-                    ScratchOutcome::Ok {
-                        scratch: Scratch {
-                            parsed: move parsed,
-                            saved_types: move saved_types,
-                            saved_facts: move saved_facts
+                    transition |consumed|::allocate() {
+                        |consumed|::Allocation::Failed -> {
+                            |syntax|::parsed_text_release(move parsed);
+                            release_scratch_buffers(move buffers);
+                            ScratchOutcome::Failed
+                        },
+                        |consumed|::Allocation::Ready { workspace } -> {
+                            let { saved_types, saved_facts } = move buffers;
+                            ScratchOutcome::Ok {
+                                scratch: Scratch {
+                                    consumption: move workspace,
+                                    parsed: move parsed,
+                                    saved_types: move saved_types,
+                                    saved_facts: move saved_facts
+                                }
+                            }
                         }
                     }
                 }
@@ -107,7 +142,8 @@ public machine release_scratch(
     scratch: Scratch
 )
     reaches |vm|::OsPageMemory {
-    let { parsed, saved_types, saved_facts } = move scratch;
+    let { parsed, saved_types, saved_facts, consumption } = move scratch;
+    |consumed|::release(move consumption);
     |preparation|::release_batch(move saved_facts);
     |typing|::release_batch(move saved_types);
     |syntax|::parsed_text_release(move parsed);

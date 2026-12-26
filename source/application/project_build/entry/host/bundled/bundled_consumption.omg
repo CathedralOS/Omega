@@ -17,10 +17,8 @@ use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 
-// These limits bound retained coordinates, independent of the number of
-// files that can be resolved and typed together in one frontend batch.
-const CAPACITY: u64 = 1024;
-const SEGMENTS: u64 = |sp|::MAX_SOURCE_SEGMENTS;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Start [copy] {
     case Invalid;
@@ -28,13 +26,13 @@ public data Start [copy] {
     case Open;
 }
 
-public data Workspace {
+public data Workspace [linear] {
     encoder: |digest|::DomainDigestEncoder;
-    names: [u8; 65536];
+    names: |db|::DynamicBuffer<u8>;
     used: u64;
-    segments: [|sp|::SegmentSpan; SEGMENTS];
+    segments: |db|::DynamicBuffer<|sp|::SegmentSpan>;
     length: u64;
-    rows: [|sp|::ConsumedSourceUnitRow; CAPACITY];
+    rows: |db|::DynamicBuffer<|sp|::ConsumedSourceUnitRow>;
     count: u64;
     active: bool8;
     owner: |provenance|::PackageKeyIdentity;
@@ -59,48 +57,61 @@ machine equal(
     |slice_ops|::bytes_equal(left, right)
 }
 
-// Only new coordinates reach insertion. Product overlap is checked
-// before reserving path bytes, even when the workspace is full.
-machine insert(
-    rows: @mutable [|sp|::ConsumedSourceUnitRow],
-    at: u64,
-    row: |sp|::ConsumedSourceUnitRow,
-    names: @[u8],
-    segments: @[|sp|::SegmentSpan]
-) -> bool8
-    requires at < rows.length
-    terminates by at {
-    transition at == 0 {
-        true -> {
-            rows[0] = row;
-            true
-        },
-        false -> {
-            let previous: |sp|::ConsumedSourceUnitRow = rows[at - 1];
-            let order: i8 = |consumption|::compare_source_coordinates(previous, row, names, segments);
-            transition {
-                order < 0i8 -> {
-                    rows[at] = row;
-                    true
+public data Allocation {
+    case Failed;
+    case Ready(workspace: Workspace);
+}
+
+public machine allocate(
+) -> Allocation
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<u8>(0u64) {
+        |db|::CreateOutcome::Failed -> Allocation::Failed,
+        |db|::CreateOutcome::Ok { buffer as names } ->
+            match |db|::allocate_zeroed::<|sp|::SegmentSpan>(0u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u8>(move names);
+                    Allocation::Failed
                 },
-                order == 1i8 -> {
-                    rows[at] = previous;
-                    insert(rows, at - 1, row, names, segments)
-                },
-                _ -> false
+                |db|::CreateOutcome::Ok { buffer as segments } ->
+                    match |db|::allocate_zeroed::<|sp|::ConsumedSourceUnitRow>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|sp|::SegmentSpan>(move segments);
+                            |db|::release::<u8>(move names);
+                            Allocation::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as rows } ->
+                            Allocation::Ready {
+                                workspace: Workspace {
+                                    names: move names,
+                                    segments: move segments,
+                                    rows: move rows,
+                                    ..
+                                }
+                            }
+                    }
             }
-        }
     }
 }
 
-machine append_mode(
+public machine release(
+    workspace: Workspace
+)
+    reaches |vm|::OsPageMemory {
+    let { names, segments, rows, .. } = move workspace;
+    |db|::release::<|sp|::ConsumedSourceUnitRow>(move rows);
+    |db|::release::<|sp|::SegmentSpan>(move segments);
+    |db|::release::<u8>(move names);
+}
+
+machine append(
     work: @mutable Workspace,
     path: @[u8],
     body: @[u8],
     kind: u8,
-    key: [u8; 32],
-    sort_now: bool8
-) -> bool8 {
+    key: [u8; 32]
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let base: u64 = work.used;
     let start: u64 = work.length;
     let count: u64 = work.count;
@@ -110,55 +121,66 @@ machine append_mode(
         false -> 0
     };
     transition {
-        base > work.names.length || path.length > work.names.length - base || count >= work.rows.length -> false,
-        path.length <= skip || start > work.segments.length -> false,
-        owned && !equal(@path[..skip], "language/core/") -> false,
+        base > work.names.length || start > work.segments.length || count > work.rows.length -> false,
+        path.length > |custody|::MAX_BYTES_LEN || path.length > 18446744073709551615u64 - base || count == 18446744073709551615u64 -> false,
+        !|db|::ensure_len_zeroed_in_place::<u8>(@mutable work.names, base + path.length) -> false,
+        !|db|::ensure_len_zeroed_in_place::<|sp|::ConsumedSourceUnitRow>(@mutable work.rows, count + 1u64) -> false,
         _ -> {
-            let copied: |views|::SliceCopyResult = |views|::view_copy_slice(
-                path,
-                |views|::FieldSpan { offset: 0, length: path.length },
-                @mutable work.names[base..]
-            );
-            mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
-            mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
-            let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(
-                @path[skip..],
-                base + skip,
-                @mutable starts[..],
-                @mutable lengths[..]
-            );
+            let names: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable work.names);
+            let rows: @mutable [|sp|::ConsumedSourceUnitRow] = |db|::as_mut_slice::<|sp|::ConsumedSourceUnitRow>(@mutable work.rows);
             transition {
-                !copied.ok || parts.status != |custody|::CUSTODY_OK || parts.count == 0 || parts.count > work.segments.length - start -> false,
-                !save_parts(@mutable work.segments[start..], @starts[..], @lengths[..], parts.count, 0) -> false,
+                base > names.length || path.length > names.length - base || count >= rows.length -> false,
+                path.length <= skip -> false,
+                owned && !equal(@path[..skip], "language/core/") -> false,
                 _ -> {
-                    let row: |sp|::ConsumedSourceUnitRow = |sp|::ConsumedSourceUnitRow {
-                        kind: kind,
-                        has_package: kind == |sp|::UNIT_KIND_PACKAGE_AUTHORED,
-                        package_digest: key,
-                        has_namespace: owned,
-                        ns_start: base + 9,
-                        ns_len: 4,
-                        seg_start: start,
-                        seg_len: parts.count,
-                        byte_count: body.length,
-                        content_digest: |sp|::source_content_digest(@mutable work.encoder, body)
-                    };
-                    let end: u64 = base + path.length;
-                    let limit: u64 = start + parts.count;
+                    let copied: |views|::SliceCopyResult = |views|::view_copy_slice(
+                        path,
+                        |views|::FieldSpan { offset: 0, length: path.length },
+                        @mutable names[base..]
+                    );
+                    mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+                    mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+                    let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(
+                        @path[skip..],
+                        skip,
+                        @mutable starts[..],
+                        @mutable lengths[..]
+                    );
                     transition {
-                        !|sp|::validate_consumed_source_unit(row, @work.names[..end], @work.segments[..limit]) -> false,
-                        sort_now && !insert(@mutable work.rows[..], count, row, @work.names[..end], @work.segments[..limit]) -> false,
+                        !copied.ok || parts.status != |custody|::CUSTODY_OK || parts.count == 0 || parts.count > 18446744073709551615u64 - start -> false,
+                        !|db|::ensure_len_zeroed_in_place::<|sp|::SegmentSpan>(@mutable work.segments, start + parts.count) -> false,
                         _ -> {
-                            match sort_now {
-                                true -> {},
-                                false -> {
-                                    work.rows[count] = row;
+                            let segments: @mutable [|sp|::SegmentSpan] = |db|::as_mut_slice::<|sp|::SegmentSpan>(@mutable work.segments);
+                            transition {
+                                start > segments.length || parts.count > segments.length - start -> false,
+                                !save_parts(@mutable segments[start..], @starts[..], @lengths[..], base, parts.count, 0) -> false,
+                                _ -> {
+                                    let row: |sp|::ConsumedSourceUnitRow = |sp|::ConsumedSourceUnitRow {
+                                        kind: kind,
+                                        has_package: kind == |sp|::UNIT_KIND_PACKAGE_AUTHORED,
+                                        package_digest: key,
+                                        has_namespace: owned,
+                                        ns_start: base +| 9,
+                                        ns_len: 4,
+                                        seg_start: start,
+                                        seg_len: parts.count,
+                                        byte_count: body.length,
+                                        content_digest: |sp|::source_content_digest(@mutable work.encoder, body)
+                                    };
+                                    let end: u64 = base + path.length;
+                                    let limit: u64 = start + parts.count;
+                                    transition {
+                                        !|sp|::validate_consumed_source_unit(row, @names[..end], @segments[..limit]) -> false,
+                                        _ -> {
+                                            rows[count] = row;
+                                            work.count = count + 1;
+                                            work.length = limit;
+                                            work.used = end;
+                                            true
+                                        }
+                                    }
                                 }
-                            };
-                            work.count = count + 1;
-                            work.length = limit;
-                            work.used = end;
-                            true
+                            }
                         }
                     }
                 }
@@ -170,6 +192,7 @@ machine append_mode(
         out: @mutable [|sp|::SegmentSpan],
         starts: @[u64],
         lengths: @[u64],
+        base: u64,
         count: u64,
         position: u64
     ) -> bool8
@@ -178,22 +201,13 @@ machine append_mode(
         transition {
             position == count -> true,
             position >= out.length || position >= starts.length || position >= lengths.length -> false,
+            starts[position] > 18446744073709551615u64 - base -> false,
             _ -> {
-                out[position] = |sp|::SegmentSpan { start: starts[position], len: lengths[position] };
-                save_parts(out, starts, lengths, count, position + 1)
+                out[position] = |sp|::SegmentSpan { start: base + starts[position], len: lengths[position] };
+                save_parts(out, starts, lengths, base, count, position + 1)
             }
         }
     }
-}
-
-machine append(
-    work: @mutable Workspace,
-    path: @[u8],
-    body: @[u8],
-    kind: u8,
-    key: [u8; 32]
-) -> bool8 {
-    append_mode(work, path, body, kind, key, true)
 }
 
 machine hash_path_bytes_loop(
@@ -338,37 +352,56 @@ machine finalize_sorted_rows(
     let count: u64 = work.count;
     let used: u64 = work.used;
     let length: u64 = work.length;
+    let rows: @mutable [|sp|::ConsumedSourceUnitRow] = |db|::as_mut_slice::<|sp|::ConsumedSourceUnitRow>(@mutable work.rows);
+    let names: @[u8] = |db|::as_slice::<u8>(@work.names);
+    let segments: @[|sp|::SegmentSpan] = |db|::as_slice::<|sp|::SegmentSpan>(@work.segments);
     transition {
-        count > work.rows.length || used > work.names.length || length > work.segments.length -> false,
+        count > rows.length || used > names.length || length > segments.length -> false,
         count <= 1 -> true,
-        rows_strictly_sorted(@work.rows[..count], @work.names[..used], @work.segments[..length], 0) -> true,
+        rows_strictly_sorted(@rows[..count], @names[..used], @segments[..length], 0) -> true,
         _ -> {
-            heapify_rows_loop(@mutable work.rows[..count], @work.names[..used], @work.segments[..length], count, count / 2);
-            heapsort_rows_extract_loop(@mutable work.rows[..count], @work.names[..used], @work.segments[..length], count);
-            rows_strictly_sorted(@work.rows[..count], @work.names[..used], @work.segments[..length], 0)
+            heapify_rows_loop(@mutable rows[..count], @names[..used], @segments[..length], count, count / 2);
+            heapsort_rows_extract_loop(@mutable rows[..count], @names[..used], @segments[..length], count);
+            rows_strictly_sorted(@rows[..count], @names[..used], @segments[..length], 0)
         }
     }
 }
 
-machine insert_row_slot(
-    slots: @mutable [u16],
-    mask: u64,
-    slot_pos: u64,
-    entry: u16,
-    steps_left: u64
-)
-    requires slots.length > 0
-    requires mask == slots.length - 1
-    terminates by steps_left {
-    match steps_left == 0 {
-        true -> {},
-        false -> {
-            let position: u64 = slot_pos & mask;
-            match slots[position] == 0u16 {
-                true -> {
-                    slots[position] = entry;
-                },
-                false -> insert_row_slot(slots, mask, (position + 1) & mask, entry, steps_left - 1)
+// One index per batch. A row may reappear in later batches, but a
+// second occurrence in this batch invalidates the whole commitment.
+data PathSlot [copy] {
+    row_id: u64;
+    seen: bool8;
+}
+
+machine find_path(
+    work: @Workspace,
+    slots: @[PathSlot],
+    path: @[u8],
+    position: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0 || position >= slots.length -> slots.length,
+        slots[position].row_id == 0 -> position,
+        _ -> {
+            let row_id: u64 = slots[position].row_id;
+            let row_index: u64 = row_id -| 1u64;
+            let rows: @[|sp|::ConsumedSourceUnitRow] = |db|::as_slice::<|sp|::ConsumedSourceUnitRow>(@work.rows);
+            transition {
+                row_id == 0 || row_id > work.count || row_index >= rows.length -> slots.length,
+                _ -> {
+                    let row: |sp|::ConsumedSourceUnitRow = rows[row_index];
+                    let segments: @[|sp|::SegmentSpan] = |db|::as_slice::<|sp|::SegmentSpan>(@work.segments);
+                    let names: @[u8] = |db|::as_slice::<u8>(@work.names);
+                    let name: |views|::FieldSpan = authored_name(row, segments, work.used);
+                    transition {
+                        row.kind != |sp|::UNIT_KIND_PACKAGE_AUTHORED || name.offset > names.length || name.length > names.length - name.offset -> slots.length,
+                        equal(@names[name.offset..name.offset + name.length], path) -> position,
+                        _ -> find_path(work, slots, path, (position + 1) % slots.length, remaining - 1)
+                    }
+                }
             }
         }
     }
@@ -376,30 +409,29 @@ machine insert_row_slot(
 
 machine index_existing_authored_rows(
     work: @Workspace,
-    slots: @mutable [u16],
-    mask: u64,
+    slots: @mutable [PathSlot],
     index: u64
 ) -> bool8
-    requires work.count <= work.rows.length
-    requires work.count <= 1024
     requires index <= work.count
-    requires slots.length > 0
-    requires mask == slots.length - 1
     terminates by work.count - index {
-    match index == work.count {
-        true -> true,
-        false -> {
-            let row: |sp|::ConsumedSourceUnitRow = work.rows[index];
-            match row.kind != |sp|::UNIT_KIND_PACKAGE_AUTHORED {
-                true -> index_existing_authored_rows(work, slots, mask, index + 1),
-                false -> {
-                    let name: |views|::FieldSpan = authored_name(row, @work.segments[..], work.used);
-                    match name.offset > work.names.length || name.length > work.names.length - name.offset {
-                        true -> false,
-                        false -> {
-                            let handle: u64 = hash_path_bytes(@work.names[name.offset..name.offset + name.length]);
-                            insert_row_slot(slots, mask, handle & mask, (index + 1) as u16, slots.length);
-                            index_existing_authored_rows(work, slots, mask, index + 1)
+    let rows: @[|sp|::ConsumedSourceUnitRow] = |db|::as_slice::<|sp|::ConsumedSourceUnitRow>(@work.rows);
+    transition {
+        index == work.count -> true,
+        index >= rows.length || slots.length == 0 -> false,
+        rows[index].kind != |sp|::UNIT_KIND_PACKAGE_AUTHORED -> index_existing_authored_rows(work, slots, index + 1),
+        _ -> {
+            let name: |views|::FieldSpan = authored_name(rows[index], |db|::as_slice::<|sp|::SegmentSpan>(@work.segments), work.used);
+            let bytes: @[u8] = |db|::as_slice::<u8>(@work.names);
+            transition {
+                name.offset > bytes.length || name.length > bytes.length - name.offset -> false,
+                _ -> {
+                    let path: @[u8] = @bytes[name.offset..name.offset + name.length];
+                    let position: u64 = find_path(work, @slots[..], path, hash_path_bytes(path) % slots.length, slots.length);
+                    transition {
+                        position >= slots.length || slots[position].row_id != 0 -> false,
+                        _ -> {
+                            slots[position].row_id = index + 1;
+                            index_existing_authored_rows(work, slots, index + 1)
                         }
                     }
                 }
@@ -408,100 +440,55 @@ machine index_existing_authored_rows(
     }
 }
 
-machine find_authored_slot(
-    work: @Workspace,
-    slots: @[u16],
-    mask: u64,
-    path: @[u8],
-    slot_pos: u64,
-    steps_left: u64
-) -> u64
-    requires slots.length > 0
-    requires mask == slots.length - 1
-    terminates by steps_left {
-    match steps_left == 0 {
-        true -> work.count,
-        false -> {
-            let position: u64 = slot_pos & mask;
-            let entry: u16 = slots[position];
-            match entry == 0u16 {
-                true -> work.count,
-                false -> {
-                    let row_idx: u64 = (entry as u64) - 1;
-                    match row_idx < work.count && row_idx < work.rows.length {
-                        false -> work.count,
-                        true -> {
-                            let row: |sp|::ConsumedSourceUnitRow = work.rows[row_idx];
-                            let name: |views|::FieldSpan = authored_name(row, @work.segments[..], work.used);
-                            let name_matches: bool8 = row.kind == |sp|::UNIT_KIND_PACKAGE_AUTHORED && name.offset <= work.names.length && name.length <= work.names.length - name.offset
-                                && equal(@work.names[name.offset..name.offset + name.length], path);
-                            match name_matches {
-                                true -> row_idx,
-                                false -> find_authored_slot(work, slots, mask, path, (position + 1) & mask, steps_left - 1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine merge_authored_indexed(
+machine merge_authored(
     work: @mutable Workspace,
-    seen: @mutable [bool8],
-    slots: @mutable [u16],
-    mask: u64,
+    slots: @mutable [PathSlot],
     path: @[u8],
     text: @[u8],
     key: [u8; 32]
 ) -> bool8
-    requires slots.length > 0
-    requires mask == slots.length - 1 {
-    let handle: u64 = hash_path_bytes(path);
-    let found: u64 = find_authored_slot(work, @slots[..], mask, path, handle & mask, slots.length);
+    reaches |vm|::OsPageMemory
+    requires slots.length > 0 {
+    let position: u64 = find_path(work, @slots[..], path, hash_path_bytes(path) % slots.length, slots.length);
     transition {
-        found == work.count -> {
-            let slot: u64 = work.length;
-            let row_idx: u64 = work.count;
-            transition {
-                slot >= seen.length || row_idx >= 1024 || !append_mode(work, path, text, |sp|::UNIT_KIND_PACKAGE_AUTHORED, key, false) -> false,
-                _ -> {
-                    seen[slot] = true;
-                    insert_row_slot(slots, mask, handle & mask, (row_idx + 1) as u16, slots.length);
+        position >= slots.length || slots[position].seen -> false,
+        slots[position].row_id == 0 -> {
+            transition append(work, path, text, |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) {
+                false -> false,
+                true -> {
+                    slots[position] = PathSlot { row_id: work.count, seen: true };
                     true
                 }
             }
         },
-        found >= work.rows.length -> false,
         _ -> {
-            let row: |sp|::ConsumedSourceUnitRow = work.rows[found];
-            let slot: u64 = row.seg_start;
+            let row_id: u64 = slots[position].row_id;
+            let row_index: u64 = row_id -| 1u64;
+            let rows: @[|sp|::ConsumedSourceUnitRow] = |db|::as_slice::<|sp|::ConsumedSourceUnitRow>(@work.rows);
             transition {
-                slot >= seen.length || seen[slot] || row.byte_count != text.length || !equal(@row.package_digest[..], @key[..]) -> false,
+                row_id == 0 || row_index >= rows.length -> false,
                 _ -> {
+                    let row: |sp|::ConsumedSourceUnitRow = rows[row_index];
                     let actual: [u8; 32] = |sp|::source_content_digest(@mutable work.encoder, text);
-                    seen[slot] = true;
-                    equal(@row.content_digest[..], @actual[..])
+                    slots[position].seen = true;
+                    row.byte_count == text.length && equal(@row.package_digest[..], @key[..]) && equal(@row.content_digest[..], @actual[..])
                 }
             }
         }
     }
 }
 
-machine authored_page_indexed(
+machine authored_page(
     owner: |provenance|::PackageKeyIdentity,
     page: |custody|::SourceFile,
     pool: @[u8],
     work: @mutable Workspace,
-    seen: @mutable [bool8],
-    slots: @mutable [u16],
-    mask: u64,
+    slots: @mutable [PathSlot],
     index: u64,
     scope: u8
 ) -> bool8
-    requires slots.length > 0
-    requires mask == slots.length - 1 {
+    reaches |vm|::OsPageMemory
+    requires slots.length > 0 {
     let name: |custody|::TextSpan = page.path;
     let body: |custody|::TextSpan = page.source;
     let count: u64 = work.count;
@@ -518,7 +505,7 @@ machine authored_page_indexed(
             let text: @[u8] = @pool[body.start..body.start + body.len];
             transition {
                 !equal(@path[path.length - 4..], ".omg") || equal(path, "build.omg") || equal(path, "main.omg") -> false,
-                !merge_authored_indexed(work, seen, slots, mask, path, text, owner.digest) -> false,
+                !merge_authored(work, slots, path, text, owner.digest) -> false,
                 count == work.count -> true,
                 scope == |provenance|::DEP_SCOPE_BUILD -> {
                     work.build_files = work.build_files +| 1;
@@ -533,19 +520,17 @@ machine authored_page_indexed(
     }
 }
 
-machine product_pages_indexed(
+machine product_pages(
     owner: |provenance|::PackageKeyIdentity,
     files: @[|custody|::SourceFile],
     pool: @[u8],
     work: @mutable Workspace,
-    seen: @mutable [bool8],
-    slots: @mutable [u16],
-    mask: u64,
+    slots: @mutable [PathSlot],
     index: u64
 ) -> u64
+    reaches |vm|::OsPageMemory
     requires index <= files.length
     requires slots.length > 0
-    requires mask == slots.length - 1
     terminates by files.length - index {
     transition {
         index == files.length ->
@@ -560,30 +545,8 @@ machine product_pages_indexed(
                 false -> 0
             }
         },
-        !authored_page_indexed(owner, files[index], pool, work, seen, slots, mask, index, |provenance|::DEP_SCOPE_PRODUCT) -> 0,
-        _ -> product_pages_indexed(owner, files, pool, work, seen, slots, mask, index + 1)
-    }
-}
-
-machine absorb_wide(
-    owner: |provenance|::PackageKeyIdentity,
-    product: @[|custody|::SourceFile],
-    pool: @[u8],
-    work: @mutable Workspace,
-    seen: @mutable [bool8],
-    enter: u8
-) -> u64
-    requires work.count <= work.rows.length
-    requires work.count <= 1024 {
-    match enter == 0u8 {
-        false -> 0,
-        true -> {
-            mutable wide_slots: [u16; 4096];
-            match index_existing_authored_rows(work, @mutable wide_slots[..], 4095u64, 0) {
-                false -> 0,
-                true -> product_pages_indexed(owner, product, pool, work, seen, @mutable wide_slots[..], 4095u64, 0)
-            }
-        }
+        !authored_page(owner, files[index], pool, work, slots, index, |provenance|::DEP_SCOPE_PRODUCT) -> 0,
+        _ -> product_pages(owner, files, pool, work, slots, index + 1)
     }
 }
 
@@ -594,6 +557,7 @@ machine installed_pages(
     work: @mutable Workspace,
     slot: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires slot <= units.source_ids.length
     terminates by units.source_ids.length - slot {
     transition slot == units.source_ids.length {
@@ -619,7 +583,7 @@ machine installed_pages(
                         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
                         !|views|::view_bytes_equal(pool, |views|::FieldSpan { offset: name.start, length: name.len }, path) -> false,
                         !|views|::view_bytes_equal(pool, |views|::FieldSpan { offset: body.start, length: body.len }, bytes) -> false,
-                        !append_mode(work, path, bytes, kind, absent, false) -> false,
+                        !append(work, path, bytes, kind, absent) -> false,
                         _ -> installed_pages(files, pool, units, work, slot + 1)
                     }
                 }
@@ -647,26 +611,34 @@ public machine finish(
         work.toolchain_files < |prelude|::PRELUDE_UNIT_COUNT || count != 2 +| work.toolchain_files +| work.build_files +| work.product_files -> Seed::Invalid,
         !finalize_sorted_rows(work) || !pinned(snapshot, members, work, 0) -> Seed::Invalid,
         _ -> {
-            // The pinned name was copied first. Only its offset changes.
-            mutable entry: |entries|::PackageBuildEntryRow = original;
-            entry.name_start = 0u32;
-            let rows: [|entries|::PackageBuildEntryRow; 1] = [entry];
-            let packages: [|consumption|::PackageEntryDigestRow; 1] = [|consumption|::PackageEntryDigestRow { package_digest: key, build_entries: |entries|::EntryRange { start: 0, count: 1 } }];
-            mutable edges: [|consumption|::DependencyEdgeRow; 1];
-            let result: |consumption|::ConsumptionCommitmentResult = |consumption|::derive_source_consumption_commitment(
-                @mutable work.encoder,
-                key,
-                |consumption|::CONSUMPTION_ROLE_PACKAGE,
-                @packages[..],
-                @rows[..],
-                @edges[..0],
-                @work.rows[..count],
-                @work.names[..used],
-                @work.segments[..length]
-            );
-            transition result.status == |consumption|::CONSUMPTION_OK {
-                true -> Seed::Captured { key: key, digest: result.digest, count: count },
-                false -> Seed::Invalid
+            let sources: @[|sp|::ConsumedSourceUnitRow] = |db|::as_slice::<|sp|::ConsumedSourceUnitRow>(@work.rows);
+            let names: @[u8] = |db|::as_slice::<u8>(@work.names);
+            let segments: @[|sp|::SegmentSpan] = |db|::as_slice::<|sp|::SegmentSpan>(@work.segments);
+            transition count <= sources.length && used <= names.length && length <= segments.length {
+                false -> Seed::Invalid,
+                true -> {
+                    // The pinned name was copied first. Only its offset changes.
+                    mutable entry: |entries|::PackageBuildEntryRow = original;
+                    entry.name_start = 0u32;
+                    let rows: [|entries|::PackageBuildEntryRow; 1] = [entry];
+                    let packages: [|consumption|::PackageEntryDigestRow; 1] = [|consumption|::PackageEntryDigestRow { package_digest: key, build_entries: |entries|::EntryRange { start: 0, count: 1 } }];
+                    mutable edges: [|consumption|::DependencyEdgeRow; 1];
+                    let result: |consumption|::ConsumptionCommitmentResult = |consumption|::derive_source_consumption_commitment(
+                        @mutable work.encoder,
+                        key,
+                        |consumption|::CONSUMPTION_ROLE_PACKAGE,
+                        @packages[..],
+                        @rows[..],
+                        @edges[..0],
+                        @sources[..count],
+                        @names[..used],
+                        @segments[..length]
+                    );
+                    transition result.status == |consumption|::CONSUMPTION_OK {
+                        true -> Seed::Captured { key: key, digest: result.digest, count: count },
+                        false -> Seed::Invalid
+                    }
+                }
             }
         }
     }
@@ -684,8 +656,19 @@ public machine capture(
     units: @|prelude|::PreludeSources,
     selection: @|sources|::SourceSelection,
     work: @mutable Workspace
+) -> Seed
+    reaches |vm|::OsPageMemory {
+    let started: Start = begin(snapshot, members, key, evidence, files, pool, units, selection, work);
+    complete(started, snapshot, members, work)
+}
+
+public machine complete(
+    started: Start,
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    work: @mutable Workspace
 ) -> Seed {
-    match begin(snapshot, members, key, evidence, files, pool, units, selection, work) {
+    transition started {
         Start::Open -> finish(snapshot, members, work),
         Start::Pending -> Seed::Pending,
         Start::Invalid -> Seed::Invalid
@@ -707,7 +690,8 @@ public machine capture_product(
     product: @[|custody|::SourceFile],
     product_pool: @[u8],
     work: @mutable Workspace
-) -> Seed {
+) -> Seed
+    reaches |vm|::OsPageMemory {
     transition begin(snapshot, members, key, evidence, files, pool, units, selection, work) {
         Start::Open -> {
             transition absorb(product, product_pool, work) {
@@ -731,7 +715,8 @@ public machine begin(
     units: @|prelude|::PreludeSources,
     selection: @|sources|::SourceSelection,
     work: @mutable Workspace
-) -> Start {
+) -> Start
+    reaches |vm|::OsPageMemory {
     work.active = false;
     work.build_files = 0;
     work.product_files = 0;
@@ -764,7 +749,7 @@ public machine begin(
                 files[0].source.start != 0 || size < entry.span_end as u64 -> Start::Invalid,
                 size > pool.length -> Start::Invalid,
                 !matches_entry(entry, @pool[..size]) -> Start::Invalid,
-                !append_mode(work, @snapshot[start..start + length], @pool[..size], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key, false) -> Start::Invalid,
+                !append(work, @snapshot[start..start + length], @pool[..size], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) -> Start::Invalid,
                 _ -> {
                     transition |member|::file(snapshot, members, "main.omg") {
                         |member|::FileLookup::Missing -> Start::Pending,
@@ -773,20 +758,11 @@ public machine begin(
                             transition {
                                 file.directory || file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length ->
                                     Start::Invalid,
-                                !append_mode(work, @snapshot[file.start..file.end], @snapshot[file.body..file.limit], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key, false) ->
+                                !append(work, @snapshot[file.start..file.end], @snapshot[file.body..file.limit], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) ->
                                     Start::Invalid,
                                 _ -> {
                                     work.toolchain_files = |prelude|::PRELUDE_UNIT_COUNT;
-                                    mutable seen: [bool8; SEGMENTS];
-                                    transition build_suffix(
-                                            files,
-                                            pool,
-                                            selection,
-                                            work,
-                                            @mutable seen[..],
-                                            |prelude|::LOCAL_BASE,
-                                            |prelude|::PRELUDE_UNIT_COUNT
-                                        ) && installed_pages(files, pool, units, work, 0) && finalize_sorted_rows(work) {
+                                    transition build_pages(files, pool, selection, work) && installed_pages(files, pool, units, work, 0) && finalize_sorted_rows(work) {
                                         false -> Start::Invalid,
                                         true -> {
                                             work.entry = entry;
@@ -804,121 +780,58 @@ public machine begin(
     }
 }
 
-// Absorb only the live, resolved and typed prefix. A rejected batch
-// invalidates the whole union, including any pages accepted before it.
+machine build_pages(
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    selection: @|sources|::SourceSelection,
+    work: @mutable Workspace
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let maximum: u64 = work.count +| files.length;
+    transition |db|::allocate_zeroed::<PathSlot>(maximum +| maximum) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable index: |db|::DynamicBuffer<PathSlot> = move buffer;
+            let slots: @mutable [PathSlot] = |db|::as_mut_slice::<PathSlot>(@mutable index);
+            let valid: bool8 = slots.length > 0 && build_suffix(files, pool, selection, work, slots, |prelude|::LOCAL_BASE, |prelude|::PRELUDE_UNIT_COUNT);
+            |db|::release::<PathSlot>(move index);
+            valid
+        }
+    }
+}
+
 public machine absorb(
     product: @[|custody|::SourceFile],
     pool: @[u8],
     work: @mutable Workspace
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let owner: |provenance|::PackageKeyIdentity = work.owner;
     let active: bool8 = work.active;
     work.active = false;
-    mutable seen: [bool8; SEGMENTS];
+    let maximum: u64 = work.count +| product.length;
     transition {
         !active || product.length == 0 || product.length > |sources|::SRC_MAX_FILES -> false,
         work.count > work.rows.length || work.used > work.names.length || work.length > work.segments.length -> false,
-        work.count <= 1024 && product.length > 8 && (work.count +| product.length) <= 256 -> {
-            mutable small_slots: [u16; 512];
-            match index_existing_authored_rows(work, @mutable small_slots[..], 511u64, 0) && product_pages_indexed(
-                    owner,
-                    product,
-                    pool,
-                    work,
-                    @mutable seen[..],
-                    @mutable small_slots[..],
-                    511u64,
-                    0
-                ) != 0 {
-                false -> false,
-                true -> {
-                    work.active = true;
-                    true
+        _ ->
+            match |db|::allocate_zeroed::<PathSlot>(maximum +| maximum) {
+                |db|::CreateOutcome::Failed -> false,
+                |db|::CreateOutcome::Ok { buffer } -> {
+                    mutable index: |db|::DynamicBuffer<PathSlot> = move buffer;
+                    let slots: @mutable [PathSlot] = |db|::as_mut_slice::<PathSlot>(@mutable index);
+                    let valid: bool8 = slots.length > 0 && index_existing_authored_rows(work, slots, 0u64) && product_pages(
+                        owner,
+                        product,
+                        pool,
+                        work,
+                        slots,
+                        0u64
+                    ) != 0;
+                    |db|::release::<PathSlot>(move index);
+                    work.active = valid;
+                    valid
                 }
             }
-        },
-        work.count <= 1024 && product.length > 8 && (work.count +| product.length) <= 1024 ->
-            match absorb_wide(owner, product, pool, work, @mutable seen[..], 0u8) != 0 {
-                false -> false,
-                true -> {
-                    work.active = true;
-                    true
-                }
-            },
-        product_pages(owner, product, pool, work, @mutable seen[..], 0) == 0 -> false,
-        _ -> {
-            work.active = true;
-            true
-        }
-    }
-}
-
-// assemble_package places the entry first, followed by its local imports
-// and finally an installed suffix. Zero cannot be a successful user count.
-machine product_pages(
-    owner: |provenance|::PackageKeyIdentity,
-    files: @[|custody|::SourceFile],
-    pool: @[u8],
-    work: @mutable Workspace,
-    seen: @mutable [bool8],
-    index: u64
-) -> u64
-    requires index <= files.length
-    terminates by files.length - index {
-    transition {
-        index == files.length -> index,
-        files[index].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN -> {
-            mutable slots: [bool8; |imports|::FILE_COUNT];
-            match index != 0 && product_core(files, pool, @mutable slots[..], work, index) {
-                true -> index,
-                false -> 0
-            }
-        },
-        !authored_page(owner, files[index], pool, work, seen, index, |provenance|::DEP_SCOPE_PRODUCT) -> 0,
-        _ -> product_pages(owner, files, pool, work, seen, index + 1)
-    }
-}
-
-// A local Build import is read before its bundled package key is attached.
-// Product pages already carry the checked owner. Both contribute the same
-// package-relative path and content, authenticated against the snapshot at finish.
-machine authored_page(
-    owner: |provenance|::PackageKeyIdentity,
-    page: |custody|::SourceFile,
-    pool: @[u8],
-    work: @mutable Workspace,
-    seen: @mutable [bool8],
-    index: u64,
-    scope: u8
-) -> bool8 {
-    let name: |custody|::TextSpan = page.path;
-    let body: |custody|::TextSpan = page.source;
-    let count: u64 = work.count;
-    transition {
-        page.source_id.index != index || page.origin != |custody|::SOURCE_ORIGIN_USER -> false,
-        page.dependency_scope != scope || page.resolution_stratum != |custody|::STRATUM_BASE || page.package_root.len != 0 -> false,
-        !|provenance|::package_key_is_valid(owner) -> false,
-        page.has_package_identity && !|provenance|::package_key_eq(page.package_identity, owner) -> false,
-        !page.has_package_identity && (scope != |provenance|::DEP_SCOPE_BUILD || |provenance|::package_key_is_valid(page.package_identity)) -> false,
-        name.len <= 4 || name.start > pool.length || name.len > pool.length - name.start -> false,
-        body.len == 0 || body.start > pool.length || body.len > pool.length - body.start -> false,
-        _ -> {
-            let path: @[u8] = @pool[name.start..name.start + name.len];
-            let text: @[u8] = @pool[body.start..body.start + body.len];
-            transition {
-                !equal(@path[path.length - 4..], ".omg") || equal(path, "build.omg") || equal(path, "main.omg") -> false,
-                !merge_authored(work, seen, path, text, owner.digest, 0) -> false,
-                count == work.count -> true,
-                scope == |provenance|::DEP_SCOPE_BUILD -> {
-                    work.build_files = work.build_files +| 1;
-                    true
-                },
-                _ -> {
-                    work.product_files = work.product_files +| 1;
-                    true
-                }
-            }
-        }
     }
 }
 
@@ -957,70 +870,31 @@ machine authored_name(
     }
 }
 
-// A repeated path must be from another batch and agree in every byte
-// commitment. Look up the coordinate before charging any new storage.
-machine merge_authored(
-    work: @mutable Workspace,
-    seen: @mutable [bool8],
-    path: @[u8],
-    text: @[u8],
-    key: [u8; 32],
-    index: u64
-) -> bool8
-    requires index <= CAPACITY
-    terminates by CAPACITY - index {
-    transition {
-        index == work.count -> {
-            let slot: u64 = work.length;
-            transition {
-                slot >= seen.length || !append_mode(work, path, text, |sp|::UNIT_KIND_PACKAGE_AUTHORED, key, false) -> false,
-                _ -> {
-                    seen[slot] = true;
-                    true
-                }
-            }
-        },
-        index >= work.rows.length -> false,
-        _ -> {
-            let row: |sp|::ConsumedSourceUnitRow = work.rows[index];
-            let name: |views|::FieldSpan = authored_name(row, @work.segments[..], work.used);
-            let slot: u64 = row.seg_start;
-            transition {
-                row.kind != |sp|::UNIT_KIND_PACKAGE_AUTHORED || !|views|::view_bytes_equal(@work.names[..], name, path) ->
-                    merge_authored(work, seen, path, text, key, index + 1),
-                slot >= seen.length || seen[slot] || row.byte_count != text.length || !equal(@row.package_digest[..], @key[..]) -> false,
-                _ -> {
-                    let actual: [u8; 32] = |sp|::source_content_digest(@mutable work.encoder, text);
-                    seen[slot] = true;
-                    equal(@row.content_digest[..], @actual[..])
-                }
-            }
-        }
-    }
-}
-
 machine pinned(
     snapshot: @[u8],
     members: @[|member|::Entry],
     work: @mutable Workspace,
     index: u64
 ) -> bool8
-    requires index <= CAPACITY
-    terminates by CAPACITY - index {
+    requires index <= work.count
+    terminates by work.count - index {
+    let rows: @[|sp|::ConsumedSourceUnitRow] = |db|::as_slice::<|sp|::ConsumedSourceUnitRow>(@work.rows);
+    let names: @[u8] = |db|::as_slice::<u8>(@work.names);
+    let segments: @[|sp|::SegmentSpan] = |db|::as_slice::<|sp|::SegmentSpan>(@work.segments);
     transition {
         index == work.count -> true,
-        index >= work.rows.length -> false,
+        index >= rows.length -> false,
         _ -> {
-            let row: |sp|::ConsumedSourceUnitRow = work.rows[index];
-            let name: |views|::FieldSpan = authored_name(row, @work.segments[..], work.used);
+            let row: |sp|::ConsumedSourceUnitRow = rows[index];
+            let name: |views|::FieldSpan = authored_name(row, @segments[..], work.used);
             let start: u64 = name.offset;
             let length: u64 = name.length;
             transition {
                 row.kind != |sp|::UNIT_KIND_PACKAGE_AUTHORED -> pinned(snapshot, members, work, index + 1),
-                length == 0 || start > work.names.length || length > work.names.length - start -> false,
+                length == 0 || start > names.length || length > names.length - start -> false,
                 !equal(@row.package_digest[..], @work.owner.digest[..]) -> false,
                 _ -> {
-                    transition |member|::file(snapshot, members, @work.names[start..start + length]) {
+                    transition |member|::file(snapshot, members, @names[start..start + length]) {
                         |member|::FileLookup::Found { file } -> {
                             transition {
                                 file.directory || file.body > file.limit || file.limit > snapshot.length || file.limit - file.body != row.byte_count -> false,
@@ -1048,10 +922,12 @@ machine build_suffix(
     pool: @[u8],
     selection: @|sources|::SourceSelection,
     work: @mutable Workspace,
-    seen: @mutable [bool8],
+    slots: @mutable [PathSlot],
     index: u64,
     minimum: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
+    requires slots.length > 0
     requires index <= |sources|::SRC_MAX_FILES
     terminates by |sources|::SRC_MAX_FILES - index {
     transition {
@@ -1060,15 +936,16 @@ machine build_suffix(
         files[index].origin == |custody|::SOURCE_ORIGIN_USER -> {
             let owner: |provenance|::PackageKeyIdentity = work.owner;
             transition {
-                minimum != |prelude|::PRELUDE_UNIT_COUNT || !authored_page(owner, files[index], pool, work, seen, index, |provenance|::DEP_SCOPE_BUILD) -> false,
-                _ -> build_suffix(files, pool, selection, work, seen, index + 1, minimum)
+                minimum != |prelude|::PRELUDE_UNIT_COUNT || !authored_page(owner, files[index], pool, work, slots, index, |provenance|::DEP_SCOPE_BUILD) ->
+                    false,
+                _ -> build_suffix(files, pool, selection, work, slots, index + 1, minimum)
             }
         },
         _ -> {
             let slot: u64 = checked_core(files[index], pool, index, |provenance|::DEP_SCOPE_BUILD);
             transition {
                 slot < minimum || slot >= |imports|::FILE_COUNT || !retain_core(slot, work) -> false,
-                _ -> build_suffix(files, pool, selection, work, seen, index + 1, slot + 1)
+                _ -> build_suffix(files, pool, selection, work, slots, index + 1, slot + 1)
             }
         }
     }
@@ -1110,6 +987,7 @@ machine product_core(
     work: @mutable Workspace,
     index: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires index <= files.length
     terminates by files.length - index {
     transition index == files.length {
@@ -1130,12 +1008,13 @@ machine product_core(
 machine retain_core(
     slot: u64,
     work: @mutable Workspace
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     mutable absent: [u8; 32];
     transition {
         slot >= work.additional.length -> false,
         slot < |prelude|::PRELUDE_UNIT_COUNT || work.additional[slot] -> true,
-        !append_mode(work, |imports|::unit_path(slot), |imports|::unit_source(slot), |sp|::UNIT_KIND_TOOLCHAIN_OWNED, absent, false) -> false,
+        !append(work, |imports|::unit_path(slot), |imports|::unit_source(slot), |sp|::UNIT_KIND_TOOLCHAIN_OWNED, absent) -> false,
         _ -> {
             work.additional[slot] = true;
             work.toolchain_files = work.toolchain_files +| 1;

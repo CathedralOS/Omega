@@ -34,10 +34,6 @@ public data Site [copy] {
     source: Source;
 }
 
-public const MAX_DELEGATED_PROGRAMS: u64 = 128u64;
-public const MAX_DELEGATED_REMAPS: u64 = 128u64;
-public const MAX_PARENT_PROGRAM_GRANTS: u64 = 128u64;
-
 const ARTIFACT_MARKER_TOP: u64 = 18446744073709551614u64;
 const RECEIPT_MARKER_TOP: u64 = 18446744073709551613u64;
 
@@ -447,16 +443,16 @@ machine retain_reach(
             row.program_start = prog_start;
             row.remap_start = remap_start;
             transition {
-                prog_start > MAX_DELEGATED_PROGRAMS || remap_start > MAX_DELEGATED_REMAPS -> false,
-                host.parent_grant_count > MAX_PARENT_PROGRAM_GRANTS -> false,
+                prog_start > |dep_buffers|::programs_slice(@$dep_bufs).length || remap_start > |dep_buffers|::remaps_slice(@$dep_bufs).length -> false,
+                host.parent_grant_count > |dep_buffers|::parent_grants_slice(@$dep_bufs).length -> false,
                 marker == 0 -> empty_record(vm, value, |tags|::ACCESS_OWNED),
                 !host.roots.active || host.roots.owner.invocation != host.registrations.owner.activation_id -> false,
                 host.roots.original.root != vm.waiting.call.receiver_root || host.roots.original.record_type != host.receiver_type -> false,
                 !|closed|::digest32_eq(@host.roots.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
                 parents > host.roots.catalog.parents.length || host.roots.catalog.count > host.roots.catalog.services.length -> false,
                 host.roots.option_count > host.roots.options.length || used > host.roots.service_paths.length -> false,
-                !|dep_buffers|::ensure_programs_len(dep_bufs, MAX_DELEGATED_PROGRAMS) -> false,
-                !|dep_buffers|::ensure_remaps_len(dep_bufs, MAX_DELEGATED_REMAPS) -> false,
+                !|dep_buffers|::ensure_programs_len(dep_bufs, prog_start +| host.roots.option_count) -> false,
+                !|dep_buffers|::ensure_remaps_len(dep_bufs, remap_start +| host.roots.option_count) -> false,
                 !|db|::ensure_len_zeroed_in_place::<u32>(@mutable host_bufs.service_ids, svc_needed) -> false,
                 !|db|::ensure_len_zeroed_in_place::<|paths|::PathSpan>(@mutable host_bufs.deferred, def_needed) -> false,
                 _ -> {
@@ -465,20 +461,13 @@ machine retain_reach(
                     transition start > svc_mut.length || deferred > def_mut.length {
                         true -> false,
                         false -> {
-                            mutable visited: [u8; 128];
-                            mutable work: [u64; 128];
-                            let resolved: |sets|::ResolvedOptionsSummary = |dep_buffers|::resolve_registration_options_into(
+                            let resolved: |sets|::ResolvedOptionsSummary = resolve_options(
+                                host,
                                 dep_bufs,
-                                @host.roots.service_paths[..used],
-                                @host.roots.catalog.services[..],
-                                host.roots.catalog.count,
-                                @host.roots.catalog.parents[..parents],
-                                @host.roots.options[..],
-                                host.roots.option_count,
+                                used,
+                                parents,
                                 marker,
                                 value.type_id,
-                                @mutable visited[..],
-                                @mutable work[..],
                                 @mutable svc_mut[start..],
                                 @mutable def_mut[deferred..],
                                 prog_start,
@@ -510,6 +499,59 @@ machine retain_reach(
         }
     }
 
+    machine resolve_options(
+        host: @Host,
+        dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+        used: u64,
+        parents: u64,
+        marker: u64,
+        marker_type: u64,
+        services: @mutable [u32],
+        deferred: @mutable [|paths|::PathSpan],
+        program_start: u64,
+        remap_start: u64
+    ) -> |sets|::ResolvedOptionsSummary
+        requires used <= host.roots.service_paths.length && parents <= host.roots.catalog.parents.length
+        reaches |os_vm|::OsPageMemory {
+        let failed: |sets|::ResolvedOptionsSummary = |sets|::ResolvedOptionsSummary { status: |sets|::OPT_ERR_CAPACITY, .. };
+        let count: u64 = host.roots.catalog.count;
+        transition |db|::allocate_zeroed::<u8>(count) {
+            |db|::CreateOutcome::Failed -> failed,
+            |db|::CreateOutcome::Ok { buffer as owned_visited } -> {
+                mutable visited: |db|::DynamicBuffer<u8> = move owned_visited;
+                transition |db|::allocate_zeroed::<u64>(count) {
+                    |db|::CreateOutcome::Failed -> {
+                        |db|::release::<u8>(move visited);
+                        failed
+                    },
+                    |db|::CreateOutcome::Ok { buffer as owned_work } -> {
+                        mutable work: |db|::DynamicBuffer<u64> = move owned_work;
+                        let resolved: |sets|::ResolvedOptionsSummary = |dep_buffers|::resolve_registration_options_into(
+                            dep_bufs,
+                            @host.roots.service_paths[..used],
+                            @host.roots.catalog.services[..],
+                            count,
+                            @host.roots.catalog.parents[..parents],
+                            @host.roots.options[..],
+                            host.roots.option_count,
+                            marker,
+                            marker_type,
+                            |db|::as_mut_slice::<u8>(@mutable visited),
+                            |db|::as_mut_slice::<u64>(@mutable work),
+                            services,
+                            deferred,
+                            program_start,
+                            remap_start
+                        );
+                        |db|::release::<u64>(move work);
+                        |db|::release::<u8>(move visited);
+                        resolved
+                    }
+                }
+            }
+        }
+    }
+
     machine validate_request_programs(
         host: @mutable Host,
         dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
@@ -525,7 +567,7 @@ machine retain_reach(
             false -> {
                 transition !host.allow_program_launch || used > host.roots.service_paths.length || !|dep_buffers|::ensure_remapped_grants_len(
                         dep_bufs,
-                        prog_count
+                        prog_start +| prog_count
                     ) {
                     true -> false,
                     false ->

@@ -46,7 +46,7 @@ machine allocate_observation_buffers(
 ) -> ObservationBuffersOutcome
     reaches |vm|::OsPageMemory {
     let inventory_count: u64 = member_count +| 1u64;
-    transition member_count > |bundle|::MAX_MEMBERS || inventory_count <= member_count {
+    transition inventory_count <= member_count {
         true -> ObservationBuffersOutcome::Failed,
         false ->
             match |db|::allocate::<|capture|::CapturedMetadataRow>(member_count) {
@@ -132,8 +132,7 @@ public machine compute(
         !|targets|::profile_is_valid(profile) -> Result::Unsupported,
         !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: row.package_key }) -> Result::Invalid,
         row.count == 0 || row.count != members.length || row.byte_count == 0 || row.byte_count > snapshot.length -> Result::Invalid,
-        members.length > |bundle|::MAX_MEMBERS -> Result::Unsupported,
-        row.first > |bundle|::MAX_MEMBERS - members.length -> Result::Invalid,
+        row.first > 18446744073709551615u64 - members.length -> Result::Invalid,
         row.entry in |member|::EntryPath::Missing -> Result::Invalid,
         !(row.entry in |member|::EntryPath::Build) -> Result::Unsupported,
         _ -> {

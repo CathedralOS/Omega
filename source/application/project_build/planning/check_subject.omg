@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use project_build/planning/hosted_imports.omg;
 // StageRoots::prepare can select main.omg as Product source alongside a
 // different Build entry. Keep its bytes stable across target checks, separate
@@ -13,8 +14,6 @@ use {omega_source}/source.omg as src;
 use {backend_target}/target_profile.omg as targets;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
-public const SUBJECT_BYTES_CAPACITY: u64 = 1048576u64;
 
 public data Subject {
     path: [u8; 12288];
@@ -55,7 +54,7 @@ public machine retain(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     subject: @mutable Subject,
-    subject_bytes: @mutable [u8]
+    subject_bytes: @mutable |db|::DynamicBuffer<u8>
 )
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?

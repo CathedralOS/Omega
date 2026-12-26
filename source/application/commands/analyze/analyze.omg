@@ -84,7 +84,6 @@ use commands/analyze/render.omg;
 use commands/analyze/timings.omg;
 use {system}/time/time_host.omg;
 use {omega_source}/source.omg as src;
-use project_build/inputs/slab_views.omg;
 
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 127;
@@ -6609,7 +6608,7 @@ machine compile_and_analyze_source(
                     }
                 },
                 _ -> {
-                    transition |page_slabs|::allocate(|slab_views|::DEFAULT_PAGE_CAPACITY) {
+                    transition |page_slabs|::allocate_root() {
                         |page_slabs|::Allocation::Failed -> 1i32,
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
@@ -6699,7 +6698,7 @@ machine analyze_build_with_slabs(
         ) {
         false -> 1i32,
         true -> {
-            transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
+            transition allocate_bytes_buffer(0u64) {
                 |db|::CreateOutcome::Failed -> 1i32,
                 |db|::CreateOutcome::Ok { buffer } -> {
                     mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
@@ -6719,7 +6718,7 @@ machine analyze_build_with_slabs(
                         artifact_bytes,
                         frontend_workspace,
                         slabs,
-                        |db|::as_mut_slice::<u8>(@mutable library_bytes)
+                        @mutable library_bytes
                     );
                     |db|::release::<u8>(move library_bytes);
                     code
@@ -6745,7 +6744,7 @@ machine analyze_build_with_library_bytes(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
-    library_bytes: @mutable [u8]
+    library_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> i32
     reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?

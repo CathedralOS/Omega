@@ -355,7 +355,7 @@ machine verify_captured(
     windows: bool8,
     expected: @[u8],
     allowed_top_names: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
@@ -379,7 +379,7 @@ machine verify_captured(
                     let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@audit_buffers.records);
                     transition {
                         used > payload.length || count > records_view.length -> |snapshot|::Snapshot::Unavailable,
-                        !has_core(@payload[..used], @records_view[..count], 0) -> |snapshot|::Snapshot::MissingCore,
+                        !has_core(@|db|::as_slice::<u8>(@$payload)[..used], @records_view[..count], 0) -> |snapshot|::Snapshot::MissingCore,
                         expected.length != 0 && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
                             |snapshot|::Snapshot::InvalidDigest,
                         _ -> |snapshot|::Snapshot::Verified { count: count, used: used, identity: identity }
@@ -395,7 +395,7 @@ machine verify_captured(
 // uses an empty slice. Never retry another root after a validation failure.
 public machine capture_linux(
     expected: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
@@ -430,7 +430,7 @@ machine capture_environment(
     windows: bool8,
     expected: @[u8],
     allowed_top_names: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
@@ -475,7 +475,7 @@ machine capture_environment(
 
 public machine capture_windows(
     expected: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
@@ -487,7 +487,7 @@ public machine capture_windows(
 
 public machine capture_darwin(
     expected: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
@@ -500,7 +500,7 @@ public machine capture_darwin(
 public machine capture_host_filtered(
     profile: u8,
     allowed_top_names: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
@@ -535,7 +535,7 @@ public machine capture_host_filtered(
 public machine capture_host(
     profile: u8,
     expected: @[u8],
-    payload: @mutable [u8],
+    payload: @mutable |db|::DynamicBuffer<u8>,
     scratch: @mutable |capture|::PackageAuditScratch,
     audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot

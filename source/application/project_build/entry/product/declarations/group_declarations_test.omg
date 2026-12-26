@@ -246,7 +246,8 @@ machine verify(
             _ -> false
         }
     );
-    check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
+    check(owner > 0u32);
+    check((owner as u64) <= |symbols|::MAX_SYMBOLS);
     let outer: u64 = (owner - 1) as u64;
     |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, true);
     check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
@@ -295,7 +296,8 @@ machine verify(
     page.names[0].source_gen = 7;
     check(select(session, group_names, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
     page.names[0].source_gen = 8;
-    check(fixture > 0 && (fixture as u64) <= page.typed.sym_types.length);
+    check(fixture > 0u32);
+    check((fixture as u64) <= page.typed.sym_types.length);
     |typing|::sym_types_set(@mutable page.typed, (fixture - 1) as u64, |typing|::TYPE_U64);
     check(select(session, group_names, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
     page_release(move page);

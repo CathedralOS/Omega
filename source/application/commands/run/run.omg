@@ -1,3 +1,5 @@
+use {build_entry}/activation/decode_storage.omg as decode;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use project_build/inputs/hosted_sources.omg;
 use project_build/testing/test_selection.omg as filters;
 use arguments/invocation.omg;
@@ -56,7 +58,6 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use read_file.omg as input;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use project_build/inputs/slab_views.omg;
 
 public const DEFAULT_PSI_WORK_BUDGET: u64 = |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE;
 const RUN_ARTIFACT_INITIAL_BYTES: u64 = 8388608u64;
@@ -282,34 +283,38 @@ machine execute_saved_checked(
     target_arg_index: u64,
     options: |invocation|::RunOptions,
     scratch: @mutable RunScratch,
-    dec_scratch: @mutable [u8]
+    dec_scratch: @mutable |decode|::Storage
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates? {
-    transition |storage|::create_catalog_buffers() {
-        |storage|::CatalogBuffersOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
-            |run_policy|::RUN_FAILURE_EXIT
-        },
-        |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
-            mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
-            let status: i32 = blocks? execute_saved_with_catalog(
-                path,
-                artifact_bytes,
-                artifact_capacity,
-                limits,
-                has_trusted_artifact,
-                trusted_arg_index,
-                target_arg_index,
-                options,
-                scratch,
-                dec_scratch,
-                @mutable catalog_bufs
-            );
-            |storage|::release_catalog_buffers(move catalog_bufs);
-            status
-        }
+    transition !|decode|::prepare_with_limits(dec_scratch, artifact_bytes, limits) {
+        true -> guest_failure("virtual memory allocation failed"),
+        false ->
+            match |storage|::create_catalog_buffers() {
+                |storage|::CatalogBuffersOutcome::Failed -> {
+                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                    |run_policy|::RUN_FAILURE_EXIT
+                },
+                |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
+                    mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+                    let status: i32 = blocks? execute_saved_with_catalog(
+                        path,
+                        artifact_bytes,
+                        artifact_capacity,
+                        limits,
+                        has_trusted_artifact,
+                        trusted_arg_index,
+                        target_arg_index,
+                        options,
+                        scratch,
+                        dec_scratch,
+                        @mutable catalog_bufs
+                    );
+                    |storage|::release_catalog_buffers(move catalog_bufs);
+                    status
+                }
+            }
     }
 }
 
@@ -323,7 +328,7 @@ machine execute_saved_with_catalog(
     target_arg_index: u64,
     options: |invocation|::RunOptions,
     scratch: @mutable RunScratch,
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
@@ -333,8 +338,8 @@ machine execute_saved_with_catalog(
     match |engine|::read_catalog_for_execution(
             artifact_bytes,
             limits,
-            @mutable scratch.runtime.identities[..],
-            dec_scratch,
+            |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+            |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
             @mutable scratch.runtime.metadata,
             @mutable scratch.runtime.tables,
             catalog_bufs
@@ -395,7 +400,7 @@ machine execute_saved_with_catalog(
                                             limits,
                                             target,
                                             contained_run,
-                                            @mutable scratch.runtime.identities[..],
+                                            |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
                                             @mutable scratch.verify_scratch
                                         ) {
                                         |executable|::SavedExecutionCheck::MissingTargetEntry -> execution_result(|engine|::RunEvent::NoTargetEntry, target),
@@ -437,7 +442,7 @@ machine run_in_scratch(
     trusted_arg_index: u64,
     options: |invocation|::RunOptions,
     scratch: @mutable RunScratch,
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
@@ -504,7 +509,7 @@ machine run_in_scratch_slots(
     trusted_arg_index: u64,
     options: |invocation|::RunOptions,
     slots: @mutable [RunScratch],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
@@ -549,14 +554,14 @@ machine run_artifact_with_buffer(
         },
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            transition allocate_bytes_buffer(|slab_views|::DEC_SCRATCH_BYTES) {
-                |db|::CreateOutcome::Failed -> {
+            transition |decode|::allocate() {
+                |decode|::Allocation::Failed -> {
                     |db|::release::<u8>(move active);
                     |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
                     |run_policy|::RUN_FAILURE_EXIT
                 },
-                |db|::CreateOutcome::Ok { buffer as dec_buffer } -> {
-                    mutable dec_active: |db|::DynamicBuffer<u8> = move dec_buffer;
+                |decode|::Allocation::Ready { storage as dec_buffer } -> {
+                    mutable dec_active: |decode|::Storage = move dec_buffer;
                     let code: i32 = blocks? run_in_scratch_slots(
                         path,
                         has_max_bytes,
@@ -565,10 +570,10 @@ machine run_artifact_with_buffer(
                         trusted_arg_index,
                         options,
                         slots,
-                        |db|::as_mut_slice::<u8>(@mutable dec_active),
+                        @mutable dec_active,
                         |db|::as_mut_slice::<u8>(@mutable active)
                     );
-                    |db|::release::<u8>(move dec_active);
+                    |decode|::release(move dec_active);
                     |db|::release::<u8>(move active);
                     code
                 }
@@ -830,7 +835,7 @@ machine compile_and_run(
                 slot.exists && (slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0) ->
                     execution_result(|engine|::RunEvent::NoTargetEntry, target),
                 _ -> {
-                    transition |page_slabs|::allocate(|slab_views|::DEFAULT_PAGE_CAPACITY) {
+                    transition |page_slabs|::allocate_root() {
                         |page_slabs|::Allocation::Failed -> source_failure("virtual memory allocation failed"),
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
@@ -851,7 +856,7 @@ machine compile_and_run(
                                 target,
                                 budget,
                                 scratch,
-                                |page_slabs|::borrow_bytes(@mutable owned_pages.dec_scratch),
+                                @mutable owned_pages.dec_scratch,
                                 frontend_workspace,
                                 artifact_bytes
                             );
@@ -872,7 +877,7 @@ machine finish_checked_source(
     target: u8,
     budget: u64,
     scratch: @mutable SourceRunScratch,
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     frontend_workspace: @|frontend|::Stage06Workspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
@@ -913,7 +918,7 @@ machine launch_guest(
     target: u8,
     budget: u64,
     scratch: @mutable RunScratch,
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     artifact: @[u8],
     manifest: @[u8],
     catalog_bufs: @mutable |storage|::CatalogBuffers,
@@ -935,8 +940,8 @@ machine launch_guest(
                 spans,
                 bytes,
                 budget,
-                @mutable scratch.runtime.identities[..],
-                dec_scratch,
+                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
                 @mutable scratch.runtime.metadata,
                 @mutable scratch.runtime.tables,
                 catalog_bufs,
@@ -960,8 +965,8 @@ machine launch_guest(
                 spans,
                 bytes,
                 budget,
-                @mutable scratch.runtime.identities[..],
-                dec_scratch,
+                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
                 @mutable scratch.runtime.metadata,
                 @mutable scratch.runtime.tables,
                 catalog_bufs,
@@ -986,7 +991,7 @@ machine execute_guest(
     budget: u64,
     options: |invocation|::RunOptions,
     scratch: @mutable RunScratch,
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     artifact: @[u8],
     manifest: @[u8],
     catalog_bufs: @mutable |storage|::CatalogBuffers,
@@ -1034,7 +1039,7 @@ machine run_guest(
     budget: u64,
     options: |invocation|::RunOptions,
     scratch: @mutable RunScratch,
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     artifact: @[u8],
     manifest: @[u8],
     catalog_bufs: @mutable |storage|::CatalogBuffers
@@ -1058,7 +1063,7 @@ machine run_cli_entry(
     options: |invocation|::RunOptions,
     scratch: @mutable SourceRunScratch,
     bound_pool: @[u8],
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     bound_checked: @|frontend|::Stage06Workspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
@@ -1088,6 +1093,7 @@ machine run_cli_entry(
             transition {
                 !published.ok || published.written == 0 || published.written > artifact_bytes.length || published.entry_machine_id != scratch.bound.machine_id ->
                     source_failure("could not compile the selected CLI entry to checked Psi"),
+                !|decode|::prepare(dec_scratch, @artifact_bytes[..published.written]) -> guest_failure("virtual memory allocation failed"),
                 _ -> {
                     transition |storage|::create_catalog_buffers() {
                         |storage|::CatalogBuffersOutcome::Failed -> guest_failure("virtual memory allocation failed"),
@@ -1120,7 +1126,7 @@ machine execute_source(
     budget: u64,
     outputs_arg_index: u64,
     scratch: @mutable RunScratch,
-    dec_scratch: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
     artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
@@ -1129,6 +1135,7 @@ machine execute_source(
     transition {
         !published.ok || published.written == 0 || published.written > artifact_bytes.length ->
             source_failure("could not compile the selected program entry to checked Psi"),
+        !|decode|::prepare(dec_scratch, @artifact_bytes[..published.written]) -> source_failure("virtual memory allocation failed"),
         _ -> {
             transition |storage|::create_interpreter_state() {
                 |storage|::CreateStateOutcome::Failed -> source_failure("virtual memory allocation failed"),
@@ -1148,8 +1155,8 @@ machine execute_source(
                                 published.entry_machine_id,
                                 |targets|::profile_target_name(target),
                                 budget,
-                                @mutable scratch.runtime.identities[..],
-                                dec_scratch,
+                                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                                |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
                                 @mutable scratch.runtime.metadata,
                                 @mutable scratch.runtime.tables,
                                 @mutable catalog_bufs,
@@ -1277,7 +1284,7 @@ machine run_build_with_slabs(
         ) {
         false -> |run_policy|::compile_failure_exit_status(true, false),
         true -> {
-            transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
+            transition allocate_bytes_buffer(0u64) {
                 |db|::CreateOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
                 |db|::CreateOutcome::Ok { buffer } -> {
                     mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
@@ -1297,7 +1304,7 @@ machine run_build_with_slabs(
                         artifact_bytes,
                         frontend_workspace,
                         slabs,
-                        |db|::as_mut_slice::<u8>(@mutable library_bytes)
+                        @mutable library_bytes
                     );
                     |db|::release::<u8>(move library_bytes);
                     code
@@ -1323,7 +1330,7 @@ machine run_build_with_library_bytes(
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
-    library_bytes: @mutable [u8]
+    library_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
@@ -1439,7 +1446,7 @@ machine run_build_with_library_bytes(
                                         options,
                                         scratch,
                                         |page_slabs|::slice_bytes(@slabs.root.bound_pool),
-                                        |page_slabs|::borrow_bytes(@mutable slabs.root.dec_scratch),
+                                        @mutable slabs.root.dec_scratch,
                                         @slabs.bound_checked,
                                         artifact_bytes
                                     ),
@@ -1457,7 +1464,7 @@ machine run_build_with_library_bytes(
                                         budget,
                                         0u64,
                                         @mutable scratch.execution,
-                                        |page_slabs|::borrow_bytes(@mutable slabs.root.dec_scratch),
+                                        @mutable slabs.root.dec_scratch,
                                         artifact_bytes
                                     )
                                 }

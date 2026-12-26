@@ -20,8 +20,6 @@ public trait ImportedMemberTests {
 
 public data MemberTest = machine(product: @mutable |symbols|::ResolvedSyntaxSideTable) reaches |os_vm|::OsPageMemory crashes? Trap;
 
-public data MemberTestVm = machine(product: @mutable |symbols|::ResolvedSyntaxSideTable) reaches |os_vm|::OsPageMemory crashes? Trap;
-
 public machine with_product<const Test: MemberTest>()
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
@@ -34,14 +32,6 @@ public machine with_product<const Test: MemberTest>()
     |symbols|::init_side_table(@mutable product);
     Test(@mutable product);
     |symbols|::resolved_syntax_side_table_release(move product);
-}
-
-public machine with_product_vm<const Test: MemberTestVm>()
-    reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    mutable product: |symbols|::ResolvedSyntaxSideTable;
-    |symbols|::init_side_table(@mutable product);
-    Test(@mutable product);
 }
 
 machine check(

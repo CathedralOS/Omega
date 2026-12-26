@@ -1,3 +1,5 @@
+use {system}/virtual_memory/virtual_memory.omg as os_memory;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 // Project a checked, closed boundary with a single scalar method and a
 // fixed local reach. The declaring page must remain loaded throughout.
 use product/native/native_service.omg as service;
@@ -44,8 +46,11 @@ public machine prepare(
     owner: u32,
     selected: u32,
     output: @mutable [u8],
-    schema: @mutable |service|::Schema
-) -> bool8 {
+    schema: @mutable |service|::Schema,
+    full: @mutable bool8
+) -> bool8
+    reaches |os_memory|::OsPageMemory {
+    $full = false;
     schema.parameter_count = 0;
     schema.reach_count = 0;
     let outer: u64 = (owner as u64) -| 1;
@@ -57,7 +62,8 @@ public machine prepare(
         file.resolution_stratum != |custody|::STRATUM_BASE -> false,
         owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
         selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
-        |symbols|::symbol_parent_get(product, slot) != owner || |symbols|::machine_overloads_get(product, slot).group != 0 || |symbols|::has_applied_boundary_parent_get(product, outer) -> false,
+        |symbols|::symbol_parent_get(product, slot) != owner || |symbols|::machine_overloads_get(product, slot).group != 0 || |symbols|::has_applied_boundary_parent_get(product, outer) ->
+            false,
         definition.parents.count != 0 || definition.refines.arena_index != 0 || definition.refinement_clauses.count != 0 -> false,
         definition.machines.count != 1 || first.arena_index == 0 || first.generation == 0 || index >= signatures.items.length || index >= (signatures.used as u64) ->
             false,
@@ -76,9 +82,25 @@ public machine prepare(
                     // owner and signature occurrence before issuing its key.
                     let formal: u32 = |symbols|::find_child_by_decl_and_kind(product, selected, at - 1, |symbols|::KIND_PARAMETER);
                     mutable rows: [|answers|::Declaration; 3];
+                    let reason: u8 = |formals|::prepare_reason(
+                        file,
+                        source_pool,
+                        product,
+                        typed,
+                        tables,
+                        definition,
+                        signatures,
+                        parameters,
+                        members,
+                        formal,
+                        @mutable rows[..],
+                        output
+                    );
                     transition {
-                        !|formals|::prepare(file, source_pool, product, typed, tables, definition, signatures, parameters, members, formal, @mutable rows[..], output) ->
-                            false,
+                        reason != 0u8 -> {
+                            $full = reason == |formals|::OUTPUT_FULL;
+                            false
+                        },
                         rows[0].symbol != owner || rows[1].symbol != selected || rows[2].symbol != formal -> false,
                         file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> false,
                         _ -> {
@@ -123,6 +145,7 @@ public machine prepare(
                             );
                             transition complete && writer.ok && writer.length <= output.length {
                                 false -> {
+                                    $full = !writer.ok;
                                     schema.reach_count = 0;
                                     false
                                 },
@@ -445,11 +468,8 @@ machine local_service(
         |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION || |symbols|::has_applied_boundary_parent_get(product, slot) -> false,
         |symbols|::type_parameters_get(product, slot).count != 0 || |symbols|::generic_binders_get(product, slot).lifetimes != 0 -> false,
         _ ->
-            |identities|::authored(|types|::tref_names_get(table, leaf), file, source, generation, @product.names, |symbols|::symbol_name_get(product, slot)) && no_parents(
-                product,
-                target,
-                product.boundary_parent_count
-            )
+            |identities|::authored(|types|::tref_names_get(table, leaf), file, source, generation, @product.names, |symbols|::symbol_name_get(product, slot))
+                && no_parents(product, target, product.boundary_parent_count)
     }
 
     machine no_parents(
@@ -544,8 +564,6 @@ public data Evidence [copy] {
     case Committed(identity: |records|::ByteSpan, digest: [u8; 32]);
 }
 
-public const CONTRACT_BYTES_CAPACITY: u64 = 524288u64;
-
 public data Storage {
     schema: |service|::Schema;
     encoder: |dde|::DomainDigestEncoder;
@@ -566,10 +584,10 @@ public machine capture(
     generation: u32,
     owner: u32,
     selected: u32,
-    output: @mutable [u8],
     work: @mutable Storage,
-    contract_bytes: @mutable [u8]
-) -> Evidence {
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>
+) -> Evidence
+    reaches |os_memory|::OsPageMemory {
     let start_offset: u64 = file.source.start;
     let size: u64 = file.source.len;
     let declaration: |checked|::Requirement = match start_offset <= source_pool.length && size <= source_pool.length - start_offset && valid_active_module(product) {
@@ -594,26 +612,108 @@ public machine capture(
     transition {
         declaration in |checked|::Requirement::Invalid -> Evidence::Invalid,
         declaration in |checked|::Requirement::Generic -> Evidence::Unsupported,
-        !prepare(file, source_pool, product, typed, tables, definition, signatures, parameters, members, owner, selected, output, @mutable work.schema) ->
-            Evidence::Unsupported,
+        _ ->
+            capture_contract(
+                file,
+                source_pool,
+                product,
+                typed,
+                tables,
+                definition,
+                signatures,
+                parameters,
+                members,
+                owner,
+                selected,
+                work,
+                contract_bytes,
+                file.path.len +| size +| 1u64
+            )
+    }
+}
+
+// Build the schema in the uncommitted suffix. Keep its callable in place
+// once the digest succeeds. The following request can reuse all later bytes.
+machine capture_contract(
+    file: @|custody|::SourceFile,
+    source_pool: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |machines|::TraitDefinition,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    members: @[|ids|::Identifier],
+    owner: u32,
+    selected: u32,
+    work: @mutable Storage,
+    contract_bytes: @mutable |db|::DynamicBuffer<u8>,
+    width: u64
+) -> Evidence
+    reaches |os_memory|::OsPageMemory
+    terminates by 18446744073709551615u64 - width {
+    let base: u64 = work.used;
+    transition {
+        base > contract_bytes.length || width > 18446744073709551615u64 - base -> Evidence::Invalid,
+        !|db|::ensure_len_zeroed_in_place::<u8>(contract_bytes, base + width) -> Evidence::Invalid,
         _ -> {
-            let result: |commitment|::DeclaredTypeSignatureResult = |service|::digest(@work.schema, @output[..], @mutable work.encoder);
-            let start: u64 = work.schema.callable.start;
-            let length: u64 = work.schema.callable.len;
-            let base: u64 = work.used;
-            transition {
-                !result.ok || length == 0 || start > output.length || length > output.length - start -> Evidence::Invalid,
-                base > contract_bytes.length || length > contract_bytes.length - base -> Evidence::Unsupported,
-                _ -> {
-                    mutable writer: |encoding|::Writer = |encoding|::Writer { ok: true, length: base };
-                    |encoding|::append(contract_bytes, @mutable writer, @output[start..start + length]);
+            let bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(contract_bytes);
+            transition base <= bytes.length {
+                false -> Evidence::Invalid,
+                true -> {
+                    let output: @mutable [u8] = @mutable bytes[base..];
+                    mutable full: bool8 = false;
+                    let ready: bool8 = prepare(
+                        file,
+                        source_pool,
+                        product,
+                        typed,
+                        tables,
+                        definition,
+                        signatures,
+                        parameters,
+                        members,
+                        owner,
+                        selected,
+                        output,
+                        @mutable work.schema,
+                        @mutable full
+                    );
+                    let next: u64 = output.length *| 2u64;
                     transition {
-                        !writer.ok || writer.length != base + length -> Evidence::Invalid,
+                        full && width < next ->
+                            capture_contract(
+                                file,
+                                source_pool,
+                                product,
+                                typed,
+                                tables,
+                                definition,
+                                signatures,
+                                parameters,
+                                members,
+                                owner,
+                                selected,
+                                work,
+                                contract_bytes,
+                                next
+                            ),
+                        full -> Evidence::Invalid,
+                        !ready -> Evidence::Unsupported,
                         _ -> {
-                            work.used = writer.length;
-                            Evidence::Committed {
-                                identity: |records|::ByteSpan { start: base, len: length },
-                                digest: result.digest
+                            let result: |commitment|::DeclaredTypeSignatureResult = |service|::digest(@work.schema, @output[..], @mutable work.encoder);
+                            let start: u64 = work.schema.callable.start;
+                            let length: u64 = work.schema.callable.len;
+                            transition {
+                                !result.ok || length == 0 || start > output.length || length > output.length - start -> Evidence::Invalid,
+                                start > 18446744073709551615u64 - base || length > 18446744073709551615u64 - (base + start) -> Evidence::Invalid,
+                                _ -> {
+                                    work.used = base + start + length;
+                                    Evidence::Committed {
+                                        identity: |records|::ByteSpan { start: base + start, len: length },
+                                        digest: result.digest
+                                    }
+                                }
                             }
                         }
                     }

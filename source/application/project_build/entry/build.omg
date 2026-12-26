@@ -155,11 +155,12 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi" }),
         @memory_services[..]
     );
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path {
             location: "../../../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
-        })
+        }),
+        @memory_services[..]
     );
     _ = |dependency|::add(
         builder,
@@ -171,9 +172,9 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/checked-program" }),
         @memory_services[..]
     );
-    _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product_vm>();
+    _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|query_answers|::QueryAnswerTests::run, |imported|::with_product>();
-    _ = builder.tests.group::<|local|::LocalProductTests::run, |imported|::with_product_vm>();
+    _ = builder.tests.group::<|local|::LocalProductTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|provider_names|::ProviderDeclarationTests::run, |provider_names|::with_product_vm>();
     _ = builder.tests.group::<|reach|::DependencyReachTests::run>();
     _ = builder.tests.group::<|build_policy|::BuildPolicyTests::run, |receiver|::with_buffers>();
@@ -191,7 +192,7 @@ machine build(
     _ = builder.tests.group::<|function_fields|::NativeFunctionFieldTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|providers|::ProviderRequestTests::run, |receiver|::with_buffers>();
-    _ = builder.tests.group::<|query|::QueryRequestTests::run, |imported|::with_product_vm>();
+    _ = builder.tests.group::<|query|::QueryRequestTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|pages|::LocalQueryPageTests::run>();
     _ = builder.tests.group::<|services|::ServiceRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|queries|::QueryResultTests::run>();
@@ -207,7 +208,7 @@ machine build(
     _ = builder.tests.group::<|successors|::SnapshotRangeTests::run>();
     _ = builder.tests.group::<|successors|::SuccessorPlanTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|entered|::BundledEntryTests::run>();
-    _ = builder.tests.group::<|consumed|::BundledConsumptionTests::run>();
+    _ = builder.tests.group::<|consumed|::BundledConsumptionTests::run, |consumed|::with_workspace>();
     _ = builder.tests.group::<|leaf|::BundledLeafTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|requests|::DependencyRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|bindings|::BindingRequestTests::run, |receiver|::with_buffers>();

@@ -262,7 +262,7 @@ public machine capture(
     cursor: @mutable Cursor,
     library: @mutable |bundled|::Workspace,
     library_buffers: @mutable |bundled|::WorkspaceBuffers,
-    library_bytes: @mutable [u8],
+    library_bytes: @mutable |db|::DynamicBuffer<u8>,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage,

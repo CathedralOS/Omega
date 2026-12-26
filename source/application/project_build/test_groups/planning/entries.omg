@@ -1,3 +1,4 @@
+use {build_entry}/activation/decode_storage.omg as decode;
 use admission/product_pages.omg;
 use admission/registered_sources.omg;
 // collect_candidates retains symbols until the adapter pass checks all entries.
@@ -463,8 +464,6 @@ public machine execute_plan<'a>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8],
     work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
@@ -476,30 +475,37 @@ public machine execute_plan<'a>(
     terminates?
     crashes? Trap {
     report.count = 0;
-    run_roster(
-        report,
-        session,
-        groups_streams,
-        roster,
-        input,
-        source,
-        product,
-        parsed_scratch,
-        binding,
-        target,
-        publication,
-        output,
-        work_budget,
-        identities,
-        declarations,
-        metadata,
-        tables,
-        catalog_bufs,
-        stdout,
-        stderr,
-        vm,
-        |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
-    )
+    transition |decode|::allocate() {
+        |decode|::Allocation::Failed -> GroupRunResult::DiscoveryFailed,
+        |decode|::Allocation::Ready { storage } -> {
+            mutable scratch: |decode|::Storage = move storage;
+            let result: GroupRunResult = run_roster(
+                report,
+                session,
+                groups_streams,
+                roster,
+                input,
+                source,
+                product,
+                parsed_scratch,
+                binding,
+                target,
+                publication,
+                output,
+                work_budget,
+                @mutable scratch,
+                metadata,
+                tables,
+                catalog_bufs,
+                stdout,
+                stderr,
+                vm,
+                |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
+            );
+            |decode|::release(move scratch);
+            result
+        }
+    }
 }
 
 machine run_one_psi_test(
@@ -568,8 +574,7 @@ machine run_roster<'a>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8],
     work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
+    scratch: @mutable |decode|::Storage,
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
@@ -606,7 +611,10 @@ machine run_roster<'a>(
                         publication,
                         output
                     );
-                    match !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 {
+                    match !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 || !|decode|::prepare(
+                            scratch,
+                            @output[..artifact.written]
+                        ) {
                         true -> |diagnostic|::Failure::PsiFailed,
                         false -> {
                             let use_private_fs: bool8 = after.registration < session.groups.rows.length && session.groups.rows[after.registration].private_filesystem;
@@ -617,8 +625,8 @@ machine run_roster<'a>(
                                 artifact.entry_machine_id,
                                 target,
                                 work_budget,
-                                identities,
-                                declarations,
+                                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable scratch.identities),
+                                |db|::as_mut_slice::<u8>(@mutable scratch.declarations),
                                 metadata,
                                 tables,
                                 catalog_bufs,
@@ -650,8 +658,7 @@ machine run_roster<'a>(
                         publication,
                         output,
                         work_budget,
-                        identities,
-                        declarations,
+                        scratch,
                         metadata,
                         tables,
                         catalog_bufs,

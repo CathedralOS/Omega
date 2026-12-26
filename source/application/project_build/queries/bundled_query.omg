@@ -237,7 +237,7 @@ machine answer_with_product(
     }
 }
 
-// Populate `work.dep_packages` and `work.dep_members` solely from the
+// Populate `work.dep_packages` and `dep_packages_bufs.members` solely from the
 // issuing bundled Build's own registered `Source::Bundled` dependencies.
 // Keep `work.inputs.packages` untouched: it holds the outer Build's
 // accumulated dependency closure across child evaluations.
@@ -282,7 +282,6 @@ machine populate_deps<'bytes, 'members>(
                                 ) {
                                 true -> false,
                                 false -> {
-                                    mutable catalog_scratch: [|catalog|::Entry; 256];
                                     let ok: bool8 = match library.verified_ready {
                                         true -> {
                                             let verified: |member|::VerifiedLibrary = library.verified;
@@ -303,18 +302,11 @@ machine populate_deps<'bytes, 'members>(
                                                 0
                                             )
                                         },
-                                        false -> {
-                                            let verified: |member|::VerifiedLibrary = verify_or_index_library(
-                                                !library.release,
-                                                @identity,
-                                                @library_bytes[..used],
-                                                @audit_records[..entries],
-                                                @mutable catalog_scratch[..]
-                                            );
-                                            acquire_deps(
+                                        false ->
+                                            acquire_from_snapshot(
                                                 library,
                                                 library_buffers,
-                                                @verified,
+                                                @identity,
                                                 @library_bytes[..used],
                                                 @audit_records[..entries],
                                                 host,
@@ -322,12 +314,9 @@ machine populate_deps<'bytes, 'members>(
                                                 host_text,
                                                 dep_count,
                                                 issuer_key,
-                                                @catalog_scratch[..],
                                                 work,
-                                                dep_packages_bufs,
-                                                0
+                                                dep_packages_bufs
                                             )
-                                        }
                                     };
                                     transition !ok {
                                         true -> {
@@ -520,6 +509,49 @@ machine verify_or_index_library(
     }
 }
 
+machine acquire_from_snapshot(
+    library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
+    identity: @[u8; 32],
+    payload: @[u8],
+    entries: @[|member|::Entry],
+    host: @|requests|::Host,
+    host_deps: @[|requests|::Dependency],
+    host_text: @[u8],
+    dep_count: u64,
+    issuer_key: |graph|::PackageKeyDigest,
+    work: @mutable |core|::Workspace,
+    dep_packages_bufs: @mutable |packages|::ClosureBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|catalog|::Entry>(entries.length) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable scratch_catalog: |db|::DynamicBuffer<|catalog|::Entry> = move buffer;
+            let catalog_scratch: @mutable [|catalog|::Entry] = |db|::as_mut_slice::<|catalog|::Entry>(@mutable scratch_catalog);
+            let verified: |member|::VerifiedLibrary = verify_or_index_library(!library.release, identity, payload, entries, @mutable catalog_scratch[..]);
+            let acquired: bool8 = acquire_deps(
+                library,
+                library_buffers,
+                @verified,
+                payload,
+                entries,
+                host,
+                host_deps,
+                host_text,
+                dep_count,
+                issuer_key,
+                @catalog_scratch[..],
+                work,
+                dep_packages_bufs,
+                0
+            );
+            |db|::release::<|catalog|::Entry>(move scratch_catalog);
+            acquired
+        }
+    }
+}
+
 machine acquire_deps(
     library: @|bundle|::Workspace,
     library_buffers: @|bundle|::WorkspaceBuffers,
@@ -559,25 +591,31 @@ machine acquire_deps(
                         name_span.length == 0 || name_span.offset > host.used || name_span.length > host.used - name_span.offset -> false,
                         alias_span.length == 0 || alias_span.offset > host.used || alias_span.length > host.used - alias_span.offset || alias_span.offset > host_text.length || alias_span.length > host_text.length - alias_span.offset ->
                             false,
-                        start >= work.dep_members.length || alias_start != aliases_len -> false,
+                        alias_start != aliases_len || entries.length > 18446744073709551615u64 - start -> false,
+                        !|db|::ensure_len_zeroed_in_place::<|member|::Entry>(@mutable dep_packages_bufs.members, start + entries.length) -> false,
                         _ -> {
                             let name: @[u8] = @host_text[name_span.offset..name_span.offset + name_span.length];
-                            let limits: |member|::Limits = |member|::Limits { entries: 4096u64, bytes: 268435456u64, depth: 64u64 };
+                            let limits: |member|::Limits = |member|::Limits { entries: entries.length, bytes: payload.length, depth: 64u64 };
                             let retained: |member|::VerifiedMember = |bundle|::find_retained_member(library, library_buffers, name, 0u64);
-                            let acquired: |member|::Result = match retained {
-                                |member|::VerifiedMember::Found { .. } ->
-                                    |member|::collect_retained_member(
-                                        verified,
-                                        retained,
-                                        payload,
-                                        entries,
-                                        catalog_index,
-                                        name,
-                                        limits,
-                                        @mutable work.dep_members[start..]
-                                    ),
-                                |member|::VerifiedMember::Missing ->
-                                    |member|::acquire_verified(verified, payload, entries, catalog_index, name, limits, @mutable work.dep_members[start..])
+                            let window: @mutable [|member|::Entry] = |db|::as_mut_slice::<|member|::Entry>(@mutable dep_packages_bufs.members);
+                            let acquired: |member|::Result = match start <= window.length {
+                                false -> |member|::Result::Capacity,
+                                true ->
+                                    match retained {
+                                        |member|::VerifiedMember::Found { .. } ->
+                                            |member|::collect_retained_member(
+                                                verified,
+                                                retained,
+                                                payload,
+                                                entries,
+                                                catalog_index,
+                                                name,
+                                                limits,
+                                                @mutable window[start..]
+                                            ),
+                                        |member|::VerifiedMember::Missing ->
+                                            |member|::acquire_verified(verified, payload, entries, catalog_index, name, limits, @mutable window[start..])
+                                    }
                             };
                             transition acquired {
                                 |member|::Result::Acquired { package_key, count,.. } ->
@@ -636,12 +674,12 @@ machine record_acquired_dep(
     count: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires slot < dep_count && start <= work.dep_members.length && alias_offset <= host_text.length && alias_len <= host_text.length - alias_offset
+    requires slot < dep_count && alias_offset <= host_text.length && alias_len <= host_text.length - alias_offset
     terminates by dep_count - slot {
     let dep_key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: package_key };
     let alias: @[u8] = @host_text[alias_offset..alias_offset + alias_len];
     transition {
-        count > work.dep_members.length - start -> false,
+        start > dep_packages_bufs.members.length || count > dep_packages_bufs.members.length - start -> false,
         !|packages|::append_alias_bytes(dep_packages_bufs, alias) -> false,
         !insert_package(@mutable work.dep_packages, dep_packages_bufs, dep_key, |packages|::Root::Snapshot { first: start, end: start + count }) -> false,
         _ -> {
@@ -701,150 +739,44 @@ machine hosted<'bytes, 'members>(
     terminates?
     crashes? Abort
     crashes? Trap {
-    transition |core|::drive(
-            paused,
-            entry,
-            artifact,
-            publication,
-            roots,
-            inputs,
-            @input_slabs.additional,
-            @input_slabs.typed_pages,
-            |page_slabs|::slice_bytes(@input_slabs.product_pool),
-            directory.binding,
-            directory.bytes,
-            directory.files,
-            execution,
-            interp_vm,
-            session_buffers,
-            trace_buffers,
-            work,
-            dep_packages_bufs,
-            @mutable work_slabs.additional,
-            |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
-            @mutable work_slabs.typed_pages,
-            @mutable work_slabs.scratch,
-            |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
-            product
-        ) {
-        |core|::Progress::Finished { result } -> result,
-        |core|::Progress::Grow { paused as pending } ->
-            expanded_reply(
-                pending,
-                entry,
-                artifact,
-                publication,
-                roots,
-                inputs,
-                input_slabs,
-                directory,
-                execution,
-                interp_vm,
-                session_buffers,
-                trace_buffers,
-                work,
-                dep_packages_bufs,
-                |page_slabs|::next_product_capacity(work_slabs.additional_bindings.count),
-                product
-            )
-    }
-}
-
-// A full page table has not consumed the pending call. Retry that call
-// on the same snapshot and use the larger loan for subsequent queries.
-// Release the loan before requesting more space.
-machine expanded_reply<'bytes, 'members>(
-    pending: |receiver|::Invocation,
-    entry: u64,
-    artifact: @[u8],
-    publication: @|frontend|::ApplicationPublicationWorkspace,
-    roots: @|parser|::ParsedRootItems,
-    inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageStorage,
-    directory: |hosted_pages|::Directory<'bytes, 'members>,
-    execution: @mutable |activation|::InterpreterWorkspace,
-    interp_vm: @mutable |storage|::InterpreterState,
-    session_buffers: @mutable |installed|::SessionBuffers,
-    trace_buffers: @mutable |tracked|::TraceBuffers,
-    work: @mutable |core|::Workspace,
-    dep_packages_bufs: @|packages|::ClosureBuffers,
-    capacity: u64,
-    product: @mutable |frontend|::Stage03Workspace
-) -> |receiver|::Invocation
-    reaches |vm|::OsPageMemory
-    terminates?
-    crashes? Abort
-    crashes? Trap {
-    transition capacity == 0 {
+    transition !|db|::ensure_len_zeroed_in_place::<u8>(@mutable work_slabs.product_pool, directory.bytes.length) {
         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
         false ->
-            match |page_slabs|::allocate(capacity) {
-                |page_slabs|::Allocation::Failed -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
-                |page_slabs|::Allocation::Ready { slabs as owned } -> {
-                    mutable storage: |page_slabs|::PageStorage = move owned;
-                    let outcome: |core|::Progress = |core|::drive(
-                        pending,
-                        entry,
-                        artifact,
-                        publication,
-                        roots,
-                        inputs,
-                        @input_slabs.additional,
-                        @input_slabs.typed_pages,
-                        |page_slabs|::slice_bytes(@input_slabs.product_pool),
-                        directory.binding,
-                        directory.bytes,
-                        directory.files,
-                        execution,
-                        interp_vm,
-                        session_buffers,
-                        trace_buffers,
-                        work,
-                        dep_packages_bufs,
-                        @mutable storage.additional,
-                        |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        @mutable storage.typed_pages,
-                        @mutable storage.scratch,
-                        |page_slabs|::borrow_bytes(@mutable storage.product_pool),
-                        product
-                    );
-                    |page_slabs|::release(move storage);
-                    transition outcome {
-                        |core|::Progress::Finished { result } -> result,
-                        |core|::Progress::Grow { paused } -> {
-                            let next: u64 = |page_slabs|::next_product_capacity(capacity);
-                            transition next > capacity {
-                                false -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
-                                true ->
-                                    expanded_reply(
-                                        paused,
-                                        entry,
-                                        artifact,
-                                        publication,
-                                        roots,
-                                        inputs,
-                                        input_slabs,
-                                        directory,
-                                        execution,
-                                        interp_vm,
-                                        session_buffers,
-                                        trace_buffers,
-                                        work,
-                                        dep_packages_bufs,
-                                        next,
-                                        product
-                                    )
-                            }
-                        }
-                    }
-                }
+            match |core|::drive(
+                    paused,
+                    entry,
+                    artifact,
+                    publication,
+                    roots,
+                    inputs,
+                    @input_slabs.additional,
+                    @input_slabs.typed_pages,
+                    |page_slabs|::slice_bytes(@input_slabs.product_pool),
+                    directory.binding,
+                    directory.bytes,
+                    directory.files,
+                    @input_slabs.dec_scratch,
+                    execution,
+                    interp_vm,
+                    session_buffers,
+                    trace_buffers,
+                    work,
+                    dep_packages_bufs,
+                    @mutable work_slabs.additional,
+                    @mutable work_slabs.additional_bindings,
+                    @mutable work_slabs.typed_pages,
+                    @mutable work_slabs.scratch,
+                    |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
+                    product
+                ) {
+                |core|::Progress::Finished { result } -> result,
+                |core|::Progress::Grow { .. } -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity)
             }
     }
 }
 
 public data CheckedPages {
     case Ready;
-    case Expanded(storage: |page_slabs|::PageStorage);
     case Refused;
     case Capacity;
 }
@@ -885,89 +817,29 @@ public machine check_batch(
                         ) {
                         true -> CheckedPages::Refused,
                         false ->
-                            match |core|::check_batch(
-                                    directory.binding,
-                                    directory.bytes,
-                                    directory.files,
-                                    target_members,
-                                    target_count,
-                                    work,
-                                    dep_packages_bufs,
-                                    @mutable work_slabs.additional,
-                                    |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
-                                    @mutable work_slabs.typed_pages,
-                                    @mutable work_slabs.scratch,
-                                    |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
-                                    product
-                                ) {
-                                |core|::Attempt::Complete -> CheckedPages::Ready,
-                                |core|::Attempt::Refused -> CheckedPages::Refused,
-                                |core|::Attempt::Capacity ->
-                                    expand_batch(
-                                        directory,
-                                        target_members,
-                                        target_count,
-                                        work,
-                                        dep_packages_bufs,
-                                        product,
-                                        |page_slabs|::next_product_capacity(work_slabs.additional_bindings.count)
-                                    )
+                            match !|db|::ensure_len_zeroed_in_place::<u8>(@mutable work_slabs.product_pool, directory.bytes.length) {
+                                true -> CheckedPages::Capacity,
+                                false ->
+                                    match |core|::check_batch(
+                                            directory.binding,
+                                            directory.bytes,
+                                            directory.files,
+                                            target_members,
+                                            target_count,
+                                            work,
+                                            dep_packages_bufs,
+                                            @mutable work_slabs.additional,
+                                            @mutable work_slabs.additional_bindings,
+                                            @mutable work_slabs.typed_pages,
+                                            @mutable work_slabs.scratch,
+                                            |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
+                                            product
+                                        ) {
+                                        |core|::Attempt::Complete -> CheckedPages::Ready,
+                                        |core|::Attempt::Refused -> CheckedPages::Refused,
+                                        |core|::Attempt::Capacity -> CheckedPages::Capacity
+                                    }
                             }
-                    }
-                }
-            }
-    }
-}
-
-machine expand_batch<'bytes, 'members>(
-    directory: |hosted_pages|::Directory<'bytes, 'members>,
-    target_members: @[|member|::Entry],
-    target_count: u64,
-    work: @mutable |core|::Workspace,
-    dep_packages_bufs: @|packages|::ClosureBuffers,
-    product: @mutable |frontend|::Stage03Workspace,
-    capacity: u64
-) -> CheckedPages
-    reaches |vm|::OsPageMemory
-    terminates by 18446744073709551615u64 - capacity
-    crashes? Trap
-    crashes? Abort {
-    transition capacity == 0 {
-        true -> CheckedPages::Capacity,
-        false ->
-            match |page_slabs|::allocate(capacity) {
-                |page_slabs|::Allocation::Failed -> CheckedPages::Capacity,
-                |page_slabs|::Allocation::Ready { slabs as owned } -> {
-                    mutable storage: |page_slabs|::PageStorage = move owned;
-                    let outcome: |core|::Attempt = |core|::check_batch(
-                        directory.binding,
-                        directory.bytes,
-                        directory.files,
-                        target_members,
-                        target_count,
-                        work,
-                        dep_packages_bufs,
-                        @mutable storage.additional,
-                        |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        @mutable storage.typed_pages,
-                        @mutable storage.scratch,
-                        |page_slabs|::borrow_bytes(@mutable storage.product_pool),
-                        product
-                    );
-                    match outcome {
-                        |core|::Attempt::Complete -> CheckedPages::Expanded { storage: move storage },
-                        |core|::Attempt::Refused -> {
-                            |page_slabs|::release(move storage);
-                            CheckedPages::Refused
-                        },
-                        |core|::Attempt::Capacity -> {
-                            |page_slabs|::release(move storage);
-                            let next: u64 = |page_slabs|::next_product_capacity(capacity);
-                            transition next > capacity {
-                                true -> expand_batch(directory, target_members, target_count, work, dep_packages_bufs, product, next),
-                                false -> CheckedPages::Capacity
-                            }
-                        }
                     }
                 }
             }
@@ -1011,95 +883,30 @@ public machine check_entry(
                         ) {
                         true -> CheckedPages::Refused,
                         false ->
-                            match |core|::check_once(
-                                    directory.binding,
-                                    directory.bytes,
-                                    directory.files,
-                                    file,
-                                    used,
-                                    name,
-                                    work,
-                                    dep_packages_bufs,
-                                    @mutable work_slabs.additional,
-                                    |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
-                                    @mutable work_slabs.typed_pages,
-                                    @mutable work_slabs.scratch,
-                                    |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
-                                    product
-                                ) {
-                                |core|::Attempt::Complete -> CheckedPages::Ready,
-                                |core|::Attempt::Refused -> CheckedPages::Refused,
-                                |core|::Attempt::Capacity ->
-                                    expand(
-                                        directory,
-                                        file,
-                                        used,
-                                        name,
-                                        work,
-                                        dep_packages_bufs,
-                                        product,
-                                        |page_slabs|::next_product_capacity(work_slabs.additional_bindings.count)
-                                    )
+                            match !|db|::ensure_len_zeroed_in_place::<u8>(@mutable work_slabs.product_pool, directory.bytes.length) {
+                                true -> CheckedPages::Capacity,
+                                false ->
+                                    match |core|::check_once(
+                                            directory.binding,
+                                            directory.bytes,
+                                            directory.files,
+                                            file,
+                                            used,
+                                            name,
+                                            work,
+                                            dep_packages_bufs,
+                                            @mutable work_slabs.additional,
+                                            @mutable work_slabs.additional_bindings,
+                                            @mutable work_slabs.typed_pages,
+                                            @mutable work_slabs.scratch,
+                                            |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
+                                            product
+                                        ) {
+                                        |core|::Attempt::Complete -> CheckedPages::Ready,
+                                        |core|::Attempt::Refused -> CheckedPages::Refused,
+                                        |core|::Attempt::Capacity -> CheckedPages::Capacity
+                                    }
                             }
-                    }
-                }
-            }
-    }
-}
-
-// Retry only the pinned Product. The suspended Build and its issuing page
-// stay live until the caller consumes the checked pages and releases them.
-machine expand<'bytes, 'members>(
-    directory: |hosted_pages|::Directory<'bytes, 'members>,
-    file: |custody|::SourceFile,
-    used: u64,
-    name: @[u8],
-    work: @mutable |core|::Workspace,
-    dep_packages_bufs: @|packages|::ClosureBuffers,
-    product: @mutable |frontend|::Stage03Workspace,
-    capacity: u64
-) -> CheckedPages
-    reaches |vm|::OsPageMemory
-    terminates by 18446744073709551615u64 - capacity
-    crashes? Trap
-    crashes? Abort {
-    transition capacity == 0 {
-        true -> CheckedPages::Capacity,
-        false ->
-            match |page_slabs|::allocate(capacity) {
-                |page_slabs|::Allocation::Failed -> CheckedPages::Capacity,
-                |page_slabs|::Allocation::Ready { slabs as owned } -> {
-                    mutable storage: |page_slabs|::PageStorage = move owned;
-                    let outcome: |core|::Attempt = |core|::check_once(
-                        directory.binding,
-                        directory.bytes,
-                        directory.files,
-                        file,
-                        used,
-                        name,
-                        work,
-                        dep_packages_bufs,
-                        @mutable storage.additional,
-                        |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        @mutable storage.typed_pages,
-                        @mutable storage.scratch,
-                        |page_slabs|::borrow_bytes(@mutable storage.product_pool),
-                        product
-                    );
-                    match outcome {
-                        |core|::Attempt::Complete -> CheckedPages::Expanded { storage: move storage },
-                        |core|::Attempt::Refused -> {
-                            |page_slabs|::release(move storage);
-                            CheckedPages::Refused
-                        },
-                        |core|::Attempt::Capacity -> {
-                            |page_slabs|::release(move storage);
-                            let next: u64 = |page_slabs|::next_product_capacity(capacity);
-                            transition next > capacity {
-                                true -> expand(directory, file, used, name, work, dep_packages_bufs, product, next),
-                                false -> CheckedPages::Capacity
-                            }
-                        }
                     }
                 }
             }
