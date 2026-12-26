@@ -9162,6 +9162,127 @@ machine verify_native_rejection_standalone(
     }
 }
 
+machine capture_saved_command(
+    compiler: @[u8],
+    library_root: @[u8],
+    worker_threads: u64,
+    working_directory: @[u8],
+    arguments: @[@[u8]]
+) -> |process_runner|::CommandCapture
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other },
+        |page_arena|::TextListOpenOutcome::Ready { list } ->
+            match push_arguments(move list, arguments, 0) {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
+                },
+                |page_arena|::TextListOutcome::Ready { list as argv } ->
+                    match build_compiler_environment(library_root, worker_threads, false) {
+                        |page_arena|::TextListOpenOutcome::Failed -> {
+                            |page_arena|::text_list_close(move argv);
+                            |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
+                        },
+                        |page_arena|::TextListOpenOutcome::Ready { list as environment } -> {
+                            let result: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
+                                compiler,
+                                @argv,
+                                working_directory,
+                                @environment,
+                                "",
+                                1800000u64,
+                                0u32
+                            );
+                            |page_arena|::text_list_close(move environment);
+                            |page_arena|::text_list_close(move argv);
+                            move result
+                        }
+                    }
+            }
+    }
+
+    machine push_arguments(
+        list: |page_arena|::TextList,
+        arguments: @[@[u8]],
+        index: u64
+    ) -> |page_arena|::TextListOutcome
+        requires index <= arguments.length
+        terminates by arguments.length - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index >= arguments.length {
+            true -> |page_arena|::TextListOutcome::Ready { list: move list },
+            false ->
+                match |page_arena|::text_list_push(move list, arguments[index]) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+                    |page_arena|::TextListOutcome::Ready { list as next } -> push_arguments(move next, arguments, index + 1)
+                }
+        }
+    }
+}
+
+// Saved builds print an executable line, without a source-build report.
+// Check the reported path against the gate-owned destination. Never launch
+// or open an arbitrary path taken from a compiler's stdout.
+public machine saved_native_receipt_matches(
+    stdout: @[u8],
+    expected: @[u8],
+    windows: bool8
+) -> bool8
+    reaches none {
+    expected.length > 0 && scan(stdout, expected, windows, 0, false)
+
+    machine scan(
+        text: @[u8],
+        expected: @[u8],
+        windows: bool8,
+        offset: u64,
+        found: bool8
+    ) -> bool8
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none {
+        transition offset == text.length {
+            true -> found,
+            false -> {
+                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(text, offset);
+                let line: @[u8] = @text[offset..boundary.end];
+                let marker: @[u8] = "executable ";
+                transition {
+                    !|byte_text|::starts_with(line, marker) -> scan(text, expected, windows, boundary.next, found),
+                    found || marker.length > line.length -> false,
+                    !same_path(@line[marker.length..], expected, windows, 0) -> false,
+                    _ -> scan(text, expected, windows, boundary.next, true)
+                }
+            }
+        }
+    }
+
+    machine same_path(
+        actual: @[u8],
+        expected: @[u8],
+        windows: bool8,
+        index: u64
+    ) -> bool8
+        requires index <= actual.length
+        terminates by actual.length - index
+        reaches none {
+        transition {
+            actual.length != expected.length -> false,
+            index >= actual.length -> true,
+            actual[index] == expected[index] || (windows && (actual[index] == 47 || actual[index] == 92) && (expected[index] == 47 || expected[index] == 92)) ->
+                same_path(actual, expected, windows, index + 1),
+            _ -> false
+        }
+    }
+}
+
 // Compare the identity of one artifact across readers. A different producer
 // may publish a different program fingerprint for the same source.
 public machine same_inspection_identity(
@@ -9471,45 +9592,15 @@ machine verify_saved_psi_inspection(
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition build_compiler_environment(library_root, worker_threads, false) {
-            |page_arena|::TextListOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other },
-            |page_arena|::TextListOpenOutcome::Ready { list as environment_list } ->
-                match |page_arena|::text_list_open() {
-                    |page_arena|::TextListOpenOutcome::Failed -> {
-                        |page_arena|::text_list_close(move environment_list);
-                        |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
-                    },
-                    |page_arena|::TextListOpenOutcome::Ready { list as argv_init } -> {
-                        let step_psi: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move argv_init, "psi");
-                        let step_inspect: |page_arena|::TextListOutcome = list_push_step(move step_psi, "inspect");
-                        let step_artifact_flag: |page_arena|::TextListOutcome = list_push_step(move step_inspect, "--artifact");
-                        let step_artifact_value: |page_arena|::TextListOutcome = list_push_step(move step_artifact_flag, artifact_path);
-                        let step_action: |page_arena|::TextListOutcome = list_push_step(move step_artifact_value, action_flag);
-                        let step_profile: |page_arena|::TextListOutcome = list_push_step(move step_action, profile_path);
-                        match step_profile {
-                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                |page_arena|::text_list_close(move environment_list);
-                                |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
-                            },
-                            |page_arena|::TextListOutcome::Ready { list as argv } -> {
-                                let command_capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
-                                    omega_bin,
-                                    @argv,
-                                    inspect_directory,
-                                    @environment_list,
-                                    "",
-                                    1800000u64,
-                                    0u32
-                                );
-                                |page_arena|::text_list_close(move argv);
-                                |page_arena|::text_list_close(move environment_list);
-                                move command_capture
-                            }
-                        }
-                    }
-                }
-        }
+        let arguments: [@[u8]; 6] = [
+            "psi",
+            "inspect",
+            "--artifact",
+            artifact_path,
+            action_flag,
+            profile_path
+        ];
+        blocks? capture_saved_command(omega_bin, library_root, worker_threads, inspect_directory, @arguments[..])
     }
 
     machine inspect_and_mutate(
@@ -13880,7 +13971,7 @@ machine compare_native_and_psi(
                 manifest,
                 stdin_bytes
             );
-            blocks? handle_replay_outcome(
+            let after_trusted: FailureLogOutcome = blocks? handle_replay_outcome(
                 sample_directory,
                 evidence_directory,
                 manifest,
@@ -13890,7 +13981,120 @@ machine compare_native_and_psi(
                 "cross-trusted-psi-cwd",
                 "cross-trusted-psi-outputs/files",
                 move after_cross
-            )
+            );
+            // Each producer has its own evidence directory. Only request a native
+            // image once the peer has accepted the trusted snapshot. WebAssembly
+            // uses a separate publication and execution protocol.
+            transition after_trusted {
+                FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
+                FailureLogOutcome::Ready { arena as failures } ->
+                    match arena_slice(@failures).length != 0 || |wasm|::is_wasm_target(target_name) {
+                        true -> FailureLogOutcome::Ready { arena: move failures },
+                        false ->
+                            match join_path_open(evidence_directory, "cross-native-build") {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::arena_close(move failures);
+                                    FailureLogOutcome::AllocationFailed
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as destination } -> {
+                                    let checked: FailureLogOutcome = blocks? check_peer_native(
+                                        peer_bin,
+                                        library_root,
+                                        worker_threads,
+                                        target_name,
+                                        evidence_directory,
+                                        arena_slice(@destination),
+                                        artifact_path,
+                                        manifest_id,
+                                        move failures
+                                    );
+                                    |page_arena|::arena_close(move destination);
+                                    move checked
+                                }
+                            }
+                    }
+            }
+        }
+
+        machine check_peer_native(
+            peer: @[u8],
+            library_root: @[u8],
+            worker_threads: u64,
+            target: @[u8],
+            cwd: @[u8],
+            destination: @[u8],
+            artifact: @[u8],
+            manifest_id: @[u8],
+            failures: |page_arena|::PageArena
+        ) -> FailureLogOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            let windows: bool8 = |byte_text|::bytes_equal(target, "windows_x86_64") || |byte_text|::bytes_equal(target, "windows_arm64");
+            let leaf: @[u8] = match windows {
+                true -> "omega-program.exe",
+                false -> "omega-program"
+            };
+            transition blocks? |host_io|::path_exists(destination) {
+                true -> append_failure(move failures, "cross-native: destination already exists: ", destination),
+                false ->
+                    match join_path_open(destination, leaf) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move failures);
+                            FailureLogOutcome::AllocationFailed
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as expected } -> {
+                            let arguments: [@[u8]; 7] = [
+                                "--trusted-artifact",
+                                manifest_id,
+                                "--target",
+                                target,
+                                "--build-dir",
+                                destination,
+                                artifact
+                            ];
+                            let capture: |process_runner|::CommandCapture = blocks? capture_saved_command(
+                                peer,
+                                library_root,
+                                worker_threads,
+                                cwd,
+                                @arguments[..]
+                            );
+                            let checked: FailureLogOutcome = match capture {
+                                |process_runner|::CommandCapture::Failed { kind as _ } -> append_failure(move failures, "cross-native: could not start ", peer),
+                                |process_runner|::CommandCapture::Completed { result } -> {
+                                    let verdict: FailureLogOutcome = match {
+                                        result.timed_out -> append_failure(move failures, "cross-native: timed out: ", peer),
+                                        !result.exited || result.exit_code != 0u32 ->
+                                            append_failure(
+                                                move failures,
+                                                "cross-native: build failed: ",
+                                                |process_runner|::completed_capture_stderr_slice(@result)
+                                            ),
+                                        !saved_native_receipt_matches(|process_runner|::completed_capture_stdout_slice(@result), arena_slice(@expected), windows) ->
+                                            append_failure(
+                                                move failures,
+                                                "cross-native: unexpected executable report: ",
+                                                |process_runner|::completed_capture_stdout_slice(@result)
+                                            ),
+                                        _ ->
+                                            match blocks? |host_io|::path_is_file(arena_slice(@expected)) {
+                                                false -> append_failure(move failures, "cross-native: missing executable: ", arena_slice(@expected)),
+                                                true -> FailureLogOutcome::Ready { arena: move failures }
+                                            }
+                                    };
+                                    |page_arena|::arena_close(move result.stdout_arena);
+                                    |page_arena|::arena_close(move result.stderr_arena);
+                                    move verdict
+                                }
+                            };
+                            |page_arena|::arena_close(move expected);
+                            move checked
+                        }
+                    }
+            }
         }
     }
 

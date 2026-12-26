@@ -117,6 +117,22 @@ public machine test_incomplete_review_and_darwin_json()
     assert_true(verify_darwin_record_parsing());
 }
 
+public machine test_saved_native_publication_names_one_expected_executable()
+    satisfies SampleGateTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let path: @[u8] = "/a b/omega-program";
+    assert_true(|application|::saved_native_receipt_matches("executable /a b/omega-program\n", path, false));
+    assert_true(|application|::saved_native_receipt_matches("note\nexecutable C:\\build\\omega-program.exe\r\n", "C:/build/omega-program.exe", true));
+    assert_true(!|application|::saved_native_receipt_matches("executable /a b\\omega-program", path, false));
+    assert_true(!|application|::saved_native_receipt_matches("executable /a b/omega-program.other", path, false));
+    assert_true(!|application|::saved_native_receipt_matches("executable /a b/omega-program\nexecutable /a b/omega-program", path, false));
+    assert_true(!|application|::saved_native_receipt_matches("note executable /a b/omega-program", path, false));
+    assert_true(!|application|::saved_native_receipt_matches("executable ", "", false));
+}
+
 public machine test_saved_psi_readers_agree_on_one_program_fingerprint()
     satisfies SampleGateTests::run
     terminates?
