@@ -1,3 +1,4 @@
+use {compiler_build_model}/native_bindings.omg as build_bindings;
 use {omega}/language/core/memory/layout.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/scalar_syntax.omg as syntax;
@@ -3048,13 +3049,23 @@ public machine published_native_binding_count(
     workspace.publication.published_native_binding_count
 }
 
-public machine published_native_binding(
-    workspace: @ApplicationPublicationWorkspace,
-    binding_index: u64
-) -> |stage07_canonical|::PublishedNativeBinding {
-    transition binding_index < workspace.publication.published_native_binding_count && binding_index < workspace.publication.published_native_bindings.length {
-        true -> workspace.publication.published_native_bindings[binding_index],
-        false -> |stage07_canonical|::PublishedNativeBinding { .. }
+public machine published_bindings(
+    workspace: @ApplicationPublicationWorkspace
+) -> @[|build_bindings|::Published] {
+    let count: u64 = workspace.publication.published_native_binding_count;
+    match count <= workspace.publication.published_native_bindings.length {
+        true -> @workspace.publication.published_native_bindings[..count],
+        false -> @workspace.publication.published_native_bindings[..0]
+    }
+}
+
+public machine published_names(
+    workspace: @ApplicationPublicationWorkspace
+) -> @[u8] {
+    let length: u64 = workspace.publication.published_native_bytes_used;
+    match length <= workspace.publication.published_native_bytes.length {
+        true -> @workspace.publication.published_native_bytes[..length],
+        false -> @workspace.publication.published_native_bytes[..0]
     }
 }
 

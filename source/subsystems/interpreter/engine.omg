@@ -3194,6 +3194,11 @@ public machine verify_trusted_manifest(
 // Require the entry and fingerprint returned by that publication. Saved files
 // must always select their target from the artifact's own contract table.
 public machine execute_compilation(
+    linux_cli: bool8,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    native_bytes: @[u8],
+    published: @[|native|::Published],
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
@@ -3207,8 +3212,7 @@ public machine execute_compilation(
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
-    mutable input: EntryInput = EntryInput { isolated_process: true, .. };
-    mutable empty: [|views|::FieldSpan; 1];
+    mutable input: EntryInput = EntryInput { isolated_process: true, linux_cli: linux_cli, .. };
     let calls: [|requests|::Site; 0] = [];
     first_event(execute_bound(
         artifact,
@@ -3222,9 +3226,11 @@ public machine execute_compilation(
         tables,
         catalog_bufs,
         @mutable input,
-        @empty[..0],
-        "",
+        spans,
+        bytes,
         @calls[..],
+        native_bytes,
+        published,
         vm
     ))
 }
@@ -3251,6 +3257,7 @@ public machine execute_compilation_capturing(
     mutable input: EntryInput = EntryInput { .. };
     mutable empty: [|views|::FieldSpan; 1];
     let calls: [|requests|::Site; 0] = [];
+    let no_bindings: [|native|::Published; 0] = [];
     let launch: BoundStart = execute_bound(
         artifact,
         fingerprint,
@@ -3266,6 +3273,8 @@ public machine execute_compilation_capturing(
         @empty[..0],
         "",
         @calls[..],
+        "",
+        @no_bindings[..],
         vm
     );
     transition launch {
@@ -3378,53 +3387,6 @@ machine capture_stream_loop(
             }
         },
         _ -> next
-    }
-}
-
-// The source launcher has already selected a Linux CliEntry. The guest
-// arguments exclude the executable name and occupy one packed byte buffer.
-// An empty argument list still supplies the shared structural parameter.
-public machine execute_linux_cli_compilation(
-    artifact: @[u8],
-    fingerprint: [u8; 32],
-    bound_entry: u64,
-    target: @[u8],
-    spans: @[|views|::FieldSpan],
-    bytes: @[u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declaration_scratch: @mutable [u8],
-    metadata: @mutable |mi|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    catalog_bufs: @mutable |st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState
-) -> RunEvent
-    terminates? {
-    begin_launch(vm);
-    let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
-    transition |views|::view_bytes_equal(target, name, "linux_arm64") || |views|::view_bytes_equal(target, name, "linux_x86_64") {
-        false -> RunEvent::NoTargetEntry,
-        true -> {
-            mutable input: EntryInput = EntryInput { isolated_process: true, linux_cli: true, .. };
-            let calls: [|requests|::Site; 0] = [];
-            first_event(execute_bound(
-                artifact,
-                fingerprint,
-                bound_entry,
-                target,
-                work_budget,
-                identities,
-                declaration_scratch,
-                metadata,
-                tables,
-                catalog_bufs,
-                @mutable input,
-                spans,
-                bytes,
-                @calls[..],
-                vm
-            ))
-        }
     }
 }
 
@@ -3613,6 +3575,7 @@ public machine execute_record_function(
                 ..
             };
             let calls: [|requests|::Site; 0] = [];
+            let no_bindings: [|native|::Published; 0] = [];
             first_event(execute_bound(
                 artifact,
                 fingerprint,
@@ -3628,6 +3591,8 @@ public machine execute_record_function(
                 spans,
                 bytes,
                 @calls[..],
+                "",
+                @no_bindings[..],
                 vm
             ))
         }
@@ -3838,6 +3803,7 @@ public machine start_record_with_requests(
 ) -> RecordStart
     terminates? {
     mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
+    let no_bindings: [|native|::Published; 0] = [];
     begin_launch(vm);
     let event: RunEvent = match receiver_type_id == 0 {
         true -> RunEvent::NoTargetEntry,
@@ -3857,6 +3823,8 @@ public machine start_record_with_requests(
                 spans,
                 bytes,
                 calls,
+                "",
+                @no_bindings[..],
                 vm
             ))
     };
@@ -4162,23 +4130,31 @@ machine execute_bound(
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     calls: @[|requests|::Site],
+    native_bytes: @[u8],
+    published: @[|native|::Published],
     vm: @mutable |st|::InterpreterState
 ) -> BoundStart
     terminates? {
     begin_launch(vm);
     vm.contained = false;
-    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
-        BoundEntry::Refused { event } -> BoundStart::Refused { event: event },
-        BoundEntry::Selected { summary } -> {
-            let start: u64 = summary.sections.semantic_start;
-            let length: u64 = summary.sections.semantic_len;
-            transition {
-                start > artifact.length || length > artifact.length - start -> BoundStart::Refused { event: RunEvent::InvalidArtifact },
-                input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 ->
-                    BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
-                    BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                _ -> execute_selected(@artifact[start..start + length], @summary, tables, catalog_bufs, target, work_budget, input, spans, bytes, calls, vm)
+    let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
+    transition input.linux_cli && !|views|::view_bytes_equal(target, name, "linux_arm64") && !|views|::view_bytes_equal(target, name, "linux_x86_64") {
+        true -> BoundStart::Refused { event: RunEvent::NoTargetEntry },
+        false -> match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
+            BoundEntry::Refused { event } -> BoundStart::Refused { event: event },
+            BoundEntry::Selected { summary } -> {
+                let start: u64 = summary.sections.semantic_start;
+                let length: u64 = summary.sections.semantic_len;
+                transition {
+                    start > artifact.length || length > artifact.length - start -> BoundStart::Refused { event: RunEvent::InvalidArtifact },
+                    input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 ->
+                        BoundStart::Refused { event: RunEvent::NoTargetEntry },
+                    calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
+                        BoundStart::Refused { event: RunEvent::NoTargetEntry },
+                    !|hosted|::install_published(@artifact[start..start + length], @summary.counts, catalog_bufs, target, native_bytes, published, vm) ->
+                        BoundStart::Refused { event: RunEvent::SynchronizationRefused },
+                    _ -> execute_selected(@artifact[start..start + length], @summary, tables, catalog_bufs, target, work_budget, input, spans, bytes, calls, vm)
+                }
             }
         }
     }

@@ -51,7 +51,7 @@ machine imported(
     }
 }
 
-machine normalize(
+public machine normalize(
     index: u64,
     target: u8,
     bytes: @[u8],

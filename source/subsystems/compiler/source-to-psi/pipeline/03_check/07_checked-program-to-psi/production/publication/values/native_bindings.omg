@@ -1,4 +1,5 @@
-use publish_canonical_psiart.omg as publisher;
+use {compiler_build_model}/native_bindings.omg as build_bindings;
+use {compiler_build_model}/native_bindings/fields.omg as fields;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
@@ -8,7 +9,7 @@ public machine collect_published_native_bindings(
     program: @|lowered_ir|::LoweredProgram,
     typed: @|typed_table|::LoweredTypes,
     applications: @[u32],
-    output_rows: @mutable [|publisher|::PublishedNativeBinding],
+    output_rows: @mutable [|build_bindings|::Published],
     output_count: @mutable u64,
     bytes: @mutable [u8],
     used: @mutable u64
@@ -51,7 +52,7 @@ public machine collect_published_native_bindings(
         rows: @[|lowered_ir|::NativeBinding],
         typed: @|typed_table|::LoweredTypes,
         applications: @[u32],
-        output: @mutable [|publisher|::PublishedNativeBinding],
+        output: @mutable [|build_bindings|::Published],
         count: @mutable u64,
         length: u64,
         index: u64
@@ -107,7 +108,7 @@ machine publish_binding(
     typed: @|typed_table|::LoweredTypes,
     signature: u32,
     boundary_id: u64,
-    output: @mutable |publisher|::PublishedNativeBinding
+    output: @mutable |build_bindings|::Published
 ) -> bool8 {
     mutable kinds: [u8; 8];
     let count: u64 = match binding.binding_kind == |lowered_ir|::NATIVE_BINDING_INTRINSIC {
@@ -120,25 +121,38 @@ machine publish_binding(
         count > kinds.length || (binding.object_start as u64) + (binding.object_len as u64) > length || (binding.symbol_start as u64) + (binding.symbol_len as u64) > length || (binding.version_start as u64) + (binding.version_len as u64) > length ->
             false,
         _ -> {
-            $output = |publisher|::PublishedNativeBinding {
+            let provider: |build_bindings|::Provider = match binding.binding_kind {
+                |lowered_ir|::NATIVE_BINDING_INTRINSIC -> |build_bindings|::Provider::Intrinsic,
+                |lowered_ir|::NATIVE_BINDING_SYSCALL ->
+                    |build_bindings|::Provider::Native { locator: |build_bindings|::Locator::Syscall { number: binding.syscall_number } },
+                _ ->
+                    |build_bindings|::Provider::Native {
+                        locator: |build_bindings|::imported(
+                            binding.import_kind,
+                            span(binding.object_start, binding.object_len),
+                            span(binding.symbol_start, binding.symbol_len),
+                            span(binding.version_start, binding.version_len),
+                            binding.ordinal
+                        )
+                    }
+            };
+            $output = |build_bindings|::Published {
                 boundary_id: boundary_id,
-                binding_kind: binding.binding_kind,
-                import_kind: binding.import_kind,
                 target: binding.target,
-                ordinal: binding.ordinal,
-                syscall_number: binding.syscall_number,
-                object_start: binding.object_start,
-                object_len: binding.object_len,
-                symbol_start: binding.symbol_start,
-                symbol_len: binding.symbol_len,
-                version_start: binding.version_start,
-                version_len: binding.version_len,
+                provider: provider,
                 parameter_count: count as u8,
                 parameter_kinds: kinds
             };
-            true
+            match provider {
+                |build_bindings|::Provider::Intrinsic -> true,
+                |build_bindings|::Provider::Native { locator } -> !(locator in |build_bindings|::Locator::Invalid)
+            }
         }
     }
+}
+
+machine span(start: u32, length: u32) -> |fields|::Span {
+    |fields|::Span { start: start as u64, end: (start as u64) + (length as u64) }
 }
 
 // A count beyond the fixed native ABI capacity rejects the publication.

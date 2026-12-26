@@ -21,6 +21,21 @@ public data Locator [copy] {
     case Invalid;
 }
 
+// The publisher has already resolved a concrete boundary application.
+// Like recovered bindings, these rows borrow the owner's locator bytes.
+public data Published [copy] {
+    boundary_id: u64;
+    target: u8;
+    provider: Provider;
+    parameter_count: u8;
+    parameter_kinds: [u8; 8];
+}
+
+public data Provider [copy] {
+    case Intrinsic;
+    case Native(locator: Locator);
+}
+
 public data Binding [copy] {
     frame_offset: u64;
     frame_length: u64;
@@ -45,15 +60,28 @@ machine import_locator(
 ) -> Locator {
     let kind: u8 = |f|::byte(cursor, bytes);
     let name: |f|::Span = |f|::blob(cursor, bytes);
+    let symbol: |f|::Span = match kind == 1 || kind > 4 {
+        true -> |f|::Span { .. },
+        false -> |f|::blob(cursor, bytes)
+    };
+    let ordinal: u16 = match kind == 1 { true -> |f|::short(cursor, bytes), false -> 0 };
+    let version: |f|::Span = match kind == 2 { true -> |f|::blob(cursor, bytes), false -> |f|::Span { .. } };
+    imported(kind, name, symbol, version, ordinal)
+}
+
+public machine imported(
+    kind: u8,
+    name: |f|::Span,
+    symbol: |f|::Span,
+    version: |f|::Span,
+    ordinal: u16
+) -> Locator {
     match kind {
-        0u8 -> Locator::PeByName { library: name, symbol: |f|::blob(cursor, bytes) },
-        1u8 -> Locator::PeByOrdinal { library: name, ordinal: |f|::short(cursor, bytes) },
-        2u8 -> {
-            let symbol: |f|::Span = |f|::blob(cursor, bytes);
-            Locator::ElfVersioned { object: name, symbol: symbol, version: |f|::blob(cursor, bytes) }
-        },
-        3u8 -> Locator::MachODylibSymbol { install_name: name, symbol: |f|::blob(cursor, bytes) },
-        4u8 -> Locator::WasmImport { module_name: name, symbol: |f|::blob(cursor, bytes) },
+        0u8 -> Locator::PeByName { library: name, symbol: symbol },
+        1u8 -> Locator::PeByOrdinal { library: name, ordinal: ordinal },
+        2u8 -> Locator::ElfVersioned { object: name, symbol: symbol, version: version },
+        3u8 -> Locator::MachODylibSymbol { install_name: name, symbol: symbol },
+        4u8 -> Locator::WasmImport { module_name: name, symbol: symbol },
         _ -> Locator::Invalid
     }
 }
