@@ -407,22 +407,22 @@ fn image_address_fields(architecture: Architecture) -> Result<ImageAddressFields
     }
 }
 
-// Almost all instructions have at most 8 operands; storing up to 8 views inline
-// avoids a per-row heap allocation on the hot encoding loop, spilling to
-// `overflow` only for wide call rows.
-pub(super) struct InlineViews {
-    inline: [RegisterViewId; 8],
+// Almost all instructions have at most 8 operands; storing up to `N` entries
+// inline avoids a per-row heap allocation on the hot encoding loop, spilling
+// to `overflow` only for wide call rows.
+struct InlineOperands<T: Copy, const N: usize> {
+    inline: [T; N],
     len: usize, // Active prefix of `inline`; 0 when `overflow` is non-empty.
-    overflow: Vec<RegisterViewId>,
+    overflow: Vec<T>,
 }
 
-impl InlineViews {
-    pub(super) fn from_machine(machine: &PostAllocationMachineInstruction) -> Self {
-        let len = machine.operands.len();
-        if len <= 8 {
-            let mut inline = [RegisterViewId(0); 8];
-            for (slot, operand) in inline.iter_mut().zip(machine.operands) {
-                *slot = operand.view;
+impl<T: Copy, const N: usize> InlineOperands<T, N> {
+    fn from_slice_mapped<S>(items: &[S], default_fill: T, mut map: impl FnMut(&S) -> T) -> Self {
+        let len = items.len();
+        if len <= N {
+            let mut inline = [default_fill; N];
+            for (slot, item) in inline.iter_mut().zip(items) {
+                *slot = map(item);
             }
             Self {
                 inline,
@@ -431,26 +431,23 @@ impl InlineViews {
             }
         } else {
             Self {
-                inline: [RegisterViewId(0); 8],
+                inline: [default_fill; N],
                 len: 0,
-                overflow: machine
-                    .operands
-                    .iter()
-                    .map(|operand| operand.view)
-                    .collect(),
+                overflow: items.iter().map(map).collect(),
             }
         }
     }
 
-    pub(super) fn resolve_operands(
-        machine: &PostAllocationMachineInstruction,
-        operands: &[u16],
+    fn try_from_slice_mapped<S>(
+        items: &[S],
+        default_fill: T,
+        mut map: impl FnMut(&S) -> Option<T>,
     ) -> Option<Self> {
-        let len = operands.len();
-        if len <= 8 {
-            let mut inline = [RegisterViewId(0); 8];
-            for (slot, &operand) in inline.iter_mut().zip(operands) {
-                *slot = machine.operand_footprint(operand)?.view;
+        let len = items.len();
+        if len <= N {
+            let mut inline = [default_fill; N];
+            for (slot, item) in inline.iter_mut().zip(items) {
+                *slot = map(item)?;
             }
             Some(Self {
                 inline,
@@ -458,19 +455,16 @@ impl InlineViews {
                 overflow: Vec::new(),
             })
         } else {
-            let overflow = operands
-                .iter()
-                .map(|&operand| machine.operand_footprint(operand).map(|row| row.view))
-                .collect::<Option<Vec<_>>>()?;
+            let overflow = items.iter().map(map).collect::<Option<Vec<_>>>()?;
             Some(Self {
-                inline: [RegisterViewId(0); 8],
+                inline: [default_fill; N],
                 len: 0,
                 overflow,
             })
         }
     }
 
-    pub(super) fn as_slice(&self) -> &[RegisterViewId] {
+    fn as_slice(&self) -> &[T] {
         if !self.overflow.is_empty() {
             &self.overflow
         } else {
@@ -479,46 +473,45 @@ impl InlineViews {
     }
 }
 
-// Mirrors `InlineViews` so operand access lists avoid per-row heap allocation
-// for instructions with at most 8 operands.
-pub(super) struct InlineAccesses {
-    inline: [RegisterOperandAccess; 8],
-    len: usize, // Active prefix of `inline`; 0 when `overflow` is non-empty.
-    overflow: Vec<RegisterOperandAccess>,
+pub(super) struct InlineViews(InlineOperands<RegisterViewId, 8>);
+
+impl InlineViews {
+    pub(super) fn from_machine(machine: &PostAllocationMachineInstruction) -> Self {
+        Self(InlineOperands::from_slice_mapped(
+            machine.operands,
+            RegisterViewId(0),
+            |operand| operand.view,
+        ))
+    }
+
+    pub(super) fn resolve_operands(
+        machine: &PostAllocationMachineInstruction,
+        operands: &[u16],
+    ) -> Option<Self> {
+        InlineOperands::try_from_slice_mapped(operands, RegisterViewId(0), |&operand| {
+            machine.operand_footprint(operand).map(|row| row.view)
+        })
+        .map(Self)
+    }
+
+    pub(super) fn as_slice(&self) -> &[RegisterViewId] {
+        self.0.as_slice()
+    }
 }
+
+pub(super) struct InlineAccesses(InlineOperands<RegisterOperandAccess, 8>);
 
 impl InlineAccesses {
     pub(super) fn from_machine(machine: &PostAllocationMachineInstruction) -> Self {
-        let len = machine.operands.len();
-        if len <= 8 {
-            let mut inline = [RegisterOperandAccess::Use; 8];
-            for (slot, operand) in inline.iter_mut().zip(machine.operands) {
-                *slot = operand.access;
-            }
-            Self {
-                inline,
-                len,
-                overflow: Vec::new(),
-            }
-        } else {
-            Self {
-                inline: [RegisterOperandAccess::Use; 8],
-                len: 0,
-                overflow: machine
-                    .operands
-                    .iter()
-                    .map(|operand| operand.access)
-                    .collect(),
-            }
-        }
+        Self(InlineOperands::from_slice_mapped(
+            machine.operands,
+            RegisterOperandAccess::Use,
+            |operand| operand.access,
+        ))
     }
 
     pub(super) fn as_slice(&self) -> &[RegisterOperandAccess] {
-        if !self.overflow.is_empty() {
-            &self.overflow
-        } else {
-            &self.inline[..self.len]
-        }
+        self.0.as_slice()
     }
 }
 

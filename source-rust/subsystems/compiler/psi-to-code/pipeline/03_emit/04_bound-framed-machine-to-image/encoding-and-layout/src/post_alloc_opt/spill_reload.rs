@@ -229,35 +229,44 @@ pub(super) fn eliminate_redundant_spill_reloads(
 pub(super) fn has_any_cycle(
     block_count: usize,
     succs: &SuccessorGraph,
-    state: &mut Vec<u8>,
+    scratch: &mut ForwardReloadScratch,
 ) -> bool {
     if block_count == 0 {
         return false;
     }
-    state.clear();
-    state.resize(block_count, 0);
+    if scratch.blocks.len() < block_count {
+        scratch
+            .blocks
+            .resize(block_count, ForwardReloadBlock::EMPTY);
+    }
+    let blocks = &mut scratch.blocks[..block_count];
+    for block in blocks.iter_mut() {
+        block.flags = 0;
+    }
     // Bit `0x80` marks blocks that have at least one incoming edge.
     for source in 0..block_count {
         for &destination in succs.of(source) {
             let destination_index = destination as usize;
             if destination_index < block_count {
-                state[destination_index] |= 0x80;
+                blocks[destination_index].flags |= 0x80;
             }
         }
     }
-    for (block, &flags) in state.iter().enumerate().take(block_count).skip(1) {
-        if (flags & 0x80) == 0 && !succs.of(block).is_empty() {
+    for (block, entry) in blocks.iter().enumerate().skip(1) {
+        if (entry.flags & 0x80) == 0 && !succs.of(block).is_empty() {
             return true;
         }
     }
-    state.fill(0);
+    for block in blocks.iter_mut() {
+        block.flags = 0;
+    }
     // Iterative DFS stack of `(block, next_edge_index)`.
     let mut stack: Vec<(usize, usize)> = Vec::with_capacity(block_count.min(64));
     for start in 0..block_count {
-        if state[start] != 0 {
+        if blocks[start].flags != 0 {
             continue;
         }
-        state[start] = 1;
+        blocks[start].flags = 1;
         stack.push((start, 0));
         while let Some((node, edge_index)) = stack.last_mut() {
             let edges = succs.of(*node);
@@ -267,16 +276,16 @@ pub(super) fn has_any_cycle(
                 if next >= block_count {
                     continue;
                 }
-                match state[next] {
+                match blocks[next].flags {
                     1 => return true,
                     0 => {
-                        state[next] = 1;
+                        blocks[next].flags = 1;
                         stack.push((next, 0));
                     }
                     _ => {}
                 }
             } else {
-                state[*node] = 2;
+                blocks[*node].flags = 2;
                 stack.pop();
             }
         }
@@ -284,13 +293,27 @@ pub(super) fn has_any_cycle(
     false
 }
 
-/// Reusable scratch buffers for `forward_reloads` and `promote_loop_invariant_reloads`.
+#[derive(Clone, Copy)]
+struct ForwardReloadBlock {
+    in_state: Option<SlotState>,
+    // Stores `in_queue` (0/1) during `forward_reloads_with_escape` and DFS
+    // traversal flags (`0x80` incoming-edge mark, then 0/1/2 color) during
+    // `has_any_cycle`; the two phases never overlap.
+    flags: u8,
+}
+
+impl ForwardReloadBlock {
+    const EMPTY: Self = Self {
+        in_state: None,
+        flags: 0,
+    };
+}
+
+/// Reusable scratch buffers for `forward_reloads` and `has_any_cycle`.
 #[derive(Default)]
 pub(super) struct ForwardReloadScratch {
-    in_state: Vec<Option<SlotState>>,
+    blocks: Vec<ForwardReloadBlock>,
     queue: VecDeque<u32>,
-    in_queue: Vec<bool>,
-    pub(super) dfs_state: Vec<u8>,
 }
 
 /// Eliminate redundant stack-slot reloads and forward stack-slot stores to
@@ -358,32 +381,35 @@ pub(super) fn forward_reloads_with_escape(
     }
 
     // Forward dataflow fixed point over `SlotState`.
-    scratch.in_state.clear();
-    scratch.in_state.resize(block_count, None);
-    scratch.in_state[0] = Some(SlotState::EMPTY);
+    scratch.blocks.clear();
+    scratch
+        .blocks
+        .resize(block_count, ForwardReloadBlock::EMPTY);
+    scratch.blocks[0].in_state = Some(SlotState::EMPTY);
+    scratch.blocks[0].flags = 1;
     scratch.queue.clear();
-    scratch.in_queue.clear();
-    scratch.in_queue.resize(block_count, false);
     scratch.queue.push_back(0);
-    scratch.in_queue[0] = true;
 
     while let Some(block_u32) = scratch.queue.pop_front() {
         let block_idx = block_u32 as usize;
-        scratch.in_queue[block_idx] = false;
-        let mut state = scratch.in_state[block_idx].unwrap_or(SlotState::EMPTY);
+        scratch.blocks[block_idx].flags = 0;
+        let mut state = scratch.blocks[block_idx]
+            .in_state
+            .unwrap_or(SlotState::EMPTY);
         for row in &fragment.blocks[block_idx].instructions {
             step_row_analyze(row, &mut state, architecture, escape);
         }
         for &succ_u32 in succs.of(block_idx) {
             let succ = succ_u32 as usize;
-            let merged = match scratch.in_state[succ] {
+            let entry = &mut scratch.blocks[succ];
+            let merged = match entry.in_state {
                 None => state,
                 Some(existing) => existing.intersect(&state, reg_count),
             };
-            if scratch.in_state[succ] != Some(merged) {
-                scratch.in_state[succ] = Some(merged);
-                if !scratch.in_queue[succ] {
-                    scratch.in_queue[succ] = true;
+            if entry.in_state != Some(merged) {
+                entry.in_state = Some(merged);
+                if entry.flags == 0 {
+                    entry.flags = 1;
                     scratch.queue.push_back(succ_u32);
                 }
             }
@@ -394,7 +420,9 @@ pub(super) fn forward_reloads_with_escape(
     let mut changed = false;
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
         foreign_sites.populate_from_rows(&block.instructions);
-        let mut state = scratch.in_state[block_idx].unwrap_or(SlotState::EMPTY);
+        let mut state = scratch.blocks[block_idx]
+            .in_state
+            .unwrap_or(SlotState::EMPTY);
         for row in &mut block.instructions {
             changed |= step_row_rewrite(
                 row,
@@ -943,40 +971,42 @@ fn match_x86_64_reg_only_source(bytes: &[u8]) -> Option<u8> {
     }
 }
 
-// Flat CSR adjacency list over block indices (`0..fragment.blocks.len()`).
+// Single flat CSR adjacency buffer over block indices (`0..fragment.blocks.len()`):
+// `data[0..=block_count]` stores absolute start/end indices into `data`, and
+// `data[block_count + 1..]` stores deduplicated successor block indices.
 pub(super) struct SuccessorGraph {
-    offsets: Vec<u32>, // Length `block_count + 1`; block `b` owns `targets[offsets[b]..offsets[b + 1]]`.
-    targets: Vec<u32>, // Deduplicated successor block indices per source block.
+    data: Vec<u32>,
 }
 
 impl SuccessorGraph {
     #[inline]
     pub(super) fn of(&self, block: usize) -> &[u32] {
-        let start = self.offsets[block] as usize;
-        let end = self.offsets[block + 1] as usize;
-        &self.targets[start..end]
+        let start = self.data[block] as usize;
+        let end = self.data[block + 1] as usize;
+        &self.data[start..end]
     }
 
     #[cfg(test)]
     pub(super) fn from_edges(edges: &[&[usize]]) -> Self {
-        let mut offsets = Vec::with_capacity(edges.len() + 1);
-        let mut targets = Vec::new();
-        offsets.push(0);
-        for succs in edges {
+        let header_len = edges.len() + 1;
+        let edge_count: usize = edges.iter().map(|succs| succs.len()).sum();
+        let mut data = Vec::with_capacity(header_len + edge_count);
+        data.resize(header_len, 0);
+        data[0] = header_len as u32;
+        for (block, succs) in edges.iter().enumerate() {
             for &target in *succs {
-                targets.push(target as u32);
+                data.push(target as u32);
             }
-            offsets.push(targets.len() as u32);
+            data[block + 1] = data.len() as u32;
         }
-        Self { offsets, targets }
+        Self { data }
     }
 }
 
 pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorGraph> {
     let block_count = fragment.blocks.len();
-    if block_count >= u32::MAX as usize {
-        return None;
-    }
+    let header_len = block_count.checked_add(1)?;
+    let header_len_u32 = u32::try_from(header_len).ok()?;
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
     let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
         Vec::new()
@@ -1013,33 +1043,34 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
         }
     };
 
-    let mut offsets: Vec<u32> = Vec::with_capacity(block_count + 1);
-    let mut targets: Vec<u32> = Vec::with_capacity(block_count.saturating_mul(2));
-    offsets.push(0);
+    let mut data: Vec<u32> =
+        Vec::with_capacity(header_len.saturating_add(block_count.saturating_mul(2)));
+    data.resize(header_len, 0);
+    data[0] = header_len_u32;
     for (source_index, block) in fragment.blocks.iter().enumerate() {
-        let start = targets.len();
+        let start = data.len();
         let mut terminated = false;
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
                     FunctionFragmentBranchEvidence::Jump(jump) => {
                         if let Some(destination) = index_of(jump.target_block)
-                            && !targets[start..].contains(&destination)
+                            && !data[start..].contains(&destination)
                         {
-                            targets.push(destination);
+                            data.push(destination);
                         }
                         terminated = true;
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
                         if let Some(taken) = index_of(cond.when_taken_block)
-                            && !targets[start..].contains(&taken)
+                            && !data[start..].contains(&taken)
                         {
-                            targets.push(taken);
+                            data.push(taken);
                         }
                         if let Some(fallthrough) = index_of(cond.when_fallthrough_block)
-                            && !targets[start..].contains(&fallthrough)
+                            && !data[start..].contains(&fallthrough)
                         {
-                            targets.push(fallthrough);
+                            data.push(fallthrough);
                         }
                         terminated = true;
                     }
@@ -1064,14 +1095,14 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
         }
         if !terminated && source_index + 1 < block_count {
             let next_block = (source_index + 1) as u32;
-            if !targets[start..].contains(&next_block) {
-                targets.push(next_block);
+            if !data[start..].contains(&next_block) {
+                data.push(next_block);
             }
         }
-        let edge_end = u32::try_from(targets.len()).ok()?;
-        offsets.push(edge_end);
+        let edge_end = u32::try_from(data.len()).ok()?;
+        data[source_index + 1] = edge_end;
     }
-    Some(SuccessorGraph { offsets, targets })
+    Some(SuccessorGraph { data })
 }
 
 /// Per-function stack-escape classification distinguishing non-escaping compiler

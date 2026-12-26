@@ -44,7 +44,7 @@ const NO_BLOCK: u32 = u32::MAX;
 enum BlockPositionLookup<'a> {
     Dense(u32),
     DirectSorted(&'a [EncodedLayoutBlock]),
-    SortedIndex(Vec<(selected_instructions::SelectedBlockId, u32)>),
+    SortedIndex(arena::DirectProbeTable<u32, u32>),
 }
 
 impl<'a> BlockPositionLookup<'a> {
@@ -70,14 +70,11 @@ impl<'a> BlockPositionLookup<'a> {
         if is_strictly_sorted {
             return Some(Self::DirectSorted(blocks));
         }
-        let mut positions: Vec<_> = blocks
-            .iter()
-            .enumerate()
-            .map(|(position, block)| (block.id, position as u32))
-            .collect();
-        positions.sort_unstable_by_key(|&(identity, _)| identity);
-        if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return None;
+        let mut positions = arena::DirectProbeTable::with_capacity(blocks.len());
+        for (position, block) in blocks.iter().enumerate() {
+            if positions.insert(block.id.0, position as u32).is_some() {
+                return None;
+            }
         }
         Some(Self::SortedIndex(positions))
     }
@@ -93,59 +90,69 @@ impl<'a> BlockPositionLookup<'a> {
                 .binary_search_by_key(&identity, |block| block.id)
                 .ok()
                 .map(|position| position as u32),
-            Self::SortedIndex(positions) => positions
-                .binary_search_by_key(&identity, |&(candidate, _)| candidate)
-                .ok()
-                .map(|position| positions[position].1),
+            Self::SortedIndex(positions) => positions.get(identity.0),
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct OrderBlockState {
+    following: u32,
+    preceding: u32,
+    in_degree: u32,
+    jump_target: u32,
+    chain_head: u32,
+    chain_tail: u32,
+    visited: bool,
+}
+
+impl OrderBlockState {
+    const EMPTY: Self = Self {
+        following: NO_BLOCK,
+        preceding: NO_BLOCK,
+        in_degree: 0,
+        jump_target: NO_BLOCK,
+        chain_head: 0,
+        chain_tail: 0,
+        visited: false,
+    };
 }
 
 #[derive(Default)]
 pub(crate) struct OrdinaryOrderScratch {
-    following: Vec<u32>,
-    preceding: Vec<u32>,
-    visited: Vec<bool>,
-    in_degree: Vec<u32>,
-    jump_target: Vec<u32>,
-    chain_head: Vec<u32>,
-    chain_tail: Vec<u32>,
-    branch_effects: Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
-    branch_reads: Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
+    blocks: Vec<OrderBlockState>,
 }
 
-impl OrdinaryOrderScratch {
-    fn intern_effects(
-        &mut self,
-        effects: &selected_instructions::MachineEncodedEffects,
-    ) -> std::sync::Arc<selected_instructions::MachineEncodedEffects> {
-        for existing in &self.branch_effects {
-            if existing.as_ref() == effects {
-                return std::sync::Arc::clone(existing);
-            }
+fn intern_effects(
+    branch_effects: &mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
+    effects: &selected_instructions::MachineEncodedEffects,
+) -> std::sync::Arc<selected_instructions::MachineEncodedEffects> {
+    for existing in branch_effects.iter() {
+        if existing.as_ref() == effects {
+            return std::sync::Arc::clone(existing);
         }
-        let shared = std::sync::Arc::new(effects.clone());
-        if self.branch_effects.len() < 256 {
-            self.branch_effects.push(std::sync::Arc::clone(&shared));
-        }
-        shared
     }
+    let shared = std::sync::Arc::new(effects.clone());
+    if branch_effects.len() < 256 {
+        branch_effects.push(std::sync::Arc::clone(&shared));
+    }
+    shared
+}
 
-    fn intern_reads(
-        &mut self,
-        reads: &[register_model::RegisterViewId],
-    ) -> std::sync::Arc<[register_model::RegisterViewId]> {
-        for existing in &self.branch_reads {
-            if existing.as_ref() == reads {
-                return std::sync::Arc::clone(existing);
-            }
+fn intern_reads(
+    branch_reads: &mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
+    reads: &[register_model::RegisterViewId],
+) -> std::sync::Arc<[register_model::RegisterViewId]> {
+    for existing in branch_reads.iter() {
+        if existing.as_ref() == reads {
+            return std::sync::Arc::clone(existing);
         }
-        let shared: std::sync::Arc<[register_model::RegisterViewId]> = std::sync::Arc::from(reads);
-        if self.branch_reads.len() < 256 {
-            self.branch_reads.push(std::sync::Arc::clone(&shared));
-        }
-        shared
     }
+    let shared: std::sync::Arc<[register_model::RegisterViewId]> = std::sync::Arc::from(reads);
+    if branch_reads.len() < 256 {
+        branch_reads.push(std::sync::Arc::clone(&shared));
+    }
+    shared
 }
 
 #[cfg(test)]
@@ -185,12 +192,9 @@ pub(crate) fn derive_order_with_scratch<'a>(
     if policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1 {
         return Err(invalid());
     }
-    scratch.following.clear();
-    scratch.following.resize(count, NO_BLOCK);
-    scratch.preceding.clear();
-    scratch.preceding.resize(count, NO_BLOCK);
-    let following = &mut scratch.following;
-    let preceding = &mut scratch.preceding;
+    scratch.blocks.clear();
+    scratch.blocks.resize(count, OrderBlockState::EMPTY);
+    let blocks = &mut scratch.blocks;
     let mut has_jumps = false;
     for (source, block) in function.blocks.iter().enumerate() {
         let source_u32 = source as u32;
@@ -202,31 +206,22 @@ pub(crate) fn derive_order_with_scratch<'a>(
         if let Some(successor) = successor {
             let destination = position_of(successor.block).ok_or_else(invalid)?;
             let dest_idx = destination as usize;
-            if destination == source_u32 || preceding[dest_idx] != NO_BLOCK {
+            if destination == source_u32 || blocks[dest_idx].preceding != NO_BLOCK {
                 return Err(invalid());
             }
-            preceding[dest_idx] = source_u32;
-            following[source] = destination;
+            blocks[dest_idx].preceding = source_u32;
+            blocks[source].following = destination;
         }
     }
-    if preceding[entry as usize] != NO_BLOCK {
+    if blocks[entry as usize].preceding != NO_BLOCK {
         return Err(invalid());
     }
-    scratch.visited.clear();
-    scratch.visited.resize(count, false);
-    let visited = &mut scratch.visited;
     if has_jumps {
-        scratch.in_degree.clear();
-        scratch.in_degree.resize(count, 0u32);
-        scratch.jump_target.clear();
-        scratch.jump_target.resize(count, NO_BLOCK);
-        let in_degree = &mut scratch.in_degree;
-        let jump_target = &mut scratch.jump_target;
         for (source, block) in function.blocks.iter().enumerate() {
             let mut count_edge = |successor: &EncodedLayoutSuccessor| -> u32 {
                 if let Some(destination) = position_of(successor.block) {
                     let dest_idx = destination as usize;
-                    in_degree[dest_idx] = in_degree[dest_idx].saturating_add(1);
+                    blocks[dest_idx].in_degree = blocks[dest_idx].in_degree.saturating_add(1);
                     destination
                 } else {
                     NO_BLOCK
@@ -235,7 +230,7 @@ pub(crate) fn derive_order_with_scratch<'a>(
             match &block.terminator {
                 EncodedLayoutTerminator::Return { .. } | EncodedLayoutTerminator::Stop { .. } => {}
                 EncodedLayoutTerminator::Jump { successor, .. } => {
-                    jump_target[source] = count_edge(successor);
+                    blocks[source].jump_target = count_edge(successor);
                 }
                 EncodedLayoutTerminator::ConditionalBranch {
                     when_nonzero,
@@ -291,101 +286,82 @@ pub(crate) fn derive_order_with_scratch<'a>(
                 }
             }
         }
-        scratch.chain_head.clear();
-        scratch.chain_head.extend(0..count_u32);
-        scratch.chain_tail.clear();
-        scratch.chain_tail.extend(0..count_u32);
-        let chain_head = &mut scratch.chain_head;
-        let chain_tail = &mut scratch.chain_tail;
+        for (index, state) in blocks.iter_mut().enumerate() {
+            let index_u32 = index as u32;
+            state.chain_head = index_u32;
+            state.chain_tail = index_u32;
+        }
         for root in 0..count_u32 {
-            if preceding[root as usize] == NO_BLOCK {
+            if blocks[root as usize].preceding == NO_BLOCK {
                 let mut current = root;
-                visited[current as usize] = true;
-                while following[current as usize] != NO_BLOCK {
-                    let next = following[current as usize];
-                    if std::mem::replace(&mut visited[next as usize], true) {
+                blocks[current as usize].visited = true;
+                while blocks[current as usize].following != NO_BLOCK {
+                    let next = blocks[current as usize].following;
+                    if std::mem::replace(&mut blocks[next as usize].visited, true) {
                         return Err(invalid());
                     }
                     current = next;
                 }
-                chain_head[current as usize] = root;
-                chain_tail[root as usize] = current;
+                blocks[current as usize].chain_head = root;
+                blocks[root as usize].chain_tail = current;
             }
         }
-        let link_jump = |source: u32,
-                         destination: u32,
-                         following: &mut [u32],
-                         preceding: &mut [u32],
-                         chain_head: &mut [u32],
-                         chain_tail: &mut [u32]| {
+        let link_jump = |source: u32, destination: u32, blocks: &mut [OrderBlockState]| {
             let src_idx = source as usize;
             let dst_idx = destination as usize;
-            if following[src_idx] != NO_BLOCK
+            if blocks[src_idx].following != NO_BLOCK
                 || destination == entry
                 || destination == source
-                || preceding[dst_idx] != NO_BLOCK
-                || chain_head[src_idx] == destination
+                || blocks[dst_idx].preceding != NO_BLOCK
+                || blocks[src_idx].chain_head == destination
             {
                 return;
             }
-            let head = chain_head[src_idx];
-            let tail = chain_tail[dst_idx];
-            following[src_idx] = destination;
-            preceding[dst_idx] = source;
-            chain_tail[head as usize] = tail;
-            chain_head[tail as usize] = head;
+            let head = blocks[src_idx].chain_head;
+            let tail = blocks[dst_idx].chain_tail;
+            blocks[src_idx].following = destination;
+            blocks[dst_idx].preceding = source;
+            blocks[head as usize].chain_tail = tail;
+            blocks[tail as usize].chain_head = head;
         };
-        for (source, &destination) in jump_target.iter().enumerate() {
-            if destination != NO_BLOCK && in_degree[destination as usize] == 1 {
-                link_jump(
-                    source as u32,
-                    destination,
-                    following,
-                    preceding,
-                    chain_head,
-                    chain_tail,
-                );
+        for source in 0..count {
+            let destination = blocks[source].jump_target;
+            if destination != NO_BLOCK && blocks[destination as usize].in_degree == 1 {
+                link_jump(source as u32, destination, blocks);
             }
         }
-        for (source, &destination) in jump_target.iter().enumerate() {
-            if destination != NO_BLOCK && preceding[source] == NO_BLOCK {
-                link_jump(
-                    source as u32,
-                    destination,
-                    following,
-                    preceding,
-                    chain_head,
-                    chain_tail,
-                );
+        for source in 0..count {
+            let destination = blocks[source].jump_target;
+            if destination != NO_BLOCK && blocks[source].preceding == NO_BLOCK {
+                link_jump(source as u32, destination, blocks);
             }
         }
-        for (source, &destination) in jump_target.iter().enumerate() {
+        for source in 0..count {
+            let destination = blocks[source].jump_target;
             if destination != NO_BLOCK {
-                link_jump(
-                    source as u32,
-                    destination,
-                    following,
-                    preceding,
-                    chain_head,
-                    chain_tail,
-                );
+                link_jump(source as u32, destination, blocks);
             }
         }
-        visited.fill(false);
+        for state in blocks.iter_mut() {
+            state.visited = false;
+        }
     }
-    let roots = std::iter::once(entry).chain(
-        (0..count_u32).filter(|&index| index != entry && preceding[index as usize] == NO_BLOCK),
-    );
     let mut order = Vec::with_capacity(count);
-    for root in roots {
+    for root in std::iter::once(entry).chain(0..count_u32) {
+        if root != entry && blocks[root as usize].preceding != NO_BLOCK {
+            continue;
+        }
+        if root == entry && blocks[entry as usize].visited {
+            continue;
+        }
         let mut current = root;
         while current != NO_BLOCK {
             let block_index = current as usize;
-            if std::mem::replace(&mut visited[block_index], true) {
+            if std::mem::replace(&mut blocks[block_index].visited, true) {
                 return Err(invalid());
             }
             order.push(&function.blocks[block_index]);
-            current = following[block_index];
+            current = blocks[block_index].following;
         }
     }
     if order.len() != count {
@@ -405,6 +381,8 @@ pub(crate) fn layout(
     encoded: &SelectedFormEncodedRowStore,
 ) -> Result<ResolvedSelectedFunctionLayout, Error> {
     let mut order_scratch = OrdinaryOrderScratch::default();
+    let mut branch_effects = Vec::new();
+    let mut branch_reads = Vec::new();
     let alt_rows = InstructionRows::new(
         machine_rows
             .rows()
@@ -421,6 +399,8 @@ pub(crate) fn layout(
         policy,
         encoded,
         &mut order_scratch,
+        &mut branch_effects,
+        &mut branch_reads,
     )
 }
 
@@ -434,6 +414,8 @@ pub(crate) fn layout_with_scratch(
     policy: SelectedFunctionLayoutPolicy,
     encoded: &SelectedFormEncodedRowStore,
     order_scratch: &mut OrdinaryOrderScratch,
+    branch_effects: &mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
+    branch_reads: &mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
 ) -> Result<ResolvedSelectedFunctionLayout, Error> {
     let ordered = derive_order_with_scratch(function, policy, order_scratch)?;
     let layout = derive_plan(architecture, &ordered, pre_rows)?;
@@ -473,7 +455,8 @@ pub(crate) fn layout_with_scratch(
                 physical,
                 layout.widened_branches.contains(instruction.id),
                 encoded,
-                order_scratch,
+                branch_effects,
+                branch_reads,
             )?;
             let byte_count = u64::try_from(bytes.len()).map_err(|_| Error::OffsetOverflow)?;
             instructions.push(ResolvedSelectedFormRow {
@@ -515,6 +498,7 @@ pub(crate) fn layout_with_scratch(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_row(
     architecture: Architecture,
     block: &EncodedLayoutBlock,
@@ -527,7 +511,8 @@ fn resolve_row(
     _physical: &ValidatedPhysicalRegisterModel,
     widened: bool,
     encoded: &SelectedFormEncodedRowStore,
-    order_scratch: &mut OrdinaryOrderScratch,
+    branch_effects: &mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
+    branch_reads: &mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
 ) -> Result<
     (
         machine_code::InstructionBytes,
@@ -606,7 +591,8 @@ fn resolve_row(
             machine,
             alternatives,
             widened,
-            order_scratch,
+            branch_effects,
+            branch_reads,
         )
         .map(|(bytes, branch)| (bytes, branch, None, None, None)),
         _ => unexpected(instruction.id),
@@ -845,6 +831,7 @@ fn validate_callback_materializations(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_branch(
     architecture: Architecture,
     block: &EncodedLayoutBlock,
@@ -855,7 +842,8 @@ fn resolve_branch(
     machine: &selected_instructions::MachineAlternative,
     alternatives: &machine_code::EncodedControlAlternatives,
     widened: bool,
-    order_scratch: &mut OrdinaryOrderScratch,
+    branch_effects: &mut Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
+    branch_reads: &mut Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
 ) -> Result<
     (
         machine_code::InstructionBytes,
@@ -884,7 +872,7 @@ fn resolve_branch(
         if encoded.footprint.encoded != machine.encoded {
             return unexpected(instruction.id);
         }
-        let effects = order_scratch.intern_effects(&encoded.footprint.encoded);
+        let effects = intern_effects(branch_effects, &encoded.footprint.encoded);
         if branches.is_elided(instruction.id) {
             if target_offset != instruction_offset {
                 return Err(Error::BranchFallthroughMismatch(instruction.id));
@@ -1001,8 +989,8 @@ fn resolve_branch(
     if encoded.footprint.encoded != machine.encoded {
         return Err(Error::BranchEffectsMismatch(instruction.id));
     }
-    let register_reads = order_scratch.intern_reads(&encoded.footprint.register_reads);
-    let effects = order_scratch.intern_effects(&encoded.footprint.encoded);
+    let register_reads = intern_reads(branch_reads, &encoded.footprint.register_reads);
+    let effects = intern_effects(branch_effects, &encoded.footprint.encoded);
     if u64::try_from(bytes.len()).ok() != Some(byte_count)
         || !declared_size_matches(machine.size, byte_count)
     {

@@ -286,7 +286,7 @@ pub(crate) fn optimize_function_fragment_with_scratch(
         && spill_reload::has_any_cycle(
             fragment.blocks.len(),
             &successors,
-            &mut scratch.forward_reload.dfs_state,
+            &mut scratch.forward_reload,
         )
     {
         let escape_ref = if changed {
