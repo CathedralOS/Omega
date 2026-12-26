@@ -1704,16 +1704,18 @@ fn expand_displaced_stores(
                     debug_assert_eq!(pushed_root, next_place);
                     operations.push(Operation::unsuspended(
                         move_op_id,
-                        OperationResult::Structural(Box::new(StructuralOperationResult {
-                            place: next_place,
-                            structural_type,
-                            multiplicity,
-                            qualifications: Vec::new(),
-                            projected_qualifications: Vec::new(),
-                            additional_input_qualifications: Vec::new(),
-                            qualification_establishments: Vec::new(),
-                            claims: Vec::new(),
-                        })),
+                        OperationResult::Structural(std::sync::Arc::new(
+                            StructuralOperationResult {
+                                place: next_place,
+                                structural_type,
+                                multiplicity,
+                                qualifications: Vec::new(),
+                                projected_qualifications: Vec::new(),
+                                additional_input_qualifications: Vec::new(),
+                                qualification_establishments: Vec::new(),
+                                claims: Vec::new(),
+                            },
+                        )),
                         if borrowed_window {
                             OperationKind::MoveStructuralField {
                                 source: destination,
@@ -1846,7 +1848,7 @@ mod cleanup_tests {
         let op3 = OperationId::new(3).unwrap();
 
         let make_res = |place| {
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place,
                 structural_type: ty_borr,
                 multiplicity: StructuralMultiplicity::Affine,

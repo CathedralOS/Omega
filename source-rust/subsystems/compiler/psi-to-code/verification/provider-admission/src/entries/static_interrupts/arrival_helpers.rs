@@ -1406,7 +1406,7 @@ mod tests {
             });
             ops.push(Operation::unsuspended(
                 forged_op_id,
-                OperationResult::Structural(Box::new(StructuralOperationResult {
+                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place: local_place,
                     structural_type: ack_ty,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1428,7 +1428,7 @@ mod tests {
         });
         ops.push(Operation::unsuspended(
             op_id,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: res_place,
                 structural_type: result_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,

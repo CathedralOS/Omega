@@ -296,7 +296,7 @@ mod tests {
     }
 
     fn result(place: PlaceId) -> terminal_psi::OperationResult {
-        terminal_psi::OperationResult::Structural(Box::new(
+        terminal_psi::OperationResult::Structural(std::sync::Arc::new(
             terminal_psi::StructuralOperationResult {
                 place,
                 structural_type: StructuralTypeId::new(1).unwrap(),

@@ -134,7 +134,7 @@ pub(crate) fn receive(
         return Some(receiving);
     }
     if let Some(current) = receiving.as_ref() {
-        let required = StructuralFieldType::RefinedScalar(Box::new(refinement.clone()));
+        let required = StructuralFieldType::RefinedScalar(std::sync::Arc::new(refinement.clone()));
         if crate::scalar_field_entails(current, &required) {
             return Some(receiving);
         }
@@ -156,9 +156,9 @@ pub(crate) fn receive(
     } else {
         Proposition::Conjunction(clauses)
     };
-    Some(Some(StructuralFieldType::RefinedScalar(Box::new(
-        ScalarRefinement::new(refinement.carrier(), predicate).ok()?,
-    ))))
+    Some(Some(StructuralFieldType::RefinedScalar(
+        std::sync::Arc::new(ScalarRefinement::new(refinement.carrier(), predicate).ok()?),
+    )))
 }
 
 pub(crate) fn required_domains<'domain>(
@@ -276,8 +276,8 @@ pub(crate) fn same_theory<'types, 'domain>(
             let Ok(actual) = ScalarRefinement::new(scalar.carrier, proposition) else {
                 return false;
             };
-            let required = StructuralFieldType::RefinedScalar(Box::new(required));
-            let actual = StructuralFieldType::RefinedScalar(Box::new(actual));
+            let required = StructuralFieldType::RefinedScalar(std::sync::Arc::new(required));
+            let actual = StructuralFieldType::RefinedScalar(std::sync::Arc::new(actual));
             crate::scalar_field_entails(&required, &actual)
                 && crate::scalar_field_entails(&actual, &required)
         })

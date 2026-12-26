@@ -1122,16 +1122,18 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
         });
 
     let make_struct_result = |place| {
-        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
-            place,
-            structural_type: record_type_id,
-            multiplicity: StructuralMultiplicity::Affine,
-            qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
-        }))
+        OperationResult::Structural(std::sync::Arc::new(
+            terminal_psi::StructuralOperationResult {
+                place,
+                structural_type: record_type_id,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            },
+        ))
     };
     let make_affine_param = |place| terminal_psi::StructuralParameterDeclaration {
         position: 0,
@@ -1751,7 +1753,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
     main.blocks[0].operations = vec![
         Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: p_holder,
                 structural_type: holder_ty,
                 multiplicity: StructuralMultiplicity::Affine,
@@ -1772,7 +1774,7 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
         ),
         Operation::unsuspended(
             OperationId::new(3).unwrap(),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: p_choice,
                 structural_type: sum_ty,
                 multiplicity: StructuralMultiplicity::Affine,

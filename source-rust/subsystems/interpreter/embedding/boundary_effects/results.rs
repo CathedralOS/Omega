@@ -744,7 +744,8 @@ pub(crate) mod tests {
                 let mut boundary =
                     crate::boundary::effects::boundary_predicates::tests::idle_boundary();
                 boundary.result = expected.clone();
-                let operation_result = OperationResult::Structural(Box::new(declaration.clone()));
+                let operation_result =
+                    OperationResult::Structural(std::sync::Arc::new(declaration.clone()));
                 assert!(
                     execution
                         .preflight_boundary_result(&boundary, &operation_result)
@@ -842,7 +843,7 @@ pub(crate) mod tests {
                 })
             };
             let accepted = execution.commit_boundary_result(
-                &OperationResult::Structural(Box::new(declaration.clone())),
+                &OperationResult::Structural(std::sync::Arc::new(declaration.clone())),
                 &expected,
                 response,
             );
@@ -951,7 +952,7 @@ pub(crate) mod tests {
                     )
                 };
                 let accepted = execution.commit_boundary_result(
-                    &OperationResult::Structural(Box::new(declaration.clone())),
+                    &OperationResult::Structural(std::sync::Arc::new(declaration.clone())),
                     &expected,
                     response,
                 );
@@ -985,7 +986,9 @@ pub(crate) mod tests {
                     assert!(
                         execution
                             .commit_boundary_result(
-                                &OperationResult::Structural(Box::new(declaration.clone())),
+                                &OperationResult::Structural(std::sync::Arc::new(
+                                    declaration.clone()
+                                )),
                                 &expected,
                                 repeated
                             )
@@ -1147,7 +1150,7 @@ pub(crate) mod tests {
         assert!(
             bounded
                 .commit_boundary_result(
-                    &OperationResult::Structural(Box::new(result_decl)),
+                    &OperationResult::Structural(std::sync::Arc::new(result_decl)),
                     &expected_opaque,
                     TerminalEffectResult::Structural(TerminalStructuralValue {
                         opaque_identity: 99,
@@ -1249,7 +1252,7 @@ pub(crate) mod tests {
             StructuralTypeShape::Record {
                 fields: vec![make_field(
                     5,
-                    StructuralFieldType::AtomicBoundedInteger(Box::new(bounded)),
+                    StructuralFieldType::AtomicBoundedInteger(std::sync::Arc::new(bounded)),
                 )],
                 storage: StructuralRecordStorage::Packed,
             },
@@ -1302,7 +1305,7 @@ pub(crate) mod tests {
                 projected_qualifications: Vec::new(),
             });
             let result = execution.commit_boundary_result(
-                &OperationResult::Structural(Box::new(decl)),
+                &OperationResult::Structural(std::sync::Arc::new(decl)),
                 &expected,
                 TerminalEffectResult::Structural(TerminalStructuralValue::minted(
                     7,

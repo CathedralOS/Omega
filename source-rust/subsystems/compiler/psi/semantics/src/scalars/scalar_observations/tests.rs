@@ -383,7 +383,7 @@ fn inline_alignment_follows_all_forwarding_places_and_stops_on_cycles() {
         });
         block.operations.push(Operation::unsuspended(
             id(n),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: id(n),
                 structural_type: ty.id,
                 multiplicity: ty.multiplicity,

@@ -832,7 +832,7 @@ mod tests {
                             identity: TerminalIdentityIndex(4),
                             fields: vec![field(
                                 15,
-                                StructuralFieldType::BoundedInteger(Box::new(
+                                StructuralFieldType::BoundedInteger(std::sync::Arc::new(
                                     BoundedIntegerType::new(
                                         IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
                                         IntegerValue::Unsigned(1),
@@ -861,7 +861,7 @@ mod tests {
                             identity: TerminalIdentityIndex(6),
                             fields: vec![field(
                                 16,
-                                StructuralFieldType::BoundedInteger(Box::new(
+                                StructuralFieldType::BoundedInteger(std::sync::Arc::new(
                                     BoundedIntegerType::new(
                                         IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
                                         IntegerValue::Unsigned(1),

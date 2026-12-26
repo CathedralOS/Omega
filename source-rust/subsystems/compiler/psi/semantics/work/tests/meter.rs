@@ -262,7 +262,7 @@ fn primitive_local_actions_charge_one_unit_atomically_at_their_own_sites() {
         required_contract: None,
         suspension_crossing: None,
         id: operation_id(31),
-        result: terminal_psi::OperationResult::Structural(Box::new(
+        result: terminal_psi::OperationResult::Structural(std::sync::Arc::new(
             terminal_psi::StructuralOperationResult {
                 qualification_establishments: Vec::new(),
                 place: place_id(23),

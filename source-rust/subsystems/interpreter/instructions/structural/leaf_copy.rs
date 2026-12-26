@@ -932,16 +932,18 @@ mod tests {
         let whole_place = PlaceId::new(2).unwrap();
         let whole_op = terminal_psi::Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            terminal_psi::OperationResult::Structural(Box::new(StructuralOperationResult {
-                place: whole_place,
-                structural_type: outer,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
-            })),
+            terminal_psi::OperationResult::Structural(std::sync::Arc::new(
+                StructuralOperationResult {
+                    place: whole_place,
+                    structural_type: outer,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                },
+            )),
             OperationKind::StructuralLeafCopy {
                 source: source_place,
                 path: vec![StructuralPathSegment::FixedIndex(0)],
@@ -978,16 +980,18 @@ mod tests {
         let projected_place = PlaceId::new(3).unwrap();
         let projected_op = terminal_psi::Operation::unsuspended(
             OperationId::new(2).unwrap(),
-            terminal_psi::OperationResult::Structural(Box::new(StructuralOperationResult {
-                place: projected_place,
-                structural_type: inner,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
-            })),
+            terminal_psi::OperationResult::Structural(std::sync::Arc::new(
+                StructuralOperationResult {
+                    place: projected_place,
+                    structural_type: inner,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                },
+            )),
             OperationKind::StructuralLeafCopy {
                 source: source_place,
                 path: vec![
@@ -1105,16 +1109,18 @@ mod tests {
         let copied_place = PlaceId::new(2).unwrap();
         let op = terminal_psi::Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            terminal_psi::OperationResult::Structural(Box::new(StructuralOperationResult {
-                place: copied_place,
-                structural_type: record,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
-            })),
+            terminal_psi::OperationResult::Structural(std::sync::Arc::new(
+                StructuralOperationResult {
+                    place: copied_place,
+                    structural_type: record,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                },
+            )),
             OperationKind::StructuralLeafCopy {
                 source: source_place,
                 path: vec![StructuralPathSegment::FixedIndex(0)],

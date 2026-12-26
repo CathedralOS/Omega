@@ -106,7 +106,7 @@ impl<'a> Lowering<'a> {
         .unwrap_or(type_multiplicity);
         self.draft()?.operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(Box::new(owned_result(
+            OperationResult::Structural(std::sync::Arc::new(owned_result(
                 place,
                 record,
                 multiplicity,
@@ -616,7 +616,7 @@ impl<'a> Lowering<'a> {
                 let memberships = self.memberships(record, value_type.qualification())?;
                 self.draft()?.operations.push(Operation::unsuspended(
                     operation,
-                    OperationResult::Structural(Box::new(owned_result(
+                    OperationResult::Structural(std::sync::Arc::new(owned_result(
                         root,
                         record,
                         multiplicity,

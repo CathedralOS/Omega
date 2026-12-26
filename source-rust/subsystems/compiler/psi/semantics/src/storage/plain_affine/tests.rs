@@ -275,7 +275,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
     };
     let empty = Operation::unsuspended(
         id(2),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: id(3),
             structural_type: types[1].id,
             multiplicity: types[1].multiplicity,
@@ -294,7 +294,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
         let mut result = empty.result.structural().unwrap().clone();
         result.place = place;
         result.claims = claims;
-        OperationResult::Structural(Box::new(result))
+        OperationResult::Structural(std::sync::Arc::new(result))
     };
     let call = |ordinal, result, replacement: bool| {
         let mut structural_arguments = vec![StructuralArgument::whole(
@@ -782,7 +782,7 @@ fn diagnosing_a_second_move_requires_the_same_owned_field() {
     let moved = |op, field, output| {
         Operation::unsuspended(
             id(op),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: id(output),
                 structural_type: id(2),
                 multiplicity: StructuralMultiplicity::Affine,
@@ -1053,7 +1053,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     });
     let aggregate = Operation::unsuspended(
         id(1),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: id(4),
             structural_type: id(1),
             multiplicity: StructuralMultiplicity::Affine,
@@ -1163,7 +1163,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     for parameter in &mut machine.contract.structural_parameters {
         parameter.multiplicity = StructuralMultiplicity::Unrestricted;
     }
-    if let OperationResult::Structural(result) = &mut machine.blocks[0].operations[0].result {
+    if let Some(result) = machine.blocks[0].operations[0].result.structural_mut() {
         result.multiplicity = StructuralMultiplicity::Unrestricted;
     }
     assert!(plan(&machine, &copyable).unwrap().unavailable.is_empty());
@@ -3375,7 +3375,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
             });
             block1.operations.push(Operation::unsuspended(
                 id(1),
-                OperationResult::Structural(Box::new(StructuralOperationResult {
+                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place: id(4),
                     structural_type: id(2),
                     multiplicity: StructuralMultiplicity::Affine,
@@ -3887,7 +3887,7 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
     ];
     machine.blocks[1].operations.push(Operation::unsuspended(
         id(1),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place,
             structural_type: ty,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -4592,8 +4592,8 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
         length: terminal_psi::ArrayExtent::Literal(2),
     };
     let mut take_op = boundary_op;
-    take_op.result =
-        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
+    take_op.result = OperationResult::Structural(std::sync::Arc::new(
+        terminal_psi::StructuralOperationResult {
             place: id(2),
             structural_type: id(3),
             multiplicity: terminal_psi::StructuralMultiplicity::Linear,
@@ -4602,7 +4602,8 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        }));
+        },
+    ));
     let mut array_machine = transferring(&[id(1)], &[id(3)], Vec::new());
     array_machine.blocks[0].operations.push(take_op.clone());
     let (mut array_flow, mut array_state) =

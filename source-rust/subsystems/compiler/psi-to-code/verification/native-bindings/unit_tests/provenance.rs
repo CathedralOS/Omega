@@ -754,7 +754,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     );
     block.operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: PlaceId::new(2).unwrap(),
             structural_type: ref_boot_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1113,7 +1113,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     );
     wrapper_block.operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: PlaceId::new(10).unwrap(),
             structural_type: ref_view_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1602,7 +1602,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         .operations
         .push(Operation::unsuspended(
             OperationId::new(2).unwrap(),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: PlaceId::new(11).unwrap(),
                 structural_type: view_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1659,7 +1659,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         .operations
         .push(Operation::unsuspended(
             OperationId::new(2).unwrap(),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: PlaceId::new(11).unwrap(),
                 structural_type: extent_id,
                 multiplicity: StructuralMultiplicity::Linear,

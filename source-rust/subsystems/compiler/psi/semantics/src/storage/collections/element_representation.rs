@@ -361,17 +361,21 @@ mod tests {
             1,
             StructuralFieldType::Scalar(ScalarType::Integer(u32_type)),
         );
-        let plain_bounded =
-            single_field_record(2, StructuralFieldType::BoundedInteger(Box::new(bounds)));
-        let plain_bounded_copy =
-            single_field_record(3, StructuralFieldType::BoundedInteger(Box::new(bounds)));
+        let plain_bounded = single_field_record(
+            2,
+            StructuralFieldType::BoundedInteger(std::sync::Arc::new(bounds)),
+        );
+        let plain_bounded_copy = single_field_record(
+            3,
+            StructuralFieldType::BoundedInteger(std::sync::Arc::new(bounds)),
+        );
         let atomic_scalar = single_field_record(
             4,
             StructuralFieldType::Atomic(ScalarType::Integer(u32_type)),
         );
         let atomic_bounded = single_field_record(
             5,
-            StructuralFieldType::AtomicBoundedInteger(Box::new(bounds)),
+            StructuralFieldType::AtomicBoundedInteger(std::sync::Arc::new(bounds)),
         );
         let types = [
             plain_scalar,
@@ -478,11 +482,15 @@ mod tests {
         let plain_prim = primitive(1, None);
         let bounded_prim = primitive(
             2,
-            Some(StructuralFieldType::BoundedInteger(Box::new(bounds))),
+            Some(StructuralFieldType::BoundedInteger(std::sync::Arc::new(
+                bounds,
+            ))),
         );
         let refined_prim = primitive(
             3,
-            Some(StructuralFieldType::RefinedScalar(Box::new(refined))),
+            Some(StructuralFieldType::RefinedScalar(std::sync::Arc::new(
+                refined,
+            ))),
         );
         let mut requires_record = single_field_record(4, StructuralFieldType::Scalar(u32_scalar));
         requires_record.requires.push(Proposition::Truth);

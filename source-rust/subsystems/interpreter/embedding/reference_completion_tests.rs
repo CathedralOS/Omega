@@ -151,7 +151,7 @@ fn setup_with_access(
             .operations
             .push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(Box::new(declared)),
+                OperationResult::Structural(std::sync::Arc::new(declared)),
                 kind,
             ));
     }
@@ -179,7 +179,10 @@ fn canonical_provider_reference_preflights_the_actual_result() {
         .is_ok()
     );
     execution
-        .preflight_boundary_result(&boundary, &OperationResult::Structural(Box::new(result)))
+        .preflight_boundary_result(
+            &boundary,
+            &OperationResult::Structural(std::sync::Arc::new(result)),
+        )
         .unwrap();
 }
 
@@ -253,11 +256,11 @@ fn commit(
 ) -> Result<(), crate::TerminalInterpretError> {
     execution.preflight_boundary_result(
         boundary,
-        &OperationResult::Structural(Box::new(result.clone())),
+        &OperationResult::Structural(std::sync::Arc::new(result.clone())),
     )?;
     execution.commit_host_boundary_result(
         boundary,
-        &OperationResult::Structural(Box::new(result.clone())),
+        &OperationResult::Structural(std::sync::Arc::new(result.clone())),
         TerminalEffectResult::Reference(supply),
     )
 }
@@ -370,7 +373,7 @@ fn mutable_provider_reference_writes_only_valid_values_to_its_backing() {
 }
 
 fn bounded() -> StructuralFieldType {
-    StructuralFieldType::BoundedInteger(Box::new(
+    StructuralFieldType::BoundedInteger(std::sync::Arc::new(
         semantic_vocabulary::BoundedIntegerType::new(
             scalar().as_integer().unwrap(),
             IntegerValue::Unsigned(0),
@@ -639,7 +642,7 @@ fn unknown_or_malformed_provider_frontiers_still_refuse() {
             execution
                 .preflight_boundary_result(
                     &boundary,
-                    &OperationResult::Structural(Box::new(result))
+                    &OperationResult::Structural(std::sync::Arc::new(result))
                 )
                 .is_err(),
             "invalid {invalid}"
@@ -813,7 +816,7 @@ fn nested_resident_backing_cannot_bypass_the_outer_completion_contract() {
     execution
         .preflight_boundary_result(
             &boundary,
-            &OperationResult::Structural(Box::new(result.clone())),
+            &OperationResult::Structural(std::sync::Arc::new(result.clone())),
         )
         .unwrap();
     let accepted = commit(&mut execution, &boundary, &result, supplied);
@@ -1753,7 +1756,7 @@ fn live_reference_owner_preserves_guest_allocation_authority_and_competing_error
             .operations
             .push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(Box::new(declared)),
+                OperationResult::Structural(std::sync::Arc::new(declared)),
                 OperationKind::EstablishZeroedStructural {},
             ));
     }
@@ -2339,7 +2342,7 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
     };
     let operation = Operation::unsuspended(
         OperationId::new(2).unwrap(),
-        OperationResult::Structural(Box::new(result.clone())),
+        OperationResult::Structural(std::sync::Arc::new(result.clone())),
         OperationKind::EstablishReference {
             source: source.clone(),
             storage,
@@ -2509,7 +2512,7 @@ fn component_borrows_empty_field_of_zeroed_array_element_at_its_original_address
     caller
         .execute_establish_zeroed_structural(&Operation::unsuspended(
             semantic_vocabulary::OperationId::new(3).unwrap(),
-            OperationResult::Structural(Box::new(result)),
+            OperationResult::Structural(std::sync::Arc::new(result)),
             OperationKind::EstablishZeroedStructural {},
         ))
         .unwrap();
@@ -2675,7 +2678,7 @@ fn repeated_zeroed_records_with_byte_arrays_materialize_lazily_and_isolate_eleme
     result.structural_type = outer_array_type;
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(3).unwrap(),
-        OperationResult::Structural(Box::new(result.clone())),
+        OperationResult::Structural(std::sync::Arc::new(result.clone())),
         OperationKind::EstablishZeroedStructural {},
     );
     execution
@@ -2820,7 +2823,7 @@ fn repeated_zeroed_record_fields_follow_copies_and_element_vacancies() {
     result.structural_type = array;
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(3).unwrap(),
-        OperationResult::Structural(Box::new(result.clone())),
+        OperationResult::Structural(std::sync::Arc::new(result.clone())),
         OperationKind::EstablishZeroedStructural {},
     );
     execution
@@ -2965,7 +2968,7 @@ fn repeated_zeroed_record_storage_is_reclaimed_when_its_array_leaves_scope() {
     let keep = result.place;
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(3).unwrap(),
-        OperationResult::Structural(Box::new(result)),
+        OperationResult::Structural(std::sync::Arc::new(result)),
         OperationKind::EstablishZeroedStructural {},
     );
     use crate::instructions::vm::{CompiledMachinePools, FastEdge, VmPoolRange};
@@ -3048,7 +3051,7 @@ fn repeated_zeroed_primitive_and_atomic_cells_keep_their_backing() {
         result.structural_type = array;
         let operation = Operation::unsuspended(
             semantic_vocabulary::OperationId::new(3).unwrap(),
-            OperationResult::Structural(Box::new(result.clone())),
+            OperationResult::Structural(std::sync::Arc::new(result.clone())),
             OperationKind::EstablishZeroedStructural {},
         );
         execution
@@ -3343,7 +3346,7 @@ fn linear_record_releases_only_its_live_shared_byte_field_once() {
     });
     machine.blocks[0].operations.push(Operation::unsuspended(
         producer,
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: source,
             structural_type: root,
             multiplicity: StructuralMultiplicity::Linear,

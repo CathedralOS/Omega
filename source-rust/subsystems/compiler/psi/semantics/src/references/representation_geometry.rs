@@ -1897,14 +1897,18 @@ mod tests {
                         make_field(
                             3,
                             12,
-                            StructuralFieldType::BoundedInteger(Box::new(bounded)),
+                            StructuralFieldType::BoundedInteger(std::sync::Arc::new(bounded)),
                         ),
-                        make_field(4, 13, StructuralFieldType::RefinedScalar(Box::new(refined))),
+                        make_field(
+                            4,
+                            13,
+                            StructuralFieldType::RefinedScalar(std::sync::Arc::new(refined)),
+                        ),
                         make_field(5, 14, StructuralFieldType::Atomic(u32_scalar)),
                         make_field(
                             6,
                             15,
-                            StructuralFieldType::AtomicBoundedInteger(Box::new(bounded)),
+                            StructuralFieldType::AtomicBoundedInteger(std::sync::Arc::new(bounded)),
                         ),
                     ],
                     storage: StructuralRecordStorage::Packed,
@@ -2142,7 +2146,9 @@ mod tests {
                             identity: TerminalIdentityIndex(2),
                             fields: vec![make_field(
                                 1,
-                                StructuralFieldType::BoundedInteger(Box::new(nonzero_u8)),
+                                StructuralFieldType::BoundedInteger(std::sync::Arc::new(
+                                    nonzero_u8,
+                                )),
                             )],
                         },
                     ],
@@ -2153,7 +2159,7 @@ mod tests {
                 StructuralTypeShape::Record {
                     fields: vec![make_field(
                         2,
-                        StructuralFieldType::BoundedInteger(Box::new(nonzero_u8)),
+                        StructuralFieldType::BoundedInteger(std::sync::Arc::new(nonzero_u8)),
                     )],
                     storage: StructuralRecordStorage::Packed,
                 },

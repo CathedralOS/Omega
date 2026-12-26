@@ -33,7 +33,7 @@ fn body(count: u64) -> TerminalMachine {
         body.blocks[0].operations.extend([
             Operation::unsuspended(
                 producer,
-                OperationResult::Structural(Box::new(StructuralOperationResult {
+                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place,
                     structural_type: ty,
                     multiplicity: StructuralMultiplicity::Unrestricted,
@@ -117,7 +117,7 @@ fn missing_or_ambiguous_definitions_keep_the_machine_setup_error() {
     assert_setup_refusal(twice);
     for wrong_type in [false, true] {
         let mut wrong = body(1);
-        let OperationResult::Structural(result) = &mut wrong.blocks[0].operations[0].result else {
+        let Some(result) = wrong.blocks[0].operations[0].result.structural_mut() else {
             unreachable!()
         };
         if wrong_type {

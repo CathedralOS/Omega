@@ -222,7 +222,7 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
     let establish_site = OperationId::new(10).unwrap();
     let establish_operation = Operation::unsuspended(
         establish_site,
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: attempt_place,
             structural_type: attempt_type,
             multiplicity: StructuralMultiplicity::Affine,

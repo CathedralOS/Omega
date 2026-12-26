@@ -265,7 +265,7 @@ fn refined_field_identity_retains_carrier_predicate_operator_and_literal() {
             id: StructuralFieldId::new(1).unwrap(),
             identity: terminal_psi::TerminalIdentityIndex(1),
             relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::RefinedScalar(Box::new(
+            field_type: StructuralFieldType::RefinedScalar(std::sync::Arc::new(
                 ScalarRefinement::new(carrier, predicate).unwrap(),
             )),
         };

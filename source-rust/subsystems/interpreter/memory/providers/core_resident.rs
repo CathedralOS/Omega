@@ -1971,7 +1971,7 @@ mod tests {
         use terminal_psi::StructuralTypeDeclaration;
         let ty = StructuralTypeId::new(10).unwrap();
         let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-        let bounded = StructuralFieldType::BoundedInteger(Box::new(
+        let bounded = StructuralFieldType::BoundedInteger(std::sync::Arc::new(
             BoundedIntegerType::new(byte, IntegerValue::Unsigned(0), IntegerValue::Unsigned(10))
                 .unwrap(),
         ));

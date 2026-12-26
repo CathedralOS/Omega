@@ -1417,8 +1417,8 @@ fn native_address_formation_is_refused_only_when_reachable() {
             ),
             qualifications: Default::default(),
         });
-    forming.blocks[0].operations[1].result =
-        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
+    forming.blocks[0].operations[1].result = OperationResult::Structural(std::sync::Arc::new(
+        terminal_psi::StructuralOperationResult {
             place: PlaceId::new(1).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Affine,
@@ -1427,7 +1427,8 @@ fn native_address_formation_is_refused_only_when_reachable() {
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: Vec::new(),
-        }));
+        },
+    ));
     set_machine(&mut program, entry, machine(0, Vec::new()));
     set_machine(&mut program, helper, forming.clone());
     check(&program, None).expect("the reachable entry is empty");
@@ -1780,16 +1781,18 @@ fn import_cleanup_program() -> (
         });
     entry.blocks[0].operations.push(Operation::unsuspended(
         producer,
-        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
-            place,
-            structural_type,
-            multiplicity: StructuralMultiplicity::Affine,
-            qualifications: Default::default(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
-        })),
+        OperationResult::Structural(std::sync::Arc::new(
+            terminal_psi::StructuralOperationResult {
+                place,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Default::default(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            },
+        )),
         OperationKind::EstablishRecord { fields: Vec::new() },
     ));
     set_machine(&mut program, MachineId::new(1).unwrap(), entry);

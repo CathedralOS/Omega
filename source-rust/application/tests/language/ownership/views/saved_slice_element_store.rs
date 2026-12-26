@@ -11,7 +11,7 @@ use platform_custody::temporary_directory::TemporaryDirectory;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use terminal_codec::{CanonicalTerminalArtifact, ClosedTerminalModule, CodecError};
-use terminal_psi::{OperationKind, OperationResult, TerminalMachine, TerminalModule};
+use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 
 fn report(output: &Output) -> String {
     format!(
@@ -139,7 +139,7 @@ fn a_saved_copy_is_refused_when_the_stored_exit_loses_its_ascii_fact() {
             .flat_map(|block| &mut block.operations)
             .find(|operation| matches!(operation.kind, OperationKind::StructuralLeafCopy { .. }))
             .expect("apply_room copies an exit out of the source slice");
-        let OperationResult::Structural(exit) = &mut copied.result else {
+        let Some(exit) = copied.result.structural_mut() else {
             panic!("{:?}", copied.result);
         };
         assert_eq!(exit.projected_qualifications.len(), 1);

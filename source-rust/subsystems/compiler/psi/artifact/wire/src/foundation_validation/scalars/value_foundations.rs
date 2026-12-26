@@ -1074,7 +1074,7 @@ mod packed_integer_tests {
                 left: left.clone(),
                 right: right.clone(),
             },
-            result: OperationResult::Structural(Box::new(StructuralOperationResult {
+            result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: places[2],
                 structural_type: array,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1121,7 +1121,7 @@ mod packed_integer_tests {
         module.types.structural_types.extend([byte, bytes]);
         machine.structural_parameters[0].structural_type = byte_array;
         check(&module, &machine, &operation).unwrap();
-        let OperationResult::Structural(result) = &mut operation.result else {
+        let Some(result) = operation.result.structural_mut() else {
             unreachable!()
         };
         result
@@ -1208,7 +1208,7 @@ mod packed_integer_tests {
                 result_case: active_case,
                 fields: Vec::new(),
             },
-            result: OperationResult::Structural(Box::new(StructuralOperationResult {
+            result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: result_place,
                 structural_type: sum_id,
                 multiplicity,

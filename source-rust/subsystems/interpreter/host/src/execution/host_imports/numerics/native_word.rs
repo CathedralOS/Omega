@@ -227,7 +227,7 @@ mod tests {
             ),
             record_decl(
                 root_atomic_bounded,
-                StructuralFieldType::AtomicBoundedInteger(Box::new(bounded)),
+                StructuralFieldType::AtomicBoundedInteger(std::sync::Arc::new(bounded)),
                 StructuralRecordStorage::Packed,
                 None,
             ),

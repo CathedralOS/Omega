@@ -987,7 +987,7 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
     let zero_place = PlaceId::new(3).unwrap();
     let zero_op = Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: zero_place,
             structural_type: array_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1357,7 +1357,7 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
             ),
             Operation::unsuspended(
                 borrow_op,
-                OperationResult::Structural(Box::new(StructuralOperationResult {
+                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place: weak_ref_place,
                     structural_type: ref_id,
                     multiplicity: StructuralMultiplicity::Affine,

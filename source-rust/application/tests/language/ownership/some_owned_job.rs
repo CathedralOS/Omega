@@ -75,7 +75,7 @@ fn a_stored_operation_consumes_an_owner_and_repackages_its_custody() {
                         site.event,
                         terminal_psi::TerminalPackageEvent::Project { .. }
                     )
-            }) && let terminal_psi::OperationResult::Structural(result) = &mut op.result
+            }) && let Some(result) = op.result.structural_mut()
             {
                 removed |= !result.projected_qualifications.is_empty();
                 result.projected_qualifications.clear();

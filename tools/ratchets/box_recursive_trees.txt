@@ -11,10 +11,8 @@
 7 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 2 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
 1 source-rust/subsystems/compiler/psi-to-code/driver/inputs/published_application.rs
-1 source-rust/subsystems/compiler/psi/machines/operations/operation_result.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/term.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/unit_tests/level_worklists.rs
-3 source-rust/subsystems/compiler/psi/types/structural/fields.rs
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs
 1 source-rust/subsystems/interpreter/embedding/instance/component_binding.rs
 1 source-rust/subsystems/interpreter/embedding/instance/discard.rs

@@ -170,7 +170,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
         ),
         Operation::unsuspended(
             OperationId::new(3).unwrap(),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: place(4),
                 structural_type: byte_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,

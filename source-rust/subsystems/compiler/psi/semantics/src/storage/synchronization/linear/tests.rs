@@ -114,7 +114,7 @@ fn a_loop_cannot_keep_an_obligation_or_receiver_without_a_rank() {
 fn acquire() -> Operation {
     Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(Box::new(StructuralOperationResult {
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: PlaceId::new(3).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Linear,

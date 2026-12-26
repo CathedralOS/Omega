@@ -793,7 +793,9 @@ mod tests {
                 StructuralTypeShape::Record {
                     fields: vec![make_field(
                         3,
-                        StructuralFieldType::AtomicBoundedInteger(Box::new(u128_bounded)),
+                        StructuralFieldType::AtomicBoundedInteger(std::sync::Arc::new(
+                            u128_bounded,
+                        )),
                         BindingRelevance::Relevant,
                     )],
                     storage: StructuralRecordStorage::Packed,

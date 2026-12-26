@@ -107,7 +107,7 @@ fn query_artifact(selected: MachineId) -> Arc<CanonicalTerminalArtifact> {
         0,
         Operation::unsuspended(
             producer,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place,
                 structural_type: layout,
                 multiplicity: StructuralMultiplicity::Affine,

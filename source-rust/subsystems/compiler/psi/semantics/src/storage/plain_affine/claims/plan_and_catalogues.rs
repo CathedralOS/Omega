@@ -57,7 +57,7 @@ impl ClaimsPlan {
             .clone_from(&self.block_entry_claims);
         for block in &mut machine.blocks {
             for operation in &mut block.operations {
-                if let terminal_psi::OperationResult::Structural(result) = &mut operation.result {
+                if let Some(result) = operation.result.structural_mut() {
                     result.claims = self
                         .operation_results
                         .get(operation.id)

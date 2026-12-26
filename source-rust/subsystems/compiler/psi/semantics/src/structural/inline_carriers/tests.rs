@@ -224,7 +224,7 @@ fn original_field_carrier_is_exact_among_equal_contracts() {
 #[test]
 fn stronger_field_predicate_survives_a_weaker_declared_carrier() {
     let (mut declarations, path) = fixture();
-    let restriction = StructuralFieldType::RefinedScalar(Box::new(
+    let restriction = StructuralFieldType::RefinedScalar(std::sync::Arc::new(
         ScalarRefinement::new(
             ScalarType::Boolean,
             Proposition::Equal(

@@ -397,7 +397,7 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
         ),
         Operation::unsuspended(
             operation(2),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: PlaceId::new(2).unwrap(),
                 structural_type: StructuralTypeId::new(1).unwrap(),
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -945,7 +945,9 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
         descriptor_cleanup: false,
         has_erased_lifetimes: false,
         nominal_cleanup: None,
-        scalar_restriction: Some(StructuralFieldType::BoundedInteger(Box::new(bounds))),
+        scalar_restriction: Some(StructuralFieldType::BoundedInteger(std::sync::Arc::new(
+            bounds,
+        ))),
         id: bounded,
         identity: terminal_psi::TerminalIdentityIndex(1),
         shape: StructuralTypeShape::PrimitiveScalar(scalar),
@@ -968,7 +970,7 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
         ),
         Operation::unsuspended(
             operation(2),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place,
                 structural_type: bounded,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1003,7 +1005,7 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
     );
     // The checker states the same goal from the same declaration.
     let expected = terminal_semantics::scalar_field_requirement(
-        &StructuralFieldType::BoundedInteger(Box::new(bounds)),
+        &StructuralFieldType::BoundedInteger(std::sync::Arc::new(bounds)),
         value(1),
     )
     .unwrap();

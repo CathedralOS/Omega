@@ -547,7 +547,7 @@ fn opaque_storage_roles_round_trip_and_reject_redirected_carriers() {
         });
         machine.blocks[0].operations.push(Operation::unsuspended(
             producer,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place,
                 structural_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,

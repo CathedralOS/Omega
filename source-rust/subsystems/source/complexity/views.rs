@@ -504,7 +504,7 @@ mod tests {
         lengths.observe(&establish, &mut fuel).unwrap();
         let overwrite_result = op(
             7,
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: seq,
                 structural_type: StructuralTypeId::new(1).unwrap(),
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,

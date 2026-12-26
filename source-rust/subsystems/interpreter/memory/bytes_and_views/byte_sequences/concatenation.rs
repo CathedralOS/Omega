@@ -173,7 +173,7 @@ mod tests {
 
         let op = Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            OperationResult::Structural(Box::new(StructuralOperationResult {
+            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: dest_place,
                 structural_type: ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,

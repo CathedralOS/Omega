@@ -168,16 +168,18 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
     };
     machine.blocks[0].operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(Box::new(terminal_psi::StructuralOperationResult {
-            place: binding(3).subject.root,
-            structural_type: formal.structural_type,
-            multiplicity: formal.multiplicity,
-            qualifications: formal.qualifications.clone(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: vec![returned(3)],
-        })),
+        OperationResult::Structural(std::sync::Arc::new(
+            terminal_psi::StructuralOperationResult {
+                place: binding(3).subject.root,
+                structural_type: formal.structural_type,
+                multiplicity: formal.multiplicity,
+                qualifications: formal.qualifications.clone(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: vec![returned(3)],
+            },
+        )),
         OperationKind::CallStructural {
             callee: callee.id,
             structural_arguments: vec![StructuralArgument::whole(
@@ -290,7 +292,9 @@ fn collect_owned_addresses_rejects_inline_atomic_bounded_integers() {
     };
 
     assert_eq!(
-        run(StructuralFieldType::BoundedInteger(Box::new(bounded))),
+        run(StructuralFieldType::BoundedInteger(std::sync::Arc::new(
+            bounded
+        ))),
         Ok(())
     );
     assert_eq!(
@@ -300,7 +304,9 @@ fn collect_owned_addresses_rejects_inline_atomic_bounded_integers() {
         Err("boundary backing contains an atomic cell")
     );
     assert_eq!(
-        run(StructuralFieldType::AtomicBoundedInteger(Box::new(bounded))),
+        run(StructuralFieldType::AtomicBoundedInteger(
+            std::sync::Arc::new(bounded)
+        )),
         Err("boundary backing contains an atomic cell")
     );
 }
