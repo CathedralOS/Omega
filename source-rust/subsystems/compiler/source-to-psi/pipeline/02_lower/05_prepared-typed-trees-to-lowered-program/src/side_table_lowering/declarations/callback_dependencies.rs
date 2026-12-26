@@ -183,10 +183,12 @@ impl CallbackDependencies {
             ) {
                 record_delegated_boundary_call(
                     context,
-                    call,
-                    callee,
-                    call_slot,
-                    call_handle,
+                    DelegatedBoundaryCall {
+                        call,
+                        callee,
+                        call_slot,
+                        call_handle,
+                    },
                     parameters,
                     &formal,
                     &binding,
@@ -243,18 +245,28 @@ impl CallbackDependencies {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn record_delegated_boundary_call<'syntax>(
-    context: &SideTableContext<'syntax>,
+#[derive(Clone, Copy)]
+struct DelegatedBoundaryCall<'syntax> {
     call: &'syntax TableCallExpression,
     callee: Option<&'syntax ExpressionNode>,
     call_slot: u32,
     call_handle: syntax_trees::expression::ExpressionHandle,
+}
+
+fn record_delegated_boundary_call<'syntax>(
+    context: &SideTableContext<'syntax>,
+    site: DelegatedBoundaryCall<'syntax>,
     parameters: &'syntax [TypeParameter],
     formal: &impl Fn(&str) -> Option<usize>,
     binding: &impl Fn(usize) -> Option<(usize, WaitingAxes)>,
     arguments: &mut [WaitingAxes],
 ) {
+    let DelegatedBoundaryCall {
+        call,
+        callee,
+        call_slot,
+        call_handle,
+    } = site;
     use syntax_trees::item::{BoundaryDelegatedAxis, Item};
 
     let target_sym = context

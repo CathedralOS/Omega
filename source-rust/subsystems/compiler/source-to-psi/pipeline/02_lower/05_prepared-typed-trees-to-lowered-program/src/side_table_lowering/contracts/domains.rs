@@ -914,13 +914,15 @@ pub(super) fn lower_data_field_domain_constraints(
                 lower_nested_field_value_indices(
                     context,
                     scope,
-                    root_place,
-                    &path,
-                    record_fields,
-                    &record.erased,
-                    None,
-                    record_field.value_type,
-                    field.type_reference,
+                    NestedFieldContext {
+                        root_place,
+                        field_path: &path,
+                        sibling_fields: record_fields,
+                        sibling_erased: &record.erased,
+                        sibling_case: None,
+                        field_value_type: record_field.value_type,
+                        field_type_ref: field.type_reference,
+                    },
                     out,
                 )?;
             }
@@ -962,13 +964,15 @@ pub(super) fn lower_data_field_domain_constraints(
                     lower_nested_field_value_indices(
                         context,
                         scope,
-                        root_place,
-                        &path,
-                        &case_type.fields,
-                        &record.erased,
-                        Some((current_case_ordinal, case_type.id)),
-                        record_field.value_type,
-                        payload_field.type_reference,
+                        NestedFieldContext {
+                            root_place,
+                            field_path: &path,
+                            sibling_fields: &case_type.fields,
+                            sibling_erased: &record.erased,
+                            sibling_case: Some((current_case_ordinal, case_type.id)),
+                            field_value_type: record_field.value_type,
+                            field_type_ref: payload_field.type_reference,
+                        },
                         &mut owed,
                     )?;
                 }
@@ -1009,19 +1013,32 @@ pub(super) fn lower_data_field_domain_constraints(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn lower_nested_field_value_indices(
-    context: &SideTableContext<'_>,
-    scope: &ClauseScope<'_>,
+#[derive(Clone, Copy)]
+struct NestedFieldContext<'a> {
     root_place: PlaceId,
-    field_path: &[CanonicalStructuralPathSegment],
-    sibling_fields: &[crate::body::RecordField],
-    sibling_erased: &[crate::body::ErasedField],
+    field_path: &'a [CanonicalStructuralPathSegment],
+    sibling_fields: &'a [crate::body::RecordField],
+    sibling_erased: &'a [crate::body::ErasedField],
     sibling_case: Option<(usize, semantic_vocabulary::StructuralCaseId)>,
     field_value_type: ValueType,
     field_type_ref: syntax_trees::types::TypeReferenceHandle,
+}
+
+fn lower_nested_field_value_indices(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    field: NestedFieldContext<'_>,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
+    let NestedFieldContext {
+        root_place,
+        field_path,
+        sibling_fields,
+        sibling_erased,
+        sibling_case,
+        field_value_type,
+        field_type_ref,
+    } = field;
     use syntax_trees::types::TypeReferenceNode;
     let ValueType::Record(inner_record_id, ..) = field_value_type else {
         return Ok(());

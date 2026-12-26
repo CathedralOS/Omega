@@ -1014,9 +1014,12 @@ pub(super) fn lower_width_and_layout_forms(
             let Ok(body) = bodies::lower_open_generic_layout_body(
                 &mut context,
                 &signatures,
-                entry_id,
-                handle,
-                &entry_state,
+                bodies::OpenGenericLayoutTarget {
+                    machine_id: entry_id,
+                    source: context::MachineSource::Item(handle),
+                    state: &entry_state,
+                    spec_type_args: &[],
+                },
                 &[],
                 open_slots,
             ) else {

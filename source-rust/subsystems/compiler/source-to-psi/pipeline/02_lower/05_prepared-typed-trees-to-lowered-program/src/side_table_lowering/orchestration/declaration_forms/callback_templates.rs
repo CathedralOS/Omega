@@ -276,9 +276,13 @@ pub(super) fn lower_open_callback_template_forms(
                 };
                 if contracts::lower_state_signature_contracts(
                     &mut context,
-                    req_id,
-                    &[],
-                    *sig_handle,
+                    contracts::StateSignatureContractTarget {
+                        signatures: None,
+                        type_param_names: &[],
+                        machine_id: req_id,
+                        spec_type_args: &[],
+                        state_sig_handle: *sig_handle,
+                    },
                     &mut req_sig,
                     None,
                 )

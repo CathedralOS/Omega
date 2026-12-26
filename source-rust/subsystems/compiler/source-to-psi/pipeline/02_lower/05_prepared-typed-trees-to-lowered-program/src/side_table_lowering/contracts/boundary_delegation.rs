@@ -191,17 +191,27 @@ fn project_delegated_crash_guards(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct BoundaryDelegationContext<'a> {
+    pub signatures: Option<&'a arena::IdTable<MachineId, Signature>>,
+    pub type_param_names: &'a [&'a str],
+    pub type_args: &'a [u32],
+    pub contracts: &'a [CapabilityContract],
+}
+
 pub(super) fn apply_boundary_delegations(
     context: &SideTableContext<'_>,
-    signatures: Option<&arena::IdTable<MachineId, Signature>>,
-    type_param_names: &[&str],
-    type_args: &[u32],
-    contracts: &[CapabilityContract],
+    delegation: BoundaryDelegationContext<'_>,
     requires_scope: &ClauseScope<'_>,
     signature: &mut Signature,
     authored_crash_routes: &mut Vec<terminal_psi::CrashRouteBucket>,
 ) -> Checked<Option<BoundaryDelegationEvaluation>> {
+    let BoundaryDelegationContext {
+        signatures,
+        type_param_names,
+        type_args,
+        contracts,
+    } = delegation;
     use syntax_trees::item::BoundaryDelegatedAxis;
     use terminal_psi::ContractDependency;
 

@@ -176,11 +176,14 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
             signature.result = result_type;
             let _ = contracts::lower_machine_contracts(
                 &mut context,
-                entry_id,
                 None,
-                &[],
-                machine_def,
-                Some(&entry_state),
+                contracts::MachineContractTarget {
+                    machine_id: entry_id,
+                    conformance: None,
+                    spec_type_args: &[],
+                    machine_decl: machine_def,
+                    state: Some(&entry_state),
+                },
                 &mut signature,
             );
             // Only emit when at least one contract clause lowered onto `signature`.
@@ -188,11 +191,14 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
             if signature.ensures.is_empty() {
                 let _ = contracts::lower_machine_contracts(
                     &mut context,
-                    entry_id,
                     None,
-                    &dummy_spec,
-                    machine_def,
-                    Some(&entry_state),
+                    contracts::MachineContractTarget {
+                        machine_id: entry_id,
+                        conformance: None,
+                        spec_type_args: &dummy_spec,
+                        machine_decl: machine_def,
+                        state: Some(&entry_state),
+                    },
                     &mut signature,
                 );
             }
@@ -201,13 +207,15 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
             }
             let mut signatures = IdTable::default();
             signatures.push(signature);
-            let Ok(body) = bodies::lower_open_generic_layout_body_with_formals(
+            let Ok(body) = bodies::lower_open_generic_layout_body(
                 &mut context,
                 &signatures,
-                entry_id,
-                context::MachineSource::Item(handle),
-                &entry_state,
-                &[],
+                bodies::OpenGenericLayoutTarget {
+                    machine_id: entry_id,
+                    source: context::MachineSource::Item(handle),
+                    state: &entry_state,
+                    spec_type_args: &[],
+                },
                 &extra_formals,
                 Vec::new(),
             ) else {
@@ -512,9 +520,13 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                         contract_sig.termination = crate::body::Termination::Promised;
                         let Ok(requires_origins) = contracts::lower_state_signature_contracts(
                             &mut context,
-                            entry_id,
-                            &spec_args,
-                            sig_handle,
+                            contracts::StateSignatureContractTarget {
+                                signatures: None,
+                                type_param_names: &[],
+                                machine_id: entry_id,
+                                spec_type_args: &spec_args,
+                                state_sig_handle: sig_handle,
+                            },
                             &mut contract_sig,
                             None,
                         ) else {
@@ -635,11 +647,14 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 contract_spec_args.extend_from_slice(&spec_args);
                 if contracts::lower_machine_contracts(
                     &mut context,
-                    entry_id,
-                    Some(conf_handle),
-                    &contract_spec_args,
-                    member_machine,
-                    Some(&entry_state),
+                    None,
+                    contracts::MachineContractTarget {
+                        machine_id: entry_id,
+                        conformance: Some(conf_handle),
+                        spec_type_args: &contract_spec_args,
+                        machine_decl: member_machine,
+                        state: Some(&entry_state),
+                    },
                     &mut signature,
                 )
                 .is_err()
@@ -648,16 +663,18 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 }
                 let mut signatures = IdTable::default();
                 signatures.push(signature);
-                let Ok(body) = bodies::lower_open_generic_layout_body_with_formals(
+                let Ok(body) = bodies::lower_open_generic_layout_body(
                     &mut context,
                     &signatures,
-                    entry_id,
-                    context::MachineSource::ConformanceMember {
-                        conformance_item: conf_handle,
-                        member_index,
+                    bodies::OpenGenericLayoutTarget {
+                        machine_id: entry_id,
+                        source: context::MachineSource::ConformanceMember {
+                            conformance_item: conf_handle,
+                            member_index,
+                        },
+                        state: &entry_state,
+                        spec_type_args: &spec_args,
                     },
-                    &entry_state,
-                    &spec_args,
                     &extra_formals,
                     Vec::new(),
                 ) else {

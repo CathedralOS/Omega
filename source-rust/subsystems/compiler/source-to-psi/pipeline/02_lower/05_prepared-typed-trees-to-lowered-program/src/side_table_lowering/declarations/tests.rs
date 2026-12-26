@@ -1157,14 +1157,11 @@ fn reachability_follows_every_application_of_a_source_and_only_its_callbacks() {
         }
         let reached = collect_reachable_machine_sources(
             &context,
-            Some(entry),
-            None,
             &sources,
-            &[],
-            &[],
-            &[],
-            false,
-            None,
+            ReachabilitySeeds {
+                entry_spec: Some(entry),
+                ..Default::default()
+            },
         );
         for (position, expected) in [true, true, true, false, with_closed_call]
             .into_iter()

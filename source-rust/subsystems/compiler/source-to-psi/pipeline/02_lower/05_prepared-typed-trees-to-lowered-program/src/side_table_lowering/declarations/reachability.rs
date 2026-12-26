@@ -61,18 +61,31 @@ pub(in crate::side_table_lowering) fn operator_supplier<'syntax>(
         .then_some((conformance, definition))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy, Default)]
+pub(super) struct ReachabilitySeeds<'a> {
+    pub entry_spec: Option<SpecId>,
+    pub primary_source_id: Option<source_text::SourceId>,
+    pub extra_root_symbols: &'a [u32],
+    pub provider_conformance_symbols: &'a [(u32, bool)],
+    pub calling_policy_specs: &'a [super::super::SideTableCallingPolicySpec],
+    pub seed_primary_file: bool,
+    pub prelude_snapshot: Option<&'a super::super::prelude_declarations::BuildPreludeDeclarations>,
+}
+
 pub(super) fn collect_reachable_machine_sources(
     context: &SideTableContext<'_>,
-    entry_spec: Option<SpecId>,
-    primary_source_id: Option<source_text::SourceId>,
     all_sources: &[(u32, MachineSource)],
-    extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[super::super::SideTableCallingPolicySpec],
-    seed_primary_file: bool,
-    prelude_snapshot: Option<&super::super::prelude_declarations::BuildPreludeDeclarations>,
+    seeds: ReachabilitySeeds<'_>,
 ) -> ReachableProgramInfo {
+    let ReachabilitySeeds {
+        entry_spec,
+        primary_source_id,
+        extra_root_symbols,
+        provider_conformance_symbols,
+        calling_policy_specs,
+        seed_primary_file,
+        prelude_snapshot,
+    } = seeds;
     let mut reachable = FlatFnvMap::new();
     let mut worklist: Vec<MachineSource> = Vec::new();
     let mut all_symbols = FlatFnvMap::new();

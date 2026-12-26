@@ -311,10 +311,13 @@ pub(super) fn lower_open_carrier_family_forms(
             let Ok(body) = bodies::lower_open_generic_layout_body(
                 &mut context,
                 &signatures,
-                entry_id,
-                handle,
-                &entry_state,
-                &spec_args,
+                bodies::OpenGenericLayoutTarget {
+                    machine_id: entry_id,
+                    source: context::MachineSource::Item(handle),
+                    state: &entry_state,
+                    spec_type_args: &spec_args,
+                },
+                &[],
                 Vec::new(),
             ) else {
                 continue;

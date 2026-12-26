@@ -280,13 +280,15 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     };
     context.last_boundary_delegation = None;
     let mut requires_text = (Vec::new(), Vec::new());
-    if let Err(refusal) = super::super::contracts::lower_state_signature_contracts_with_signatures(
+    if let Err(refusal) = super::super::contracts::lower_state_signature_contracts(
         context,
-        signatures,
-        &param_names,
-        bootstrap_machine,
-        type_args,
-        sig_handle,
+        super::super::contracts::StateSignatureContractTarget {
+            signatures,
+            type_param_names: &param_names,
+            machine_id: bootstrap_machine,
+            spec_type_args: type_args,
+            state_sig_handle: sig_handle,
+        },
         &mut signature,
         Some(&mut requires_text),
     ) {

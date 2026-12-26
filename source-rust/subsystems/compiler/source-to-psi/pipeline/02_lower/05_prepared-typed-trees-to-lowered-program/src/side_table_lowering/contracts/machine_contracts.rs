@@ -2,38 +2,28 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(crate) struct MachineContractTarget<'a> {
+    pub machine_id: MachineId,
+    pub conformance: Option<syntax_trees::item::ItemHandle>,
+    pub spec_type_args: &'a [u32],
+    pub machine_decl: &'a Machine,
+    pub state: Option<&'a State>,
+}
+
 pub(crate) fn lower_machine_contracts(
     context: &mut SideTableContext<'_>,
-    machine_id: MachineId,
-    conformance: Option<syntax_trees::item::ItemHandle>,
-    spec_type_args: &[u32],
-    machine_decl: &Machine,
-    state: Option<&State>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
+    target: MachineContractTarget<'_>,
     signature: &mut Signature,
 ) -> Checked<()> {
-    lower_machine_contracts_with_signatures(
-        context,
-        None,
+    let MachineContractTarget {
         machine_id,
         conformance,
         spec_type_args,
         machine_decl,
         state,
-        signature,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_machine_contracts_with_signatures(
-    context: &mut SideTableContext<'_>,
-    signatures: Option<&arena::IdTable<MachineId, Signature>>,
-    machine_id: MachineId,
-    conformance: Option<syntax_trees::item::ItemHandle>,
-    spec_type_args: &[u32],
-    machine_decl: &Machine,
-    state: Option<&State>,
-    signature: &mut Signature,
-) -> Checked<()> {
+    } = target;
     let enclosing_conf_type_params = enclosing_conformance_type_parameters(context, machine_decl);
     let has_type_params = super::super::declarations::needs_static_arguments(context, machine_decl)
         || enclosing_conf_type_params.is_some_and(|params| !params.is_empty());
@@ -535,10 +525,12 @@ pub(crate) fn lower_machine_contracts_with_signatures(
             .collect();
         context.last_boundary_delegation = apply_boundary_delegations(
             context,
-            signatures,
-            &type_param_names,
-            spec_type_args,
-            &all_contracts,
+            BoundaryDelegationContext {
+                signatures,
+                type_param_names: &type_param_names,
+                type_args: spec_type_args,
+                contracts: &all_contracts,
+            },
             &requires_scope,
             signature,
             &mut authored_crash_routes,
@@ -1167,40 +1159,31 @@ pub(super) fn write_clause_text_from_syntax(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StateSignatureContractTarget<'a> {
+    pub signatures: Option<&'a arena::IdTable<MachineId, Signature>>,
+    pub type_param_names: &'a [&'a str],
+    pub machine_id: MachineId,
+    pub spec_type_args: &'a [u32],
+    pub state_sig_handle: StateSignatureHandle,
+}
+
 /// Lowers `requires` and `ensures` clauses on a callable `StateSignature` into `signature`.
 /// Returns each canonical requirement's zero-based authored clause, if any.
 /// A single requires clause can contribute multiple independent proof obligations.
 pub(crate) fn lower_state_signature_contracts(
     context: &mut SideTableContext<'_>,
-    machine_id: MachineId,
-    spec_type_args: &[u32],
-    state_sig_handle: StateSignatureHandle,
+    target: StateSignatureContractTarget<'_>,
     signature: &mut Signature,
     boundary_text: Option<&mut (Vec<String>, Vec<crate::ClauseText>)>,
 ) -> Checked<Vec<Option<usize>>> {
-    lower_state_signature_contracts_with_signatures(
-        context,
-        None,
-        &[],
+    let StateSignatureContractTarget {
+        signatures,
+        type_param_names,
         machine_id,
         spec_type_args,
         state_sig_handle,
-        signature,
-        boundary_text,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_state_signature_contracts_with_signatures(
-    context: &mut SideTableContext<'_>,
-    signatures: Option<&arena::IdTable<MachineId, Signature>>,
-    type_param_names: &[&str],
-    machine_id: MachineId,
-    spec_type_args: &[u32],
-    state_sig_handle: StateSignatureHandle,
-    signature: &mut Signature,
-    boundary_text: Option<&mut (Vec<String>, Vec<crate::ClauseText>)>,
-) -> Checked<Vec<Option<usize>>> {
+    } = target;
     let state_sig = context.syntax.items.state_signature(state_sig_handle);
     let contracts: Vec<CapabilityContract> = context
         .syntax
@@ -1366,10 +1349,12 @@ pub(crate) fn lower_state_signature_contracts_with_signatures(
             .to_vec();
         context.last_boundary_delegation = apply_boundary_delegations(
             context,
-            signatures,
-            type_param_names,
-            spec_type_args,
-            &all_contracts,
+            BoundaryDelegationContext {
+                signatures,
+                type_param_names,
+                type_args: spec_type_args,
+                contracts: &all_contracts,
+            },
             &requires_scope,
             signature,
             &mut authored_crash_routes,

@@ -554,10 +554,12 @@ pub(crate) fn lower_machine_signature(
     let result = lower_machine_signature_body(
         context,
         signatures,
-        machine_id,
-        machine_decl,
-        declaration_symbol_id,
-        state,
+        MachineSignatureTarget {
+            machine_id,
+            machine_decl,
+            declaration_symbol_id,
+            state,
+        },
         plan,
         spec_type_args,
     );
@@ -569,17 +571,27 @@ pub(crate) fn lower_machine_signature(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct MachineSignatureTarget<'a> {
+    machine_id: MachineId,
+    machine_decl: &'a Machine,
+    declaration_symbol_id: u32,
+    state: Option<&'a State>,
+}
+
 fn lower_machine_signature_body(
     context: &mut SideTableContext<'_>,
     signatures: Option<&arena::IdTable<MachineId, Signature>>,
-    machine_id: MachineId,
-    machine_decl: &Machine,
-    declaration_symbol_id: u32,
-    state: Option<&State>,
+    target: MachineSignatureTarget<'_>,
     plan: Option<LoweredMachinePlan>,
     spec_type_args: Vec<u32>,
 ) -> Checked<Signature> {
+    let MachineSignatureTarget {
+        machine_id,
+        machine_decl,
+        declaration_symbol_id,
+        state,
+    } = target;
     let mut parameters = Vec::new();
     let mut erased = Vec::new();
     let mut borrowed = Vec::new();
@@ -924,14 +936,16 @@ fn lower_machine_signature_body(
         termination,
         ranking: None,
     };
-    lower_machine_contracts_with_signatures(
+    lower_machine_contracts(
         context,
         signatures,
-        machine_id,
-        plan.and_then(|plan| plan.source.conformance()),
-        &spec_type_args,
-        machine_decl,
-        state,
+        super::super::contracts::MachineContractTarget {
+            machine_id,
+            conformance: plan.and_then(|plan| plan.source.conformance()),
+            spec_type_args: &spec_type_args,
+            machine_decl,
+            state,
+        },
         &mut signature,
     )?;
     Ok(signature)

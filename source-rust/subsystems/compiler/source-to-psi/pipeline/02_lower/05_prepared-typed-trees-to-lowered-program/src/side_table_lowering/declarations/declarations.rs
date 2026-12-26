@@ -38,7 +38,7 @@ use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
 
 use super::context::{LoweredMachinePlan, LoweredRecordMetadata, MachineSource, SideTableContext};
-use super::contracts::{lower_data_requires, lower_machine_contracts_with_signatures};
+use super::contracts::{lower_data_requires, lower_machine_contracts};
 use crate::body::{
     Borrowed, BorrowedReferent, Ceiling, CrashCeiling, OperationalCeilings, RecordType, Regions,
     Signature, StorageShape, Termination,
@@ -658,14 +658,16 @@ pub(crate) fn lower_declarations_and_signatures(
     {
         Some(collect_reachable_machine_sources(
             context,
-            effective_entry,
-            primary_source_id,
             &machine_sources,
-            extra_root_symbols,
-            provider_conformance_symbols,
-            calling_policy_specs,
-            seed_primary_file && !declaration_roots,
-            prelude_snapshot,
+            ReachabilitySeeds {
+                entry_spec: effective_entry,
+                primary_source_id,
+                extra_root_symbols,
+                provider_conformance_symbols,
+                calling_policy_specs,
+                seed_primary_file: seed_primary_file && !declaration_roots,
+                prelude_snapshot,
+            },
         ))
     } else {
         None
