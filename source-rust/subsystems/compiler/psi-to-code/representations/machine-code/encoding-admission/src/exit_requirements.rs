@@ -552,8 +552,8 @@ pub fn prepare_trap(
     Ok(TrapRequirements {
         control,
         trap,
-        counter_units: counter.units.clone(),
-        clobbers,
+        counter_units: register_model::RegisterUnitList::from_slice(&counter.units),
+        clobbers: register_model::RegisterUnitList::from_slice(&clobbers),
     })
 }
 pub fn prepare_process_exit(

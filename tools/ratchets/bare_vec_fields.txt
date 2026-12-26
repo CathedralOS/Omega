@@ -497,7 +497,7 @@
 3 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/functions.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/origins.rs
 12 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions.rs
-5 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs
+4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs
 5 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/frame_demands.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/code_layout.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/evidence/relaxation.rs

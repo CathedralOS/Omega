@@ -533,6 +533,7 @@ dependencies = [
 name = "encoding-admission"
 version = "0.1.0"
 dependencies = [
+ "arena",
  "calling-conventions",
  "frame-admission",
  "isa-aarch64",
@@ -983,6 +984,7 @@ dependencies = [
 name = "machine-code"
 version = "0.1.0"
 dependencies = [
+ "arena",
  "calling-conventions",
  "function-identity",
  "native-stack-demand",

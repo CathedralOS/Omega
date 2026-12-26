@@ -481,66 +481,34 @@ impl FootprintBucket {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DigestKey(u64);
+
+impl arena::FnvKey for DigestKey {
+    // XOR-fold the upper 32 bits into the low bits so power-of-two masking uses
+    // the full 64-bit FNV-1a footprint digest without re-hashing it.
+    #[inline]
+    fn fnv1a_hash(self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct SharedFootprints {
     rows: Vec<Arc<SelectedFormDecodedFootprint>>, // Canonical dense table; survives `seal()`.
-    interned: Vec<Option<(u64, FootprintBucket)>>, // Power-of-two open-addressed index; cleared by `seal()`.
-    interned_count: usize, // Occupied slots in `interned` (never decremented except on `seal()`).
+    interned: arena::FlatFnvMap<DigestKey, FootprintBucket>, // Open-addressed index; cleared by `seal()`.
 }
 
 impl SharedFootprints {
     pub(super) fn with_initial_capacity(min_rows: usize) -> Self {
-        let table_cap = (min_rows.saturating_mul(10) / 7)
-            .max(16)
-            .next_power_of_two()
-            .min(8192);
         Self {
             rows: Vec::with_capacity(min_rows.min(4096)),
-            interned: vec![None; table_cap],
-            interned_count: 0,
+            interned: arena::FlatFnvMap::with_capacity(min_rows.min(4096)),
         }
     }
 
     pub(super) fn seal(&mut self) {
-        self.interned = Vec::new();
-        self.interned_count = 0;
-    }
-
-    // XOR-fold the upper 32 bits into the low bits so power-of-two masking uses the full 64-bit FNV-1a digest.
-    #[inline]
-    fn digest_slot(digest: u64, mask: usize) -> usize {
-        ((digest ^ (digest >> 32)) as usize) & mask
-    }
-
-    fn ensure_intern_capacity(&mut self) {
-        let cap = self.interned.len();
-        // Keep load factor <= 70% using integer multiplication to avoid division on every intern.
-        if cap != 0 && (self.interned_count + 1) * 10 <= cap * 7 {
-            return;
-        }
-        let new_cap = if cap == 0 { 16 } else { cap * 2 };
-        let mask = new_cap - 1;
-        let mut table: Vec<Option<(u64, FootprintBucket)>> = vec![None; new_cap];
-        for entry in self.interned.drain(..).flatten() {
-            let mut slot = Self::digest_slot(entry.0, mask);
-            while table[slot].is_some() {
-                slot = (slot + 1) & mask;
-            }
-            table[slot] = Some(entry);
-        }
-        self.interned = table;
-    }
-
-    fn probe_slot(&self, digest: u64) -> Result<usize, usize> {
-        let mask = self.interned.len() - 1;
-        let mut slot = Self::digest_slot(digest, mask);
-        loop {
-            match &self.interned[slot] {
-                Some((existing, _)) if *existing == digest => return Ok(slot),
-                Some(_) => slot = (slot + 1) & mask,
-                None => return Err(slot),
-            }
-        }
+        self.interned = arena::FlatFnvMap::new();
     }
 
     pub(super) fn intern(&mut self, footprint: SelectedFormDecodedFootprint) -> usize {
@@ -554,102 +522,85 @@ impl SharedFootprints {
         register_writes: &[RegisterViewId],
         encoded: &MachineEncodedEffects,
     ) -> usize {
-        let digest =
-            footprint_bucket::footprint_bucket_parts(register_reads, register_writes, encoded);
-        self.ensure_intern_capacity();
-        match self.probe_slot(digest) {
-            Ok(slot) => {
-                let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
-                if let Some(existing) = bucket.find(|footprint_row_index| {
-                    let row = self.rows[footprint_row_index].as_ref();
-                    row.register_reads.as_slice() == register_reads
-                        && row.register_writes.as_slice() == register_writes
-                        && row.implicit_defs == encoded.implicit_unit_defs
-                        && row.implicit_clobbers == encoded.implicit_unit_clobbers
-                        && &row.encoded == encoded
-                }) {
-                    return existing;
-                }
-                let index = self.rows.len();
-                self.rows.push(Arc::new(SelectedFormDecodedFootprint {
-                    register_reads: register_reads.to_vec(),
-                    register_writes: register_writes.to_vec(),
-                    implicit_defs: encoded.implicit_unit_defs.clone(),
-                    implicit_clobbers: encoded.implicit_unit_clobbers.clone(),
-                    encoded: encoded.clone(),
-                }));
-                bucket.push(index);
-                index
+        let key = DigestKey(footprint_bucket::footprint_bucket_parts(
+            register_reads,
+            register_writes,
+            encoded,
+        ));
+        if let Some(bucket) = self.interned.get_mut(key) {
+            if let Some(existing) = bucket.find(|footprint_row_index| {
+                let row = self.rows[footprint_row_index].as_ref();
+                row.register_reads.as_slice() == register_reads
+                    && row.register_writes.as_slice() == register_writes
+                    && row.implicit_defs == encoded.implicit_unit_defs
+                    && row.implicit_clobbers == encoded.implicit_unit_clobbers
+                    && &row.encoded == encoded
+            }) {
+                return existing;
             }
-            Err(slot) => {
-                let index = self.rows.len();
-                self.rows.push(Arc::new(SelectedFormDecodedFootprint {
-                    register_reads: register_reads.to_vec(),
-                    register_writes: register_writes.to_vec(),
-                    implicit_defs: encoded.implicit_unit_defs.clone(),
-                    implicit_clobbers: encoded.implicit_unit_clobbers.clone(),
-                    encoded: encoded.clone(),
-                }));
-                self.interned[slot] = Some((digest, FootprintBucket::Single(index)));
-                self.interned_count += 1;
-                index
-            }
+            let index = self.rows.len();
+            self.rows.push(Arc::new(SelectedFormDecodedFootprint {
+                register_reads: register_reads.to_vec(),
+                register_writes: register_writes.to_vec(),
+                implicit_defs: encoded.implicit_unit_defs.clone(),
+                implicit_clobbers: encoded.implicit_unit_clobbers.clone(),
+                encoded: encoded.clone(),
+            }));
+            bucket.push(index);
+            return index;
         }
+        let index = self.rows.len();
+        self.rows.push(Arc::new(SelectedFormDecodedFootprint {
+            register_reads: register_reads.to_vec(),
+            register_writes: register_writes.to_vec(),
+            implicit_defs: encoded.implicit_unit_defs.clone(),
+            implicit_clobbers: encoded.implicit_unit_clobbers.clone(),
+            encoded: encoded.clone(),
+        }));
+        self.interned.insert(key, FootprintBucket::Single(index));
+        index
     }
 
     pub(super) fn intern_shared_ref(
         &mut self,
         footprint: &Arc<SelectedFormDecodedFootprint>,
     ) -> usize {
-        let digest = footprint_bucket::footprint_bucket(footprint);
-        self.ensure_intern_capacity();
-        match self.probe_slot(digest) {
-            Ok(slot) => {
-                let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
-                if let Some(existing) = bucket.find(|footprint_row_index| {
-                    Arc::ptr_eq(&self.rows[footprint_row_index], footprint)
-                        || self.rows[footprint_row_index].as_ref() == footprint.as_ref()
-                }) {
-                    return existing;
-                }
-                let index = self.rows.len();
-                self.rows.push(Arc::clone(footprint));
-                bucket.push(index);
-                index
+        let key = DigestKey(footprint_bucket::footprint_bucket(footprint));
+        if let Some(bucket) = self.interned.get_mut(key) {
+            if let Some(existing) = bucket.find(|footprint_row_index| {
+                Arc::ptr_eq(&self.rows[footprint_row_index], footprint)
+                    || self.rows[footprint_row_index].as_ref() == footprint.as_ref()
+            }) {
+                return existing;
             }
-            Err(slot) => {
-                let index = self.rows.len();
-                self.rows.push(Arc::clone(footprint));
-                self.interned[slot] = Some((digest, FootprintBucket::Single(index)));
-                self.interned_count += 1;
-                index
-            }
+            let index = self.rows.len();
+            self.rows.push(Arc::clone(footprint));
+            bucket.push(index);
+            return index;
         }
+        let index = self.rows.len();
+        self.rows.push(Arc::clone(footprint));
+        self.interned.insert(key, FootprintBucket::Single(index));
+        index
     }
 
     fn intern_in_bucket(&mut self, footprint: SelectedFormDecodedFootprint, digest: u64) -> usize {
-        self.ensure_intern_capacity();
-        match self.probe_slot(digest) {
-            Ok(slot) => {
-                let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
-                if let Some(existing) = bucket.find(|footprint_row_index| {
-                    self.rows[footprint_row_index].as_ref() == &footprint
-                }) {
-                    return existing;
-                }
-                let index = self.rows.len();
-                self.rows.push(Arc::new(footprint));
-                bucket.push(index);
-                index
+        let key = DigestKey(digest);
+        if let Some(bucket) = self.interned.get_mut(key) {
+            if let Some(existing) = bucket
+                .find(|footprint_row_index| self.rows[footprint_row_index].as_ref() == &footprint)
+            {
+                return existing;
             }
-            Err(slot) => {
-                let index = self.rows.len();
-                self.rows.push(Arc::new(footprint));
-                self.interned[slot] = Some((digest, FootprintBucket::Single(index)));
-                self.interned_count += 1;
-                index
-            }
+            let index = self.rows.len();
+            self.rows.push(Arc::new(footprint));
+            bucket.push(index);
+            return index;
         }
+        let index = self.rows.len();
+        self.rows.push(Arc::new(footprint));
+        self.interned.insert(key, FootprintBucket::Single(index));
+        index
     }
 
     #[cfg(test)]
