@@ -1217,8 +1217,9 @@ machine callee_record_field_identity(
 }
 
 data ForwardedSource [copy] {
-    val: u32;
-    pos: u32;
+    value: u32;
+    is_field: bool8;
+    position: u32;
 }
 
 machine block_param_record_field_identity(
@@ -1228,15 +1229,11 @@ machine block_param_record_field_identity(
     root_val: u32,
     goal: |ir|::ResultFieldIdentity
 ) -> bool8 {
-    mutable stack: [u32; 32];
-    mutable starts: [u64; 32];
-    mutable positions: [u32; 32];
-    stack[0] = root_val;
-    starts[0] = 0u64;
-    positions[0] = goal.position;
-    drain_rec_phi(program, facts, row, goal, @mutable stack, @mutable starts, @mutable positions, 1u64, 128u64)
+    mutable stack: [ForwardedSource; 32];
+    stack[0] = ForwardedSource { value: root_val, is_field: true, position: goal.position };
+    prove_sources(program, facts, row, goal, @mutable stack, 1u64, 128u64)
 
-    machine find_def_block_start(
+    machine definition_block(
         program: @|ir|::LoweredProgram,
         b_start: u64,
         b_count: u64,
@@ -1253,7 +1250,7 @@ machine block_param_record_field_identity(
                 let id: u64 = inst_id as u64;
                 transition id > lo && id <= hi {
                     true -> (b_start +| offset) +| 1u64,
-                    false -> find_def_block_start(program, b_start, b_count, inst_id, offset + 1u64)
+                    false -> definition_block(program, b_start, b_count, inst_id, offset + 1u64)
                 }
             }
         }
@@ -1339,38 +1336,9 @@ machine block_param_record_field_identity(
         }
     }
 
-    machine resolve_immutable_scalar(
-        program: @|ir|::LoweredProgram,
-        row: |ir|::LoweredMachine,
-        val: u32,
-        depth: u64
-    ) -> u32
-        terminates by depth {
-        let vid: u64 = val as u64;
-        transition depth == 0u64 || vid == 0u64 || vid > program.insts.length || vid >(program.inst_count as u64) {
-            true -> val,
-            false -> {
-                let inst: |ir|::LoweredInst = |ir|::insts_at(program, vid - 1u64);
-                transition {
-                    inst.op == |ir|::OP_LOAD_LOCAL -> {
-                        let init: u32 = unique_immutable_store(program, row, inst.arg_a);
-                        match init != 0u32 && init != val {
-                            true -> resolve_immutable_scalar(program, row, init, depth - 1u64),
-                            false -> val
-                        }
-                    },
-                    inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64 && inst.arg_a != 0u32 && inst.arg_a != val ->
-                        resolve_immutable_scalar(program, row, inst.arg_a, depth - 1u64),
-                    _ -> val
-                }
-            }
-        }
-    }
-
     machine callee_forwarded_identity_arg(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
-        row: |ir|::LoweredMachine,
         before: u64,
         call: |ir|::LoweredInst,
         cur_pos: u32
@@ -1380,13 +1348,12 @@ machine block_param_record_field_identity(
             && !|ir|::residual_ensures_at(program, callee_id - 1u64);
         transition valid {
             false -> ForwardedSource { .. },
-            true -> scan_forward(program, facts, row, callee_id - 1u64, before, call, cur_pos, 0u64)
+            true -> scan_forward(program, facts, callee_id - 1u64, before, call, cur_pos, 0u64)
         }
 
         machine scan_forward(
             program: @|ir|::LoweredProgram,
             facts: @|types|::LoweredTypes,
-            row: |ir|::LoweredMachine,
             callee: u64,
             before: u64,
             call: |ir|::LoweredInst,
@@ -1409,131 +1376,106 @@ machine block_param_record_field_identity(
                         entry.source_has_field -> {
                             let kind: u8 = |types|::type_kind(@facts.pool, |ir|::insts_at(program, (actual as u64) - 1u64).type_id as u32);
                             match kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE {
-                                true -> ForwardedSource { val: actual, pos: entry.source_position },
+                                true -> ForwardedSource {
+                                        value: actual,
+                                        is_field: true,
+                                        position: entry.source_position
+                                    },
                                 false -> ForwardedSource { .. }
                             }
                         },
-                        _ -> {
-                            let scalar_val: u32 = resolve_immutable_scalar(program, row, actual, 8u64);
-                            let sid: u64 = scalar_val as u64;
-                            match sid > 0u64 && sid <= program.insts.length && sid <= (program.inst_count as u64) {
-                                false -> ForwardedSource { .. },
-                                true -> {
-                                    let sinst: |ir|::LoweredInst = |ir|::insts_at(program, sid - 1u64);
-                                    match sinst.op == |ir|::OP_FIELD_READ && sinst.imm_u64 == 0u64 && sinst.arg_a != 0u32 && (sinst.arg_a as u64) <= program.insts.length {
-                                        false -> ForwardedSource { .. },
-                                        true -> {
-                                            let bkind: u8 = |types|::type_kind(@facts.pool, |ir|::insts_at(program, (sinst.arg_a as u64) - 1u64).type_id as u32);
-                                            match bkind == |types|::TY_KIND_DATA || bkind == |types|::TY_KIND_GENERIC_INSTANCE {
-                                                true -> ForwardedSource { val: sinst.arg_a, pos: sinst.arg_b },
-                                                false -> ForwardedSource { .. }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        _ -> ForwardedSource { value: actual, .. }
                     };
-                    transition resolved.val != 0u32 {
+                    transition resolved.value != 0u32 {
                         true -> resolved,
-                        false -> scan_forward(program, facts, row, callee, before, call, cur_pos, index + 1u64)
+                        false -> scan_forward(program, facts, callee, before, call, cur_pos, index + 1u64)
                     }
                 }
             }
         }
     }
 
+    // A jump supplies either the selected record field or the scalar
+    // itself. Keep that distinction when expanding every incoming arm.
     machine push_jump_arms(
         program: @|ir|::LoweredProgram,
-        b_start: u64,
-        b_count: u64,
-        join_block_id: u32,
-        phi_id: u64,
-        cur_pos: u32,
+        row: |ir|::LoweredMachine,
+        join: u32,
+        source: ForwardedSource,
         offset: u64,
-        stack: @mutable [u32; 32],
-        starts: @mutable [u64; 32],
-        positions: @mutable [u32; 32],
-        count: u64,
-        pushed_any: bool8
+        stack: @mutable [ForwardedSource; 32],
+        count: u64
     ) -> u64
         requires count <= 32u64
-        terminates by b_count -| offset {
-        transition offset >= b_count || b_start +| offset >= program.blocks.length {
-            true ->
-                match pushed_any {
-                    true -> count,
-                    false -> 0u64
-                },
-            false -> {
-                let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, b_start +| offset);
+        terminates by ((row.block_count as u64) -| offset) {
+        let slot: u64 = (row.block_start as u64) +| offset;
+        transition {
+            offset >= (row.block_count as u64) -> count,
+            slot >= program.blocks.length -> 0u64,
+            _ -> {
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
                 transition {
-                    blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_block_id || blk.term_target_false == join_block_id) -> 0u64,
-                    blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_block_id -> {
-                        let v: u64 = blk.term_val_a as u64;
-                        transition v == 0u64 || v >= phi_id || v > program.insts.length || count >= 32u64 {
+                    block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join || block.term_target_false == join) -> 0u64,
+                    block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join -> {
+                        transition block.term_val_a == 0u32 || block.term_val_a >= source.value || count >= 32u64 {
                             true -> 0u64,
                             false -> {
-                                stack[count] = blk.term_val_a;
-                                starts[count] = blk.inst_start as u64;
-                                positions[count] = cur_pos;
-                                push_jump_arms(
-                                    program,
-                                    b_start,
-                                    b_count,
-                                    join_block_id,
-                                    phi_id,
-                                    cur_pos,
-                                    offset + 1u64,
-                                    stack,
-                                    starts,
-                                    positions,
-                                    count + 1u64,
-                                    true
-                                )
+                                stack[count] = ForwardedSource {
+                                    value: block.term_val_a,
+                                    is_field: source.is_field,
+                                    position: source.position
+                                };
+                                push_jump_arms(program, row, join, source, offset + 1u64, stack, count + 1u64)
                             }
                         }
                     },
-                    _ -> push_jump_arms(program, b_start, b_count, join_block_id, phi_id, cur_pos, offset + 1u64, stack, starts, positions, count, pushed_any)
+                    _ -> push_jump_arms(program, row, join, source, offset + 1u64, stack, count)
                 }
             }
         }
     }
 
-    machine struct_init_forwarded_source(
+    machine forwarded_source(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         row: |ir|::LoweredMachine,
-        inst: |ir|::LoweredInst,
-        cur_pos: u32
+        source: ForwardedSource,
+        inst: |ir|::LoweredInst
     ) -> ForwardedSource {
-        let arg_idx: u64 = (inst.arg_a as u64) + (cur_pos as u64);
-        transition cur_pos < inst.arg_b && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
-            false -> ForwardedSource { .. },
-            true -> {
-                let resolved_arg: u32 = resolve_immutable_scalar(program, row, |ir|::args_at(program, arg_idx), 8u64);
-                let rid: u64 = resolved_arg as u64;
-                transition rid > 0u64 && rid <= program.insts.length && rid <= (program.inst_count as u64) {
-                    false -> ForwardedSource { .. },
-                    true -> {
-                        let rinst: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
-                        transition rinst.op == |ir|::OP_FIELD_READ && rinst.imm_u64 == 0u64 && rinst.arg_a != 0u32 {
-                            false -> ForwardedSource { .. },
-                            true -> ForwardedSource { val: rinst.arg_a, pos: rinst.arg_b }
-                        }
-                    }
+        transition {
+            inst.op == |ir|::OP_LOAD_LOCAL ->
+                ForwardedSource {
+                    value: unique_immutable_store(program, row, inst.arg_a),
+                    is_field: source.is_field,
+                    position: source.position
+                },
+            source.is_field && inst.op == |ir|::OP_CALL -> callee_forwarded_identity_arg(program, facts, (source.value as u64) -| 1u64, inst, source.position),
+            source.is_field && inst.op == |ir|::OP_STRUCT_INIT -> {
+                let slot: u64 = (inst.arg_a as u64) + (source.position as u64);
+                match source.position < inst.arg_b && slot < (program.arg_count as u64) && slot < program.args.length {
+                    true -> ForwardedSource { value: |ir|::args_at(program, slot), .. },
+                    false -> ForwardedSource { .. }
                 }
-            }
+            },
+            !source.is_field && inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 ->
+                ForwardedSource { value: inst.arg_a, is_field: true, position: inst.arg_b },
+            !source.is_field && inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64 && inst.arg_b == 0u32 && inst.selection == 0u32 && inst.arg_a != 0u32 && (inst.arg_a as u64) <= program.insts.length -> {
+                let input: |ir|::LoweredInst = |ir|::insts_at(program, (inst.arg_a as u64) - 1u64);
+                match integer(facts, input.type_id as u32) && integer(facts, inst.type_id as u32) {
+                    true -> ForwardedSource { value: inst.arg_a, .. },
+                    false -> ForwardedSource { .. }
+                }
+            },
+            _ -> ForwardedSource { .. }
         }
     }
 
-    machine drain_rec_phi(
+    machine prove_sources(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         row: |ir|::LoweredMachine,
         goal: |ir|::ResultFieldIdentity,
-        stack: @mutable [u32; 32],
-        starts: @mutable [u64; 32],
-        positions: @mutable [u32; 32],
+        stack: @mutable [ForwardedSource; 32],
         count: u64,
         fuel: u64
     ) -> bool8
@@ -1544,100 +1486,49 @@ machine block_param_record_field_identity(
             fuel == 0u64 -> false,
             _ -> {
                 let top: u64 = count - 1u64;
-                let cur: u32 = stack[top];
-                let cur_pos: u32 = positions[top];
-                let cid: u64 = cur as u64;
-                transition cid == 0u64 || cid > program.insts.length || cid >(program.inst_count as u64) {
+                let source: ForwardedSource = stack[top];
+                let value: u64 = source.value as u64;
+                let definition_id: u64 = definition_block(program, row.block_start as u64, row.block_count as u64, source.value, 0u64);
+                transition value == 0u64 || value > program.insts.length || value >(program.inst_count as u64) || definition_id == 0u64 || definition_id > program.blocks.length {
                     true -> false,
                     false -> {
-                        let inst: |ir|::LoweredInst = |ir|::insts_at(program, cid - 1u64);
-                        let inst_kind: u8 = |types|::type_kind(@facts.pool, inst.type_id as u32);
-                        let bstart: u64 = starts[top];
-                        let before: u64 = cid - 1u64;
-                        let blk_id_plus: u64 = find_def_block_start(program, row.block_start as u64, row.block_count as u64, cur, 0u64);
-                        let eff_start: u64 = match blk_id_plus > 0u64 && (blk_id_plus - 1u64) < program.blocks.length {
-                            true -> |ir|::blocks_at(program, blk_id_plus - 1u64).inst_start as u64,
-                            false -> bstart
-                        };
-                        mutable item_goal: |ir|::ResultFieldIdentity = goal;
-                        item_goal.position = cur_pos;
+                        let inst: |ir|::LoweredInst = |ir|::insts_at(program, value - 1u64);
+                        let kind: u8 = |types|::type_kind(@facts.pool, inst.type_id as u32);
+                        let start: u64 = |ir|::blocks_at(program, definition_id - 1u64).inst_start as u64;
+                        mutable item: |ir|::ResultFieldIdentity = goal;
+                        item.position = source.position;
                         transition {
-                            inst_kind != |types|::TY_KIND_DATA && inst_kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
-                            inst.op == |ir|::OP_STRUCT_INIT ->
-                                match constructor(program, eff_start, before, inst, item_goal) {
-                                    true -> drain_rec_phi(program, facts, row, goal, stack, starts, positions, top, fuel - 1u64),
+                            source.is_field && kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
+                            inst.op == |ir|::OP_BLOCK_PARAM -> {
+                                transition definition_id > 4294967295u64 || definition_id == (row.entry_block as u64) {
+                                    true -> false,
                                     false -> {
-                                        let fwd: ForwardedSource = struct_init_forwarded_source(program, row, inst, cur_pos);
-                                        transition fwd.val != 0u32 {
-                                            false -> false,
-                                            true -> {
-                                                stack[top] = fwd.val;
-                                                starts[top] = 0u64;
-                                                positions[top] = fwd.pos;
-                                                drain_rec_phi(program, facts, row, goal, stack, starts, positions, count, fuel - 1u64)
-                                            }
-                                        }
-                                    }
-                                },
-                            inst.op == |ir|::OP_CALL ->
-                                match callee_record_field_identity(program, eff_start, before, inst, item_goal) {
-                                    true -> drain_rec_phi(program, facts, row, goal, stack, starts, positions, top, fuel - 1u64),
-                                    false -> {
-                                        let fwd: ForwardedSource = callee_forwarded_identity_arg(program, facts, row, before, inst, cur_pos);
-                                        transition fwd.val != 0u32 {
-                                            false -> false,
-                                            true -> {
-                                                stack[top] = fwd.val;
-                                                starts[top] = 0u64;
-                                                positions[top] = fwd.pos;
-                                                drain_rec_phi(program, facts, row, goal, stack, starts, positions, count, fuel - 1u64)
-                                            }
-                                        }
-                                    }
-                                },
-                            inst.op == |ir|::OP_PARAM || (inst.op == |ir|::OP_LOAD_LOCAL && inst.arg_a != 0u32) -> {
-                                let ok: bool8 = (goal.source_has_field && inst.arg_a == goal.parameter && cur_pos == goal.source_position) || (inst.op == |ir|::OP_LOAD_LOCAL
-                                    && reaching_write(program, eff_start, before, inst.arg_a, inst.type_id as u32, item_goal));
-                                match ok {
-                                    true -> drain_rec_phi(program, facts, row, goal, stack, starts, positions, top, fuel - 1u64),
-                                    false -> {
-                                        let init: u32 = match inst.op == |ir|::OP_LOAD_LOCAL {
-                                            true -> unique_immutable_store(program, row, inst.arg_a),
-                                            false -> 0u32
-                                        };
-                                        transition init != 0u32 && init != cur {
-                                            false -> false,
-                                            true -> {
-                                                stack[top] = init;
-                                                starts[top] = 0u64;
-                                                positions[top] = cur_pos;
-                                                drain_rec_phi(program, facts, row, goal, stack, starts, positions, count, fuel - 1u64)
-                                            }
+                                        let next: u64 = push_jump_arms(program, row, definition_id as u32, source, 0u64, stack, top);
+                                        match next > top && next <= 32u64 {
+                                            true -> prove_sources(program, facts, row, goal, stack, next, fuel - 1u64),
+                                            false -> false
                                         }
                                     }
                                 }
                             },
-                            inst.op == |ir|::OP_BLOCK_PARAM && blk_id_plus > 0u64 && blk_id_plus <= 4294967295u64 -> {
-                                let next_cnt: u64 = push_jump_arms(
-                                    program,
-                                    row.block_start as u64,
-                                    row.block_count as u64,
-                                    blk_id_plus as u32,
-                                    cid,
-                                    cur_pos,
-                                    0u64,
-                                    stack,
-                                    starts,
-                                    positions,
-                                    top,
-                                    false
-                                );
-                                match next_cnt > top && next_cnt <= 32u64 {
-                                    true -> drain_rec_phi(program, facts, row, goal, stack, starts, positions, next_cnt, fuel - 1u64),
-                                    false -> false
+                            (inst.op == |ir|::OP_PARAM || inst.op == |ir|::OP_LOAD_LOCAL) && inst.arg_a == goal.parameter && source.is_field == goal.source_has_field && (!source.is_field || source.position == goal.source_position) ->
+                                prove_sources(program, facts, row, goal, stack, top, fuel - 1u64),
+                            source.is_field && inst.op == |ir|::OP_LOAD_LOCAL && inst.arg_a != 0u32 && reaching_write(program, start, value - 1u64, inst.arg_a, inst.type_id as u32, item) ->
+                                prove_sources(program, facts, row, goal, stack, top, fuel - 1u64),
+                            source.is_field && inst.op == |ir|::OP_STRUCT_INIT && constructor(program, start, value - 1u64, inst, item) ->
+                                prove_sources(program, facts, row, goal, stack, top, fuel - 1u64),
+                            source.is_field && inst.op == |ir|::OP_CALL && callee_record_field_identity(program, start, value - 1u64, inst, item) ->
+                                prove_sources(program, facts, row, goal, stack, top, fuel - 1u64),
+                            _ -> {
+                                let next: ForwardedSource = forwarded_source(program, facts, row, source, inst);
+                                transition next.value == 0u32 || next.value >= source.value {
+                                    true -> false,
+                                    false -> {
+                                        stack[top] = next;
+                                        prove_sources(program, facts, row, goal, stack, count, fuel - 1u64)
+                                    }
                                 }
-                            },
-                            _ -> false
+                            }
                         }
                     }
                 }

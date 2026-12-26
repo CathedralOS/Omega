@@ -3420,6 +3420,65 @@ public machine test_binary_result_preserves_policy_and_operand_order()
     };
 }
 
+public machine test_returned_fields_follow_every_scalar_source()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "data Row [copy] { offset: u64; } machine project(input: u64, pick: bool8) -> Row ensures result.offset == input { let saved: u64 = input; match pick { true -> Row { offset: saved }, false -> Row { offset: input } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { offset: u64; } machine project(input: u64, other: u64, pick: bool8) -> Row ensures result.offset == input { let saved: u64 = other; match pick { true -> Row { offset: saved }, false -> Row { offset: input } } }",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { offset: u64; } machine project(input: u64, pick: bool8) -> Row ensures result.offset == input { let saved: u64 = match pick { true -> input, false -> input }; Row { offset: saved } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { offset: u64; } machine project(input: u64, other: u64, pick: bool8) -> Row ensures result.offset == input { let saved: u64 = match pick { true -> input, false -> other }; Row { offset: saved } }",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { offset: u64; } machine project(input: u64, other: u64, pick: bool8) -> Row ensures result.offset == input { mutable saved: u64 = input; saved = other; match pick { true -> Row { offset: input }, false -> Row { offset: saved } } }",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { offset: u64; } machine wrap(value: u64) -> Row ensures result.offset == value { Row { offset: value } } machine project(input: Row, pick: bool8, again: bool8) -> Row ensures result.offset == input.offset { let saved: u64 = match pick { true -> input.offset, false -> input.offset }; match again { true -> wrap(saved), false -> Row { offset: input.offset } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { offset: u64; } machine wrap(value: u64) -> Row ensures result.offset == value { Row { offset: value } } machine project(input: Row, other: Row, pick: bool8, again: bool8) -> Row ensures result.offset == input.offset { let saved: u64 = match pick { true -> input.offset, false -> other.offset }; match again { true -> wrap(saved), false -> Row { offset: input.offset } } }",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { offset: u64; } machine wrap(value: u64) -> Row ensures result.offset == value { Row { offset: value } } machine project(input: u64, pick: bool8) -> Row ensures result.offset == input { let saved: u64 = input; let copied: u64 = saved; match pick { true -> wrap(copied), false -> wrap(input) } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { offset: u64; } machine wrap(value: u64) -> Row ensures result.offset == value { Row { offset: value } } machine project(input: u64, other: u64, pick: bool8) -> Row ensures result.offset == input { let saved: u64 = match pick { true -> other, false -> input }; wrap(saved) }",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_result_field_direct()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
