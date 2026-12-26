@@ -110,14 +110,31 @@ mod tests {
         let requirements: Vec<_> = machine.map(|row| prepare_alternative(&row)).collect();
         let alternatives =
             InstructionRows::new(requirements.iter().map(|row| (row.instruction, row))).unwrap();
-        crate::ordinary::layout(
-            architecture,
-            &prepare_function_control(selected),
-            &rows,
-            &alternatives,
-            physical,
-            policy,
-            encoded,
+        let function = prepare_function_control(selected);
+        let alt_rows = InstructionRows::new(
+            alternatives
+                .rows()
+                .iter()
+                .map(|(id, row)| (*id, &*row.alternative)),
+        )
+        .unwrap();
+        let _ = physical;
+        let mut order_scratch = crate::ordinary::OrdinaryOrderScratch::default();
+        let mut branch_effects = Vec::new();
+        let mut branch_reads = Vec::new();
+        order_scratch.layout(
+            &crate::ordinary::OrdinaryLayoutInputs {
+                architecture,
+                function: &function,
+                pre_rows: &rows,
+                machine_rows: &alt_rows,
+                policy,
+                encoded,
+            },
+            &mut crate::ordinary::BranchInternTables {
+                effects: &mut branch_effects,
+                reads: &mut branch_reads,
+            },
         )
     }
     use crate::{

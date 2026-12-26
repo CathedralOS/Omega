@@ -460,16 +460,29 @@ fn chain_head(preceding: &[u32], mut node: u32) -> u32 {
     node
 }
 
-/// Recycled layout buffers for `reorder_function_fragment_with_scratch`.
+/// Recycled layout buffers for [`PgoScratch::reorder_function_fragment`].
 #[derive(Default)]
 pub(crate) struct PgoScratch {
     weights: FunctionBranchWeights,
     plan: BlockLayoutPlan,
 }
 
-/// Reorder basic blocks of `fragment` in place using static priors or empirical
-/// PGO weights, reusing `scratch` buffers across functions.
-pub(crate) fn reorder_function_fragment_with_scratch<'controls>(
+impl PgoScratch {
+    /// Reorder basic blocks of `fragment` in place using static priors or
+    /// empirical PGO weights, reusing `self` buffers across functions.
+    pub(crate) fn reorder_function_fragment<'controls>(
+        &mut self,
+        fragment: &mut FunctionFragment,
+        epilogues: &mut Vec<FunctionAppliedFrameEpilogue>,
+        architecture: Architecture,
+        controls: &'controls EncodedControlIndex,
+        profile: &PgoProfile,
+    ) -> Result<ResolvedControls<'controls>, FunctionFragmentFrameApplicationError> {
+        reorder_fragment_into(fragment, epilogues, architecture, controls, profile, self)
+    }
+}
+
+fn reorder_fragment_into<'controls>(
     fragment: &mut FunctionFragment,
     epilogues: &mut Vec<FunctionAppliedFrameEpilogue>,
     architecture: Architecture,
@@ -625,6 +638,7 @@ pub(crate) fn reorder_function_fragment_with_scratch<'controls>(
 /// Reorder basic blocks of `fragment` in place using PGO hot/cold layout,
 /// flipping conditional branches and eliding/un-eliding jumps as needed, and
 /// returning `ResolvedControls` with any inverted conditional branch templates.
+#[cfg(test)]
 pub(crate) fn reorder_function_fragment<'controls>(
     fragment: &mut FunctionFragment,
     epilogues: &mut Vec<FunctionAppliedFrameEpilogue>,
@@ -632,19 +646,17 @@ pub(crate) fn reorder_function_fragment<'controls>(
     controls: &'controls EncodedControlIndex,
     profile: &PgoProfile,
 ) -> Result<ResolvedControls<'controls>, FunctionFragmentFrameApplicationError> {
-    let mut scratch = PgoScratch::default();
-    reorder_function_fragment_with_scratch(
+    PgoScratch::default().reorder_function_fragment(
         fragment,
         epilogues,
         architecture,
         controls,
         profile,
-        &mut scratch,
     )
 }
 
-/// Deterministic replay of `reorder_function_fragment` on an unframed source
-/// `FunctionFragment` for `FixedFrameCorrespondence` validation.
+/// Deterministic replay of `PgoScratch::reorder_function_fragment` on an
+/// unframed source `FunctionFragment` for `FixedFrameCorrespondence` validation.
 pub(crate) fn replay_reordered_source<'controls>(
     source: &FunctionFragment,
     architecture: Architecture,
@@ -654,7 +666,7 @@ pub(crate) fn replay_reordered_source<'controls>(
 {
     let mut reordered = source.clone();
     let mut epilogues = Vec::new();
-    let resolved_controls = reorder_function_fragment(
+    let resolved_controls = PgoScratch::default().reorder_function_fragment(
         &mut reordered,
         &mut epilogues,
         architecture,

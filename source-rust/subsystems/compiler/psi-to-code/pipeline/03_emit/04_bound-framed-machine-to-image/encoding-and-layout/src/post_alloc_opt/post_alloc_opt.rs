@@ -109,6 +109,28 @@ pub(crate) struct PostAllocScratch {
     sched: scheduler::SchedulerScratch,
 }
 
+impl PostAllocScratch {
+    /// Optimize a framed `FunctionFragment` in place, reusing `self` scratch
+    /// buffers across functions.
+    pub(crate) fn optimize_function_fragment(
+        &mut self,
+        fragment: &mut FunctionFragment,
+        epilogues: &mut [FunctionAppliedFrameEpilogue],
+        architecture: Architecture,
+        placement: Option<PlacementContext<'_, '_>>,
+        frame_layout: Option<&FunctionTargetFrameLayout>,
+    ) -> Result<(), FunctionFragmentFrameApplicationError> {
+        optimize_fragment_into(
+            fragment,
+            epilogues,
+            architecture,
+            placement,
+            frame_layout,
+            self,
+        )
+    }
+}
+
 pub(crate) struct PlacementContext<'a, 'controls> {
     pub controls: &'a mut crate::pgo_layout::ResolvedControls<'controls>, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
     pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Deployment features and ABI scratch-register queries.
@@ -188,6 +210,7 @@ fn aarch64_written_registers(fragment: &FunctionFragment) -> (u32, u32) {
 /// jumps. AArch64 also folds loop tests and pairs transfers. x86-64 relaxes
 /// conditional branches and schedules instructions within basic blocks.
 /// Update fragment bytes, offsets, fixups, and epilogues when the layout changes.
+#[cfg(test)]
 pub(crate) fn optimize_function_fragment(
     fragment: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
@@ -195,18 +218,16 @@ pub(crate) fn optimize_function_fragment(
     placement: Option<PlacementContext<'_, '_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let mut scratch = PostAllocScratch::default();
-    optimize_function_fragment_with_scratch(
+    PostAllocScratch::default().optimize_function_fragment(
         fragment,
         epilogues,
         architecture,
         placement,
         frame_layout,
-        &mut scratch,
     )
 }
 
-pub(crate) fn optimize_function_fragment_with_scratch(
+fn optimize_fragment_into(
     fragment: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
@@ -455,8 +476,8 @@ pub(crate) fn optimize_function_fragment_with_scratch(
     Ok(())
 }
 
-/// Deterministic replay of `optimize_function_fragment` on an unframed source
-/// `FunctionFragment` for `FixedFrameCorrespondence` validation.
+/// Deterministic replay of `PostAllocScratch::optimize_function_fragment` on an
+/// unframed source `FunctionFragment` for `FixedFrameCorrespondence` validation.
 pub(crate) fn replay_optimized_source(
     source: &FunctionFragment,
     architecture: Architecture,
@@ -464,7 +485,7 @@ pub(crate) fn replay_optimized_source(
     frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<FunctionFragment, FunctionFragmentFrameApplicationError> {
     let mut optimized = source.clone();
-    optimize_function_fragment(
+    PostAllocScratch::default().optimize_function_fragment(
         &mut optimized,
         &mut [],
         architecture,

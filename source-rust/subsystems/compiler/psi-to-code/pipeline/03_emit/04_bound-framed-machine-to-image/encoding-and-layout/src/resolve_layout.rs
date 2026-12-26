@@ -523,17 +523,19 @@ fn compute_from_source(
         }
         let machine_rows = InstructionRows::new(alternative_rows)
             .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
-        let resolved = ordinary::layout_with_scratch(
-            source.target.architecture,
-            &function,
-            &function_pre_rows,
-            &machine_rows,
-            physical,
-            policy,
-            pre_layout.encoded(),
-            &mut order_scratch,
-            &mut branch_effects,
-            &mut branch_reads,
+        let resolved = order_scratch.layout(
+            &ordinary::OrdinaryLayoutInputs {
+                architecture: source.target.architecture,
+                function: &function,
+                pre_rows: &function_pre_rows,
+                machine_rows: &machine_rows,
+                policy,
+                encoded: pre_layout.encoded(),
+            },
+            &mut ordinary::BranchInternTables {
+                effects: &mut branch_effects,
+                reads: &mut branch_reads,
+            },
         )?;
         fn_blocks_buf = function.blocks;
         pre_rows_buf = function_pre_rows.into_inner();
@@ -593,17 +595,19 @@ fn compute(
                 .map(|instruction| (instruction.instruction, &*instruction.alternative)),
         )
         .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
-        functions.push(ordinary::layout_with_scratch(
-            input.target.architecture,
-            function,
-            &function_pre_rows,
-            &machine_rows,
-            physical,
-            policy,
-            pre_layout.encoded(),
-            &mut order_scratch,
-            &mut branch_effects,
-            &mut branch_reads,
+        functions.push(order_scratch.layout(
+            &ordinary::OrdinaryLayoutInputs {
+                architecture: input.target.architecture,
+                function,
+                pre_rows: &function_pre_rows,
+                machine_rows: &machine_rows,
+                policy,
+                encoded: pre_layout.encoded(),
+            },
+            &mut ordinary::BranchInternTables {
+                effects: &mut branch_effects,
+                reads: &mut branch_reads,
+            },
         )?);
     }
     if !remaining.is_empty() {
