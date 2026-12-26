@@ -1132,21 +1132,22 @@ pub(super) fn lower_dereferenced_scalar_term(
             if let Some((subst_expr, eval_scope)) = scope.resolve_arg_substitution(name) {
                 return lower_dereferenced_scalar_term(context, &eval_scope, subst_expr);
             }
-            if let Some(position) = scope.lookup_formal(name)
-                && scope.formal_is_borrowed.get(position) == Some(&true)
-                && let Some(value) = scope.formal_values.get(position).copied().flatten()
-                && let Some(scalar) = scope.formal_types[position].scalar()
-            {
-                return Ok((ScalarTerm::value(value, scalar), scalar));
-            }
-            if let Some(formal_position) = scope.lookup_formal(name)
-                && let Some(place_id) = scope.formal_places.get(formal_position).copied().flatten()
-                && let Some(scalar_type) = scope.formal_types[formal_position].scalar()
-            {
-                return Ok((
-                    scalar_field_term(scope.place_version, place_id, Vec::new(), scalar_type),
-                    scalar_type,
-                ));
+            if let Some(position) = scope.lookup_formal(name) {
+                let formal = &scope.formals[position];
+                if formal.is_borrowed
+                    && let Some(value) = formal.value
+                    && let Some(scalar) = formal.value_type.scalar()
+                {
+                    return Ok((ScalarTerm::value(value, scalar), scalar));
+                }
+                if let Some(place_id) = formal.place
+                    && let Some(scalar_type) = formal.value_type.scalar()
+                {
+                    return Ok((
+                        scalar_field_term(scope.place_version, place_id, Vec::new(), scalar_type),
+                        scalar_type,
+                    ));
+                }
             }
         }
     }
@@ -1670,13 +1671,11 @@ fn resolve_open_borrowed_clause_projection(
             let formal_position = scope.lookup_formal(name).ok_or_else(|| {
                 unavailable("borrowed argument in callback relation must name a formal")
             })?;
-            let place = scope
-                .formal_places
-                .get(formal_position)
-                .copied()
-                .flatten()
+            let formal = &scope.formals[formal_position];
+            let place = formal
+                .place
                 .ok_or_else(|| unavailable("borrowed formal has no storage place"))?;
-            Ok((place, Vec::new(), scope.formal_types[formal_position]))
+            Ok((place, Vec::new(), formal.value_type))
         }
         ExpressionNode::Member(member_handle) => {
             let member = context.syntax.expressions.member(*member_handle);

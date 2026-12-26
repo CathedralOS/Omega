@@ -1475,7 +1475,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         if let Some(root_name) = members.first() {
             if let Some(slot) = self.scope.lookup_name(root_name) {
-                let mut current_ty = self.scope.slots.get(slot).copied();
+                let mut current_ty = self.scope.slot_type(slot);
                 let mut expr = Expression {
                     call_context: None,
                     kind: ExpressionKind::Slot(slot),

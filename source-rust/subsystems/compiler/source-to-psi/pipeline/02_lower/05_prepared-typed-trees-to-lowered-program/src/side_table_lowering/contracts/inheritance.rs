@@ -167,9 +167,9 @@ pub(super) fn inherit_satisfies_trait_contracts(
         );
         sat_req_scope.const_bindings.extend_from_slice(&bindings);
         sat_ens_scope.const_bindings.extend(bindings);
-        if sig_param_names.len() == sat_req_scope.formal_names.len() {
-            sat_req_scope.formal_names = sig_param_names.clone();
-            sat_ens_scope.formal_names = sig_param_names;
+        if sig_param_names.len() == sat_req_scope.formals.len() {
+            sat_req_scope.set_formal_names(&sig_param_names);
+            sat_ens_scope.set_formal_names(&sig_param_names);
         }
         for contract in sig_contracts {
             let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
@@ -639,8 +639,8 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                             .map(|parameter| Arc::from(parameter.name.as_str(context.syntax))),
                     );
                     if sig_param_names.len() == signature.parameters.len() {
-                        sat_req_scope.formal_names = sig_param_names.clone();
-                        sat_ens_scope.formal_names = sig_param_names;
+                        sat_req_scope.set_formal_names(&sig_param_names);
+                        sat_ens_scope.set_formal_names(&sig_param_names);
                     }
                     for (trait_param, &arg_handle) in
                         trait_params.iter().zip(trait_args_handles.iter())
@@ -981,9 +981,9 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
             )
         })
         .collect();
-    if sig_param_names.len() == sat_req_scope.formal_names.len() {
-        sat_req_scope.formal_names = sig_param_names.clone();
-        sat_ens_scope.formal_names = sig_param_names;
+    if sig_param_names.len() == sat_req_scope.formals.len() {
+        sat_req_scope.set_formal_names(&sig_param_names);
+        sat_ens_scope.set_formal_names(&sig_param_names);
     }
     let conf_param_count = context
         .syntax
@@ -1176,8 +1176,8 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
                 .as_str(context.syntax);
             // Compare the declarations as written. The obligation must
             // hold for every specialization of the member's const binders.
-            let names = &requires_scope.formal_names;
-            let clause = clause_text_from_proof_fact(context.syntax, names, &[], &[], false, fact)
+            let names = requires_scope.formal_names_vec();
+            let clause = clause_text_from_proof_fact(context.syntax, &names, &[], &[], false, fact)
                 .render(&|position| {
                     names
                         .get(position)

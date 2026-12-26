@@ -407,7 +407,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.erased_context = saved_erased_context;
                     let mut init_expr = lowered_init?;
                     if !local.is_mutable && !local_is_erased {
-                        self.scope.static_cases[slot] = self.static_case(&init_expr);
+                        let static_case = self.static_case(&init_expr);
+                        self.scope.set_static_case(slot, static_case);
                     }
                     if !local.type_reference.is_valid()
                         && let Some(actual) = init_expr.result
@@ -433,7 +434,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     .is_some())
                         {
                             value_type = actual;
-                            self.scope.slots[slot] = actual;
+                            self.scope.set_slot_type(slot, actual);
                         }
                     }
                     let init_is_ref_descriptor_early = matches!(
@@ -574,7 +575,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             ));
                         }
                         value_type = ValueType::Scalar(carrier, declared);
-                        self.scope.slots[slot] = value_type;
+                        self.scope.set_slot_type(slot, value_type);
                     }
                     if !is_ref
                         && init_expr.result != Some(value_type)
@@ -634,9 +635,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             });
                         } else {
                             if let Some(ref_ty) = init_expr.result {
-                                self.scope.slots[slot] = ref_ty;
+                                self.scope.set_slot_type(slot, ref_ty);
                             }
-                            self.scope.borrowed_slots[slot] = None;
+                            self.scope.clear_borrowed(slot);
                             out.push(Statement::Bind {
                                 slot,
                                 value: init_expr,
@@ -1282,7 +1283,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let temp_slot = self.scope.push_local(
                                 slot_type,
                                 None,
-                                format!("__dispatch_subject_{}", self.scope.slots.len()),
+                                format!("__dispatch_subject_{}", self.scope.slot_count()),
                             );
                             if let Some(access) = borrow_access {
                                 self.scope.mark_borrowed(temp_slot, access);
@@ -1788,7 +1789,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let temp_slot = self.scope.push_local(
                             subject_type,
                             None,
-                            format!("__dispatch_subject_{}", self.scope.slots.len()),
+                            format!("__dispatch_subject_{}", self.scope.slot_count()),
                         );
                         out.push(if is_place_expression(&subject_expr) {
                             Statement::Observe {
@@ -2160,7 +2161,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let slot = self.scope.push_local(
             subject_type,
             None,
-            format!("__dispatch_subject_{}", self.scope.slots.len()),
+            format!("__dispatch_subject_{}", self.scope.slot_count()),
         );
         out.push(Statement::Bind {
             slot,

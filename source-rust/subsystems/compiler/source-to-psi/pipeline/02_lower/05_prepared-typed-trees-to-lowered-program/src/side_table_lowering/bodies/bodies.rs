@@ -233,7 +233,7 @@ pub(crate) fn lower_const_initializer_body(
     };
     let expr = lowerer.lower_expression(initializer)?;
     let source = expr.source;
-    let body_slots = lowerer.scope.slots.clone();
+    let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: Default::default(),
         slots: body_slots,
@@ -364,7 +364,7 @@ pub(crate) fn lower_open_generic_callback_body(
             }
         }
     }
-    let body_slots = lowerer.scope.slots.clone();
+    let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: state.assembly_target_requirement,
         slots: body_slots,
@@ -526,7 +526,7 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
             }
         }
     }
-    let body_slots = lowerer.scope.slots.clone();
+    let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: state.assembly_target_requirement,
         slots: body_slots,
@@ -948,20 +948,41 @@ fn visit_expression_calls_mut(
     }
 }
 
+/// Per-slot metadata stored contiguously in `SlotScope::slots`.
+struct SlotEntry {
+    value_type: ValueType,
+    /// Nullary case known at immutable bindings, including aliases.
+    static_case: Option<usize>,
+    borrowed: Option<language_core::ReferenceAccess>,
+    /// Scalar/record locals that need addressable stack storage.
+    homed: bool,
+    mutable: bool,
+    /// Proof/erased bindings; runtime reads outside `erased_context` are rejected.
+    erased: bool,
+    lifetime: Option<Arc<str>>,
+    domain: Option<symbol_resolved_trees::side_table::SymbolId>,
+}
+
+impl SlotEntry {
+    fn new(value_type: ValueType) -> Self {
+        Self {
+            value_type,
+            static_case: None,
+            borrowed: None,
+            homed: false,
+            mutable: false,
+            erased: false,
+            lifetime: None,
+            domain: None,
+        }
+    }
+}
+
 /// Flat binding table mapping local/parameter `SymbolId`s and names to Stage 05 body slots
 /// (zero `HashMap`/`BTreeMap`), reset-and-reused across machines.
 #[derive(Default)]
 pub(crate) struct SlotScope {
-    // Per-slot parallel arrays; all seven vectors always have the same length (`slot_count`).
-    slots: Vec<ValueType>,
-    // Nullary cases known at immutable bindings, including aliases.
-    static_cases: Vec<Option<usize>>,
-    borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
-    homed_slots: Vec<bool>, // Scalar/record locals that need addressable stack storage.
-    mutable_slots: Vec<bool>,
-    erased_slots: Vec<bool>, // Proof/erased bindings; runtime reads outside `erased_context` are rejected.
-    slot_lifetimes: Vec<Option<Arc<str>>>,
-    slot_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
+    slots: Vec<SlotEntry>,
     // Sparse side-lists keyed by slot index.
     markers: Vec<(usize, domain_indices::Marker)>,
     openings: Vec<(usize, crate::read::field_openings::FieldOpening)>,
@@ -974,34 +995,26 @@ pub(crate) struct SlotScope {
 impl SlotScope {
     fn reset_for_formals(&mut self, signature: &Signature) {
         self.slots.clear();
-        self.static_cases.clear();
-        self.static_cases.resize(signature.parameters.len(), None);
-        self.slots.extend_from_slice(&signature.parameters);
-        self.borrowed_slots.clear();
-        self.borrowed_slots.resize(signature.parameters.len(), None);
+        self.slots
+            .extend(
+                signature
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .map(|(position, &value_type)| {
+                        let mut entry = SlotEntry::new(value_type);
+                        entry.erased = signature.is_erased(position);
+                        entry
+                    }),
+            );
         for borrowed in &signature.borrowed {
-            if borrowed.position < self.borrowed_slots.len() {
-                self.borrowed_slots[borrowed.position] = Some(borrowed.access);
+            if let Some(entry) = self.slots.get_mut(borrowed.position) {
+                entry.borrowed = Some(borrowed.access);
             }
         }
-        self.homed_slots.clear();
-        self.homed_slots.resize(signature.parameters.len(), false);
-        self.mutable_slots.clear();
-        self.mutable_slots.resize(signature.parameters.len(), false);
-        self.erased_slots.clear();
-        self.erased_slots.resize(signature.parameters.len(), false);
-        for (position, erased) in self.erased_slots.iter_mut().enumerate() {
-            if signature.is_erased(position) {
-                *erased = true;
-            }
-        }
-        self.slot_lifetimes.clear();
-        self.slot_lifetimes.resize(signature.parameters.len(), None);
-        self.slot_domains.clear();
         self.markers.clear();
         self.openings.clear();
         self.implementation_regions.clear();
-        self.slot_domains.resize(signature.parameters.len(), None);
         self.symbol_slots.clear();
         self.name_slots.clear();
     }
@@ -1013,6 +1026,10 @@ impl SlotScope {
             self.symbol_slots.push((symbol_id, slot));
         }
         self.name_slots.push((name.into(), slot));
+    }
+
+    fn slot_types(&self) -> Vec<ValueType> {
+        self.slots.iter().map(|entry| entry.value_type).collect()
     }
 
     fn slot_names(&self) -> Vec<String> {
@@ -1034,36 +1051,31 @@ impl SlotScope {
         name: impl Into<Arc<str>>,
     ) -> usize {
         let slot = self.slots.len();
-        self.slots.push(value_type);
-        self.borrowed_slots.push(None);
-        self.static_cases.push(None);
-        self.homed_slots.push(false);
-        self.mutable_slots.push(false);
-        self.erased_slots.push(false);
-        self.slot_lifetimes.push(None);
-        self.slot_domains.push(None);
+        self.slots.push(SlotEntry::new(value_type));
         self.bind_formal(slot, symbol_id, name);
         slot
     }
 
     pub(super) fn is_erased(&self, slot: usize) -> bool {
-        self.erased_slots.get(slot).copied().unwrap_or(false)
+        self.slots.get(slot).is_some_and(|entry| entry.erased)
     }
 
     fn mark_erased(&mut self, slot: usize) {
-        if let Some(entry) = self.erased_slots.get_mut(slot) {
-            *entry = true;
+        if let Some(entry) = self.slots.get_mut(slot) {
+            entry.erased = true;
         }
     }
 
     fn set_lifetime(&mut self, slot: usize, lifetime: Option<impl Into<Arc<str>>>) {
-        if let Some(entry) = self.slot_lifetimes.get_mut(slot) {
-            *entry = lifetime.map(Into::into);
+        if let Some(entry) = self.slots.get_mut(slot) {
+            entry.lifetime = lifetime.map(Into::into);
         }
     }
 
     fn slot_lifetime(&self, slot: usize) -> Option<&str> {
-        self.slot_lifetimes.get(slot).and_then(Option::as_deref)
+        self.slots
+            .get(slot)
+            .and_then(|entry| entry.lifetime.as_deref())
     }
 
     pub(super) fn slot_count(&self) -> usize {
@@ -1071,7 +1083,19 @@ impl SlotScope {
     }
 
     pub(super) fn slot_type(&self, slot: usize) -> Option<ValueType> {
-        self.slots.get(slot).copied()
+        self.slots.get(slot).map(|entry| entry.value_type)
+    }
+
+    pub(super) fn set_slot_type(&mut self, slot: usize, value_type: ValueType) {
+        self.slots[slot].value_type = value_type;
+    }
+
+    pub(super) fn static_case(&self, slot: usize) -> Option<usize> {
+        self.slots.get(slot).and_then(|entry| entry.static_case)
+    }
+
+    pub(super) fn set_static_case(&mut self, slot: usize, case: Option<usize>) {
+        self.slots[slot].static_case = case;
     }
 
     pub(super) fn name_for_slot(&self, slot: usize) -> Option<&str> {
@@ -1085,47 +1109,53 @@ impl SlotScope {
         slot: usize,
         domain: Option<symbol_resolved_trees::side_table::SymbolId>,
     ) {
-        if let Some(entry) = self.slot_domains.get_mut(slot) {
-            *entry = domain;
+        if let Some(entry) = self.slots.get_mut(slot) {
+            entry.domain = domain;
         }
     }
 
     fn domain_of(&self, slot: usize) -> Option<symbol_resolved_trees::side_table::SymbolId> {
-        self.slot_domains.get(slot).copied().flatten()
+        self.slots.get(slot).and_then(|entry| entry.domain)
     }
 
     fn mark_homed(&mut self, slot: usize) {
-        if let Some(flag) = self.homed_slots.get_mut(slot) {
-            *flag = true;
+        if let Some(entry) = self.slots.get_mut(slot) {
+            entry.homed = true;
         }
     }
 
     fn mark_mutable(&mut self, slot: usize) {
-        if let Some(flag) = self.mutable_slots.get_mut(slot) {
-            *flag = true;
+        if let Some(entry) = self.slots.get_mut(slot) {
+            entry.mutable = true;
         }
     }
 
     fn mark_borrowed(&mut self, slot: usize, access: language_core::ReferenceAccess) {
-        if let Some(entry) = self.borrowed_slots.get_mut(slot) {
-            *entry = Some(access);
+        if let Some(entry) = self.slots.get_mut(slot) {
+            entry.borrowed = Some(access);
         }
     }
 
+    pub(super) fn clear_borrowed(&mut self, slot: usize) {
+        self.slots[slot].borrowed = None;
+    }
+
     pub(super) fn is_borrowed(&self, slot: usize) -> bool {
-        self.borrowed_slots.get(slot).copied().flatten().is_some()
+        self.slots
+            .get(slot)
+            .is_some_and(|entry| entry.borrowed.is_some())
     }
 
     fn borrowed_access(&self, slot: usize) -> Option<language_core::ReferenceAccess> {
-        self.borrowed_slots.get(slot).copied().flatten()
+        self.slots.get(slot).and_then(|entry| entry.borrowed)
     }
 
     pub(super) fn is_homed(&self, slot: usize) -> bool {
-        self.homed_slots.get(slot).copied().unwrap_or(false)
+        self.slots.get(slot).is_some_and(|entry| entry.homed)
     }
 
     pub(super) fn is_mutable(&self, slot: usize) -> bool {
-        self.mutable_slots.get(slot).copied().unwrap_or(false)
+        self.slots.get(slot).is_some_and(|entry| entry.mutable)
     }
 
     fn lookup_symbol(&self, symbol_id: u32) -> Option<usize> {
@@ -1288,7 +1318,7 @@ fn lower_single_machine(
         return Ok((
             Body {
                 assembly_target_requirement: Default::default(),
-                slots: scratch.scope.slots.clone(),
+                slots: scratch.scope.slot_types(),
                 statements: Vec::new(),
                 has_selected_call: false,
             },
@@ -1783,7 +1813,7 @@ fn lower_single_machine(
         record_statement_bindings(statement, &slot_names, lowerer.names);
         record_value_exits(statement, &mut lowerer.names.exits);
     }
-    let body_slots = lowerer.scope.slots.clone();
+    let body_slots = lowerer.scope.slot_types();
     let assembly_target_requirement = lowerer.assembly_target_requirement;
     let has_selected_call = lowerer.has_selected_call;
     scratch.record_machine_watermarks();
@@ -1935,7 +1965,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .context
                 .effective_expression_symbol(self.active_spec, handle)
                 && let Some(slot) = self.scope.lookup_symbol(symbol_id.raw())
-                && let Some(&slot_type) = self.scope.slots.get(slot)
+                && let Some(slot_type) = self.scope.slot_type(slot)
             {
                 return Ok(Some(slot_type));
             }
@@ -1945,7 +1975,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .expressions
                 .identifier_path_members(members)
                 && let Some(slot) = self.scope.lookup_name(ident.as_str(self.context.syntax))
-                && let Some(&slot_type) = self.scope.slots.get(slot)
+                && let Some(slot_type) = self.scope.slot_type(slot)
             {
                 return Ok(Some(slot_type));
             }
