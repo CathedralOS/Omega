@@ -360,10 +360,8 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
         };
 
     let mut indexes = index_pool.take_or_rebuild(function);
-    let _ = indexes.edge_transported(function);
     let inst_accesses = &indexes.inst_accesses;
     let usage = &indexes.usage;
-    let edge_transported = indexes.edge_transported_slice();
     let const_u64 = if has_bulk_byte_op {
         compute_ssa_const_u64(function, usage)
     } else {
@@ -598,7 +596,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
             && (orig.0 as usize) < max_inst_id
             && (usage.uses_of(vreg.id) > 0
                 || !usage.is_ssa_value(vreg.id)
-                || edge_transported.get(vreg.id.0 as usize) != Some(&false))
+                || !usage.is_not_edge_transported(vreg.id))
         {
             has_protected_origin[orig.0 as usize] = true;
         }
@@ -1267,7 +1265,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
     // `CopyI64`, `AddressOffset`) whose last uses were only the deleted dead
     // stores. Leave `FrameAddress` and its `AddressLocal` rows untouched for
     // Stage 07/09.
-    let (live_usage, inst_accesses, edge_transported) = indexes.split_usage_and_context();
+    let (live_usage, inst_accesses) = indexes.split_usage_and_context();
     for block in &function.blocks {
         for inst in &block.instructions {
             if deleted[inst.id.0 as usize] {
@@ -1361,7 +1359,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
             if live_usage.uses_of(def_reg) != 0
                 || !live_usage.is_ssa_value(def_reg)
                 || is_entry_fixed(function, def_reg)
-                || edge_transported.get(def_reg.0 as usize) != Some(&false)
+                || !live_usage.is_not_edge_transported(def_reg)
                 || !inst.clobbers.is_empty()
                 || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty()
@@ -1388,7 +1386,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
             let is_protected_origin_vreg = |reg: VirtualRegisterId| -> bool {
                 live_usage.uses_of(reg) > 0
                     || !live_usage.is_ssa_value(reg)
-                    || edge_transported.get(reg.0 as usize) != Some(&false)
+                    || !live_usage.is_not_edge_transported(reg)
             };
             let other_origin_live = match origin_attachments[inst.id.0 as usize] {
                 OriginAttachment::None => false,

@@ -180,14 +180,8 @@ pub(crate) struct CleanupScratch {
     pub(crate) scoped_ranges:
         crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedRangesScratch,
     desc_settlement_rows: Vec<(selected_instructions::SelectedBlockId, usize)>,
-    visited: Vec<bool>,
-    substitutions: Vec<Option<VirtualRegisterId>>,
-    is_hoisted_vreg: Vec<bool>,
-    deleted: Vec<bool>,
-    merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
     available_words: Vec<(DescriptorWordKey, VirtualRegisterId)>,
     dom_pool: Vec<(DescriptorWordKey, VirtualRegisterId)>,
-    block_settlement_indices: Vec<usize>,
     pure_cse: pure_cse::PureCseScratch,
 }
 
@@ -269,10 +263,6 @@ impl CleanupIndexPool {
 pub(super) struct SharedCleanupIndexes {
     pub(super) inst_accesses: InstructionAccessIndex,
     pub(super) usage: RegisterUsage,
-    edge_transported_buf: Vec<bool>,
-    edge_transported_ready: bool,
-    exact_arithmetic_buf: Vec<bool>,
-    exact_arithmetic_ready: bool,
     origin_index: Option<selected_instructions::compaction::OriginInstructionIndex>,
 }
 
@@ -281,10 +271,6 @@ impl SharedCleanupIndexes {
         Self {
             inst_accesses: InstructionAccessIndex::new(function),
             usage: RegisterUsage::new(function),
-            edge_transported_buf: Vec::new(),
-            edge_transported_ready: false,
-            exact_arithmetic_buf: Vec::new(),
-            exact_arithmetic_ready: false,
             origin_index: None,
         }
     }
@@ -292,52 +278,13 @@ impl SharedCleanupIndexes {
     fn rebuild(&mut self, function: &SelectedFunction) {
         self.inst_accesses.rebuild(function);
         self.usage.rebuild(function);
-        self.edge_transported_ready = false;
-        self.exact_arithmetic_ready = false;
         self.origin_index = None;
-    }
-
-    pub(super) fn edge_transported(&mut self, function: &SelectedFunction) -> &[bool] {
-        if !self.edge_transported_ready {
-            fill_edge_transported_registers(function, &mut self.edge_transported_buf);
-            self.edge_transported_ready = true;
-        }
-        self.edge_transported_buf.as_slice()
-    }
-
-    pub(super) fn edge_transported_slice(&self) -> &[bool] {
-        if self.edge_transported_ready {
-            self.edge_transported_buf.as_slice()
-        } else {
-            &[]
-        }
     }
 
     pub(super) fn split_usage_and_context(
         &mut self,
-    ) -> (&mut RegisterUsage, &InstructionAccessIndex, &[bool]) {
-        let edge = if self.edge_transported_ready {
-            self.edge_transported_buf.as_slice()
-        } else {
-            &[]
-        };
-        (&mut self.usage, &self.inst_accesses, edge)
-    }
-
-    pub(super) fn exact_arithmetic_operands(&mut self, function: &SelectedFunction) -> &[bool] {
-        if !self.exact_arithmetic_ready {
-            fill_exact_arithmetic_operand_registers(function, &mut self.exact_arithmetic_buf);
-            self.exact_arithmetic_ready = true;
-        }
-        self.exact_arithmetic_buf.as_slice()
-    }
-
-    pub(super) fn exact_arithmetic_operands_slice(&self) -> &[bool] {
-        if self.exact_arithmetic_ready {
-            self.exact_arithmetic_buf.as_slice()
-        } else {
-            &[]
-        }
+    ) -> (&mut RegisterUsage, &InstructionAccessIndex) {
+        (&mut self.usage, &self.inst_accesses)
     }
 
     pub(super) fn origin_index(
@@ -438,7 +385,7 @@ fn cleanup_inner(
         // 2. Reuse loaded descriptor words across the dominator tree (for
         //    function-wide immutable descriptors) and within each basic block.
         let vreg_count = function.virtual_registers.len();
-        let is_hoisted_vreg = &mut scratch.is_hoisted_vreg;
+        let is_hoisted_vreg = &mut scratch.pure_cse.work.deleted;
         is_hoisted_vreg.clear();
         if !hoisted_vregs.is_empty() {
             is_hoisted_vreg.resize(vreg_count, false);
@@ -449,14 +396,12 @@ fn cleanup_inner(
             }
         }
 
-        let _ = indexes.exact_arithmetic_operands(function);
-        let exact_arithmetic_operands = indexes.exact_arithmetic_operands_slice();
-        let substitutions = &mut scratch.substitutions;
+        let substitutions = &mut scratch.pure_cse.work.substitutions;
         substitutions.clear();
         let mut any_substituted = false;
-        let visited = &mut scratch.visited;
+        let visited = &mut scratch.pure_cse.block_flags;
         visited.clear();
-        visited.resize(function.blocks.len(), false);
+        visited.resize(function.blocks.len(), 0);
         let available_words = &mut scratch.available_words;
         let dom_pool = &mut scratch.dom_pool;
         dom_pool.clear();
@@ -473,7 +418,6 @@ fn cleanup_inner(
                 &mutability,
                 foreign_call_ops,
                 is_hoisted_vreg,
-                exact_arithmetic_operands,
                 available_words,
                 dom_pool,
                 visited,
@@ -482,7 +426,7 @@ fn cleanup_inner(
             );
         }
         for (block_idx, &was_visited) in visited.iter().enumerate() {
-            if was_visited {
+            if was_visited != 0 {
                 continue;
             }
             available_words.clear();
@@ -496,7 +440,6 @@ fn cleanup_inner(
                 &mutability,
                 foreign_call_ops,
                 is_hoisted_vreg,
-                exact_arithmetic_operands,
                 available_words,
                 substitutions,
                 &mut any_substituted,
@@ -506,17 +449,15 @@ fn cleanup_inner(
         if any_substituted {
             apply_substitutions(function, substitutions);
             indexes.usage.rebuild(function);
-            indexes.edge_transported_ready = false;
-            indexes.exact_arithmetic_ready = false;
         }
 
         // 3. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
         //    dead pure `CopyI64` (such as unused subslice length copies or copies
         //    freed when a view-descriptor load is deleted).
         let has_settlements = !function.boundary_settlements.is_empty();
-        let deleted = &mut scratch.deleted;
+        let deleted = &mut scratch.pure_cse.work.deleted;
         deleted.clear();
-        let merged_term_prov = &mut scratch.merged_term_prov;
+        let merged_term_prov = &mut scratch.pure_cse.work.merged_term_prov;
         merged_term_prov.clear();
         let mut any_deleted = false;
 
@@ -532,32 +473,30 @@ fn cleanup_inner(
                 settlement_rows.sort_unstable();
             }
         }
-        let block_settlement_indices = &mut scratch.block_settlement_indices;
-        block_settlement_indices.clear();
         for (block_idx, block) in function.blocks.iter().enumerate() {
             let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
             let mut saw_barrier_after = false;
-            let mut saw_settlement_after = false;
-            if has_settlements {
-                block_settlement_indices.clear();
-                let start = settlement_rows.partition_point(|&(bid, _)| bid < block.id);
-                for &(bid, idx) in &settlement_rows[start..] {
-                    if bid != block.id {
-                        break;
-                    }
-                    block_settlement_indices.push(idx);
-                }
-                saw_settlement_after = block_settlement_indices
-                    .binary_search(&block.instructions.len())
+            let block_settlements: &[(selected_instructions::SelectedBlockId, usize)] =
+                if has_settlements {
+                    let start = settlement_rows.partition_point(|&(bid, _)| bid < block.id);
+                    let len = settlement_rows[start..].partition_point(|&(bid, _)| bid == block.id);
+                    &settlement_rows[start..start + len]
+                } else {
+                    &[]
+                };
+            let mut saw_settlement_after = !block_settlements.is_empty()
+                && block_settlements
+                    .binary_search_by_key(&block.instructions.len(), |&(_, idx)| idx)
                     .is_ok();
-            }
             for (pos, inst) in block.instructions.iter().enumerate().rev() {
                 let blocked_by_barrier = saw_barrier_after;
                 if inst.kind.is_call_or_barrier() || inst.kind.effect().may_trap {
                     saw_barrier_after = true;
                 }
-                let is_settlement =
-                    has_settlements && block_settlement_indices.binary_search(&pos).is_ok();
+                let is_settlement = !block_settlements.is_empty()
+                    && block_settlements
+                        .binary_search_by_key(&pos, |&(_, idx)| idx)
+                        .is_ok();
                 let blocked_by_settlement = saw_settlement_after;
                 if is_settlement {
                     saw_settlement_after = true;
@@ -773,22 +712,48 @@ pub(super) fn entry_block_without_predecessors(function: &SelectedFunction) -> O
 
 const NONE_BLOCK_IDX: u32 = u32::MAX;
 
+#[derive(Clone, Copy)]
+struct CfgBlockInfo {
+    idom: u32,
+    edge_pred_count: u32,
+    pred_start: u32,
+    pred_end: u32,
+    succ_start: u32,
+    succ_end: u32,
+    dom_child_start: u32,
+    dom_child_end: u32,
+    dom_tin: u32,
+    dom_tout: u32,
+    in_loop: bool,
+}
+
+impl Default for CfgBlockInfo {
+    fn default() -> Self {
+        Self {
+            idom: NONE_BLOCK_IDX,
+            edge_pred_count: 0,
+            pred_start: 0,
+            pred_end: 0,
+            succ_start: 0,
+            succ_end: 0,
+            dom_child_start: 0,
+            dom_child_end: 0,
+            dom_tin: 0,
+            dom_tout: 0,
+            in_loop: false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct CfgDominators {
     entry_idx: Option<usize>,
     entry_has_preds: bool,
     has_any_loop: bool,
-    idom: Vec<u32>,
-    edge_pred_counts: Vec<u32>,
-    pred_offsets: Vec<u32>,
+    blocks: Vec<CfgBlockInfo>,
     pred_targets: Vec<u32>,
-    succ_offsets: Vec<u32>,
     succ_targets: Vec<u32>,
-    dom_child_offsets: Vec<u32>,
     dom_child_targets: Vec<u32>,
-    dom_tin: Vec<u32>,
-    dom_tout: Vec<u32>,
-    in_loop: Vec<bool>,
 }
 
 struct DescriptorMutability {
@@ -1330,102 +1295,104 @@ fn compute_base_views(
 const REG_USAGE_USE_DEF: u8 = 1 << 0;
 const REG_USAGE_TIED_USE: u8 = 1 << 1;
 const REG_USAGE_FIXED_OPERAND: u8 = 1 << 2;
+const REG_USAGE_EDGE_TRANSPORTED: u8 = 1 << 3;
+const REG_USAGE_EXACT_ARITHMETIC: u8 = 1 << 4;
+
+#[derive(Clone, Copy, Default)]
+struct RegisterUsageSlot {
+    defs: u32,
+    inst_defs: u32,
+    edge_defs: u32,
+    uses: u32,
+    flags: u8,
+}
 
 pub(super) struct RegisterUsage {
-    defs: Vec<u32>,
-    inst_defs: Vec<u32>,
-    edge_defs: Vec<u32>,
-    uses: Vec<u32>,
-    flags: Vec<u8>,
+    regs: Vec<RegisterUsageSlot>,
 }
 
 impl RegisterUsage {
-    fn record_inst(&mut self, operands: &[selected_instructions::SelectedOperand]) {
+    fn record_inst(
+        &mut self,
+        operands: &[selected_instructions::SelectedOperand],
+        is_exact_arithmetic: bool,
+    ) {
         for op in operands {
-            self.record_op(op);
+            self.record_op(op, is_exact_arithmetic);
             if let Some(tied_idx) = op.tied_to
                 && let Some(target) = operands
                     .get(tied_idx as usize)
                     .filter(|other| other.operand == tied_idx)
                     .or_else(|| operands.iter().find(|other| other.operand == tied_idx))
+                && let Some(slot) = self.regs.get_mut(target.virtual_register.0 as usize)
             {
-                let idx = target.virtual_register.0 as usize;
-                if idx < self.flags.len() {
-                    self.flags[idx] |= REG_USAGE_TIED_USE;
-                }
+                slot.flags |= REG_USAGE_TIED_USE;
             }
         }
     }
 
-    fn record_op(&mut self, op: &selected_instructions::SelectedOperand) {
-        let idx = op.virtual_register.0 as usize;
-        if idx >= self.defs.len() {
+    fn record_op(
+        &mut self,
+        op: &selected_instructions::SelectedOperand,
+        is_exact_arithmetic: bool,
+    ) {
+        let Some(slot) = self.regs.get_mut(op.virtual_register.0 as usize) else {
             return;
-        }
+        };
         if op.fixed_view.is_some() {
-            self.flags[idx] |= REG_USAGE_FIXED_OPERAND;
+            slot.flags |= REG_USAGE_FIXED_OPERAND;
+        }
+        if is_exact_arithmetic && !matches!(op.access, RegisterOperandAccess::Def) {
+            slot.flags |= REG_USAGE_EXACT_ARITHMETIC;
         }
         match op.access {
             RegisterOperandAccess::Use => {
-                self.uses[idx] = self.uses[idx].saturating_add(1);
+                slot.uses = slot.uses.saturating_add(1);
             }
             RegisterOperandAccess::Def => {
-                self.defs[idx] = self.defs[idx].saturating_add(1);
-                self.inst_defs[idx] = self.inst_defs[idx].saturating_add(1);
+                slot.defs = slot.defs.saturating_add(1);
+                slot.inst_defs = slot.inst_defs.saturating_add(1);
             }
             RegisterOperandAccess::UseDef => {
-                self.defs[idx] = self.defs[idx].saturating_add(1);
-                self.inst_defs[idx] = self.inst_defs[idx].saturating_add(1);
-                self.uses[idx] = self.uses[idx].saturating_add(1);
-                self.flags[idx] |= REG_USAGE_USE_DEF;
+                slot.defs = slot.defs.saturating_add(1);
+                slot.inst_defs = slot.inst_defs.saturating_add(1);
+                slot.uses = slot.uses.saturating_add(1);
+                slot.flags |= REG_USAGE_USE_DEF;
             }
         }
     }
 
     fn new(function: &SelectedFunction) -> Self {
-        let mut usage = Self {
-            defs: Vec::new(),
-            inst_defs: Vec::new(),
-            edge_defs: Vec::new(),
-            uses: Vec::new(),
-            flags: Vec::new(),
-        };
+        let mut usage = Self { regs: Vec::new() };
         usage.rebuild(function);
         usage
     }
 
     fn rebuild(&mut self, function: &SelectedFunction) {
         let n = function.virtual_registers.len();
-        self.defs.clear();
-        self.defs.resize(n, 0);
-        self.inst_defs.clear();
-        self.inst_defs.resize(n, 0);
-        self.edge_defs.clear();
-        self.edge_defs.resize(n, 0);
-        self.uses.clear();
-        self.uses.resize(n, 0);
-        self.flags.clear();
-        self.flags.resize(n, 0);
+        self.regs.clear();
+        self.regs.resize(n, RegisterUsageSlot::default());
         for vreg in &function.virtual_registers {
             let idx = vreg.id.0 as usize;
             if idx < n && (vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some()) {
-                self.defs[idx] = self.defs[idx].saturating_add(1);
+                self.regs[idx].defs = self.regs[idx].defs.saturating_add(1);
             }
             if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
-                if (register.0 as usize) < n {
-                    self.uses[register.0 as usize] =
-                        self.uses[register.0 as usize].saturating_add(1);
+                if let Some(slot) = self.regs.get_mut(register.0 as usize) {
+                    slot.uses = slot.uses.saturating_add(1);
+                    slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
                 }
-                if idx < n {
-                    self.uses[idx] = self.uses[idx].saturating_add(1);
+                if let Some(slot) = self.regs.get_mut(idx) {
+                    slot.uses = slot.uses.saturating_add(1);
+                    slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
                 }
             }
         }
         for block in &function.blocks {
             for inst in &block.instructions {
-                self.record_inst(&inst.operands);
+                self.record_inst(&inst.operands, is_exact_arithmetic_instruction(&inst.kind));
             }
-            self.record_inst(&terminator_instruction(&block.terminator).operands);
+            self.record_inst(&terminator_instruction(&block.terminator).operands, false);
             for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers {
@@ -1433,25 +1400,24 @@ impl RegisterUsage {
                         parameter,
                     } = binding.transport
                     {
-                        if (argument.0 as usize) < n {
-                            self.uses[argument.0 as usize] =
-                                self.uses[argument.0 as usize].saturating_add(1);
+                        if let Some(slot) = self.regs.get_mut(argument.0 as usize) {
+                            slot.uses = slot.uses.saturating_add(1);
+                            slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
                         }
-                        if (parameter.0 as usize) < n {
-                            self.defs[parameter.0 as usize] =
-                                self.defs[parameter.0 as usize].saturating_add(1);
-                            self.edge_defs[parameter.0 as usize] =
-                                self.edge_defs[parameter.0 as usize].saturating_add(1);
+                        if let Some(slot) = self.regs.get_mut(parameter.0 as usize) {
+                            slot.defs = slot.defs.saturating_add(1);
+                            slot.edge_defs = slot.edge_defs.saturating_add(1);
+                            slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
                         }
                     }
                 }
                 for binding in &succ.structural_bindings {
                     match binding.transport {
-                        SelectedStructuralTransport::WholeValue { argument, .. }
-                            if (argument.0 as usize) < n =>
-                        {
-                            self.uses[argument.0 as usize] =
-                                self.uses[argument.0 as usize].saturating_add(1);
+                        SelectedStructuralTransport::WholeValue { argument, .. } => {
+                            if let Some(slot) = self.regs.get_mut(argument.0 as usize) {
+                                slot.uses = slot.uses.saturating_add(1);
+                                slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
+                            }
                         }
                         SelectedStructuralTransport::Address {
                             base: SelectedAddressBase::Register(reg),
@@ -1460,22 +1426,23 @@ impl RegisterUsage {
                         | SelectedStructuralTransport::ScalarReference {
                             base: SelectedAddressBase::Register(reg),
                             ..
-                        } if (reg.0 as usize) < n => {
-                            self.uses[reg.0 as usize] =
-                                self.uses[reg.0 as usize].saturating_add(1);
+                        } => {
+                            if let Some(slot) = self.regs.get_mut(reg.0 as usize) {
+                                slot.uses = slot.uses.saturating_add(1);
+                                slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
+                            }
                         }
                         SelectedStructuralTransport::Unused
                         | SelectedStructuralTransport::ScalarReference { .. }
-                        | SelectedStructuralTransport::WholeValue { .. }
                         | SelectedStructuralTransport::Address { .. } => {}
                     }
                 }
                 if let Some(case) = &succ.structural_case {
                     if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
-                        && (pointer.0 as usize) < n
+                        && let Some(slot) = self.regs.get_mut(pointer.0 as usize)
                     {
-                        self.uses[pointer.0 as usize] =
-                            self.uses[pointer.0 as usize].saturating_add(1);
+                        slot.uses = slot.uses.saturating_add(1);
+                        slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
                     }
                     for payload in &case.payloads {
                         match payload.transport {
@@ -1483,27 +1450,23 @@ impl RegisterUsage {
                                 argument,
                                 parameter,
                             } => {
-                                if (argument.0 as usize) < n {
-                                    self.uses[argument.0 as usize] =
-                                        self.uses[argument.0 as usize].saturating_add(1);
+                                if let Some(slot) = self.regs.get_mut(argument.0 as usize) {
+                                    slot.uses = slot.uses.saturating_add(1);
+                                    slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
                                 }
-                                if (parameter.0 as usize) < n {
-                                    self.defs[parameter.0 as usize] =
-                                        self.defs[parameter.0 as usize].saturating_add(1);
-                                    self.edge_defs[parameter.0 as usize] =
-                                        self.edge_defs[parameter.0 as usize].saturating_add(1);
+                                if let Some(slot) = self.regs.get_mut(parameter.0 as usize) {
+                                    slot.defs = slot.defs.saturating_add(1);
+                                    slot.edge_defs = slot.edge_defs.saturating_add(1);
+                                    slot.flags |= REG_USAGE_EDGE_TRANSPORTED;
                                 }
                             }
-                            SelectedCasePayloadTransport::Unmaterialized { parameter }
-                                if (parameter.0 as usize) < n =>
-                            {
-                                self.defs[parameter.0 as usize] =
-                                    self.defs[parameter.0 as usize].saturating_add(1);
-                                self.edge_defs[parameter.0 as usize] =
-                                    self.edge_defs[parameter.0 as usize].saturating_add(1);
+                            SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                                if let Some(slot) = self.regs.get_mut(parameter.0 as usize) {
+                                    slot.defs = slot.defs.saturating_add(1);
+                                    slot.edge_defs = slot.edge_defs.saturating_add(1);
+                                }
                             }
-                            SelectedCasePayloadTransport::Unmaterialized { .. }
-                            | SelectedCasePayloadTransport::Unused => {}
+                            SelectedCasePayloadTransport::Unused => {}
                         }
                     }
                 }
@@ -1512,44 +1475,57 @@ impl RegisterUsage {
     }
 
     fn is_ssa_value(&self, reg: VirtualRegisterId) -> bool {
-        let idx = reg.0 as usize;
-        idx < self.defs.len() && self.defs[idx] <= 1 && self.flags[idx] & REG_USAGE_USE_DEF == 0
+        self.regs
+            .get(reg.0 as usize)
+            .is_some_and(|slot| slot.defs <= 1 && slot.flags & REG_USAGE_USE_DEF == 0)
     }
 
     fn is_edge_only_parameter(&self, reg: VirtualRegisterId) -> bool {
-        let idx = reg.0 as usize;
-        idx < self.defs.len()
-            && self.inst_defs[idx] == 0
-            && self.edge_defs[idx] > 0
-            && self.edge_defs[idx] == self.defs[idx]
-            && self.flags[idx] & REG_USAGE_USE_DEF == 0
+        self.regs.get(reg.0 as usize).is_some_and(|slot| {
+            slot.inst_defs == 0
+                && slot.edge_defs > 0
+                && slot.edge_defs == slot.defs
+                && slot.flags & REG_USAGE_USE_DEF == 0
+        })
     }
 
     fn has_use_def(&self, reg: VirtualRegisterId) -> bool {
-        self.flags
+        self.regs
             .get(reg.0 as usize)
-            .is_none_or(|&f| f & REG_USAGE_USE_DEF != 0)
+            .is_none_or(|slot| slot.flags & REG_USAGE_USE_DEF != 0)
     }
 
     fn has_tied_use(&self, reg: VirtualRegisterId) -> bool {
-        self.flags
+        self.regs
             .get(reg.0 as usize)
-            .is_some_and(|&f| f & REG_USAGE_TIED_USE != 0)
+            .is_some_and(|slot| slot.flags & REG_USAGE_TIED_USE != 0)
     }
 
     fn has_fixed_operand(&self, reg: VirtualRegisterId) -> bool {
-        self.flags
+        self.regs
             .get(reg.0 as usize)
-            .is_none_or(|&f| f & REG_USAGE_FIXED_OPERAND != 0)
+            .is_none_or(|slot| slot.flags & REG_USAGE_FIXED_OPERAND != 0)
+    }
+
+    pub(super) fn is_not_edge_transported(&self, reg: VirtualRegisterId) -> bool {
+        self.regs
+            .get(reg.0 as usize)
+            .is_some_and(|slot| slot.flags & REG_USAGE_EDGE_TRANSPORTED == 0)
+    }
+
+    pub(super) fn is_exact_arithmetic_operand(&self, reg: VirtualRegisterId) -> bool {
+        self.regs
+            .get(reg.0 as usize)
+            .is_some_and(|slot| slot.flags & REG_USAGE_EXACT_ARITHMETIC != 0)
     }
 
     fn uses_of(&self, reg: VirtualRegisterId) -> u32 {
-        self.uses.get(reg.0 as usize).copied().unwrap_or(0)
+        self.regs.get(reg.0 as usize).map_or(0, |slot| slot.uses)
     }
 
     fn decrement_use(&mut self, reg: VirtualRegisterId) {
-        if let Some(slot) = self.uses.get_mut(reg.0 as usize) {
-            *slot = slot.saturating_sub(1);
+        if let Some(slot) = self.regs.get_mut(reg.0 as usize) {
+            slot.uses = slot.uses.saturating_sub(1);
         }
     }
 }
@@ -2041,45 +2017,19 @@ struct CseContext<'a> {
 
     usage: &'a RegisterUsage,
 
-    edge_transported: &'a [bool],
-
-    exact_arithmetic_operands: &'a [bool],
-
     origin_index: &'a selected_instructions::compaction::OriginInstructionIndex,
 
     cfg: &'a CfgDominators,
 
-    block_has_call: &'a [bool],
+    block_flags: &'a mut [u8],
 
     any_block_has_call: bool,
 
     max_cross_call_fp_consts: usize,
 
-    substitutions: &'a mut Vec<Option<VirtualRegisterId>>,
-
-    deleted: &'a mut Vec<bool>,
-
-    merged_term_prov: &'a mut Vec<Option<SelectedInstructionProvenance>>,
-
     any_reused: &'a mut bool,
 
-    reach_marks: &'a mut Vec<u32>,
-
-    reach_epoch: &'a mut u32,
-
-    reach_stack: &'a mut Vec<u32>,
-
-    local_exprs: &'a mut ScopedPureExprMap,
-
-    imm64_stamp: &'a mut Vec<u32>,
-
-    imm64_val: &'a mut Vec<u64>,
-
-    imm64_epoch: &'a mut u32,
-
-    cross_call_fp_consts: &'a mut Vec<((u8, u64), VirtualRegisterId, usize)>,
-
-    extended_fp_consts: &'a mut Vec<VirtualRegisterId>,
+    work: &'a mut pure_cse::PureCseWorkScratch,
 }
 
 mod dominators_and_mutability;
@@ -2094,8 +2044,7 @@ use dominators_and_mutability::{
     is_plain_store_with_explicit_writes, reuse_in_block, reuse_in_dom_tree,
 };
 use pure_cse::{
-    PureExpr, collect_edge_transported_registers, fill_edge_transported_registers,
-    fill_exact_arithmetic_operand_registers, integer_value_u64_bits, is_cse_call_barrier,
+    PureExpr, integer_value_u64_bits, is_cse_call_barrier, is_exact_arithmetic_instruction,
     preserves_exact_arithmetic_provenance, resolve_substitution,
     reuse_pure_expressions_with_scratch, same_register_class_and_type,
 };
