@@ -336,16 +336,11 @@ machine exec_op_payload(
         40u8 -> {
             let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
             let m_rows: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(catalog_bufs);
-            transition fidx < frames_ro.length {
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
-                true -> {
-                    let index: u64 = frames_ro[fidx].machine_idx;
-                    transition {
-                        has_sres || has_pres || index >= summary.counts.machine_count || index >= m_rows.length ->
-                            |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
-                        _ -> |scalar_ops|::establish_literal(reader, semantic, index, m_rows[index].body, stypes, vm)
-                    }
-                }
+            let index: u64 = frames_ro[fidx].machine_idx;
+            transition {
+                has_sres || has_pres || index >= summary.counts.machine_count || index >= m_rows.length ->
+                    |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
+                _ -> |scalar_ops|::establish_literal(reader, semantic, index, m_rows[index].body, stypes, vm)
             }
         },
         // 37: EstablishTrivialAffineLocal, 94: EstablishZeroedStructural, 103: EstablishStructuralLocal

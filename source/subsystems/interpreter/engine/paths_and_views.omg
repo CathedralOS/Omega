@@ -1181,16 +1181,8 @@ machine resolve_field_layouts(
                 },
                 true -> {
                     let pending_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable pending);
-                    match pending_mut.length >= limit {
-                        false -> {},
-                        true -> {
-                            let count: u64 = collect_unresolved_fields_loop(vm, pending_mut, 0u64, 0u64, limit);
-                            match count <= pending_mut.length {
-                                true -> resolve_pending_fields_loop(semantic, stypes, vm, pending_mut, count, remaining),
-                                false -> {}
-                            }
-                        }
-                    };
+                    let count: u64 = collect_unresolved_fields_loop(vm, pending_mut, 0u64, 0u64, limit);
+                    resolve_pending_fields_loop(semantic, stypes, vm, pending_mut, count, remaining);
                     |dyn|::release::<u64>(move pending);
                 }
             }
