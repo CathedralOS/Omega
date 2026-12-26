@@ -15,9 +15,11 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_codec}/publication/closed_module.omg as cm;
 use {psi_artifact_codec}/envelope.omg as env;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait SelectedLayoutTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -39,67 +41,46 @@ machine symbol(
     kind: u8,
     owner: u32,
     text: @[u8]
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let name: u32 = |symbols|::intern_name(@mutable resolved.names, text);
     |symbols|::insert_symbol_raw(resolved, kind, owner, name, true, 0, 0, text.length)
 }
 
 public machine test_selected_layout_declaration()
     satisfies SelectedLayoutTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     declaration(false)
 }
 
 public machine test_packed_boolean_declaration()
     satisfies SelectedLayoutTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     declaration(true)
 }
 
-machine declaration(
+machine choose_boolean(
+    pool: @mutable |types|::TypePool,
     packed: bool8
-)
-    crashes? Trap {
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    mutable typed: |types|::TypedSyntaxSideTable;
-    mutable program: |ir|::LoweredProgram;
-    mutable map: |storage|::TypeMap;
-    mutable input: |canon|::CanonicalPublishInput;
-    |symbols|::init_side_table(@mutable resolved);
-    |types|::init_typed_side_table(@mutable typed);
-    |ir|::init_lowered_program(@mutable program);
-    |canon|::reset_publish_input(@mutable input);
-    let owner: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Schema");
-    let byte: u32 = symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "byte");
-    let flag: u32 = symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "flag");
-    let selected: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Selected");
-    let schema: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
-    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, selected, 0, 0);
-    check(owner > 0 && (owner as u64) <= resolved.multiplicity.length);
-    check(byte > 0 && (byte as u64) <= typed.sym_types.length && flag > 0 && (flag as u64) <= typed.sym_types.length);
-    check(record > 0 && (record as u64) <= map.ids.length);
-    resolved.multiplicity[(owner - 1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
-    typed.sym_types[(byte - 1) as u64] = |types|::TYPE_U8;
-    let boolean: u32 = match packed {
-        true -> |types|::intern_boolean(@mutable typed.pool, 1),
+) -> u32
+    reaches |vm|::OsPageMemory {
+    transition packed {
+        true -> |types|::intern_boolean(pool, 1),
         false -> |types|::TYPE_BOOL
-    };
-    typed.sym_types[(flag - 1) as u64] = boolean;
-    |ir|::set_record_at(@mutable program, (owner - 1) as u64, |ir|::SourceRecord::Fields { first: 0, count: 2 });
-    program.fields[0] = |ir|::SourceField { symbol: byte, type_id: |types|::TYPE_U8, .. };
-    program.fields[1] = |ir|::SourceField { symbol: flag, type_id: boolean, .. };
-    program.field_count = 2;
-    let app: |plans|::Application = |plans|::Application {
-        record_type: record,
-        schema_type: schema,
-        record_name: |symbols|::intern_name(@mutable resolved.names, "root::Selected"),
-        policy_name: |symbols|::intern_name(@mutable resolved.names, "Bits"),
-        plan_name: |symbols|::intern_name(@mutable resolved.names, "Bits::plan")
-    };
-    let later: u32 = |symbols|::intern_name(@mutable resolved.names, "linux_x86_64");
-    let earlier: u32 = |symbols|::intern_name(@mutable resolved.names, "linux_aarch64");
-    program.record_plans.count = 2;
-    program.record_plans.entries[0] = |plans|::Plan {
+    }
+}
+
+machine seed_record_plans(
+    record_plans: @mutable |plans|::Plans,
+    app: |plans|::Application,
+    later: u32,
+    earlier: u32,
+    packed: bool8
+) {
+    record_plans.count = 2;
+    record_plans.entries[0] = |plans|::Plan {
         application: app,
         target: |plans|::Target {
             name: later,
@@ -115,14 +96,26 @@ machine declaration(
         retired_count: 1,
         ..
     };
-    program.record_plans.entries[1] = program.record_plans.entries[0];
-    program.record_plans.entries[1].target.name = earlier;
-    program.record_plans.entries[1].byte_size = 4;
-    program.record_plans.entries[1].byte_alignment = 4;
-    program.record_plans.retired[0] = 1;
-    program.record_plans.retired_count = 1;
-    program.record_plans.field_count = 2;
-    program.record_plans.fields[0] = |plans|::Field {
+    record_plans.entries[1] = |plans|::Plan {
+        application: app,
+        target: |plans|::Target {
+            name: earlier,
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true
+        },
+        byte_size: 4,
+        byte_alignment: 4,
+        field_count: 2,
+        retired_count: 1,
+        ..
+    };
+    record_plans.retired[0] = 1;
+    record_plans.retired_count = 1;
+    record_plans.field_count = 2;
+    record_plans.fields[0] = |plans|::Field {
         key: 21,
         declaration_position: 1,
         has_identity: true,
@@ -134,7 +127,7 @@ machine declaration(
         placement_count: 1,
         ..
     };
-    program.record_plans.fields[1] = |plans|::Field {
+    record_plans.fields[1] = |plans|::Field {
         key: 34,
         declaration_position: 0,
         has_identity: true,
@@ -146,10 +139,10 @@ machine declaration(
         placement_count: 1,
         ..
     };
-    program.record_plans.declaration_order[0] = 1;
-    program.record_plans.declaration_order[1] = 0;
-    program.record_plans.placement_count = 2;
-    program.record_plans.placements[0] = |plans|::Placement::Bits {
+    record_plans.declaration_order[0] = 1;
+    record_plans.declaration_order[1] = 0;
+    record_plans.placement_count = 2;
+    record_plans.placements[0] = |plans|::Placement::Bits {
         container: 1,
         container_width: 8,
         destination_lsb: match packed {
@@ -162,64 +155,153 @@ machine declaration(
             false -> 8
         }
     };
-    program.record_plans.placements[1] = |plans|::Placement::Direct { byte_offset: 0 };
+    record_plans.placements[1] = |plans|::Placement::Direct { byte_offset: 0 };
+}
+
+machine declaration(
+    packed: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
+    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
+    mutable map: |storage|::TypeMap = |handoff|::make_type_map(64u64);
+    mutable input: |canon|::CanonicalPublishInput;
+    |symbols|::init_side_table(@mutable resolved);
+    |types|::init_typed_side_table(@mutable typed);
+    |ir|::init_lowered_program(@mutable program);
+    |canon|::reset_publish_input(@mutable input);
+    let owner: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Schema");
+    let byte: u32 = symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "byte");
+    let flag: u32 = symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "flag");
+    let selected: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Selected");
+    let schema: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
+    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, selected, 0, 0);
+    check(owner > 0);
+    check((owner as u64) <= resolved.multiplicity.length);
+    check(byte > 0);
+    check((byte as u64) <= typed.sym_types.length);
+    check(flag > 0);
+    check((flag as u64) <= typed.sym_types.length);
+    check(record > 0);
+    check((record as u64) <= map.ids.length);
+    |symbols|::multiplicity_set(@mutable resolved, (owner - 1) as u64, |semantics|::MULTIPLICITY_UNRESTRICTED);
+    |types|::sym_types_set(@mutable typed, (byte - 1) as u64, |types|::TYPE_U8);
+    let boolean: u32 = choose_boolean(@mutable typed.pool, packed);
+    |types|::sym_types_set(@mutable typed, (flag - 1) as u64, boolean);
+    |ir|::set_record_at(@mutable program, (owner - 1) as u64, |ir|::SourceRecord::Fields { first: 0, count: 2 });
+    check(|ir|::set_fields_at(@mutable program, 0, |ir|::SourceField { symbol: byte, type_id: |types|::TYPE_U8,.. }));
+    check(|ir|::set_fields_at(@mutable program, 1, |ir|::SourceField { symbol: flag, type_id: boolean,.. }));
+    program.field_count = 2;
+    let app: |plans|::Application = |plans|::Application {
+        record_type: record,
+        schema_type: schema,
+        record_name: |symbols|::intern_name(@mutable resolved.names, "root::Selected"),
+        policy_name: |symbols|::intern_name(@mutable resolved.names, "Bits"),
+        plan_name: |symbols|::intern_name(@mutable resolved.names, "Bits::plan")
+    };
+    let later: u32 = |symbols|::intern_name(@mutable resolved.names, "linux_x86_64");
+    let earlier: u32 = |symbols|::intern_name(@mutable resolved.names, "linux_aarch64");
+    mutable rp: |plans|::Plans;
+    seed_record_plans(@mutable rp, app, later, earlier, packed);
+    program.record_plans = rp;
     // A cold lookup has to declare the schema first. Even if the last
     // target runs out of fragment slots, the completed schema stays usable.
     let limit: u64 = input.layouts.fragments.length -| 1;
     input.layouts.fragment_count = limit;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Full);
-    check(input.layouts.fragment_count == limit && input.structural_type_count == 1 && input.layouts.retired_count == 0);
+    check(input.layouts.fragment_count == limit);
+    check(input.structural_type_count == 1);
+    check(input.layouts.retired_count == 0);
     input.layouts.fragment_count = 0;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     let ordinary: |storage|::Declaration = |storage|::declare(@program.types.publication, @program.types, @program, schema, false, @mutable map, @mutable input);
     check(ordinary in |storage|::Declaration::Ready);
-    check(schema > 0 && (schema as u64) <= map.ids.length && map.ids[(schema - 1) as u64] == 1);
+    check(schema > 0);
+    check((schema as u64) <= map.ids.length);
+    check(|storage|::id_at(@map, (schema - 1) as u64) == 1);
     let baseline: u64 = input.name_len;
-    program.record_plans.entries[1].target.name = later;
+    mutable rp_dup: |plans|::Plans;
+    seed_record_plans(@mutable rp_dup, app, later, later, packed);
+    program.record_plans = rp_dup;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
-    check(map.ids[(record - 1) as u64] == 0 && input.structural_type_count == 1 && input.structural_field_count == 2);
-    check(input.layouts.count == 0 && input.layouts.target_count == 0 && input.layouts.field_count == 0 && input.layouts.fragment_count == 0 && input.name_len == baseline);
-    program.record_plans.entries[1].target.name = earlier;
+    check(|storage|::id_at(@map, (record - 1) as u64) == 0);
+    check(input.structural_type_count == 1);
+    check(input.structural_field_count == 2);
+    check(input.layouts.count == 0);
+    check(input.layouts.target_count == 0);
+    check(input.layouts.field_count == 0);
+    check(input.layouts.fragment_count == 0);
+    check(input.name_len == baseline);
+    mutable rp_ok: |plans|::Plans;
+    seed_record_plans(@mutable rp_ok, app, later, earlier, packed);
+    program.record_plans = rp_ok;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
-    check(input.structural_type_count == 2 && input.structural_field_count == 4 && input.layouts.count == 1);
-    check(input.structural_types[0].shape_tag == |wire|::TAG_RECORD_PACKED && input.structural_types[1].shape_tag == |wire|::TAG_RECORD_TARGET_LAYOUT);
-    check(input.layouts.records[0].schema_slot == 0 && input.layouts.records[0].record_slot == 1 && input.layouts.records[0].target_count == 2);
-    check(input.layouts.records[0].policy_len == 4 && input.layouts.records[0].plan_len == 10);
-    check(input.layouts.targets[0].byte_size == 4 && input.layouts.targets[1].byte_size == 2);
-    check(input.layouts.field_count == 4 && input.layouts.retired_count == 2 && input.layouts.retired[1] == 1);
-    check(input.layouts.schema_fields[0].key == 21 && input.layouts.schema_fields[0].schema_field == 2 && input.layouts.schema_fields[0].record_field == 4);
-    check(input.layouts.storage[0].field == 3 && input.layouts.storage[0].tag == |wire|::FIELD_STORAGE_DIRECT);
-    check(input.layouts.storage[1].field == 4 && input.layouts.storage[1].tag == |wire|::FIELD_STORAGE_FRAGMENTED);
+    check(input.structural_type_count == 2);
+    check(input.structural_field_count == 4);
+    check(input.layouts.count == 1);
+    check(input.structural_types[0].shape_tag == |wire|::TAG_RECORD_PACKED);
+    check(input.structural_types[1].shape_tag == |wire|::TAG_RECORD_TARGET_LAYOUT);
+    check(input.layouts.records[0].schema_slot == 0);
+    check(input.layouts.records[0].record_slot == 1);
+    check(input.layouts.records[0].target_count == 2);
+    check(input.layouts.records[0].policy_len == 4);
+    check(input.layouts.records[0].plan_len == 10);
+    check(input.layouts.targets[0].byte_size == 4);
+    check(input.layouts.targets[1].byte_size == 2);
+    check(input.layouts.field_count == 4);
+    check(input.layouts.retired_count == 2);
+    check(input.layouts.retired[1] == 1);
+    check(input.layouts.schema_fields[0].key == 21);
+    check(input.layouts.schema_fields[0].schema_field == 2);
+    check(input.layouts.schema_fields[0].record_field == 4);
+    check(input.layouts.storage[0].field == 3);
+    check(input.layouts.storage[0].tag == |wire|::FIELD_STORAGE_DIRECT);
+    check(input.layouts.storage[1].field == 4);
+    check(input.layouts.storage[1].tag == |wire|::FIELD_STORAGE_FRAGMENTED);
+    check(input.layouts.fragment_count == 2);
+    check(input.layouts.fragments[1].container_byte_offset == 1);
     check(
-        input.layouts.fragment_count == 2 && input.layouts.fragments[1].container_byte_offset == 1 && input.layouts.fragments[1].destination_lsb == match packed {
+        input.layouts.fragments[1].destination_lsb == match packed {
             true -> 7,
             false -> 0
         }
     );
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, record, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
-    check(input.structural_type_count == 2 && input.layouts.count == 1);
+    check(input.structural_type_count == 2);
+    check(input.layouts.count == 1);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, schema, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     // A policy's target can appear in the signature without publishing
     // any representation for it, even alongside a populated field table.
     let target: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Context");
     let context: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, target, 0, 0);
-    check(target > 0 && (target as u64) <= resolved.multiplicity.length);
-    resolved.multiplicity[(target -1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    check(target > 0);
+    check((target as u64) <= resolved.multiplicity.length);
+    |symbols|::multiplicity_set(@mutable resolved, (target -1) as u64, |semantics|::MULTIPLICITY_UNRESTRICTED);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, context, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
     |ir|::set_record_at(@mutable program, (target -1) as u64, |ir|::SourceRecord::Opaque);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, context, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
-    check(context > 0 && (context as u64) <= map.ids.length && map.ids[(context - 1) as u64] == 3);
-    check(input.structural_type_count == 3 && input.structural_types[2].field_count == 0 && input.structural_types[2].case_count == 0);
+    check(context > 0);
+    check((context as u64) <= map.ids.length);
+    check(|storage|::id_at(@map, (context - 1) as u64) == 3);
+    check(input.structural_type_count == 3);
+    check(input.structural_types[2].field_count == 0);
+    check(input.structural_types[2].case_count == 0);
     round_trip(@mutable input, packed);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, boolean, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    |handoff|::release_type_map(move map);
+    |handoff|::release_program(move program);
+    |handoff|::release_typed(move typed);
+    |handoff|::release_resolved(move resolved);
 }
 
 machine round_trip(
@@ -256,9 +338,13 @@ machine round_trip(
     // Only the second realization is malformed. Its fragments must cover
     // exactly the declared Boolean width, even with a valid first target.
     input.layouts.fragments[1].destination_lsb = 0;
-    input.layouts.fragments[1].width = match packed {
-        true -> 2,
-        false -> 1
+    match packed {
+        true -> {
+            input.layouts.fragments[1].width = 2;
+        },
+        false -> {
+            input.layouts.fragments[1].width = 1;
+        }
     };
     decode(input, false);
     match packed {
@@ -286,21 +372,36 @@ machine decode(
     mutable scratch: |canon|::CanonicalPublishScratch;
     mutable bytes: [u8; 16384];
     let result: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(input, @mutable scratch, @mutable bytes[..]);
-    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(result.ok);
+    check(result.written > 0);
+    check(result.written <= bytes.length);
     let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..result.written], |cm|::default_load_limits());
     let start: u64 = envelope.slices.semantic_start;
     let len: u64 = envelope.slices.semantic_len;
-    check(envelope.status == |env|::ENV_OK && start <= bytes.length && len <= bytes.length - start);
+    check(envelope.status == |env|::ENV_OK);
+    check(start <= bytes.length);
+    check(len <= bytes.length - start);
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@bytes[start..start + len], @mutable ids[..], @mutable tables);
+    mutable decode_scratch: |handoff|::SemanticDecodeScratch;
+    let module: |catalog|::SemanticModuleResult = |handoff|::decode_semantic_module_simple(
+        @bytes[start..start + len],
+        @mutable ids[..],
+        @mutable tables,
+        @mutable decode_scratch
+    );
     match valid {
         false -> check(module.status != 0 && module.failed_section == |catalog|::SECTION_LAYOUTS),
         true -> {
-            check(module.status == 0 && module.next == len && module.counts.structural_type_count == 3);
-            check(tables.structural_types[2].header.shape.shape_tag == |wire|::TAG_OPAQUE);
-            check(module.counts.target_layout_application_count == 1 && tables.target_layout_applications[0].schema_id == 1 && tables.target_layout_applications[0].record_id == 2);
-            check(tables.target_layout_applications[0].realization_count == 2 && tables.target_layout_applications[0].first_byte_size == 4);
+            check(module.status == 0);
+            check(module.next == len);
+            check(module.counts.structural_type_count == 3);
+            check(decode_scratch.structural_types[2].header.shape.shape_tag == |wire|::TAG_OPAQUE);
+            check(module.counts.target_layout_application_count == 1);
+            check(tables.target_layout_applications[0].schema_id == 1);
+            check(tables.target_layout_applications[0].record_id == 2);
+            check(tables.target_layout_applications[0].realization_count == 2);
+            check(tables.target_layout_applications[0].first_byte_size == 4);
         }
     };
 }
