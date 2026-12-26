@@ -40,7 +40,7 @@ impl<'a> PrivateInputs<'a> {
                     .projected_qualifications
                     .iter()
                     .chain(&formal.additional_input_qualifications)
-                    .map(|row| (row.domain, row.path.as_slice())),
+                    .map(|row| (row.domain, row.path.as_ref())),
             );
             for (id, path) in regions {
                 let Some(policy) = domain(module, id)?

@@ -100,7 +100,7 @@ mod tests {
             multiplicity: StructuralMultiplicity::Affine,
             qualifications: vec![domain],
             projected_qualifications: vec![StructuralPathQualification {
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(2))],
+                path: [StructuralPathSegment::Field(TerminalIdentityIndex(2))].into(),
                 domain,
             }],
             additional_input_qualifications: Vec::new(),

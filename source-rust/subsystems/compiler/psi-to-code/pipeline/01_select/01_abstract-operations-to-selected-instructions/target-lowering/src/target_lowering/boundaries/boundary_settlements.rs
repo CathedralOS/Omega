@@ -60,7 +60,7 @@ pub(super) fn claim_completion_only_boundary_is_exact(
                 expected_qualifications.push(requirement.domain);
             } else {
                 expected_projected.push(terminal_psi::StructuralPathQualification {
-                    path: requirement.path.clone(),
+                    path: requirement.path.as_slice().into(),
                     domain: requirement.domain,
                 });
             }

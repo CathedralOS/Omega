@@ -1406,10 +1406,9 @@ pub(crate) fn validate_boundary_requirements<'value>(
         let supplied = if requirement.path.is_empty() {
             argument.qualifications.contains(&requirement.domain)
         } else {
-            argument
-                .projected_qualifications
-                .iter()
-                .any(|row| row.path == requirement.path && row.domain == requirement.domain)
+            argument.projected_qualifications.iter().any(|row| {
+                row.path.as_ref() == requirement.path.as_slice() && row.domain == requirement.domain
+            })
         };
         if !supplied {
             return Err(TerminalInterpretError::BoundaryQualificationMissing {

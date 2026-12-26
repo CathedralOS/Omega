@@ -115,36 +115,35 @@ fn admit_projections(
     for projection in supplied {
         let domain = unique_structural_domain(source, projection.domain)
             .ok_or("missing or ambiguous projected result domain")?;
-        let mut matches = remaining.iter().enumerate().filter(|(_, candidate)| {
-            let Some(other) = unique_structural_domain(target, candidate.domain) else {
-                return false;
-            };
-            projection.path.len() == candidate.path.len()
-                && projection
-                    .path
-                    .iter()
-                    .zip(&candidate.path)
-                    .all(|(left, right)| match (left, right) {
-                        (Segment::Field(left), Segment::Field(right)) => {
-                            NominalDeclarationIdentity::new(*left).same_identity_as(
-                                &source.identities,
-                                &NominalDeclarationIdentity::new(*right),
-                                &target.identities,
-                            )
-                        }
-                        (Segment::Referent, Segment::Referent) => true,
-                        _ => false,
-                    })
-                && admit_memberships(
-                    source,
-                    domain.carrier,
-                    &[domain.id],
-                    target,
-                    other.carrier,
-                    &[other.id],
-                )
-                .is_ok()
-        });
+        let mut matches =
+            remaining.iter().enumerate().filter(|(_, candidate)| {
+                let Some(other) = unique_structural_domain(target, candidate.domain) else {
+                    return false;
+                };
+                projection.path.len() == candidate.path.len()
+                    && projection.path.iter().zip(candidate.path.iter()).all(
+                        |(left, right)| match (left, right) {
+                            (Segment::Field(left), Segment::Field(right)) => {
+                                NominalDeclarationIdentity::new(*left).same_identity_as(
+                                    &source.identities,
+                                    &NominalDeclarationIdentity::new(*right),
+                                    &target.identities,
+                                )
+                            }
+                            (Segment::Referent, Segment::Referent) => true,
+                            _ => false,
+                        },
+                    )
+                    && admit_memberships(
+                        source,
+                        domain.carrier,
+                        &[domain.id],
+                        target,
+                        other.carrier,
+                        &[other.id],
+                    )
+                    .is_ok()
+            });
         let (Some((position, _)), None) = (matches.next(), matches.next()) else {
             return Err(format!(
                 "component projected result memberships differ: {supplied:?} vs {required:?}"
@@ -813,10 +812,11 @@ mod tests {
         let source = module(1, 1, false, true);
         let target = module(7, 9, true, true);
         let projection = |module: &TerminalModule| StructuralPathQualification {
-            path: vec![
+            path: [
                 StructuralPathSegment::Field(module.types.structural_types[0].identity),
                 StructuralPathSegment::Referent,
-            ],
+            ]
+            .into(),
             domain: module.types.structural_domains[0].id,
         };
         let supplied = [projection(&source)];
@@ -825,7 +825,7 @@ mod tests {
         let changed = module(7, 9, true, false);
         assert!(admit_projections(&source, &supplied, &changed, &required).is_err());
         let mut other = required.clone();
-        other[0].path[0] =
+        std::sync::Arc::make_mut(&mut other[0].path)[0] =
             StructuralPathSegment::Field(target.types.structural_domains[0].identity);
         assert!(admit_projections(&source, &supplied, &target, &other).is_err());
         assert!(admit_projections(&source, &[], &target, &required).is_err());
@@ -936,9 +936,10 @@ mod tests {
             };
         let projection = |m: &TerminalModule| {
             vec![StructuralPathQualification {
-                path: vec![StructuralPathSegment::Field(
+                path: [StructuralPathSegment::Field(
                     m.types.structural_types[0].identity,
-                )],
+                )]
+                .into(),
                 domain: m.types.structural_domains[0].id,
             }]
         };
@@ -1075,11 +1076,11 @@ mod tests {
             .structural_domains
             .push(dup_domain);
         let projection = vec![terminal_psi::StructuralPathQualification {
-            path: vec![terminal_psi::StructuralPathSegment::Referent],
+            path: [terminal_psi::StructuralPathSegment::Referent].into(),
             domain: r_domain,
         }];
         let target_projection = vec![terminal_psi::StructuralPathQualification {
-            path: vec![terminal_psi::StructuralPathSegment::Referent],
+            path: [terminal_psi::StructuralPathSegment::Referent].into(),
             domain: p_domain,
         }];
         assert!(

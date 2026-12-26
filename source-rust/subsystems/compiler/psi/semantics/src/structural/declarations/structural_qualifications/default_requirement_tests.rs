@@ -580,7 +580,7 @@ fn additional_input_membership_is_not_a_declared_default() {
     machine.structural_parameters[0]
         .additional_input_qualifications
         .push(StructuralPathQualification {
-            path: Vec::new(),
+            path: [].into(),
             domain: StructuralDomainId::new(1).unwrap(),
         });
     let result_place = PlaceId::new(3).unwrap();
@@ -622,7 +622,7 @@ fn a_window_write_must_preserve_domains_on_its_backing_elements() {
     ] {
         machine.structural_parameters[0].projected_qualifications =
             vec![StructuralPathQualification {
-                path: vec![qualified],
+                path: [qualified].into(),
                 domain: domains[0].id,
             }];
         let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
@@ -740,11 +740,11 @@ fn a_universal_marker_leaves_only_the_sparse_element_predicate() {
     let index = u64::MAX - 1;
     machine.structural_parameters[0].projected_qualifications = vec![
         StructuralPathQualification {
-            path: vec![AllElements],
+            path: [AllElements].into(),
             domain: marker.id,
         },
         StructuralPathQualification {
-            path: vec![FixedIndex(index)],
+            path: [FixedIndex(index)].into(),
             domain: predicated.id,
         },
     ];
@@ -779,7 +779,7 @@ fn a_nested_element_predicate_reaches_each_concrete_storage_path_once() {
         parameter
             .projected_qualifications
             .push(StructuralPathQualification {
-                path,
+                path: path.into(),
                 domain: domains[0].id,
             });
     }
@@ -811,7 +811,7 @@ fn reference_display_owes_restoration_on_write_without_becoming_a_snapshot_defau
     machine.structural_parameters[0]
         .projected_qualifications
         .push(StructuralPathQualification {
-            path: vec![StructuralPathSegment::Referent],
+            path: [StructuralPathSegment::Referent].into(),
             domain: StructuralDomainId::new(1).unwrap(),
         });
     let domains = vec![domain(types[1].id)];
@@ -859,7 +859,7 @@ fn sparse_snapshot_names_the_read_index_and_each_explicit_qualification() {
     machine.structural_parameters[0]
         .projected_qualifications
         .push(StructuralPathQualification {
-            path: vec![FixedIndex(11)],
+            path: [FixedIndex(11)].into(),
             domain: domains[0].id,
         });
     let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
@@ -891,7 +891,7 @@ fn declared_snapshot_seeds_and_snapshot_at_avoid_expanding_fixed_arrays() {
     machine.structural_parameters[0]
         .projected_qualifications
         .push(StructuralPathQualification {
-            path: vec![FixedIndex(11)],
+            path: [FixedIndex(11)].into(),
             domain: domains[0].id,
         });
     let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
@@ -993,11 +993,12 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
             multiplicity: StructuralMultiplicity::Unrestricted,
             qualifications: Vec::new(),
             projected_qualifications: vec![StructuralPathQualification {
-                path: vec![
+                path: [
                     StructuralPathSegment::AllElements,
                     StructuralPathSegment::Case(held_case),
                     StructuralPathSegment::Field(storage_field_name),
-                ],
+                ]
+                .into(),
                 domain: domains[0].id,
             }],
             additional_input_qualifications: Vec::new(),
@@ -1125,7 +1126,7 @@ fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
             access: StructuralAccess::Owned,
             qualifications: Vec::new(),
             projected_qualifications: vec![StructuralPathQualification {
-                path: vec![StructuralPathSegment::Referent],
+                path: [StructuralPathSegment::Referent].into(),
                 domain: granted.id,
             }],
             additional_input_qualifications: Vec::new(),
@@ -1236,7 +1237,7 @@ fn a_byte_of_a_byte_view_is_plain_unless_its_view_declares_an_element_membership
     let domains = vec![domain(types[0].id)];
     machine.contract.structural_parameters[0].projected_qualifications =
         vec![StructuralPathQualification {
-            path: vec![StructuralPathSegment::AllElements],
+            path: [StructuralPathSegment::AllElements].into(),
             domain: domains[0].id,
         }];
     assert!(
@@ -1469,7 +1470,7 @@ fn indexed_membership_queries_agree_with_the_row_scan() {
         .enumerate()
         .flat_map(|(position, path)| {
             [9, 1 + position as u64 % 3].map(|raw| StructuralPathQualification {
-                path: path.clone(),
+                path: path.as_slice().into(),
                 domain: domain(raw),
             })
         })

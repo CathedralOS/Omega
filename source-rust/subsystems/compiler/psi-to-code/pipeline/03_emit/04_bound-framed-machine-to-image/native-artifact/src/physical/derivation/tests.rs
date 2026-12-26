@@ -960,9 +960,10 @@ fn normalized_foreign_structural_signature_requires_the_exact_admitted_lane() {
     projected_qualified[0]
         .projected_qualifications
         .push(StructuralPathQualification {
-            path: vec![StructuralPathSegment::Field(
+            path: [StructuralPathSegment::Field(
                 terminal_psi::TerminalIdentityIndex(6),
-            )],
+            )]
+            .into(),
             domain: StructuralDomainId::new(5).unwrap(),
         });
     for qualified in [&qualified, &projected_qualified] {
@@ -1129,9 +1130,10 @@ fn normalized_foreign_parent_identity_binds_the_structural_call_custody() {
             6 => changed[0]
                 .projected_qualifications
                 .push(StructuralPathQualification {
-                    path: vec![StructuralPathSegment::Field(
+                    path: [StructuralPathSegment::Field(
                         terminal_psi::TerminalIdentityIndex(6),
-                    )],
+                    )]
+                    .into(),
                     domain: StructuralDomainId::new(5).unwrap(),
                 }),
             _ => changed[0].place = PlaceId::new(203).unwrap(),

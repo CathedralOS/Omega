@@ -3251,15 +3251,16 @@ fn array_borrow_checks_each_declared_element_on_its_original_storage() {
     };
     let (execution, mut parameter, domain) =
         qualification_borrow_fixture(vec![array(2, 1, 2), array(3, 2, 2)]);
-    let qualification = |path| StructuralPathQualification { path, domain };
-    let all = qualification(vec![AllElements, AllElements]);
+    let qualification = |path: [StructuralPathSegment; 2]| StructuralPathQualification {
+        path: path.into(),
+        domain,
+    };
+    let all = qualification([AllElements, AllElements]);
     parameter.projected_qualifications.push(all.clone());
     let mut owner = TerminalStructuralValue::minted(1, parameter.structural_type, vec![]);
     owner.projected_qualifications = [0, 1]
         .into_iter()
-        .flat_map(|outer| {
-            [0, 1].map(|inner| qualification(vec![FixedIndex(outer), FixedIndex(inner)]))
-        })
+        .flat_map(|outer| [0, 1].map(|inner| qualification([FixedIndex(outer), FixedIndex(inner)])))
         .collect();
     let boundary = idle_boundary();
     let capture = |value: &TerminalStructuralValue, formal: &StructuralParameterDeclaration| {
@@ -3278,7 +3279,7 @@ fn array_borrow_checks_each_declared_element_on_its_original_storage() {
     let mut partial = owner.clone();
     partial.projected_qualifications.pop();
     assert!(capture(&partial, &parameter).is_err());
-    parameter.projected_qualifications = vec![qualification(vec![FixedIndex(0), AllElements])];
+    parameter.projected_qualifications = vec![qualification([FixedIndex(0), AllElements])];
     assert!(!covers(&owner, &capture(&owner, &parameter).unwrap()));
     parameter.additional_input_qualifications =
         std::mem::take(&mut parameter.projected_qualifications);

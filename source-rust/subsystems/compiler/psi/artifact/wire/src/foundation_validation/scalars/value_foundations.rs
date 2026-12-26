@@ -281,7 +281,7 @@ pub(crate) fn validate_establish_scalar_array(
                 result
                     .projected_qualifications
                     .iter()
-                    .all(|row| row.path == path)
+                    .all(|row| row.path.as_ref() == path.as_slice())
             })
         {
             return malformed("scalar array membership must select every primitive leaf");
@@ -1223,10 +1223,11 @@ mod packed_integer_tests {
         // Positive: projected qualification beneath an inactive sibling case is admitted.
         let field_identity = terminal_psi::TerminalIdentityIndex(1);
         let inactive_proj = StructuralPathQualification {
-            path: vec![
+            path: [
                 StructuralPathSegment::Case(inactive_case),
                 StructuralPathSegment::Field(field_identity),
-            ],
+            ]
+            .into(),
             domain: domain_id,
         };
         validate_establish_scalar_case(
@@ -1241,10 +1242,11 @@ mod packed_integer_tests {
 
         // Negative twin 1: projected qualification on the active case is refused.
         let active_proj = StructuralPathQualification {
-            path: vec![
+            path: [
                 StructuralPathSegment::Case(active_case),
                 StructuralPathSegment::Field(field_identity),
-            ],
+            ]
+            .into(),
             domain: domain_id,
         };
         assert!(
@@ -1258,7 +1260,7 @@ mod packed_integer_tests {
 
         // Negative twin 2: non-case projected qualification is refused.
         let non_case_proj = StructuralPathQualification {
-            path: vec![StructuralPathSegment::Field(field_identity)],
+            path: [StructuralPathSegment::Field(field_identity)].into(),
             domain: domain_id,
         };
         assert!(

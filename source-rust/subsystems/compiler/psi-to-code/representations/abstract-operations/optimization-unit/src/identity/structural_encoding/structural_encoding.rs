@@ -468,7 +468,7 @@ pub(super) fn encode_projected_qualification_roster(
             encoder.absorb_word(qualifications.len() as u64, 0x1010_2020_3030_4048);
             for qualification in qualifications {
                 encoder.absorb_word(qualification.path.len() as u64, 0x1010_2020_3030_4048);
-                for segment in &qualification.path {
+                for segment in qualification.path.iter() {
                     crate::identity::carrier_encoding::encode_structural_path_segment_digest(
                         encoder, segment,
                     );

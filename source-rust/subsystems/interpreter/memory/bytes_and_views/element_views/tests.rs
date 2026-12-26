@@ -72,7 +72,7 @@ fn descriptor_home_survives_checked_membership_changes() {
     qualified
         .projected_qualifications
         .push(StructuralPathQualification {
-            path: vec![StructuralPathSegment::FixedIndex(1)],
+            path: [StructuralPathSegment::FixedIndex(1)].into(),
             domain: StructuralDomainId::new(5).unwrap(),
         });
     assert!(view.matches_descriptor_home(&qualified));

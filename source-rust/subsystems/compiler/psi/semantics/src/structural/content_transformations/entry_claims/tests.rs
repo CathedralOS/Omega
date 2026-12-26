@@ -186,13 +186,13 @@ fn qualified_entry_content_matches_each_concrete_array_element() {
     formal
         .projected_qualifications
         .push(StructuralPathQualification {
-            path: vec![StructuralPathSegment::FixedIndex(1)],
+            path: [StructuralPathSegment::FixedIndex(1)].into(),
             domain: id(1),
         });
     formal
         .additional_input_qualifications
         .push(StructuralPathQualification {
-            path: vec![StructuralPathSegment::AllElements],
+            path: [StructuralPathSegment::AllElements].into(),
             domain: id(2),
         });
     contract.structural_parameters.push(formal);
@@ -254,7 +254,7 @@ fn qualified_entry_content_keeps_the_owning_case_for_a_payload() {
     formal
         .projected_qualifications
         .push(StructuralPathQualification {
-            path: declared.clone(),
+            path: declared.as_slice().into(),
             domain: id(1),
         });
     contract.structural_parameters.push(formal);

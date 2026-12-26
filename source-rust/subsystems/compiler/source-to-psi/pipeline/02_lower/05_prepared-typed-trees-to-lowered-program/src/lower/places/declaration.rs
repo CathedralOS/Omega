@@ -1462,12 +1462,12 @@ impl Records<'_> {
             if prefix.is_empty() {
                 memberships.0.extend(domains);
             } else {
-                memberships.1.extend(domains.into_iter().map(|domain| {
-                    terminal_psi::StructuralPathQualification {
-                        path: prefix.clone(),
-                        domain,
-                    }
-                }));
+                terminal_psi::StructuralPathQualification::append_under(
+                    &domains,
+                    &[],
+                    prefix,
+                    &mut memberships.1,
+                );
             }
             return Ok(());
         }
@@ -1531,12 +1531,12 @@ impl Records<'_> {
         if prefix.is_empty() {
             memberships.0.extend(domains);
         } else {
-            memberships.1.extend(domains.into_iter().map(|domain| {
-                terminal_psi::StructuralPathQualification {
-                    path: prefix.clone(),
-                    domain,
-                }
-            }));
+            terminal_psi::StructuralPathQualification::append_under(
+                &domains,
+                &[],
+                prefix,
+                &mut memberships.1,
+            );
         }
         if self.has_intrinsic_qualifications.get(record) == Some(&false) {
             return Ok(());

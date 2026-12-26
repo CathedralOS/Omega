@@ -476,7 +476,7 @@ impl<'a> DefaultRequirements<'a> {
                     .iter()
                     .any(|step| matches!(step, StructuralPathSegment::AllElements))
                 {
-                    seeds.push((*place, qualified.path.clone(), leaf));
+                    seeds.push((*place, qualified.path.to_vec(), leaf));
                 }
             }
         }

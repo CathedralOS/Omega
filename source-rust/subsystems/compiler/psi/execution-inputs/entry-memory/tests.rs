@@ -449,7 +449,7 @@ fn private_entry_ram_rejects_additional_input_qualifications_and_ambiguous_schem
     parameter
         .additional_input_qualifications
         .push(terminal_psi::StructuralPathQualification {
-            path: Vec::new(),
+            path: [].into(),
             domain: StructuralDomainId::new(1).unwrap(),
         });
     assert!(

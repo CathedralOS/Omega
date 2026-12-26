@@ -313,30 +313,28 @@ impl<'a> Storage<'a> {
                 if row.path.len() != steps.len() {
                     continue;
                 }
-                let matches =
-                    steps
-                        .iter()
-                        .zip(&row.path)
-                        .all(|(step, declared)| match (step, declared) {
-                            (
-                                StepMatch::Field(step_field),
-                                StructuralPathSegment::Field(declared_field),
-                            ) => step_field == declared_field,
-                            (
-                                StepMatch::Case(step_case),
-                                StructuralPathSegment::Case(declared_case),
-                            ) => step_case == declared_case,
-                            (
-                                StepMatch::FixedIndex(step_index),
-                                StructuralPathSegment::FixedIndex(declared_index),
-                            ) => step_index == declared_index,
-                            (
-                                StepMatch::FixedIndex(_) | StepMatch::AnyIndex,
-                                StructuralPathSegment::AllElements,
-                            ) => true,
-                            (StepMatch::Referent, StructuralPathSegment::Referent) => true,
-                            _ => false,
-                        });
+                let matches = steps.iter().zip(row.path.iter()).all(|(step, declared)| {
+                    match (step, declared) {
+                        (
+                            StepMatch::Field(step_field),
+                            StructuralPathSegment::Field(declared_field),
+                        ) => step_field == declared_field,
+                        (
+                            StepMatch::Case(step_case),
+                            StructuralPathSegment::Case(declared_case),
+                        ) => step_case == declared_case,
+                        (
+                            StepMatch::FixedIndex(step_index),
+                            StructuralPathSegment::FixedIndex(declared_index),
+                        ) => step_index == declared_index,
+                        (
+                            StepMatch::FixedIndex(_) | StepMatch::AnyIndex,
+                            StructuralPathSegment::AllElements,
+                        ) => true,
+                        (StepMatch::Referent, StructuralPathSegment::Referent) => true,
+                        _ => false,
+                    }
+                });
                 if matches {
                     domains.push(row.domain);
                 }

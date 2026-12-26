@@ -791,7 +791,7 @@ impl<'a> Lowering<'a> {
                 let referent = |projected: &[terminal_psi::StructuralPathQualification]| {
                     projected
                         .iter()
-                        .filter(|row| row.path == [StructuralPathSegment::Referent])
+                        .filter(|row| row.path.as_ref() == [StructuralPathSegment::Referent])
                         .map(|row| row.domain)
                         .collect::<Vec<_>>()
                 };
@@ -801,7 +801,7 @@ impl<'a> Lowering<'a> {
                 let elements = |projected: &[terminal_psi::StructuralPathQualification]| {
                     projected
                         .iter()
-                        .filter(|row| row.path == [StructuralPathSegment::AllElements])
+                        .filter(|row| row.path.as_ref() == [StructuralPathSegment::AllElements])
                         .map(|row| row.domain)
                         .collect::<Vec<_>>()
                 };

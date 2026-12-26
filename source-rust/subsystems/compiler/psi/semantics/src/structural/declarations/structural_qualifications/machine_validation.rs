@@ -1057,16 +1057,16 @@ pub(super) fn validate_machine(
                             .projected
                             .extend(lent.whole.into_iter().map(|domain| {
                                 StructuralPathQualification {
-                                    path: vec![StructuralPathSegment::Referent],
+                                    path: [StructuralPathSegment::Referent].into(),
                                     domain,
                                 }
                             }));
                         for row in lent.projected {
                             let mut path = Vec::with_capacity(1 + row.path.len());
                             path.push(StructuralPathSegment::Referent);
-                            path.extend(row.path);
+                            path.extend_from_slice(&row.path);
                             expected.projected.push(StructuralPathQualification {
-                                path,
+                                path: path.into(),
                                 domain: row.domain,
                             });
                         }
@@ -1161,13 +1161,13 @@ pub(super) fn validate_machine(
                             );
                         }
                     }
-                    let projected: Vec<_> = expected_domains
-                        .into_iter()
-                        .map(|domain| StructuralPathQualification {
-                            path: path.clone(),
-                            domain,
-                        })
-                        .collect();
+                    let mut projected = Vec::new();
+                    StructuralPathQualification::append_under(
+                        &expected_domains,
+                        &[],
+                        &path,
+                        &mut projected,
+                    );
                     require_exact(
                         places,
                         &Memberships::of(&[], &projected),
@@ -1207,7 +1207,7 @@ pub(super) fn validate_machine(
                         .chain(
                             active_projected
                                 .iter()
-                                .map(|row| (row.path.as_slice(), row.domain)),
+                                .map(|row| (row.path.as_ref(), row.domain)),
                         );
                     let byte = |(_, id): &(_, _)| {
                         domain(module, *id).is_some_and(|domain| domain.byte_predicate.is_some())

@@ -231,7 +231,7 @@ fn owned_value_wire_preserves_projected_source_and_claim_identity() {
             multiplicity: StructuralMultiplicity::Linear,
             qualifications: vec![StructuralDomainId::new(5).unwrap()],
             projected_qualifications: vec![StructuralPathQualification {
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(6))],
+                path: [StructuralPathSegment::Field(TerminalIdentityIndex(6))].into(),
                 domain: StructuralDomainId::new(7).unwrap(),
             }],
             additional_input_qualifications: Vec::new(),

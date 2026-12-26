@@ -525,7 +525,7 @@ fn store_preserves_qualifications<'a, 'q>(
                 return true;
             }
             write
-                .strip_prefix(row.path.as_slice())
+                .strip_prefix(row.path.as_ref())
                 .is_some_and(|relative| preserved(row.domain, relative))
         })
 }
@@ -549,7 +549,7 @@ pub(crate) fn store_preserves_domain_content<'a>(
         && projected.iter().all(|row| {
             !structural_paths_may_overlap(&row.path, write)
                 || write
-                    .strip_prefix(row.path.as_slice())
+                    .strip_prefix(row.path.as_ref())
                     .is_some_and(|relative| preserved(row.domain, relative))
         })
 }

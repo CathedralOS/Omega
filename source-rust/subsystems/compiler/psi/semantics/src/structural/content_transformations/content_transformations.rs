@@ -285,18 +285,18 @@ pub fn validate_parent_memberships(
     inactive: &impl Fn(&[StructuralPathSegment]) -> bool,
 ) -> Result<(), &'static str> {
     let mut actual = Vec::new();
-    for (path, identity) in whole.iter().map(|domain| (&[][..], domain)).chain(
-        projected
-            .iter()
-            .map(|row| (row.path.as_slice(), &row.domain)),
-    ) {
+    for (path, identity) in whole
+        .iter()
+        .map(|domain| (&[][..], domain))
+        .chain(projected.iter().map(|row| (row.path.as_ref(), &row.domain)))
+    {
         let domain = domains
             .iter()
             .find(|domain| domain.id == *identity)
             .ok_or("content parent membership owner is absent")?;
         if domain.content_projection.is_some() && !inactive(path) {
             actual.push(StructuralPathQualification {
-                path: path.to_vec(),
+                path: path.into(),
                 domain: *identity,
             });
         }
@@ -318,7 +318,7 @@ pub fn validate_parent_memberships(
             let domain = projection_owner(domains, carrier.id, &input.projection, derived)
                 .ok_or("content parent membership has no exact qualification owner")?;
             expected.push(StructuralPathQualification {
-                path: relative.to_vec(),
+                path: relative.into(),
                 domain: domain.id,
             });
         }
@@ -460,7 +460,7 @@ pub(crate) fn validate_contract(
                             !result
                                 .projected_qualifications
                                 .iter()
-                                .any(|row| row.path == path && row.domain == domain.id)
+                                .any(|row| row.path.as_ref() == path && row.domain == domain.id)
                         }
                     {
                         return Err("content output membership is absent from the result");
@@ -516,7 +516,7 @@ pub fn validate_memberships(
                 whole.push(domain.id);
             } else {
                 let membership = StructuralPathQualification {
-                    path,
+                    path: path.into(),
                     domain: domain.id,
                 };
                 if projected.contains(&membership) {

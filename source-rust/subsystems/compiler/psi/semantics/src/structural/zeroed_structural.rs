@@ -1076,7 +1076,7 @@ pub fn zeroed_projected_byte_qualifications_hold<'a>(
                 types.clone(),
                 std::iter::once(domain),
                 root,
-                std::iter::once((row.path.as_slice(), row.domain)),
+                std::iter::once((row.path.as_ref(), row.domain)),
             )
     })
 }

@@ -554,11 +554,11 @@ fn content_writes_keep_only_existing_content_independent_memberships() {
         qualifications: (1..=7).map(id).collect(),
         projected_qualifications: (1..=7)
             .map(|raw| StructuralPathQualification {
-                path: vec![first.clone()],
+                path: [first.clone()].into(),
                 domain: id(raw),
             })
             .chain([StructuralPathQualification {
-                path: vec![second.clone()],
+                path: [second.clone()].into(),
                 domain: id(2),
             }])
             .collect(),
@@ -574,7 +574,7 @@ fn content_writes_keep_only_existing_content_independent_memberships() {
     assert_eq!(
         changed.projected_qualifications,
         [StructuralPathQualification {
-            path: vec![second],
+            path: [second].into(),
             domain: id(2)
         }],
         "an exact field replacement loses its tag; an unrelated sibling survives"
@@ -685,7 +685,7 @@ fn unknown_calls_preserve_only_unexposed_owned_images_without_native_writes() {
     let types = [array, scalar];
     let grant = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
     contract.projected_qualifications = vec![StructuralPathQualification {
-        path: vec![StructuralPathSegment::FixedIndex(0)],
+        path: [StructuralPathSegment::FixedIndex(0)].into(),
         domain: grant,
     }];
     for (typed, safe, private, call, keep) in [
@@ -760,11 +760,17 @@ fn an_unexposed_local_keeps_the_grant_on_its_pointer_but_not_on_the_referent() {
     let types = [array, reference, scalar];
     let grant = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
     let pointer = StructuralPathQualification {
-        path: vec![StructuralPathSegment::FixedIndex(0)],
+        path: [StructuralPathSegment::FixedIndex(0)].into(),
         domain: grant,
     };
-    let mut referent = pointer.clone();
-    referent.path.push(StructuralPathSegment::Referent);
+    let referent = StructuralPathQualification {
+        path: [
+            StructuralPathSegment::FixedIndex(0),
+            StructuralPathSegment::Referent,
+        ]
+        .into(),
+        domain: grant,
+    };
     contract.projected_qualifications = vec![pointer.clone(), referent];
     let mut values = PayloadContracts::from([(root, contract)]);
     retain_private_grants(&types, &machine, &[grant], &mut values, |_| true);

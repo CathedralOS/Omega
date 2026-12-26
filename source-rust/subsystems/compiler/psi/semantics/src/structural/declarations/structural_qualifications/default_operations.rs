@@ -831,7 +831,10 @@ impl<'a> DefaultRequirements<'a> {
                     .projected
                     .iter()
                     .any(|row| {
-                        crate::structural_paths_may_overlap(std::slice::from_ref(step), &row.path)
+                        crate::structural_paths_may_overlap(
+                            std::slice::from_ref(step),
+                            row.path.iter(),
+                        )
                     })
             {
                 return Err(self.error("a write through a fixed range must restore its backing element's declared domain"));

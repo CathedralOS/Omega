@@ -644,7 +644,7 @@ pub(super) fn checked_return(
                 .projected_qualifications
                 .iter()
                 .filter(|qualification| qualification.domain == domain_id)
-                .map(|qualification| qualification.path.as_slice()),
+                .map(|qualification| qualification.path.as_ref()),
         );
         // A whole result promised in the domain (`ensures result in D`) is an
         // occurrence too: the law is what establishes that promise.

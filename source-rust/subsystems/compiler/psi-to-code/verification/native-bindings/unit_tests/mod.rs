@@ -897,7 +897,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         access: StructuralAccess::SharedBorrow,
         qualifications: Vec::new(),
         projected_qualifications: vec![StructuralPathQualification {
-            path: vec![StructuralPathSegment::Field(low_field)],
+            path: [StructuralPathSegment::Field(low_field)].into(),
             domain: domain_id,
         }],
         additional_input_qualifications: Vec::new(),

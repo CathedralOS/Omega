@@ -56,7 +56,7 @@ fn declared_entry_contents(
                     .projected_qualifications
                     .iter()
                     .chain(&formal.additional_input_qualifications)
-                    .map(|row| (row.path.as_slice(), &row.domain)),
+                    .map(|row| (row.path.as_ref(), &row.domain)),
             );
         let mut owners = Vec::new();
         for (path, id) in qualifications {

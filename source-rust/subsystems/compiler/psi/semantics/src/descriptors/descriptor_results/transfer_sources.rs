@@ -100,7 +100,7 @@ pub fn validate_transfer_source_memberships(
             result
                 .projected_qualifications
                 .iter()
-                .map(|row| (row.path.as_slice(), &row.domain)),
+                .map(|row| (row.path.as_ref(), &row.domain)),
         );
     let mut pending_routed = Vec::new();
     let mut selected_supplied = Vec::new();

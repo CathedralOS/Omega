@@ -155,7 +155,7 @@ fn retained_block_place_identity_binds_block_and_position() {
 fn semantic_and_target_parameters_bind_ordered_projected_qualifications() {
     let rows = [1, 2]
         .map(|index| terminal_psi::StructuralPathQualification {
-            path: vec![StructuralPathSegment::FixedIndex(index)],
+            path: [StructuralPathSegment::FixedIndex(index)].into(),
             domain: semantic_vocabulary::StructuralDomainId::new(index + 10).unwrap(),
         })
         .to_vec();
@@ -196,7 +196,10 @@ fn semantic_and_target_parameters_bind_ordered_projected_qualifications() {
         let mut changed = rows.clone();
         match mutation {
             0 => changed[0].domain = semantic_vocabulary::StructuralDomainId::new(99).unwrap(),
-            1 => changed[0].path[0] = StructuralPathSegment::FixedIndex(99),
+            1 => {
+                std::sync::Arc::make_mut(&mut changed[0].path)[0] =
+                    StructuralPathSegment::FixedIndex(99)
+            }
             2 => changed.swap(0, 1),
             3 => {
                 changed.pop();

@@ -486,7 +486,7 @@ fn arrival_cast_preserves_storage_and_presents_the_parameter_domains() {
     value
         .projected_qualifications
         .push(StructuralPathQualification {
-            path: vec![FixedIndex(1)],
+            path: [FixedIndex(1)].into(),
             domain: StructuralDomainId::new(2).unwrap(),
         });
     parameter.projected_qualifications = value.projected_qualifications.clone();

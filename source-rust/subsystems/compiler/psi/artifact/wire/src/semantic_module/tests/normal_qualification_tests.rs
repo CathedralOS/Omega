@@ -361,11 +361,11 @@ fn input_fact_lifetimes_survive_encoding_and_change_the_semantic_identity() {
     parameters[0]
         .additional_input_qualifications
         .push(terminal_psi::StructuralPathQualification {
-            path: Vec::new(),
+            path: [].into(),
             domain,
         });
     let projected = terminal_psi::StructuralPathQualification {
-        path: vec![field(8)],
+        path: [field(8)].into(),
         domain,
     };
     parameters[1]
@@ -390,7 +390,7 @@ fn an_input_fact_cannot_replace_missing_membership_evidence() {
     module.interfaces.boundary_machines[0].structural_parameters[0]
         .additional_input_qualifications
         .push(terminal_psi::StructuralPathQualification {
-            path: Vec::new(),
+            path: [].into(),
             domain,
         });
     let wire = encode_raw(&module).unwrap();

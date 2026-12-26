@@ -258,7 +258,7 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
 
     let whole = StructuralDomainId::new(1).unwrap();
     let projected = StructuralPathQualification {
-        path: vec![StructuralPathSegment::FixedIndex(0)],
+        path: [StructuralPathSegment::FixedIndex(0)].into(),
         domain: StructuralDomainId::new(2).unwrap(),
     };
     let run = |argument: &TerminalStructuralValue| {
@@ -1129,7 +1129,7 @@ fn overlapping_custody_bearing_arguments_still_alias() {
 #[test]
 fn active_qualifications_preserve_case_and_argument_error_order() {
     let required = terminal_psi::StructuralPathQualification {
-        path: vec![field("left")],
+        path: [field("left")].into(),
         domain: semantic_vocabulary::StructuralDomainId::new(1).unwrap(),
     };
     let mut parameters = [
@@ -1152,7 +1152,7 @@ fn active_qualifications_preserve_case_and_argument_error_order() {
             arguments,
             &[Default::default(), Default::default()],
             &|index, path| {
-                assert_eq!(path, required.path);
+                assert_eq!(path, required.path.as_ref());
                 active[index].ok_or_else(super::malformed)
             },
             &types,
