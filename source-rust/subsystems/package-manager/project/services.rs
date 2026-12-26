@@ -1007,7 +1007,6 @@ type CompletedDependencyKey = (
 /// stays tied to the occurrence that produced its handoff.
 #[derive(Default)]
 pub(super) struct DependencyProducts {
-    pub(super) check_handoffs: Option<super::check_handoffs::Handoffs>,
     completed: Vec<CompletedDependency>, // Append-only completed handoffs in commit order.
     completed_index: Vec<(CompletedDependencyKey, usize)>, // Sorted lookup index into `completed`.
     independent_target: Option<target::TargetProfile>, // Target for which Product dependencies must retain live supplier Products.
@@ -1044,7 +1043,6 @@ struct OpenHandoff<'batch> {
     inputs: Option<PackageCompilationInputs>,
     product: Option<Box<project_build::PendingProduct>>,
     keep_supplier: bool,
-    reuse: Option<super::check_handoffs::Request<'batch>>,
     timings: artifacts::compile_timings::CompileTimings,
 }
 
@@ -1070,10 +1068,6 @@ impl OpenHandoff<'_> {
             },
         )?;
         self.product = Some(Box::new(product));
-        if let Some(handoff) = self.reuse.as_ref().and_then(|request| request.lookup()) {
-            self.reuse = None;
-            return Ok(handoff);
-        }
         let product = self
             .product
             .as_ref()
@@ -1105,9 +1099,6 @@ impl OpenHandoff<'_> {
                 .pending
                 .extend(recheck.map(PendingDependency::Recheck));
             let handoff = formed?;
-            if let Some(request) = self.reuse {
-                request.stage(&handoff);
-            }
             products.record_completed(self.package, self.purpose, self.deployment, handoff);
             return Ok(());
         }
@@ -1125,8 +1116,7 @@ impl OpenHandoff<'_> {
 /// branch. The bound covers the whole walk, including nested calls.
 struct CaptureBatch<'a> {
     ready: Vec<OpenHandoff<'a>>, // Independent jobs whose dependency handoffs are already committed.
-    width: usize, // Flush threshold; forced to 1 for offline check reuse or independent suppliers.
-    check_handoffs: Option<&'a super::check_handoffs::Handoffs>,
+    width: usize,                // Flush threshold for batching independent dependency handoffs.
 }
 
 impl CaptureBatch<'_> {
@@ -1481,11 +1471,9 @@ impl HandoffSources<'_> {
         products: &mut DependencyProducts,
     ) -> Result<PackageCompilationInputs, HandoffFailure> {
         let inputs = self.select_dependency_inputs(settled, purpose, target)?;
-        let check_handoffs = products.check_handoffs.clone();
         let mut batch = CaptureBatch {
             ready: Vec::new(),
             width: 1,
-            check_handoffs: check_handoffs.as_ref(),
         };
         let result = self.join_dependency_inputs(inputs, target, products, &mut batch);
         // A pending earlier declaration failure takes precedence over a later
@@ -1560,10 +1548,6 @@ impl HandoffSources<'_> {
             if !child.build.has_live_source() {
                 return Err(HandoffFailure::NeedsLiveBuild(child_index));
             }
-            let reuse = batch
-                .check_handoffs
-                .filter(|_| !keep_supplier && purpose.is_product())
-                .and_then(|batch| batch.request(child, &child_inputs, self.profile, deployment));
             let handoff_timings = super::planning_timings(self.timings);
             batch.ready.push(OpenHandoff {
                 package,
@@ -1573,7 +1557,6 @@ impl HandoffSources<'_> {
                 inputs: Some(child_inputs),
                 product: None,
                 keep_supplier,
-                reuse,
                 timings: handoff_timings,
             });
             if batch.ready.len() >= batch.width {
