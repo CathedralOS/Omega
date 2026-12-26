@@ -234,11 +234,7 @@ impl ByteSequenceBinding {
         }
         let read = self.read_view(execution)?;
         Ok(ByteSequenceView::new(
-            super::storage::ByteSequenceStorage::from_values(
-                read.len(),
-                (0..read.len()).map(|index| read.read(index)),
-                execution.account.as_ref(),
-            )?,
+            read.snapshot(execution.account.as_ref())?,
         ))
     }
 

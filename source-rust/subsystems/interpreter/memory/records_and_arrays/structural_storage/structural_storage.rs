@@ -174,7 +174,14 @@ pub(crate) fn retain_rooted<K: StorageKey, V>(
     rows: &mut crate::storage::runtime_rows::RuntimeRows<K, V>,
     roots: &crate::SortedIdSet<u64>,
 ) {
-    retain_identities(rows, |identity, _| roots.contains(&identity));
+    // Both storage keys and roots are ordered by allocation. Walk them
+    // together, retiring dead rows in one pass through the metered table.
+    let mut live = roots.iter().copied().peekable();
+    rows.retain(|key, _| {
+        let identity = key.parent().opaque_identity;
+        while live.next_if(|root| *root < identity).is_some() {}
+        live.peek() == Some(&identity)
+    });
 }
 
 pub(crate) fn prune_rows<K: StorageKey, V>(
@@ -392,6 +399,13 @@ impl crate::engine::execution::TerminalExecution<'_> {
             return;
         }
         self.array_initialization.reclaim_orphan_records(&mut roots);
+        // Amortize tracing a large live set over comparable allocation
+        // growth. Metered runs preserve their exact storage refund cadence.
+        if self.account.is_none() {
+            self.next_scalar_collection_identity = self
+                .next_scalar_collection_identity
+                .max(cursor.saturating_add(roots.len() as u64));
+        }
         self.structural_scalar_fields.retain_rooted(&roots);
         retain_rooted(&mut self.structural_cases, &roots);
         self.structural_primitive_storage.retain_rooted(&roots);

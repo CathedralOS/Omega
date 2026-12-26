@@ -555,11 +555,9 @@ impl TerminalExecution<'_> {
         end: usize,
     ) -> Result<ByteSequenceView, TerminalInterpretError> {
         let bytes = self.stored_byte_array_read_view(storage, start, end)?;
-        Ok(ByteSequenceView::new(ByteSequenceStorage::from_values(
-            bytes.len(),
-            (0..bytes.len()).map(|index| bytes.read(index)),
-            self.account.as_ref(),
-        )?))
+        Ok(ByteSequenceView::new(
+            bytes.snapshot(self.account.as_ref())?,
+        ))
     }
 
     pub(crate) fn runtime_byte_array_length(

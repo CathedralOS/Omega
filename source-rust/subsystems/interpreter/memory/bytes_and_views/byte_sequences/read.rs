@@ -117,6 +117,22 @@ impl<'storage> TerminalByteRead<'storage> {
         }
     }
 
+    pub(crate) fn snapshot(
+        &self,
+        account: Option<&build_model::accounting::EvaluationInvocationAccount>,
+    ) -> Result<super::storage::ByteSequenceStorage, TerminalInterpretError> {
+        use super::storage::ByteSequenceStorage;
+        match self.storage {
+            ByteStorage::Contiguous(bytes) => ByteSequenceStorage::copy(bytes, account),
+            ByteStorage::Zeroed(length) => ByteSequenceStorage::zeroed(length, account),
+            ByteStorage::Cells(_) | ByteStorage::Representation { .. } => {
+                let mut snapshot = ByteSequenceStorage::zeroed(self.len(), account)?;
+                self.copy_to(snapshot.bytes_mut())?;
+                Ok(snapshot)
+            }
+        }
+    }
+
     pub fn copy_to(&self, destination: &mut [u8]) -> Result<(), TerminalInterpretError> {
         if destination.len() != self.len() {
             return Err(malformed());
@@ -259,7 +275,12 @@ mod tests {
         };
         assert_eq!(bytes.as_ptr(), backing[1..].as_ptr());
         assert_eq!(values.as_ptr(), scalar_backing[1..].as_ptr());
+        assert_eq!(
+            TerminalByteRead::zeroed(16).snapshot(None).unwrap().bytes(),
+            &[0; 16]
+        );
         for view in [contiguous, scalars] {
+            assert_eq!(view.snapshot(None).unwrap().bytes(), &[8, 15]);
             assert_eq!(view.len(), 2);
             assert_eq!(view.read(0).unwrap(), 8);
             assert_eq!(view.read(1).unwrap(), 15);
