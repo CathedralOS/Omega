@@ -1022,7 +1022,7 @@ machine byte_leaf(
 ) -> PathRead {
     let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
     let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, ty, 8);
-    let slot: u64 = declared_field_slot(vm, owner, 0, leaf);
+    let slot: u64 = declared_field_slot(vm, owner, |st|::parent_case_id_ref(@prefix), leaf);
     let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
     transition {
         owner == 0 || slot >= vm.field_map_count || slot >= meta_ro.length || (prefix.len as u64) >= |st|::MAX_PATH_DEPTH -> invalid,
