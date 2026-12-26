@@ -115,6 +115,7 @@ machine build(
     _ = |dependency|::add(builder, source_to_native_dep, @source_to_native_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/semantics/work" }));
     let interpreter_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter/host/filesystem" }), @interpreter_reach[..]);
     let interpreter: DependencyRegistration = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }),

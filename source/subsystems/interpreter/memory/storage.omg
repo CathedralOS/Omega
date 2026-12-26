@@ -942,7 +942,13 @@ machine allocate_cell_arena_buffers(
     }
 }
 
-public data PendingPrivateFsBoundary [copy] {
+public data FilesystemMode [copy] {
+    case Disabled;
+    case Private;
+    case Product;
+}
+
+public data PendingFilesystem [copy] {
     host_kind: u8;
     scalar_count: u64;
     structural_count: u64;
@@ -979,10 +985,9 @@ public data InterpreterState [linear] {
     case_compaction_epoch: u64;
     byte_field_compaction_epoch: u64;
     byte_field_mutation_epoch: u64;
-    // True only when the host embedding supplies an explicit PrivateFilesystem
-    // loop around `engine.omg`; otherwise private-fs boundary calls fail closed.
-    private_fs_active: bool8;
-    pending_private_fs: PendingPrivateFsBoundary;
+    // Private snapshots and live Product roots cannot coexist.
+    filesystem: FilesystemMode;
+    pending_file: PendingFilesystem;
 
     // Host-installed boundary adapter slots keyed by canonical BoundaryMachineId.
     // Configured by the embedding before launch; never matched by name substring.
@@ -1146,8 +1151,8 @@ public machine create_interpreter_state(
                             case_compaction_epoch: 0u64,
                             byte_field_compaction_epoch: 0u64,
                             byte_field_mutation_epoch: 0u64,
-                            private_fs_active: false,
-                            pending_private_fs: PendingPrivateFsBoundary {
+                            filesystem: FilesystemMode::Disabled,
+                            pending_file: PendingFilesystem {
                                 host_kind: 0u8,
                                 scalar_count: 0u64,
                                 structural_count: 0u64,
@@ -1287,8 +1292,8 @@ public machine release_interpreter_state(
         case_compaction_epoch as _,
         byte_field_compaction_epoch as _,
         byte_field_mutation_epoch as _,
-        private_fs_active as _,
-        pending_private_fs as _,
+        filesystem as _,
+        pending_file as _,
         host_adapter_count as _,
         scalar_app_count as _,
         external_grant_count as _,
@@ -1441,7 +1446,7 @@ public machine has_private_fs(
     vm: @InterpreterState
 ) -> bool8
     reaches none {
-    vm.private_fs_active
+    vm.filesystem in FilesystemMode::Private
 }
 
 public machine set_private_fs_active(
@@ -1449,7 +1454,10 @@ public machine set_private_fs_active(
     active: bool8
 )
     reaches none {
-    vm.private_fs_active = active;
+    vm.filesystem = match active {
+        true -> FilesystemMode::Private,
+        false -> FilesystemMode::Disabled
+    };
 }
 
 // Compaction moves a row toward the start of its root span without

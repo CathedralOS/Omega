@@ -1,7 +1,7 @@
 // Live `BoundaryCall` (op tag 35) dispatch from the Pure-Omega Terminal Psi
 // interpreter into an explicitly installed in-memory `PrivateFilesystem`.
 //
-// Zero ambient host fallback: if `vm.private_fs` is `PrivateFsSlot::None`,
+// Zero ambient host fallback: if the private filesystem is disabled,
 // every `HOST_BOUNDARY_FS_*` call fails closed with `SynchronizationRefused`.
 // All path escapes, permission denials, symlink loops, and missing entries
 // return exact negated Linux errno values straight from `private_filesystem.omg`.
@@ -12,146 +12,9 @@ use {interpreter_host_filesystem}/private_filesystem.omg as pfs;
 use boundaries.omg as bounds;
 use engine.omg as eng;
 use memory/storage.omg as st;
-use instructions/values.omg as vals;
+use engine/filesystem_io.omg as file;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
-
-machine scalar_lo(
-    vm: @|st|::InterpreterState,
-    index: u64
-) -> u64
-    reaches none {
-    let items: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
-    match index < items.length {
-        true -> items[index].lo,
-        false -> 0u64
-    }
-}
-
-machine u64_as_i64_bits(
-    bits: u64
-) -> i64
-    reaches none {
-    match bits <= 9223372036854775807u64 {
-        true -> bits as i64,
-        false -> 0i64 - ((18446744073709551615u64 - bits) as i64) - 1i64
-    }
-}
-
-machine scalar_i64(
-    vm: @|st|::InterpreterState,
-    index: u64
-) -> i64
-    reaches none {
-    u64_as_i64_bits(scalar_lo(vm, index))
-}
-
-machine scalar_i32(
-    vm: @|st|::InterpreterState,
-    index: u64
-) -> i32
-    reaches none {
-    let raw: u64 = scalar_lo(vm, index) & 4294967295u64;
-    match raw <= 2147483647u64 {
-        true -> raw as i32,
-        false -> 0i32 - ((4294967295u64 - raw) as i32) - 1i32
-    }
-}
-
-machine place_at(
-    vm: @|st|::InterpreterState,
-    index: u64
-) -> |st|::PlaceBinding
-    reaches none {
-    let items: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-    match index < items.length {
-        true -> items[index],
-        false -> |st|::empty_place()
-    }
-}
-
-machine place_id_at(
-    vm: @|st|::InterpreterState,
-    index: u64
-) -> u64
-    reaches none {
-    let items: @[u64] = |st|::opt_as_slice::<u64>(@vm.tmp_ids);
-    match index < items.length {
-        true -> items[index],
-        false -> 0u64
-    }
-}
-
-machine place_capacity(
-    binding: |st|::PlaceBinding
-) -> u64
-    reaches none {
-    match binding.cap > 0u64 {
-        true -> binding.cap,
-        false -> binding.len
-    }
-}
-
-machine i64_to_u64_bits(
-    value: i64
-) -> u64
-    reaches none {
-    transition value >= 0i64 {
-        true -> value as u64,
-        false -> {
-            transition value == -9223372036854775808i64 {
-                true -> 9223372036854775808u64,
-                false -> {
-                    let magnitude: i64 = 0i64 - value;
-                    0u64 -% (magnitude as u64)
-                }
-            }
-        }
-    }
-}
-
-machine store_fs_result(
-    vm: @mutable |st|::InterpreterState,
-    has_sres: bool8,
-    sres_id: u64,
-    sres_ty: |places|::ScalarTypeWire,
-    value: i64
-) -> |eng|::OpOutcome
-    reaches |vmem|::OsPageMemory {
-    match !has_sres {
-        true -> |eng|::cont_op(),
-        false -> {
-            let is_neg: bool8 = value < 0i64;
-            let bits: u64 = i64_to_u64_bits(value);
-            let encoded: |vals|::ScalarVal = match sres_ty.tag == |places|::SCALAR_INTEGER && sres_ty.width_bits == 32u16 {
-                true -> {
-                    let narrow_bits: u64 = match value >= -2147483648i64 && value <= 2147483647i64 {
-                        true -> bits,
-                        false -> 0xffffffffffffffeau64 // -EINVAL
-                    };
-                    let narrow_neg: bool8 = match value >= -2147483648i64 && value <= 2147483647i64 {
-                        true -> is_neg,
-                        false -> true
-                    };
-                    let base: |vals|::ScalarVal = |vals|::i64_val(narrow_bits, narrow_neg);
-                    |vals|::ScalarVal {
-                        tag: base.tag,
-                        sign: base.sign,
-                        width_bits: 32u16,
-                        lo: base.lo,
-                        hi: base.hi,
-                        qualifications: base.qualifications
-                    }
-                },
-                false -> |vals|::i64_val(bits, is_neg)
-            };
-            match |st|::frame_set_scalar(vm, sres_id, encoded) {
-                true -> |eng|::cont_op(),
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 110u8 })
-            }
-        }
-    }
-}
 
 machine finish_buffer_write(
     vm: @mutable |st|::InterpreterState,
@@ -164,13 +27,13 @@ machine finish_buffer_write(
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
     match result <= 0i64 {
-        true -> store_fs_result(vm, has_sres, sres_id, sres_ty, result),
+        true -> |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, result),
         false -> {
             let byte_count: u64 = result as u64;
             let written: |st|::StdinReadResult = |st|::write_out_buf_to_place(vm, dst_binding, byte_count);
             match written.ok && |st|::frame_set_place(vm, dst_id, written.updated_binding) {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 112u8 }),
-                true -> store_fs_result(vm, has_sres, sres_id, sres_ty, result)
+                true -> |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, result)
             }
         }
     }
@@ -192,13 +55,13 @@ machine with_one_path_exec(
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
-    let path_place: |st|::PlaceBinding = place_at(vm, 0u64);
+    let path_place: |st|::PlaceBinding = |file|::place_at(vm, 0u64);
     transition structural_count >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, path_place, false) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 111u8 }),
         true -> {
             let path_len: u64 = vm.out_len;
             match |dyn|::allocate::<u8>(path_len) {
-                |dyn|::CreateOutcome::Failed -> store_fs_result(vm, has_sres, sres_id, sres_ty, 0i64 - |pfs|::ENOSPC),
+                |dyn|::CreateOutcome::Failed -> |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, 0i64 - |pfs|::ENOSPC),
                 |dyn|::CreateOutcome::Ok { buffer as init_buf } -> {
                     mutable path_buf: |dyn|::DynamicBuffer<u8> = move init_buf;
                     let copied: bool8 = copy_out_into_buf(vm, @mutable path_buf, path_len);
@@ -207,7 +70,7 @@ machine with_one_path_exec(
                         true -> dispatch_one_path(vm, filesystem, host_kind, scalar_count, structural_count, @path_buf, path_len)
                     };
                     |dyn|::release::<u8>(move path_buf);
-                    store_fs_result(vm, has_sres, sres_id, sres_ty, result)
+                    |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, result)
                 }
             }
         }
@@ -269,10 +132,10 @@ machine dispatch_one_path(
     path_len: u64
 ) -> i64
     reaches |vmem|::OsPageMemory {
-    let first_arg: i32 = scalar_i32(vm, 0u64);
-    let second_arg: i64 = scalar_i64(vm, 1u64);
-    let a2: i64 = scalar_i64(vm, 2u64);
-    let a3: i64 = scalar_i64(vm, 3u64);
+    let first_arg: i32 = |file|::scalar_i32(vm, 0u64);
+    let second_arg: i64 = |file|::scalar_i64(vm, 1u64);
+    let a2: i64 = |file|::scalar_i64(vm, 2u64);
+    let a3: i64 = |file|::scalar_i64(vm, 3u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
     transition path_len <= path_ro.length {
         false -> 0i64 - |pfs|::EINVAL,
@@ -313,17 +176,17 @@ machine exec_path_into_output(
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
-    let path_place: |st|::PlaceBinding = place_at(vm, 0u64);
-    let out_place: |st|::PlaceBinding = place_at(vm, 1u64);
-    let out_id: u64 = place_id_at(vm, 1u64);
-    let capacity: u64 = place_capacity(out_place);
+    let path_place: |st|::PlaceBinding = |file|::place_at(vm, 0u64);
+    let out_place: |st|::PlaceBinding = |file|::place_at(vm, 1u64);
+    let out_id: u64 = |file|::place_id_at(vm, 1u64);
+    let capacity: u64 = |file|::place_capacity(out_place);
     let writable: bool8 = out_place.access != |tags|::ACCESS_SHARED_BORROW && out_place.kind != |st|::PLACE_BYTES_SEMANTIC && out_id != 0u64;
     transition structural_count >= 2u64 && writable && |st|::stage_place_bytes_to_out(semantic, vm, path_place, false) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 113u8 }),
         true -> {
             let path_len: u64 = vm.out_len;
             match |dyn|::allocate::<u8>(path_len) {
-                |dyn|::CreateOutcome::Failed -> store_fs_result(vm, has_sres, sres_id, sres_ty, 0i64 - |pfs|::ENOSPC),
+                |dyn|::CreateOutcome::Failed -> |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, 0i64 - |pfs|::ENOSPC),
                 |dyn|::CreateOutcome::Ok { buffer as init_buf } -> {
                     mutable path_buf: |dyn|::DynamicBuffer<u8> = move init_buf;
                     let copied: bool8 = copy_out_into_buf(vm, @mutable path_buf, path_len);
@@ -350,8 +213,8 @@ machine run_path_into_out_buf(
     capacity: u64
 ) -> i64
     reaches |vmem|::OsPageMemory {
-    let first_arg: i32 = scalar_i32(vm, 0u64);
-    let second_arg: i64 = scalar_i64(vm, 1u64);
+    let first_arg: i32 = |file|::scalar_i32(vm, 0u64);
+    let second_arg: i64 = |file|::scalar_i64(vm, 1u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
     transition @mutable vm.out_buf.inner {
         |st|::OptionalBufferInner::Empty -> {
@@ -431,22 +294,22 @@ machine exec_two_path_op(
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
-    transition structural_count >= 2u64 && |st|::stage_place_bytes_to_out(semantic, vm, place_at(vm, 0u64), false) {
+    transition structural_count >= 2u64 && |st|::stage_place_bytes_to_out(semantic, vm, |file|::place_at(vm, 0u64), false) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 114u8 }),
         true -> {
             let first_len: u64 = vm.out_len;
             match |dyn|::allocate::<u8>(first_len) {
-                |dyn|::CreateOutcome::Failed -> store_fs_result(vm, has_sres, sres_id, sres_ty, 0i64 - |pfs|::ENOSPC),
+                |dyn|::CreateOutcome::Failed -> |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, 0i64 - |pfs|::ENOSPC),
                 |dyn|::CreateOutcome::Ok { buffer as init_first } -> {
                     mutable first_buf: |dyn|::DynamicBuffer<u8> = move init_first;
                     let ok_first: bool8 = copy_out_into_buf(vm, @mutable first_buf, first_len);
-                    let ok_second: bool8 = ok_first && |st|::stage_place_bytes_to_out(semantic, vm, place_at(vm, 1u64), false);
+                    let ok_second: bool8 = ok_first && |st|::stage_place_bytes_to_out(semantic, vm, |file|::place_at(vm, 1u64), false);
                     let result: i64 = match ok_second {
                         false -> 0i64 - |pfs|::EINVAL,
                         true -> run_two_path_op(vm, filesystem, host_kind, scalar_count, @first_buf, first_len, vm.out_len)
                     };
                     |dyn|::release::<u8>(move first_buf);
-                    store_fs_result(vm, has_sres, sres_id, sres_ty, result)
+                    |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, result)
                 }
             }
         }
@@ -463,9 +326,9 @@ machine run_two_path_op(
     second_len: u64
 ) -> i64
     reaches |vmem|::OsPageMemory {
-    let first_arg: i32 = scalar_i32(vm, 0u64);
-    let second_arg: i32 = scalar_i32(vm, 1u64);
-    let a2: i64 = scalar_i64(vm, 2u64);
+    let first_arg: i32 = |file|::scalar_i32(vm, 0u64);
+    let second_arg: i32 = |file|::scalar_i32(vm, 1u64);
+    let a2: i64 = |file|::scalar_i64(vm, 2u64);
     let first_ro: @[u8] = |dyn|::as_slice::<u8>(first_buf);
     transition first_len <= first_ro.length && second_len <= |st|::opt_len::<u8>(@vm.out_buf) {
         false -> 0i64 - |pfs|::EINVAL,
@@ -513,15 +376,15 @@ machine exec_fd_read_op(
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
-    let out_place: |st|::PlaceBinding = place_at(vm, 0u64);
-    let out_id: u64 = place_id_at(vm, 0u64);
-    let capacity: u64 = place_capacity(out_place);
+    let out_place: |st|::PlaceBinding = |file|::place_at(vm, 0u64);
+    let out_id: u64 = |file|::place_id_at(vm, 0u64);
+    let capacity: u64 = |file|::place_capacity(out_place);
     let writable: bool8 = out_place.access != |tags|::ACCESS_SHARED_BORROW && out_place.kind != |st|::PLACE_BYTES_SEMANTIC && out_id != 0u64;
     transition scalar_count >= 1u64 && structural_count >= 1u64 && writable && |st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, capacity) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
         true -> {
-            let fd: i32 = scalar_i32(vm, 0u64);
-            let arg1: i64 = scalar_i64(vm, 1u64);
+            let fd: i32 = |file|::scalar_i32(vm, 0u64);
+            let arg1: i64 = |file|::scalar_i64(vm, 1u64);
             let result: i64 = run_fd_read_into_out_opt(filesystem, host_kind, scalar_count, fd, arg1, @mutable vm.out_buf, capacity);
             transition result == 0i64 - |pfs|::EINVAL && capacity > |st|::opt_len::<u8>(@vm.out_buf) {
                 true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
@@ -600,18 +463,18 @@ machine exec_fd_write_op(
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
-    transition scalar_count >= 1u64 && structural_count >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, place_at(vm, 0u64), false) {
+    transition scalar_count >= 1u64 && structural_count >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, |file|::place_at(vm, 0u64), false) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 116u8 }),
         true -> {
-            let fd: i32 = scalar_i32(vm, 0u64);
-            let arg1: i64 = scalar_i64(vm, 1u64);
+            let fd: i32 = |file|::scalar_i32(vm, 0u64);
+            let arg1: i64 = |file|::scalar_i64(vm, 1u64);
             let data_len: u64 = vm.out_len;
             transition data_len <= |st|::opt_len::<u8>(@vm.out_buf) {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 116u8 }),
                 true -> {
                     let data: @[u8] = |st|::opt_slice_prefix::<u8>(@vm.out_buf, data_len);
                     let result: i64 = dispatch_fd_write(filesystem, host_kind, scalar_count, fd, arg1, data);
-                    store_fs_result(vm, has_sres, sres_id, sres_ty, result)
+                    |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, result)
                 }
             }
         }
@@ -647,11 +510,11 @@ machine exec_scalar_only_op(
     transition scalar_count >= 1u64 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 117u8 }),
         true -> {
-            let fd: i32 = scalar_i32(vm, 0u64);
-            let arg1: i64 = scalar_i64(vm, 1u64);
-            let arg2: i64 = scalar_i64(vm, 2u64);
+            let fd: i32 = |file|::scalar_i32(vm, 0u64);
+            let arg1: i64 = |file|::scalar_i64(vm, 1u64);
+            let arg2: i64 = |file|::scalar_i64(vm, 2u64);
             let result: i64 = dispatch_scalar_only(filesystem, host_kind, scalar_count, fd, arg1, arg2);
-            store_fs_result(vm, has_sres, sres_id, sres_ty, result)
+            |file|::store_fs_result(vm, has_sres, sres_id, sres_ty, result)
         }
     }
 }
@@ -685,7 +548,8 @@ public machine exec_pending_private_fs_boundary(
     filesystem: @mutable |pfs|::PrivateFilesystem
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
-    let pending: |st|::PendingPrivateFsBoundary = vm.pending_private_fs;
+    let pending: |st|::PendingFilesystem = vm.pending_file;
+    vm.pending_file.host_kind = 0;
     exec_private_fs_boundary(
         semantic,
         vm,

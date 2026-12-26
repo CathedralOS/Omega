@@ -294,7 +294,7 @@ machine step_loop(
                 _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
             };
             transition {
-                outcome.kind == |eng|::OP_OUTCOME_PRIVATE_FS_BOUNDARY -> {
+                outcome.event in |eng|::RunEvent::Filesystem -> {
                     let fs_outcome: |eng|::OpOutcome = |pfs_ops|::exec_pending_private_fs_boundary(semantic, vm, filesystem);
                     transition fs_outcome.kind >= 2u8 {
                         true -> fs_outcome.event,

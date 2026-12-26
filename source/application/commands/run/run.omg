@@ -202,6 +202,8 @@ machine execution_result(
             |run_policy|::compile_failure_exit_status(true, false)
         },
         // A host operation cannot be discharged by the neutral profile.
+        |engine|::RunEvent::Filesystem ->
+            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
         |engine|::RunEvent::WaitTimer { milliseconds as _ } ->
             present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
         |engine|::RunEvent::ReadStdin { length as _ } ->
@@ -1082,6 +1084,10 @@ machine execute_guest(
                             guest_failure("could not install Product directory mappings")
                         },
                         false -> {
+                            vm.filesystem = match enabled {
+                                true -> |storage|::FilesystemMode::Product,
+                                false -> |storage|::FilesystemMode::Disabled
+                            };
                             vm.live_stdin = true;
                             let first_event: |engine|::RunEvent = launch_guest(
                                 program,
@@ -1098,7 +1104,7 @@ machine execute_guest(
                                 guest,
                                 @mutable vm
                             );
-                            let event: |engine|::RunEvent = blocks? |streams|::finish(first_event, artifact, @scratch.runtime.tables, catalog_bufs, @mutable vm);
+                            let event: |engine|::RunEvent = blocks? |streams|::finish(@active, first_event, artifact, @scratch.runtime.tables, catalog_bufs, @mutable vm);
                             |mounts|::finish(move active);
                             |storage|::release_interpreter_state(move vm);
                             execution_result(event, target)
