@@ -73,6 +73,7 @@ public data RunEvent [copy] {
     case NoTargetEntry;
     case ManifestMismatch;
     case SynchronizationRefused;
+    case ReadStdin(length: u64);
     case WriteStdout(length: u64);
     case WriteStderr(length: u64);
     case CompleteUnit;
@@ -1066,7 +1067,8 @@ machine retire_entry(
     vm: @mutable |st|::InterpreterState
 ) {
     vm.waiting.call.available = false;
-    vm.waiting.process_output = false;
+    vm.waiting.process_stream = false;
+    vm.pending_read.count = 0;
     vm.prepared_record.machine_id = 0;
     vm.entry_result = |st|::EntryResult::Absent;
 }
@@ -4366,8 +4368,8 @@ machine execute_selected(
                 true -> RunEvent::SynchronizationRefused,
                 false -> step_until_event(semantic, selected, tables, catalog_bufs, vm, calls, @mutable input.pending)
             };
-            vm.waiting.process_output = input.isolated_process && calls.length == 0 && wrote_stream(event);
-            match input.pending.available || vm.waiting.process_output {
+            vm.waiting.process_stream = input.isolated_process && calls.length == 0 && stream_event(event);
+            match input.pending.available || vm.waiting.process_stream {
                 true -> {
                     vm.waiting.summary = $selected;
                 },
@@ -4379,33 +4381,36 @@ machine execute_selected(
     BoundStart::Started { summary: $selected, first: first, can_exit: review.can_exit }
 }
 
-machine wrote_stream(event: RunEvent) -> bool8 {
-    event in RunEvent::WriteStdout || event in RunEvent::WriteStderr
+machine stream_event(event: RunEvent) -> bool8 {
+    event in RunEvent::ReadStdin || event in RunEvent::WriteStdout || event in RunEvent::WriteStderr
 }
 
-// Keep the same artifact, catalog and activation alive across stream writes.
-// No instruction is replayed or charged again when the host drains the buffer.
-public machine resume_after_output(
+// Keep the same artifact, catalog and activation alive across transfers.
+// No instruction is replayed or charged again when the host answers the request.
+public machine resume_stream(
     artifact: @[u8],
+    input: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
-    let ready: bool8 = vm.waiting.process_output;
-    vm.waiting.process_output = false;
+    let ready: bool8 = vm.waiting.process_stream;
+    vm.waiting.process_stream = false;
     let summary: |mi|::ModuleSummary = vm.waiting.summary;
     let start: u64 = summary.sections.semantic_start;
     let length: u64 = summary.sections.semantic_len;
     transition {
         !ready || vm.waiting.call.available -> RunEvent::SynchronizationRefused,
         start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
+        vm.pending_read.count == 0 && input.length != 0 -> RunEvent::SynchronizationRefused,
+        vm.pending_read.count != 0 && !|descriptor|::supply_input(vm, input) -> RunEvent::SynchronizationRefused,
         _ -> {
             vm.out_len = 0;
             let calls: [|requests|::Site; 0] = [];
             mutable pending: |requests|::Pending;
             let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, catalog_bufs, vm, @calls[..], @mutable pending);
-            vm.waiting.process_output = wrote_stream(next);
+            vm.waiting.process_stream = stream_event(next);
             next
         }
     }

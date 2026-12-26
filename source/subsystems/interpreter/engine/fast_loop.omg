@@ -267,7 +267,7 @@ machine lookup_shared_bytes_flag(
     row: |st|::IndexLookupResult
 ) -> bool8 {
     let shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
-    ty != 0u64 && row.found && row.index < shapes.length && shapes[row.index].shared_bytes
+    ty != 0u64 && row.found && row.index < shapes.length && shapes[row.index].borrowed_byte_access == |tags|::ACCESS_SHARED_BORROW
 }
 
 machine patch_fast_op_d(

@@ -1,4 +1,4 @@
-// Descriptor calls share the interpreter's pending output and finite input.
+// Descriptor calls share the interpreter's pending output and input buffers.
 // Scalar buffers are borrowed guest cells. The native scalar codec defines
 // their byte order, extent, sign extension and admissible bit patterns.
 use engine.omg as eng;
@@ -99,6 +99,7 @@ machine counted_transfer(
     place: |st|::PlaceBinding,
     requested: |vals|::ScalarVal,
     input: bool8,
+    live: bool8,
     fd: u64,
     has_result: bool8,
     result_id: u64,
@@ -127,6 +128,16 @@ machine counted_transfer(
             let extent: u64 = encoded.byte_extent;
             transition {
                 !encoded.ok || count > extent || extent > bytes.length -> invalid,
+                input && live && count != 0 -> {
+                    vm.pending_read = |st|::DescriptorRead {
+                        count: count,
+                        destination: place,
+                        has_result: has_result,
+                        result_id: result_id,
+                        result_type: result_type
+                    };
+                    |eng|::yield_op(|eng|::RunEvent::ReadStdin { length: count })
+                },
                 input -> {
                     let available: u64 = vm.stdin_len -| vm.stdin_pos;
                     let taken: u64 = match count < available { true -> count, false -> available };
@@ -140,6 +151,24 @@ machine counted_transfer(
                 _ -> publish_output(vm, fd, has_result, result_id, result_type)
             }
         }
+    }
+}
+
+// Complete a validated read exactly once. A short transfer (including
+// EOF) is observable to the guest and must not consume the following read.
+public machine supply_input(
+    vm: @mutable |st|::InterpreterState,
+    bytes: @[u8]
+) -> bool8 {
+    let request: |st|::DescriptorRead = vm.pending_read;
+    vm.pending_read.count = 0;
+    transition {
+        request.count == 0 || bytes.length > request.count -> false,
+        !|st|::set_stdin_bytes(vm, bytes) -> false,
+        _ -> counted_transfer(
+            vm, request.destination, |vals|::u64_val(request.count), true, false, 0,
+            request.has_result, request.result_id, request.result_type
+        ).kind == 0
     }
 }
 
@@ -191,7 +220,8 @@ machine execute(
                 (input && fd != 0) || (!input && fd != 1 && fd != 2) -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 scalar_count == 2 && args.length >= 2 -> {
                     let count: |vals|::ScalarVal = args[1];
-                    counted_transfer(vm, place, count, input, fd, has_result, result_id, result_type)
+                    let live: bool8 = vm.live_stdin;
+                    counted_transfer(vm, place, count, input, live, fd, has_result, result_id, result_type)
                 },
                 !|st|::stage_place_bytes_to_out(semantic, vm, place, false) -> malformed(),
                 _ -> {
