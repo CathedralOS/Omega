@@ -683,8 +683,8 @@ impl<'a> Storage<'a> {
                 .chain(&formal.additional_input_qualifications)
                 .filter(|row| {
                     row.path.is_empty()
-                        || row.path.as_slice() == [terminal_psi::StructuralPathSegment::Referent]
-                        || row.path.as_slice() == [terminal_psi::StructuralPathSegment::AllElements]
+                        || row.path.as_ref() == [terminal_psi::StructuralPathSegment::Referent]
+                        || row.path.as_ref() == [terminal_psi::StructuralPathSegment::AllElements]
                 })
                 .any(|row| implies_broken(row.domain))
     }

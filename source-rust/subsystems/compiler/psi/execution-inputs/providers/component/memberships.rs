@@ -115,36 +115,35 @@ fn admit_projections(
     for projection in supplied {
         let domain = unique_structural_domain(source, projection.domain)
             .ok_or("missing or ambiguous projected result domain")?;
-        let mut matches = remaining.iter().enumerate().filter(|(_, candidate)| {
-            let Some(other) = unique_structural_domain(target, candidate.domain) else {
-                return false;
-            };
-            projection.path.len() == candidate.path.len()
-                && projection
-                    .path
-                    .iter()
-                    .zip(&candidate.path)
-                    .all(|(left, right)| match (left, right) {
-                        (Segment::Field(left), Segment::Field(right)) => {
-                            NominalDeclarationIdentity::new(*left).same_identity_as(
-                                &source.identities,
-                                &NominalDeclarationIdentity::new(*right),
-                                &target.identities,
-                            )
-                        }
-                        (Segment::Referent, Segment::Referent) => true,
-                        _ => false,
-                    })
-                && admit_memberships(
-                    source,
-                    domain.carrier,
-                    &[domain.id],
-                    target,
-                    other.carrier,
-                    &[other.id],
-                )
-                .is_ok()
-        });
+        let mut matches =
+            remaining.iter().enumerate().filter(|(_, candidate)| {
+                let Some(other) = unique_structural_domain(target, candidate.domain) else {
+                    return false;
+                };
+                projection.path.len() == candidate.path.len()
+                    && projection.path.iter().zip(candidate.path.iter()).all(
+                        |(left, right)| match (left, right) {
+                            (Segment::Field(left), Segment::Field(right)) => {
+                                NominalDeclarationIdentity::new(*left).same_identity_as(
+                                    &source.identities,
+                                    &NominalDeclarationIdentity::new(*right),
+                                    &target.identities,
+                                )
+                            }
+                            (Segment::Referent, Segment::Referent) => true,
+                            _ => false,
+                        },
+                    )
+                    && admit_memberships(
+                        source,
+                        domain.carrier,
+                        &[domain.id],
+                        target,
+                        other.carrier,
+                        &[other.id],
+                    )
+                    .is_ok()
+            });
         let (Some((position, _)), None) = (matches.next(), matches.next()) else {
             return Err(format!(
                 "component projected result memberships differ: {supplied:?} vs {required:?}"
@@ -826,7 +825,7 @@ mod tests {
         let changed = module(7, 9, true, false);
         assert!(admit_projections(&source, &supplied, &changed, &required).is_err());
         let mut other = required.clone();
-        other[0].path[0] =
+        std::sync::Arc::make_mut(&mut other[0].path)[0] =
             StructuralPathSegment::Field(target.types.structural_domains[0].identity);
         assert!(admit_projections(&source, &supplied, &target, &other).is_err());
         assert!(admit_projections(&source, &[], &target, &required).is_err());
