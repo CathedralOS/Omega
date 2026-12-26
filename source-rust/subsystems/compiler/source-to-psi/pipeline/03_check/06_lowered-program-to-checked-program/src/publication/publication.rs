@@ -163,7 +163,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             seals: pass1_seals,
             semantic_facts: pass1_facts,
             ..
-        } = *accepted.closure;
+        } = accepted.closure;
         let pass1_branch_warnings = pass1_discharge.take_branch_warnings();
         let mut reuse = reuse.ok_or_else(|| {
             PublicationRejection::non_witness(vec![route_defect(
@@ -287,7 +287,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         seals,
         optimization: executed,
         semantic_facts,
-    } = *closure;
+    } = closure;
     if original_advisories.is_some() {
         drop_discharge_parallel(discharge);
         discharge = crate::Discharge::default();
@@ -326,8 +326,8 @@ pub fn judge_publication<Input: CompilationForPublication>(
 /// The root, generic forms and witnesses of a completely accepted compilation.
 #[derive(Debug)]
 struct AcceptedCompilation {
-    closure: Box<AcceptedClosure>, // Root executable closure (verdict position 0).
-    additional: Vec<Box<AcceptedClosure>>, // Accepted generic forms and conformance witnesses in judgment order.
+    closure: AcceptedClosure, // Root executable closure (verdict position 0).
+    additional: Vec<AcceptedClosure>, // Accepted generic forms and conformance witnesses in judgment order.
 }
 
 #[cfg(test)]
@@ -365,6 +365,8 @@ fn accept_compilation_judgment(
         let before_verdict = diagnostics.len();
         match verdict {
             Ok(RouteVerdict::Accepted(accepted)) => {
+                let accepted =
+                    Arc::try_unwrap(accepted).expect("AcceptedClosure uniquely owned by verdict");
                 if position == 0 {
                     first = Some(accepted);
                 } else {
@@ -411,6 +413,8 @@ fn accept_compilation_judgment(
             // The signature publishes nothing executable. Its tables are
             // written into the root module once every part is accepted.
             Ok(RouteVerdict::Laws(judged)) => {
+                let judged =
+                    Arc::try_unwrap(judged).expect("SignatureJudgment uniquely owned by verdict");
                 if signature.replace(judged).is_some() {
                     diagnostics.push(route_defect("a compilation judged two signatures"));
                 }
@@ -1305,7 +1309,7 @@ struct ReportedDiagnosticKey<'a> {
 #[derive(Default)]
 struct ReportedDiagnosticsSet<'a> {
     entries: Vec<ReportedDiagnosticKey<'a>>, // Distinct `(span_key, message)` keys in insertion order.
-    slots: Option<Box<[u32]>>, // `None` below threshold; otherwise power-of-two index into `entries`.
+    slots: Option<Arc<[u32]>>, // `None` below threshold; otherwise power-of-two index into `entries`.
 }
 
 impl<'a> ReportedDiagnosticsSet<'a> {
@@ -1352,11 +1356,11 @@ impl<'a> ReportedDiagnosticsSet<'a> {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_REPORTED_DIAG_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_REPORTED_DIAG_SLOT; capacity];
         for (entry_index, entry) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, entry.hash, entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(Arc::from(slots));
     }
 
     fn insert(&mut self, span_key: (usize, usize, usize), message: &'a str) -> bool {
@@ -1372,7 +1376,7 @@ impl<'a> ReportedDiagnosticsSet<'a> {
         });
         let entry_count = self.entries.len();
         if entry_count > REPORTED_DIAG_INLINE_THRESHOLD {
-            match self.slots.as_deref_mut() {
+            match self.slots.as_mut() {
                 None => {
                     let capacity = entry_count
                         .saturating_mul(2)
@@ -1385,6 +1389,8 @@ impl<'a> ReportedDiagnosticsSet<'a> {
                     self.rebuild_slots(capacity);
                 }
                 Some(slots) => {
+                    let slots =
+                        Arc::get_mut(slots).expect("ReportedDiagnosticsSet slots uniquely owned");
                     Self::place_slot(slots, hash, entry_index);
                 }
             }

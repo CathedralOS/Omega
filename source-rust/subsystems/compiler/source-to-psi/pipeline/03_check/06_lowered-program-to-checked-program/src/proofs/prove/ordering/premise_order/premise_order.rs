@@ -726,7 +726,7 @@ impl Prover<'_> {
                 let Search::Cycle(cycle) = self.contradiction_search() else {
                     return None;
                 };
-                self.order_cycle(&cycle).map(Box::new)
+                self.order_cycle(&cycle).map(std::sync::Arc::new)
             })
             .as_deref()?;
         Some(ex_falso(absurd.clone(), goal))

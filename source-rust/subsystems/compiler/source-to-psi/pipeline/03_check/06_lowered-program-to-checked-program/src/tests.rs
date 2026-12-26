@@ -15,7 +15,7 @@ fn judge_entry(source: &str) -> RouteVerdict {
     judge(Ok(elaboration)).expect("checker must return a route verdict")
 }
 
-fn assert_accepted(source: &str) -> Box<crate::AcceptedClosure> {
+fn assert_accepted(source: &str) -> std::sync::Arc<crate::AcceptedClosure> {
     match judge_entry(source) {
         RouteVerdict::Accepted(accepted) => accepted,
         other @ RouteVerdict::Rejected { .. }

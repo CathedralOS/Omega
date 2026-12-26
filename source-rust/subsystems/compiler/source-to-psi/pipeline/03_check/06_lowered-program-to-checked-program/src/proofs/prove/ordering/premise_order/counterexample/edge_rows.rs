@@ -5,7 +5,7 @@ use super::Edge;
 pub(super) struct EdgeRows {
     // Absolute offsets for nodes 0..count and a terminal offset, followed
     // by edge indices. The graph retains ownership of all weights.
-    packed: Box<[usize]>,
+    packed: std::sync::Arc<[usize]>,
 }
 
 impl EdgeRows {
@@ -19,7 +19,7 @@ impl EdgeRows {
 
     fn build(node_count: usize, edges: &[Edge], endpoint: impl Fn(&Edge) -> usize) -> Self {
         let first_edge = node_count + 1;
-        let mut packed = vec![0usize; first_edge + edges.len()].into_boxed_slice();
+        let mut packed = vec![0usize; first_edge + edges.len()];
         let offsets = &mut packed[..node_count];
         for edge in edges {
             offsets[endpoint(edge)] += 1;
@@ -40,7 +40,9 @@ impl EdgeRows {
             let slot = packed[node];
             packed[slot] = index;
         }
-        Self { packed }
+        Self {
+            packed: std::sync::Arc::from(packed),
+        }
     }
 
     pub(super) fn row(&self, node: usize) -> &[usize] {

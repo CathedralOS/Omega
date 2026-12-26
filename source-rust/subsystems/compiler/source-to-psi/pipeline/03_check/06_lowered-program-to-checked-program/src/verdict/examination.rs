@@ -1128,13 +1128,15 @@ pub(super) fn conclude(
                 reason,
             )
         })?;
-    Ok(RouteVerdict::Accepted(Box::new(AcceptedClosure {
-        elaboration,
-        discharge: discharged,
-        seals,
-        optimization: None,
-        semantic_facts,
-    })))
+    Ok(RouteVerdict::Accepted(std::sync::Arc::new(
+        AcceptedClosure {
+            elaboration,
+            discharge: discharged,
+            seals,
+            optimization: None,
+            semantic_facts,
+        },
+    )))
 }
 
 /// Conservative exact precheck matching `terminal_semantics::synchronization::token_wait_failure`.

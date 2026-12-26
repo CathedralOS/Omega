@@ -76,7 +76,7 @@ pub use diagnostics::{
 pub enum RouteVerdict {
     /// The kernel accepted a proof for every requirement in every machine.
     /// `seals` hold the operation proof evidence for Omega 00.
-    Accepted(Box<AcceptedClosure>),
+    Accepted(std::sync::Arc<AcceptedClosure>),
     /// The checker rejected the program. At least one list is non-empty:
     /// `unproved` lists requirements the prover could not prove (in machine
     /// and requirement order); `unestablished` lists storage uses reached
@@ -103,7 +103,7 @@ pub enum RouteVerdict {
     FallBack(Refusal),
     /// The kernel checked every mathematical declaration once and judged
     /// every law. Reported after every closure.
-    Laws(Box<crate::laws::SignatureJudgment>),
+    Laws(std::sync::Arc<crate::laws::SignatureJudgment>),
     /// Mathematical laws the checker could not prove. Refuses compilation.
     UnprovedLaws(Vec<crate::laws::UnprovedLaw>),
 }

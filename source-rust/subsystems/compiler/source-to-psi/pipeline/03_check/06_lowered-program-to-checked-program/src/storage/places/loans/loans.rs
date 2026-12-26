@@ -164,7 +164,7 @@ struct Formed {
     /// For a reborrow, the access of the formal it reborrows.
     parent: Option<ReferenceAccess>,
     lender: Lender,
-    selected_parents: Box<[ObligationId]>,
+    selected_parents: std::sync::Arc<[ObligationId]>,
     from: Option<terminal_semantics::descriptor_results::DescriptorContentsQuery>,
     /// Only a checked mutability-upgrade occurrence may strengthen a shared
     /// parent. Its identity and lifetime still govern every overlapping use.
@@ -408,7 +408,7 @@ pub(super) enum ExternalReferent {
 #[derive(Debug, Clone)]
 pub(super) struct LoanRegion {
     storage: Option<Backing>,
-    immutable_images: Box<[(MachineId, PlaceId)]>, // Sorted and deduplicated for binary search in `covered_by`.
+    immutable_images: std::sync::Arc<[(MachineId, PlaceId)]>, // Sorted and deduplicated for binary search in `covered_by`.
     provider: Option<StructuralAccess>,
     provider_backing: Option<Backing>, // Lifetime-bound storage owner for provider views; None fails closed on overlap.
 }
@@ -424,7 +424,7 @@ impl LoanRegion {
     pub(super) fn storage_only(backing: Backing) -> Self {
         Self {
             storage: Some(backing),
-            immutable_images: Box::default(),
+            immutable_images: std::sync::Arc::default(),
             provider: None,
             provider_backing: None,
         }
@@ -439,7 +439,7 @@ impl LoanRegion {
         }
         Self {
             storage: None,
-            immutable_images: literals.into_boxed_slice(),
+            immutable_images: std::sync::Arc::from(literals),
             provider: None,
             provider_backing: None,
         }
@@ -448,7 +448,7 @@ impl LoanRegion {
     pub(super) fn provider_only(access: StructuralAccess) -> Self {
         Self {
             storage: None,
-            immutable_images: Box::default(),
+            immutable_images: std::sync::Arc::default(),
             provider: Some(access),
             provider_backing: None,
         }
@@ -460,7 +460,7 @@ impl LoanRegion {
     ) -> Self {
         Self {
             storage: None,
-            immutable_images: Box::default(),
+            immutable_images: std::sync::Arc::default(),
             provider: Some(access),
             provider_backing,
         }
@@ -479,7 +479,7 @@ impl LoanRegion {
         }
         Self {
             storage,
-            immutable_images: literals.into_boxed_slice(),
+            immutable_images: std::sync::Arc::from(literals),
             provider,
             provider_backing: None,
         }
@@ -530,7 +530,7 @@ impl LoanRegion {
                     .cloned(),
             );
         }
-        for &(machine, place) in &self.immutable_images {
+        for &(machine, place) in self.immutable_images.iter() {
             atoms.push(OriginAtom::immutable_image(machine, place));
         }
         if let Some(provider_access) = self.provider
@@ -636,7 +636,7 @@ impl LoanRegion {
             if self.immutable_images.is_empty() {
                 return Ok(false);
             }
-            for origin in &self.immutable_images {
+            for origin in self.immutable_images.iter() {
                 let mut matched_origin = false;
                 for (owner_index, owner) in owners.iter().enumerate() {
                     if owner.immutable_images.binary_search(origin).is_ok() {

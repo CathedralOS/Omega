@@ -73,7 +73,7 @@ const EMPTY_OVERFLOW_VISITED_SLOT: u32 = u32::MAX;
 #[derive(Default)]
 struct OverflowVisitedIds {
     entries: Vec<StructuralTypeId>,
-    slots: Option<Box<[u32]>>, // Open-addressed table allocated once entries exceed `OVERFLOW_VISITED_INLINE_THRESHOLD`.
+    slots: Option<std::sync::Arc<[u32]>>, // Open-addressed table allocated once entries exceed `OVERFLOW_VISITED_INLINE_THRESHOLD`.
     dirty_slots: Vec<usize>, // Indices written in `slots` so `clear()` resets only touched entries instead of scanning the table.
 }
 
@@ -108,8 +108,10 @@ impl OverflowVisitedIds {
     fn clear(&mut self) {
         self.entries.clear();
         if !self.dirty_slots.is_empty()
-            && let Some(slots) = self.slots.as_deref_mut()
+            && let Some(slots) = self.slots.as_mut()
         {
+            let slots =
+                std::sync::Arc::get_mut(slots).expect("OverflowVisitedIds slots uniquely owned");
             for slot_position in self.dirty_slots.drain(..) {
                 slots[slot_position] = EMPTY_OVERFLOW_VISITED_SLOT;
             }
@@ -135,12 +137,12 @@ impl OverflowVisitedIds {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_OVERFLOW_VISITED_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_OVERFLOW_VISITED_SLOT; capacity];
         self.dirty_slots.clear();
         for (entry_index, &existing) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, &mut self.dirty_slots, existing, entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn insert(&mut self, id: StructuralTypeId) -> bool {
@@ -165,10 +167,14 @@ impl OverflowVisitedIds {
             };
             if let Some(capacity) = rebuild_capacity {
                 self.rebuild_slots(capacity);
-            } else if let Some(slots) = self.slots.as_deref_mut() {
+            } else if let Some(slots) = self.slots.as_mut() {
+                let slots = std::sync::Arc::get_mut(slots)
+                    .expect("OverflowVisitedIds slots uniquely owned");
                 Self::place_slot(slots, &mut self.dirty_slots, id, entry_index);
             }
-        } else if let Some(slots) = self.slots.as_deref_mut() {
+        } else if let Some(slots) = self.slots.as_mut() {
+            let slots =
+                std::sync::Arc::get_mut(slots).expect("OverflowVisitedIds slots uniquely owned");
             Self::place_slot(slots, &mut self.dirty_slots, id, entry_index);
         }
         true

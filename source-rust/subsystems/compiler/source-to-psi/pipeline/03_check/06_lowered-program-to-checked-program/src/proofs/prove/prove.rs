@@ -834,7 +834,7 @@ pub(crate) struct Prover<'a> {
     prewarming_bounds: bool,
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
-    order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
+    order_contradiction: std::cell::OnceCell<Option<Arc<ProofNode>>>,
     /// For each term asked about, the facts that bound it from above and
     /// from below (`mathematical_relation_image`), by `Direction::index`.
     facts_bounding: [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
@@ -853,21 +853,21 @@ pub(crate) struct Prover<'a> {
     /// Full contradiction search result (`Falsehood` proof or none) for this
     /// `Prover`'s fixed facts when `local_only == false` and the search did not
     /// exhaust its step budget.
-    contradiction_result: Option<Option<Box<ProofNode>>>,
+    contradiction_result: Option<Option<Arc<ProofNode>>>,
     /// Pre-reduced row-echelon basis of this `Prover`'s fixed linear equations,
     /// built lazily once and shared across `linear_equality` and `linear_order`.
-    linear_system: std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearSystem>>>,
+    linear_system: std::cell::OnceCell<Option<Arc<arithmetic::linear::CachedLinearSystem>>>,
     /// Exposed integer order facts and their distances (`end - start`), built
     /// lazily once per `Prover` so `translated_fact_order` does not re-denote
     /// every order fact on every subgoal.
     translated_order_facts: Option<Arc<[search::translation::TranslatedOrderFact]>>,
     /// Same as `linear_system`, skipping opaque `ScalarTerm::Value` equalities
     /// that `Form::of_scalar` cannot expand; built lazily once on fallback.
-    linear_only_system: std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearSystem>>>,
+    linear_only_system: std::cell::OnceCell<Option<Arc<arithmetic::linear::CachedLinearSystem>>>,
     /// Pre-denoted and parsed linear order premises for `linear_order_from_premise`,
     /// built lazily once per `Prover`.
     linear_order_premises:
-        std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearOrderPremises>>>,
+        std::cell::OnceCell<Option<Arc<arithmetic::linear::CachedLinearOrderPremises>>>,
     /// Whether a failed goal may split over a disjunctive fact. Guard
     /// contradiction search disables this to avoid re-entering itself.
     case_split: bool,

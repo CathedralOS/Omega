@@ -51,7 +51,7 @@ pub(crate) struct PassOneReuse {
     pub(crate) selection_witnesses: Vec<(usize, usize)>,
     pub(crate) form_templates: Vec<symbols::SymbolHandle>,
     pub(crate) laws: Vec<crate::laws::LawJudgment>,
-    pub(crate) signature: Option<Box<crate::laws::SignatureJudgment>>,
+    pub(crate) signature: Option<crate::laws::SignatureJudgment>,
     pub(crate) post_forms_exhausted_steps: usize, // Seeded into Pass 2 activity so optimization rechecking inherits the post-form budget floor.
     pub(crate) snapshots: Option<crate::PassOneSnapshots>, // Per-machine Pass 1 snapshots verified before reusing unchanged machines in Pass 2.
 }
@@ -147,7 +147,7 @@ pub fn judge_compilation_with_policy(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rejudge_optimized_closure(
     optimized: Elaboration,
-    additional: &mut [Box<super::AcceptedClosure>],
+    additional: &mut [super::AcceptedClosure],
     reuse: &PassOneReuse,
     machine_reuse: Option<&crate::PassOneMachineReuse>,
     policy: crate::ProofWorkPolicy,
@@ -504,7 +504,7 @@ pub(crate) fn judge_compilation_judgment(
             reuse_laws = signature.theorems;
         }
         verdicts.push(Ok(match signature.verdict {
-            Ok(judged) => RouteVerdict::Laws(Box::new(judged)),
+            Ok(judged) => RouteVerdict::Laws(std::sync::Arc::new(judged)),
             Err(unproved) => RouteVerdict::UnprovedLaws(unproved),
         }));
     }

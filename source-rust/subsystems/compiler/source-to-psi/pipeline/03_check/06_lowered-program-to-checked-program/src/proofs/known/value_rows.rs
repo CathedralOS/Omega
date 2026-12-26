@@ -228,7 +228,7 @@ pub(crate) struct ValueRows<T> {
     overflow: Vec<(ValueId, T)>,
     /// Open-addressed slot index over `overflow`, allocated only past
     /// `OVERFLOW_INLINE_THRESHOLD` so small contexts stay compact.
-    overflow_slots: Option<Box<[u32]>>,
+    overflow_slots: Option<std::sync::Arc<[u32]>>,
     default: T,
 }
 
@@ -266,11 +266,11 @@ impl<T: Clone> ValueRows<T> {
     }
 
     fn rebuild_overflow_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_OVERFLOW_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_OVERFLOW_SLOT; capacity];
         for (entry_index, &(existing, _)) in self.overflow.iter().enumerate() {
             place_overflow_slot(&mut slots, existing, entry_index);
         }
-        self.overflow_slots = Some(slots);
+        self.overflow_slots = Some(std::sync::Arc::from(slots));
     }
 
     pub(crate) fn get(&self, value: ValueId) -> Option<&T> {
@@ -300,7 +300,7 @@ impl<T: Clone> ValueRows<T> {
         self.overflow.push((value, self.default.clone()));
         let entry_count = self.overflow.len();
         if entry_count > OVERFLOW_INLINE_THRESHOLD {
-            match self.overflow_slots.as_deref_mut() {
+            match self.overflow_slots.as_mut() {
                 None => {
                     let capacity = entry_count
                         .saturating_mul(2)
@@ -312,8 +312,13 @@ impl<T: Clone> ValueRows<T> {
                     let capacity = slots.len().saturating_mul(2);
                     self.rebuild_overflow_slots(capacity);
                 }
-                Some(slots) => {
-                    place_overflow_slot(slots, value, entry_index);
+                Some(slots_arc) => {
+                    let capacity = slots_arc.len();
+                    if let Some(slots) = std::sync::Arc::get_mut(slots_arc) {
+                        place_overflow_slot(slots, value, entry_index);
+                    } else {
+                        self.rebuild_overflow_slots(capacity);
+                    }
                 }
             }
         }

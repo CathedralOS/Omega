@@ -796,7 +796,7 @@ const EMPTY_VISITED_PREFIX_SLOT: u32 = u32::MAX;
 struct VisitedCarrierPrefixes {
     segments: Vec<Segment>, // Flat storage for interned carrier path prefixes.
     entries: Vec<(u64, u32, u32)>, // `(hash, start, len)` records into `segments`.
-    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index table built past `VISITED_PREFIX_INLINE_THRESHOLD` (75% load factor).
+    slots: Option<std::sync::Arc<[u32]>>, // Power-of-two open-addressed index table built past `VISITED_PREFIX_INLINE_THRESHOLD` (75% load factor).
 }
 
 impl VisitedCarrierPrefixes {
@@ -880,11 +880,11 @@ impl VisitedCarrierPrefixes {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![EMPTY_VISITED_PREFIX_SLOT; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_VISITED_PREFIX_SLOT; capacity];
         for (entry_index, &(entry_hash, _, _)) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, entry_hash, entry_index);
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn insert_concat(&mut self, head_span: (u32, u32), tail: &[Segment]) -> Option<(u32, u32)> {
@@ -908,7 +908,7 @@ impl VisitedCarrierPrefixes {
         self.entries.push((hash, new_start, new_len));
         let entry_count = self.entries.len();
         if entry_count > VISITED_PREFIX_INLINE_THRESHOLD {
-            match self.slots.as_deref_mut() {
+            match self.slots.as_mut() {
                 None => {
                     let capacity = entry_count
                         .saturating_mul(2)
@@ -921,6 +921,8 @@ impl VisitedCarrierPrefixes {
                     self.rebuild_slots(capacity);
                 }
                 Some(slots) => {
+                    let slots = std::sync::Arc::get_mut(slots)
+                        .expect("VisitedCarrierPrefixes slots uniquely owned");
                     Self::place_slot(slots, hash, entry_index);
                 }
             }
