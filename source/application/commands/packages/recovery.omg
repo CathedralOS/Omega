@@ -3,6 +3,7 @@
 use commands/packages/build_edit.omg;
 use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as profile;
+use {cli_command_policies}/policy.omg as command_policies;
 use {omega_package_manager}/package_manager.omg as pm;
 use {omega_package_manager}/driver/driver.omg as pm_driver;
 use {package_manager_review_build_session}/session.omg as build_session;
@@ -1182,6 +1183,12 @@ machine execute_resume_transaction(
     }
 }
 
+machine should_auto_resume_accept_all(
+    accept_all: bool8
+) -> bool8 {
+    |command_policies|::should_continue_accept_all(accept_all, |command_policies|::PackageCommandStatusKind::ReviewRequired, 0u64)
+}
+
 machine execute_fresh_transaction(
     lease: @Lease,
     selection: @|planning|::Selection,
@@ -1286,7 +1293,7 @@ machine execute_fresh_transaction(
                                                     transition !wrote_reviews {
                                                         true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
                                                         false ->
-                                                            match selection.accept_all {
+                                                            match should_auto_resume_accept_all(selection.accept_all) {
                                                                 true ->
                                                                     blocks? execute_resume_transaction(
                                                                         lease,

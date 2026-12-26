@@ -1,6 +1,8 @@
 use commands/run/directories.omg as roots;
 use commands/run/files.omg;
+use commands/run/observation.omg;
 use commands/run/open_files.omg as handles;
+use {cli_execution}/run.omg as run_policy;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/time/time_host.omg;
 use {system}/time/time.omg;
@@ -10,7 +12,6 @@ use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/console.omg;
-use {system}/console/stderr.omg as err;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 
@@ -116,11 +117,14 @@ machine drain(
     transition length == vm.out_len && output.length == length {
         false -> |engine|::RunEvent::SynchronizationRefused,
         true -> {
-            match stdout {
-                true -> |console|::Console::write(output),
-                false -> |err|::ErrorConsole::write(output)
+            let status: i32 = match stdout {
+                true -> |observation|::forward_output(output, ""),
+                false -> |observation|::forward_output("", output)
             };
-            |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm)
+            transition status == |run_policy|::RUN_OK_EXIT {
+                true -> |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm),
+                false -> |engine|::RunEvent::Unavailable
+            }
         }
     }
 }
