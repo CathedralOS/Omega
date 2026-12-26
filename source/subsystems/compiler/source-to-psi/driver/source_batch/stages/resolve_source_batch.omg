@@ -822,7 +822,7 @@ machine resolve_roots_with_stack(
 
 // Symbols are shared. Syntax handles are local to a page, so the same
 // arena index on two pages must keep two different bindings.
-public data ResolvedPage {
+public data ResolvedPage [copy] {
     // An independent root with no authored import selects declarations.
     declarations_only: bool8;
     // A description may read this page. Execution requires the full pass.

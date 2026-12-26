@@ -1884,7 +1884,7 @@ machine root_symbol(
 
 // The type pool and symbol-indexed information belong to the module.
 // These slots instead belong to the syntax tree of one source.
-public data TypedRange {
+public data TypedRange [copy] {
     start: u64;
     len: u64;
     headers_only: bool8;
@@ -1900,7 +1900,7 @@ public data TypedRange {
     syntax_extent: |rside|::SyntaxExtent;
 }
 
-public data TypedPage {
+public data TypedPage [copy] {
     // This covers the columns that are not indexed by an expression.
     syntax_extent: |rside|::SyntaxExtent;
     // Only unpacked pages have a file-local expression prefix. A saved

@@ -932,7 +932,7 @@ public data PreparedRange [copy] {
     len: u64;
 }
 
-public data PreparedPage {
+public data PreparedPage [copy] {
     ranges: [PreparedRange; |batch|::RANGES_PER_BLOCK];
     source_id: u64;
     generation: u32;

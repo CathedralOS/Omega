@@ -39,7 +39,7 @@ public data Plan [copy] {
     vocabulary_id: u64;
     helper: u32;
     realization_index: u64;
-    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+    provider_machine: u32;
     call: |rel|::PageHandle;
     machine_type: u32;
     helper_type: u32;
@@ -237,6 +237,7 @@ public machine check_in(
                                                 row,
                                                 @workspace.page.roots,
                                                 @mutable workspace.symbols,
+                                                @mutable workspace.provider_roots,
                                                 types,
                                                 scratch
                                             )
@@ -291,6 +292,7 @@ machine bind_in(
     row: |realized|::Realization,
     roots: @|parser|::ParsedRootItems,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    provider_roots: @mutable |dyn|::DynamicBuffer<u32>,
     typed: @mutable |typed|::TypedSyntaxSideTable,
     scratch: @mutable EntryPlanScratch
 ) -> Plan
@@ -334,17 +336,24 @@ machine bind_in(
                         |parser|::Root::Machine { .. } -> {},
                         |parser|::Root::Use { .. } -> {}
                     };
-                    mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
+                    // Keep the symbols with their selected page. Plans travel by value.
+                    |dyn|::clear::<u32>(provider_roots);
                     transition {
-                        !ready || !|symbols|::is_ok(table) -> missing,
-                        row.root_index >= root_syms.length -> missing,
-                        !index_helpers(source, roots, row.root_index, @mutable root_syms[..], table, 0) -> missing,
+                        !ready || !|symbols|::is_ok(table) || row.root_index >= roots.count -> missing,
+                        !|dyn|::resize_zeroed_in_place::<u32>(provider_roots, roots.count) -> missing,
                         _ -> {
-                            root_syms[row.root_index] = row.
+                            let root_syms: @mutable [u32] = |dyn|::as_mut_slice::<u32>(provider_roots);
+                            transition {
+                                row.root_index >= root_syms.length -> missing,
+                                !index_helpers(source, roots, row.root_index, root_syms, table, 0) -> missing,
+                                _ -> {
+                                    root_syms[row.root_index] = row.
 
-                            machine;
+                                    machine;
 
-                            forwarding_body(source, roots, row, root_syms, next, scope, vocabulary_id, table, typed)
+                                    forwarding_body(source, roots, row, next, scope, vocabulary_id, table, typed)
+                                }
+                            }
                         }
                     }
                 }
@@ -623,7 +632,6 @@ machine forwarding_body(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     row: |realized|::Realization,
-    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY],
     first: u64,
     scope: u32,
     vocabulary_id: u64,
@@ -676,7 +684,7 @@ machine forwarding_body(
                                                 vocabulary_id: vocabulary_id,
                                                 helper: target,
                                                 realization_index: row.root_index,
-                                                root_syms: root_syms,
+                                                provider_machine: row.machine,
                                                 call: call,
                                                 machine_type: ty,
                                                 helper_type: other
@@ -1418,6 +1426,7 @@ machine prepare_policy_in(
     reaches |vm|::OsPageMemory {
     clear_policy(@mutable helpers.policy);
     let root: u64 = plan.realization_index;
+    let provider_roots: @[u32] = |dyn|::as_slice::<u32>(@workspace.provider_roots);
     let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
     let site: |rel|::PageHandle = single_call(@workspace.page.roots, declaration);
     let binding_slice: @[|bindings|::ResolvedPage] = |vm_pages|::as_slice::<|bindings|::ResolvedPage>(@helpers.binding);
@@ -1431,13 +1440,15 @@ machine prepare_policy_in(
             false,
         |symbols|::file_aliases_get(@workspace.symbols, 1).scope != binding_slice[0u64].module_scope || |symbols|::file_aliases_get(@workspace.symbols, 2).scope != plan.scope ->
             false,
-        root >= plan.root_syms.length || root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
+        root >= provider_roots.length || provider_roots.length != workspace.page.roots.count || provider_roots[root] != plan.provider_machine || plan.provider_machine == 0 ->
+            false,
+        root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
+        !|slice|::copy_range::<u32>(provider_roots, @mutable scratch.entry_binding.root_syms[..], 0, 0, provider_roots.length) -> false,
         _ -> {
             scratch.entry_binding.module_scope = workspace.symbols.active_module;
             |bindings|::save_binding(@mutable workspace.symbols, @mutable scratch.entry_binding, workspace.page.roots.tables.expressions.count);
             scratch.entry_binding.source_id = source_id;
             scratch.entry_binding.generation = generation;
-            scratch.entry_binding.root_syms = plan.root_syms;
             scratch.provider_typed.source_id = source_id;
             scratch.provider_typed.generation = generation;
             scratch.provider_typed.module_scope = scratch.entry_binding.module_scope;
@@ -1456,7 +1467,7 @@ machine prepare_policy_in(
                 @types_slice[0u64],
                 @mutable workspace.symbols,
                 typed,
-                plan.root_syms[root],
+                plan.provider_machine,
                 plan.helper,
                 site,
                 @mutable prepared_slice[..3u64],
@@ -1478,7 +1489,7 @@ machine prepare_policy_in(
                     @mutable workspace.symbols,
                     typed,
                     @mutable helpers.policy.lowered
-                ) && |lowering|::returns_call_to(@helpers.policy.lowered, plan.root_syms[root], plan.helper) {
+                ) && |lowering|::returns_call_to(@helpers.policy.lowered, plan.provider_machine, plan.helper) {
                 false -> {
                     clear_policy(@mutable helpers.policy);
                     false

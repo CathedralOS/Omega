@@ -9782,16 +9782,15 @@ public machine init_side_table(
     // falling back to a full column clear when extent is unknown.
     resolved.occurrence_count = 0;
     match fresh_zeroed && resolved.syntax_extent in SyntaxExtent::Unknown && resolved.expression_extent in ExpressionExtent::Unknown {
-        true -> {
-            resolved.syntax_extent = syntax_extent(0, 0, 0, 0);
-            resolved.expression_extent = ExpressionExtent::Unknown;
-        },
+        true -> {},
         false -> {
             clear_syntax(resolved);
             clear_expressions(resolved);
         }
     };
-
+    // Direct resolution may write any row until begin_page declares a prefix.
+    resolved.syntax_extent = SyntaxExtent::Unknown;
+    resolved.expression_extent = ExpressionExtent::Unknown;
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);
 
@@ -9962,7 +9961,7 @@ public machine clear_syntax(
             clear_syntax_columns(resolved);
         }
     };
-    resolved.syntax_extent = SyntaxExtent::Unknown;
+    resolved.syntax_extent = syntax_extent(0, 0, 0, 0);
 }
 
 // An index epoch wraps once in 65,535 resets. Assigning a whole zero column
@@ -10074,7 +10073,7 @@ public machine clear_expressions(
                 false -> clear_columns(resolved)
             }
     };
-    resolved.expression_extent = ExpressionExtent::Unknown;
+    resolved.expression_extent = ExpressionExtent::Rows { count: 0u64 };
 
     machine clear_columns(
         resolved: @mutable ResolvedSyntaxSideTable

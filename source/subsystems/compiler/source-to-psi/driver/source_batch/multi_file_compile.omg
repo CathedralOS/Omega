@@ -24,6 +24,7 @@ use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/scalar_syntax.omg as syntax;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -33,11 +34,6 @@ public const MULTI_FILE_ERR_IMPORT: u8 = 2u8;
 public const MULTI_FILE_ERR_CHECK: u8 = 3u8;
 public const MULTI_FILE_ERR_CAPACITY: u8 = 4u8;
 public const MULTI_FILE_ERR_PUBLISH: u8 = 5u8;
-
-// Each additional file requires at least one import. Size storage from
-// that budget, using the same packed blocks as ordinary Product batches.
-const IMPORT_CAPACITY: u64 = 64u64;
-const SIDE_TABLE_BLOCKS: u64 = 2u64 + (IMPORT_CAPACITY - 1u64) / |batch|::RANGES_PER_BLOCK;
 
 public data MultiFileEntry [copy] {
     package_index: u32;
@@ -67,9 +63,9 @@ public data MultiFileCompileWorkspace [linear] {
     entry_parsed: |syntax|::ParsedText;
     additional: |batch|::ParsedSource;
     entry_binding: |resolve_batch|::ResolvedPage;
-    bindings: [|resolve_batch|::ResolvedPage; IMPORT_CAPACITY];
-    typed_pages: [|type_batch|::TypedPage; SIDE_TABLE_BLOCKS];
-    prepared_pages: [|prepare|::PreparedPage; SIDE_TABLE_BLOCKS];
+    bindings: |dyn|::DynamicBuffer<|resolve_batch|::ResolvedPage>;
+    typed_pages: |dyn|::DynamicBuffer<|type_batch|::TypedPage>;
+    prepared_pages: |dyn|::DynamicBuffer<|prepare|::PreparedPage>;
     resolved: |rside|::ResolvedSyntaxSideTable;
     prepared: |prep|::PreparedSyntaxSideTable;
 }
@@ -105,16 +101,96 @@ public machine multi_file_compile_workspace_create(
                                     |syntax|::parsed_text_release(move entry_parsed);
                                     MultiFileCompileWorkspaceCreateOutcome::Failed
                                 },
-                                |prep|::PreparedCreateOutcome::Ok { prepared } ->
-                                    MultiFileCompileWorkspaceCreateOutcome::Ok {
-                                        workspace: MultiFileCompileWorkspace {
-                                            entry_parsed: move entry_parsed,
-                                            additional: move additional,
-                                            resolved: move resolved,
-                                            prepared: move prepared,
-                                            ..
+                                |prep|::PreparedCreateOutcome::Ok { prepared } -> {
+                                    create_storage(move entry_parsed, move additional, move resolved, move prepared)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine create_storage(
+    entry_parsed: |syntax|::ParsedText,
+    additional: |batch|::ParsedSource,
+    resolved: |rside|::ResolvedSyntaxSideTable,
+    prepared: |prep|::PreparedSyntaxSideTable
+) -> MultiFileCompileWorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |prep|::prepared_syntax_side_table_release(move prepared);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+            |packed|::block_release(move additional);
+            |syntax|::parsed_text_release(move entry_parsed);
+            MultiFileCompileWorkspaceCreateOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as catalog } -> {
+            transition |dyn|::allocate::<|sources|::SourceImportBinding>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move catalog);
+                    |prep|::prepared_syntax_side_table_release(move prepared);
+                    |rside|::resolved_syntax_side_table_release(move resolved);
+                    |packed|::block_release(move additional);
+                    |syntax|::parsed_text_release(move entry_parsed);
+                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as imports } -> {
+                    transition |dyn|::allocate::<|resolve_batch|::ResolvedPage>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|sources|::SourceImportBinding>(move imports);
+                            |dyn|::release::<u64>(move catalog);
+                            |prep|::prepared_syntax_side_table_release(move prepared);
+                            |rside|::resolved_syntax_side_table_release(move resolved);
+                            |packed|::block_release(move additional);
+                            |syntax|::parsed_text_release(move entry_parsed);
+                            MultiFileCompileWorkspaceCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as bindings } -> {
+                            transition |dyn|::allocate::<|type_batch|::TypedPage>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+                                    |dyn|::release::<|sources|::SourceImportBinding>(move imports);
+                                    |dyn|::release::<u64>(move catalog);
+                                    |prep|::prepared_syntax_side_table_release(move prepared);
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |packed|::block_release(move additional);
+                                    |syntax|::parsed_text_release(move entry_parsed);
+                                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as typed_pages } -> {
+                                    transition |dyn|::allocate::<|prepare|::PreparedPage>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|type_batch|::TypedPage>(move typed_pages);
+                                            |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+                                            |dyn|::release::<|sources|::SourceImportBinding>(move imports);
+                                            |dyn|::release::<u64>(move catalog);
+                                            |prep|::prepared_syntax_side_table_release(move prepared);
+                                            |rside|::resolved_syntax_side_table_release(move resolved);
+                                            |packed|::block_release(move additional);
+                                            |syntax|::parsed_text_release(move entry_parsed);
+                                            MultiFileCompileWorkspaceCreateOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as prepared_pages } -> {
+                                            MultiFileCompileWorkspaceCreateOutcome::Ok {
+                                                workspace: MultiFileCompileWorkspace {
+                                                    queue: ImportQueue { catalog: move catalog, bindings: move imports },
+                                                    entry_parsed: move entry_parsed,
+                                                    additional: move additional,
+                                                    resolved: move resolved,
+                                                    prepared: move prepared,
+                                                    bindings: move bindings,
+                                                    typed_pages: move typed_pages,
+                                                    prepared_pages: move prepared_pages,
+                                                    ..
+                                                }
+                                            }
                                         }
                                     }
+                                }
                             }
                         }
                     }
@@ -128,7 +204,23 @@ public machine multi_file_compile_workspace_release(
     workspace: MultiFileCompileWorkspace
 )
     reaches |vm|::OsPageMemory {
-    let { entry_parsed, additional, resolved, prepared, .. } = move workspace;
+    let {
+        entry_parsed,
+        additional,
+        resolved,
+        prepared,
+        queue,
+        bindings,
+        typed_pages,
+        prepared_pages,
+        ..
+    } = move workspace;
+    let { catalog, bindings as imports } = move queue;
+    |dyn|::release::<|prepare|::PreparedPage>(move prepared_pages);
+    |dyn|::release::<|type_batch|::TypedPage>(move typed_pages);
+    |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+    |dyn|::release::<|sources|::SourceImportBinding>(move imports);
+    |dyn|::release::<u64>(move catalog);
     |prep|::prepared_syntax_side_table_release(move prepared);
     |rside|::resolved_syntax_side_table_release(move resolved);
     |packed|::block_release(move additional);
@@ -283,11 +375,9 @@ machine find_loaded_slot(
 
 // Slots are assigned in first-use order. A repeated import records another
 // binding to the same slot, including a reference back to the entry.
-public data ImportQueue {
-    catalog: [u64; IMPORT_CAPACITY + 1u64];
-    bindings: [|sources|::SourceImportBinding; IMPORT_CAPACITY];
-    files: u64;
-    imports: u64;
+public data ImportQueue [linear] {
+    catalog: |dyn|::DynamicBuffer<u64>;
+    bindings: |dyn|::DynamicBuffer<|sources|::SourceImportBinding>;
 }
 
 machine enqueue_imports(
@@ -301,33 +391,22 @@ machine enqueue_imports(
     queue: @mutable ImportQueue,
     ordinal: u64
 ) -> u8
+    reaches |vm|::OsPageMemory
     requires ordinal <= roots.import_count
     terminates by roots.import_count - ordinal {
     transition {
         ordinal == roots.import_count -> MULTI_FILE_OK,
-        queue.imports >= queue.bindings.length || queue.files > queue.catalog.length -> MULTI_FILE_ERR_CAPACITY,
         _ -> {
             let target: TargetLookup = resolve_import_from_roots(bytes, files, edges, package_index, source, roots, ordinal);
             let index: u64 = target.catalog_index;
-            let count: u64 = queue.files;
-            let dest: u64 = find_loaded_slot(@queue.catalog[..], count, index, 0);
+            let count: u64 = queue.catalog.length;
+            let dest: u64 = find_loaded_slot(|dyn|::as_slice::<u64>(@queue.catalog), count, index, 0);
             transition {
                 !target.found || target.ambiguous || index >= files.length -> MULTI_FILE_ERR_IMPORT,
-                dest >= queue.catalog.length -> MULTI_FILE_ERR_CAPACITY,
+                dest == count && !|dyn|::push_in_place::<u64>(@mutable queue.catalog, index) -> MULTI_FILE_ERR_CAPACITY,
+                !|dyn|::push_in_place::<|sources|::SourceImportBinding>(@mutable queue.bindings, |sources|::SourceImportBinding { importer_source_id: slot, import_ordinal: ordinal, declaration_source_id: dest }) ->
+                    MULTI_FILE_ERR_CAPACITY,
                 _ -> {
-                    match dest == count {
-                        true -> {
-                            queue.catalog[dest] = index;
-                            queue.files = count + 1;
-                        },
-                        false -> {}
-                    };
-                    queue.bindings[queue.imports] = |sources|::SourceImportBinding {
-                        importer_source_id: slot,
-                        import_ordinal: ordinal,
-                        declaration_source_id: dest
-                    };
-                    queue.imports = queue.imports + 1;
                     enqueue_imports(bytes, files, edges, slot, package_index, source, roots, queue, ordinal + 1)
                 }
             }
@@ -380,14 +459,15 @@ machine load_pages(
 ) -> u8
     reaches |vm|::OsPageMemory
     crashes? Trap
-    requires slot <= queue.catalog.length
-    terminates by queue.catalog.length - slot {
+    requires slot <= files.length
+    terminates by files.length - slot {
+    let catalog: @[u64] = |dyn|::as_slice::<u64>(@queue.catalog);
     transition {
-        slot == queue.files -> MULTI_FILE_OK,
-        slot >= queue.catalog.length -> MULTI_FILE_ERR_CAPACITY,
-        queue.catalog[slot] >= files.length -> MULTI_FILE_ERR_IMPORT,
+        slot == catalog.length -> MULTI_FILE_OK,
+        slot >= catalog.length || slot >= files.length -> MULTI_FILE_ERR_CAPACITY,
+        catalog[slot] >= files.length -> MULTI_FILE_ERR_IMPORT,
         _ -> {
-            let file: MultiFileEntry = files[queue.catalog[slot]];
+            let file: MultiFileEntry = files[catalog[slot]];
             let owner: u64 = file.package_index as u64;
             transition owner < keys.length {
                 false -> MULTI_FILE_ERR_IMPORT,
@@ -528,29 +608,38 @@ public machine compile_multi_file(
             |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
                 mutable parse_scratch: |syntax|::ParseScratch = move created;
                 |packed|::block_clear(@mutable workspace.additional);
-                workspace.queue.catalog[0] = entry_index;
-                workspace.queue.files = 1;
-                workspace.queue.imports = 0;
-                let status: u8 = load_pages(
-                    bytes,
-                    files,
-                    keys,
-                    edges,
-                    @mutable workspace.queue,
-                    0,
-                    @mutable workspace.entry_parsed,
-                    @mutable workspace.additional,
-                    scratch,
-                    @mutable parse_scratch
-                );
+                |dyn|::clear::<u64>(@mutable workspace.queue.catalog);
+                |dyn|::clear::<|sources|::SourceImportBinding>(@mutable workspace.queue.bindings);
+                let status: u8 = match |dyn|::push_in_place::<u64>(@mutable workspace.queue.catalog, entry_index) {
+                    false -> MULTI_FILE_ERR_CAPACITY,
+                    true ->
+                        load_pages(
+                            bytes,
+                            files,
+                            keys,
+                            edges,
+                            @mutable workspace.queue,
+                            0,
+                            @mutable workspace.entry_parsed,
+                            @mutable workspace.additional,
+                            scratch,
+                            @mutable parse_scratch
+                        )
+                };
                 |parser|::parse_scratch_release(move parse_scratch);
-                let count: u64 = workspace.queue.files;
-                let imports: u64 = workspace.queue.imports;
+                let count: u64 = workspace.queue.catalog.length;
+                let imports: u64 = workspace.queue.bindings.length;
                 let blocks: u64 = count -| 1;
                 transition {
                     status != MULTI_FILE_OK -> failed_result(status),
                     entry_index >= files.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
                     count == 0 -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                    !|dyn|::ensure_len_zeroed_in_place::<|resolve_batch|::ResolvedPage>(@mutable workspace.bindings, count - 1) ->
+                        failed_result(MULTI_FILE_ERR_CAPACITY),
+                    !|dyn|::ensure_len_zeroed_in_place::<|type_batch|::TypedPage>(@mutable workspace.typed_pages, |batch|::block_count(count)) ->
+                        failed_result(MULTI_FILE_ERR_CAPACITY),
+                    !|dyn|::ensure_len_zeroed_in_place::<|prepare|::PreparedPage>(@mutable workspace.prepared_pages, |batch|::block_count(count)) ->
+                        failed_result(MULTI_FILE_ERR_CAPACITY),
                     count - 1 > workspace.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
                     imports > workspace.queue.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
                     _ -> {
@@ -705,9 +794,9 @@ machine lower_loaded_with_pages(
         bytes,
         additional,
         |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-        @width.queue.bindings[..imports],
+        @|dyn|::as_slice::<|sources|::SourceImportBinding>(@width.queue.bindings)[..imports],
         @mutable width.entry_binding,
-        @mutable width.bindings[..count],
+        @mutable |dyn|::as_mut_slice::<|resolve_batch|::ResolvedPage>(@mutable width.bindings)[..count],
         @mutable width.resolved,
         false,
         "",
@@ -723,10 +812,10 @@ machine lower_loaded_with_pages(
                 @width.entry_binding,
                 bytes,
                 additional,
-                @width.bindings[..count],
+                @|dyn|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
                 @mutable width.resolved,
                 typed,
-                @mutable width.typed_pages[..],
+                |dyn|::as_mut_slice::<|type_batch|::TypedPage>(@mutable width.typed_pages),
                 false,
                 scratch,
                 scratch_types
@@ -738,12 +827,12 @@ machine lower_loaded_with_pages(
                         @width.entry_parsed.roots,
                         @width.entry_binding,
                         additional,
-                        @width.bindings[..count],
-                        @width.typed_pages[..],
+                        @|dyn|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
+                        |dyn|::as_slice::<|type_batch|::TypedPage>(@width.typed_pages),
                         @mutable width.resolved,
                         typed,
                         @mutable width.prepared,
-                        @mutable width.prepared_pages[..],
+                        |dyn|::as_mut_slice::<|prepare|::PreparedPage>(@mutable width.prepared_pages),
                         @empty_adapters[..],
                         prior,
                         scratch,
@@ -759,9 +848,9 @@ machine lower_loaded_with_pages(
                                 @width.entry_binding,
                                 bytes,
                                 additional,
-                                @width.bindings[..count],
-                                @width.typed_pages[..],
-                                @width.prepared_pages[..],
+                                @|dyn|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
+                                |dyn|::as_slice::<|type_batch|::TypedPage>(@width.typed_pages),
+                                |dyn|::as_slice::<|prepare|::PreparedPage>(@width.prepared_pages),
                                 @mutable width.resolved,
                                 typed,
                                 @mutable width.prepared,

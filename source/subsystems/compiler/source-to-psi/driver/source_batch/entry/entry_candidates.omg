@@ -18,6 +18,7 @@ public data Workspace [linear] {
     file_index: u64;
     page: |syntax|::ParsedText;
     symbols: |resolve|::ResolvedSyntaxSideTable;
+    provider_roots: |dyn|::DynamicBuffer<u32>;
     candidates: |dyn|::DynamicBuffer<|contracts|::BoundaryTraitCandidate>;
 }
 
@@ -37,15 +38,26 @@ machine allocate_candidates_for(
             |syntax|::parsed_text_release(move page);
             WorkspaceCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as candidates } ->
-            WorkspaceCreateOutcome::Ok {
-                workspace: Workspace {
-                    file_index: 0u64,
-                    page: move page,
-                    symbols: move symbols,
-                    candidates: move candidates
-                }
+        |dyn|::CreateOutcome::Ok { buffer as candidates } -> {
+            transition |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
+                    |rside|::resolved_syntax_side_table_release(move symbols);
+                    |syntax|::parsed_text_release(move page);
+                    WorkspaceCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as provider_roots } ->
+                    WorkspaceCreateOutcome::Ok {
+                        workspace: Workspace {
+                            file_index: 0u64,
+                            page: move page,
+                            symbols: move symbols,
+                            provider_roots: move provider_roots,
+                            candidates: move candidates
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -70,7 +82,8 @@ public machine workspace_release(
     workspace: Workspace
 )
     reaches |vm|::OsPageMemory {
-    let { file_index as _, page, symbols, candidates } = move workspace;
+    let { file_index as _, page, symbols, candidates, provider_roots } = move workspace;
+    |dyn|::release::<u32>(move provider_roots);
     |dyn|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
     |rside|::resolved_syntax_side_table_release(move symbols);
     |syntax|::parsed_text_release(move page);
