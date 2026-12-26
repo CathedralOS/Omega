@@ -1951,3 +1951,79 @@ public machine test_borrowed_storage_handles_cycles_wide_records_and_bad_spans()
         }
     }
 }
+
+public machine test_write_only_and_invalid_provider_access_fail_closed()
+    satisfies LoansVerificationTests::run
+    crashes? Trap {
+    let segs: [|conflicts_mod|::PathSegment; 2] = [
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 }
+    ];
+    let overlaps: [|verify_mod|::FieldOverlapPair; 1] = [|verify_mod|::FieldOverlapPair { left_field: 0u64, right_field: 0u64 }];
+    let image_origins: [|verify_mod|::ImageBytesOrigin; 1] = [|verify_mod|::ImageBytesOrigin { machine_identifier: 0u64, place_identifier: 0u64 }];
+    let storage_f1: |verify_mod|::LoanRegionFullSpec = make_storage_region(10u64, 1u64, 1u64);
+    let prov_wo: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_PROVIDER,
+        provider_access: |conflicts_mod|::STRUCT_WRITE_ONLY_BORROW,
+        backing: |verify_mod|::empty_backing_spec(),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    let prov_store_wo_f0: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_PROVIDER_AND_STORAGE,
+        provider_access: |conflicts_mod|::STRUCT_WRITE_ONLY_BORROW,
+        backing: make_storage_region(10u64, 0u64, 1u64).backing,
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    let prov_bad: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+        kind: |conflicts_mod|::REGION_PROVIDER,
+        provider_access: 99u64,
+        backing: |verify_mod|::empty_backing_spec(),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    // Negative twins: write-only provider rejects shared/mutable access; invalid access/kind/provider tags fail closed.
+    assert_true(|verify_mod|::competing_borrows(|conflicts_mod|::REF_SHARED, prov_wo, |conflicts_mod|::REF_SHARED, storage_f1, @segs[..], @overlaps[..], 0u64) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|verify_mod|::competing_borrows(|conflicts_mod|::REF_MUTABLE, prov_wo, |conflicts_mod|::REF_SHARED, storage_f1, @segs[..], @overlaps[..], 0u64) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_SHARED,
+        prov_store_wo_f0,
+        |conflicts_mod|::REF_SHARED,
+        storage_f1,
+        @segs[..],
+        @overlaps[..],
+        0u64
+    ) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|verify_mod|::competing_borrows(|conflicts_mod|::REF_SHARED, prov_bad, |conflicts_mod|::REF_SHARED, storage_f1, @segs[..], @overlaps[..], 0u64) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|verify_mod|::competing_borrows(|conflicts_mod|::REF_NONE, storage_f1, |conflicts_mod|::REF_SHARED, storage_f1, @segs[..], @overlaps[..], 0u64) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(!|verify_mod|::loan_region_respects_parent(prov_bad, prov_bad, @image_origins[..], @segs[..]));
+    // Positive twins: write-only borrow over write-only provider passes against disjoint storage and conflicts with itself.
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_WRITE_ONLY,
+        prov_wo,
+        |conflicts_mod|::REF_SHARED,
+        storage_f1,
+        @segs[..],
+        @overlaps[..],
+        0u64
+    ) == |conflicts_mod|::CONFLICT_NONE);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_WRITE_ONLY,
+        prov_store_wo_f0,
+        |conflicts_mod|::REF_MUTABLE,
+        storage_f1,
+        @segs[..],
+        @overlaps[..],
+        0u64
+    ) == |conflicts_mod|::CONFLICT_NONE);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_WRITE_ONLY,
+        prov_wo,
+        |conflicts_mod|::REF_WRITE_ONLY,
+        prov_wo,
+        @segs[..],
+        @overlaps[..],
+        0u64
+    ) == |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE);
+}

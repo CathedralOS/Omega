@@ -752,7 +752,8 @@ machine provider_access_respects_parent(
     child_access: u64,
     parent_access: u64
 ) -> bool8 {
-    child_access == parent_access || (parent_access == |conflicts_mod|::STRUCT_MUTABLE_BORROW && child_access == |conflicts_mod|::STRUCT_SHARED_BORROW)
+    child_access <= |conflicts_mod|::STRUCT_WRITE_ONLY_BORROW && parent_access <= |conflicts_mod|::STRUCT_WRITE_ONLY_BORROW && (child_access == parent_access
+        || (parent_access == |conflicts_mod|::STRUCT_MUTABLE_BORROW && child_access == |conflicts_mod|::STRUCT_SHARED_BORROW))
 }
 
 machine check_image_origins_respects_parent(
@@ -912,6 +913,31 @@ machine provider_half_of_region(
     }
 }
 
+machine region_full_provider_exceeds(
+    access: u64,
+    region: LoanRegionFullSpec
+) -> bool8 {
+    match {
+        region.kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES -> |conflicts_mod|::access_is_exclusive(access),
+        region.kind == |conflicts_mod|::REGION_PROVIDER && region.provider_access == |conflicts_mod|::STRUCT_SHARED_BORROW ->
+            |conflicts_mod|::access_is_exclusive(access),
+        region.kind == |conflicts_mod|::REGION_PROVIDER && region.provider_access == |conflicts_mod|::STRUCT_WRITE_ONLY_BORROW ->
+            access != |conflicts_mod|::REF_WRITE_ONLY,
+        _ -> false
+    }
+}
+
+machine region_full_spec_valid(
+    region: LoanRegionFullSpec
+) -> bool8 {
+    match {
+        region.kind == |conflicts_mod|::REGION_PROVIDER || region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE ->
+            region.provider_access <= |conflicts_mod|::STRUCT_WRITE_ONLY_BORROW,
+        region.kind <= |conflicts_mod|::REGION_PROVIDER_AND_STORAGE -> true,
+        _ -> false
+    }
+}
+
 machine competing_non_composite_borrows(
     left_access: u64,
     left_region: LoanRegionFullSpec,
@@ -924,11 +950,9 @@ machine competing_non_composite_borrows(
     requires field_overlap_count <= field_overlaps.length {
     let left_exclusive: bool8 = |conflicts_mod|::access_is_exclusive(left_access);
     let right_exclusive: bool8 = |conflicts_mod|::access_is_exclusive(right_access);
-    let left_immutable_or_shared_provider: bool8 = left_region.kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES || (left_region.kind == |conflicts_mod|::REGION_PROVIDER
-        && left_region.provider_access == |conflicts_mod|::STRUCT_SHARED_BORROW);
-    let right_immutable_or_shared_provider: bool8 = right_region.kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES || (right_region.kind == |conflicts_mod|::REGION_PROVIDER
-        && right_region.provider_access == |conflicts_mod|::STRUCT_SHARED_BORROW);
-    match (left_immutable_or_shared_provider && left_exclusive) || (right_immutable_or_shared_provider && right_exclusive) {
+    let left_exceeds: bool8 = region_full_provider_exceeds(left_access, left_region);
+    let right_exceeds: bool8 = region_full_provider_exceeds(right_access, right_region);
+    match left_exceeds || right_exceeds {
         true -> |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT,
         false ->
             match left_region.kind == |conflicts_mod|::REGION_PROVIDER && right_region.kind == |conflicts_mod|::REGION_PROVIDER {
@@ -959,7 +983,8 @@ machine competing_non_composite_borrows(
     }
 }
 
-// 1:1 port of `loans.rs::competing_borrows`.
+// 1:1 port of `loans.rs::competing_borrows`, extended to fail closed on
+// read/mutable borrows over write-only providers and invalid access/region/provider tags.
 public machine competing_borrows(
     left_access: u64,
     left_region: LoanRegionFullSpec,
@@ -970,38 +995,54 @@ public machine competing_borrows(
     field_overlap_count: u64
 ) -> u64
     requires field_overlap_count <= field_overlaps.length {
-    let left_provider_view: LoanRegionFullSpec = provider_half_of_region(left_region);
-    let right_provider_view: LoanRegionFullSpec = provider_half_of_region(right_region);
-    let provider_conflict: u64 = competing_non_composite_borrows(
-        left_access,
-        left_provider_view,
-        right_access,
-        right_provider_view,
-        segments,
-        field_overlaps,
-        field_overlap_count
-    );
-    match provider_conflict != |conflicts_mod|::CONFLICT_NONE {
-        true -> provider_conflict,
-        false ->
-            match left_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE {
-                true ->
-                    competing_storage_or_provider(left_access, left_region.backing, right_access, right_region, segments, field_overlaps, field_overlap_count),
+    let access_valid: bool8 = left_access >= |conflicts_mod|::REF_SHARED && left_access <= |conflicts_mod|::REF_WRITE_ONLY && right_access >= |conflicts_mod|::REF_SHARED
+        && right_access <= |conflicts_mod|::REF_WRITE_ONLY;
+    let region_valid: bool8 = region_full_spec_valid(left_region) && region_full_spec_valid(right_region);
+    match access_valid && region_valid {
+        false -> |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT,
+        true -> {
+            let left_provider_view: LoanRegionFullSpec = provider_half_of_region(left_region);
+            let right_provider_view: LoanRegionFullSpec = provider_half_of_region(right_region);
+            let provider_conflict: u64 = competing_non_composite_borrows(
+                left_access,
+                left_provider_view,
+                right_access,
+                right_provider_view,
+                segments,
+                field_overlaps,
+                field_overlap_count
+            );
+            match provider_conflict != |conflicts_mod|::CONFLICT_NONE {
+                true -> provider_conflict,
                 false ->
-                    match right_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE {
+                    match left_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE {
                         true ->
                             competing_storage_or_provider(
-                                right_access,
-                                right_region.backing,
                                 left_access,
-                                left_region,
+                                left_region.backing,
+                                right_access,
+                                right_region,
                                 segments,
                                 field_overlaps,
                                 field_overlap_count
                             ),
-                        false -> |conflicts_mod|::CONFLICT_NONE
+                        false ->
+                            match right_region.kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE {
+                                true ->
+                                    competing_storage_or_provider(
+                                        right_access,
+                                        right_region.backing,
+                                        left_access,
+                                        left_region,
+                                        segments,
+                                        field_overlaps,
+                                        field_overlap_count
+                                    ),
+                                false -> |conflicts_mod|::CONFLICT_NONE
+                            }
                     }
             }
+        }
     }
 }
 
