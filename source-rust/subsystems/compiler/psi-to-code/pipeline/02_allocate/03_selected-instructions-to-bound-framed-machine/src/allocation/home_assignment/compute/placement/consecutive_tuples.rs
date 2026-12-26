@@ -30,7 +30,6 @@ impl PreparedConsecutiveTuples {
         self.tuples.clear();
         self.offsets.clear();
         self.entries.clear();
-        self.cursors.clear();
         if raw_tuples.is_empty() {
             return;
         }
@@ -74,8 +73,6 @@ impl PreparedConsecutiveTuples {
         for i in 0..domain_count {
             self.offsets[i + 1] += self.offsets[i];
         }
-        self.cursors
-            .extend_from_slice(&self.offsets[..domain_count]);
         self.entries.resize(
             self.offsets[domain_count] as usize,
             DomainConsecutiveRef {
@@ -86,15 +83,17 @@ impl PreparedConsecutiveTuples {
         for (ti, t) in self.tuples.iter().enumerate() {
             for (slot, &dom) in t.domains.iter().enumerate().take(usize::from(t.count)) {
                 if let Some(d) = dom {
-                    let c = &mut self.cursors[d];
-                    self.entries[*c as usize] = DomainConsecutiveRef {
+                    let cursor = &mut self.offsets[d];
+                    self.entries[*cursor as usize] = DomainConsecutiveRef {
                         tuple_index: ti as u32,
                         slot: slot as u8,
                     };
-                    *c += 1;
+                    *cursor += 1;
                 }
             }
         }
+        self.offsets.copy_within(0..domain_count, 1);
+        self.offsets[0] = 0;
     }
 
     #[inline]

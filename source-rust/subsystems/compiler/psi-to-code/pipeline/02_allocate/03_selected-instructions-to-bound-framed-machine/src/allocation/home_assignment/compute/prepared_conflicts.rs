@@ -16,10 +16,24 @@ use super::domain::AllocationDomain;
 use super::prepared_affinities::PreparedAffinities;
 use crate::allocation::RegisterHomeError;
 
+#[derive(Clone, Copy)]
+struct CachedViewConflict {
+    masks: [RegisterMask; 8],
+    any_conflict: RegisterMask,
+}
+
+impl Default for CachedViewConflict {
+    fn default() -> Self {
+        Self {
+            masks: [RegisterMask::EMPTY; 8],
+            any_conflict: RegisterMask::EMPTY,
+        }
+    }
+}
+
 struct CachedPhysicalConflicts {
     class_masks: Vec<RegisterMask>,
-    conflict_masks: Vec<[RegisterMask; 8]>,
-    any_conflict_mask: Vec<RegisterMask>,
+    views: Vec<CachedViewConflict>,
 }
 
 impl CachedPhysicalConflicts {
@@ -63,8 +77,7 @@ impl CachedPhysicalConflicts {
         for (view_index, view) in model.views.iter().enumerate() {
             class_masks[usize::from(view.class.0)].set(view_index);
         }
-        let mut conflict_masks = vec![[RegisterMask::EMPTY; 8]; view_count];
-        let mut any_conflict_mask = vec![RegisterMask::EMPTY; view_count];
+        let mut views = vec![CachedViewConflict::default(); view_count];
         let can_use_unit_masks = model.views.iter().all(|view| {
             view.units
                 .iter()
@@ -98,7 +111,7 @@ impl CachedPhysicalConflicts {
                     let left_defines = left_writes.intersects(right_reads);
                     let right_defines = right_writes.intersects(left_reads);
                     if interferes || left_defines || right_defines {
-                        let right_masks = &mut conflict_masks[right_idx];
+                        let right_masks = &mut views[right_idx].masks;
                         if interferes {
                             right_masks[1] |= left_bit;
                         }
@@ -111,7 +124,7 @@ impl CachedPhysicalConflicts {
                         any_mask.set(right_idx);
                     }
                 }
-                any_conflict_mask[left_idx] = any_mask;
+                views[left_idx].any_conflict = any_mask;
             }
         } else {
             for (left_idx, left) in model.views.iter().enumerate() {
@@ -122,7 +135,7 @@ impl CachedPhysicalConflicts {
                     let left_defines = definition_overwrites_use(left, right);
                     let right_defines = definition_overwrites_use(right, left);
                     if interferes || left_defines || right_defines {
-                        let right_masks = &mut conflict_masks[right_idx];
+                        let right_masks = &mut views[right_idx].masks;
                         if interferes {
                             right_masks[1] |= left_bit;
                         }
@@ -135,21 +148,17 @@ impl CachedPhysicalConflicts {
                         any_mask.set(right_idx);
                     }
                 }
-                any_conflict_mask[left_idx] = any_mask;
+                views[left_idx].any_conflict = any_mask;
             }
         }
-        for masks in &mut conflict_masks {
-            let (m1, m2, m4) = (masks[1], masks[2], masks[4]);
-            masks[3] = m1 | m2;
-            masks[5] = m1 | m4;
-            masks[6] = m2 | m4;
-            masks[7] = m1 | m2 | m4;
+        for view in &mut views {
+            let (m1, m2, m4) = (view.masks[1], view.masks[2], view.masks[4]);
+            view.masks[3] = m1 | m2;
+            view.masks[5] = m1 | m4;
+            view.masks[6] = m2 | m4;
+            view.masks[7] = m1 | m2 | m4;
         }
-        Some(Self {
-            class_masks,
-            conflict_masks,
-            any_conflict_mask,
-        })
+        Some(Self { class_masks, views })
     }
 }
 
@@ -167,11 +176,20 @@ enum ConflictMasks {
 
 impl ConflictMasks {
     #[inline]
-    fn as_slice(&self) -> &[[RegisterMask; 8]] {
+    fn is_empty(&self) -> bool {
         match self {
-            Self::Empty => &[],
-            Self::Owned(masks) => masks,
-            Self::Shared(cached) => &cached.conflict_masks,
+            Self::Empty => true,
+            Self::Owned(masks) => masks.is_empty(),
+            Self::Shared(cached) => cached.views.is_empty(),
+        }
+    }
+
+    #[inline]
+    fn for_view(&self, index: usize) -> &[RegisterMask; 8] {
+        match self {
+            Self::Empty => panic!("conflict masks unavailable for wide physical model"),
+            Self::Owned(masks) => &masks[index],
+            Self::Shared(cached) => &cached.views[index].masks,
         }
     }
 }
@@ -209,11 +227,17 @@ impl DomainPair {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct DomainConflictRange {
+    start: u32,
+    end: u32,
+    affinity_start: u32,
+    affinity_end: u32,
+}
+
 pub(crate) struct PreparedConflicts {
-    offsets: Vec<u32>, // Start offset in `entries` for each domain (`len == domain_count + 1`).
-    row_ends: Vec<u32>, // Exclusive end offset in `entries` after per-row deduplication (`row_ends[d] <= offsets[d + 1]`).
+    domains: Vec<DomainConflictRange>, // Per-domain CSR ranges into `entries` and `affinity_entries`.
     entries: Vec<PreparedNeighbor>, // Sorted unique neighbors per domain, packed as `(neighbor << 3) | relation_mask`.
-    affinity_offsets: Vec<u32>, // CSR prefix sums for the subset of neighbors that carry copy affinities.
     affinity_entries: Vec<PreparedNeighbor>,
     view_count: usize,
     physical_counts: PhysicalCounts, // Number of conflicting used views per physical view ID (for neighbor-stranding checks).
@@ -226,10 +250,8 @@ pub(crate) struct PreparedConflicts {
 impl Default for PreparedConflicts {
     fn default() -> Self {
         Self {
-            offsets: Vec::new(),
-            row_ends: Vec::new(),
+            domains: Vec::new(),
             entries: Vec::new(),
-            affinity_offsets: Vec::new(),
             affinity_entries: Vec::new(),
             view_count: 0,
             physical_counts: PhysicalCounts::Compact([0; RegisterMask::CAPACITY]),
@@ -241,14 +263,18 @@ impl Default for PreparedConflicts {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct DomainConflictScratch {
+    count: u32,
+    aff_count: u32,
+    row_unsorted: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct PreparedConflictsScratch {
-    counts: Vec<u32>,
-    row_unsorted: Vec<bool>,
+    domains: Vec<DomainConflictScratch>,
     relations: Option<NeighborRelations>,
-    aff_counts: Vec<u32>,
     active_affinity_domains: Vec<usize>,
-    aff_cursors: Vec<u32>,
 }
 
 const MASK_INTERFERES: u8 = 1;
@@ -320,30 +346,40 @@ impl PreparedNeighbor {
     }
 }
 
+#[derive(Clone, Copy)]
+struct NeighborWord {
+    occupied: u64,
+    masks: [u8; 64],
+}
+
+impl Default for NeighborWord {
+    fn default() -> Self {
+        Self {
+            occupied: 0,
+            masks: [0; 64],
+        }
+    }
+}
+
 /// Scratch shared by the large conflict rows of one function. Each bit in
 /// `occupied` identifies a neighbor whose relation mask belongs to this row.
 struct NeighborRelations {
-    masks: Vec<u8>,
-    occupied: Vec<u64>,
+    words: Vec<NeighborWord>,
     touched_words: Vec<usize>,
 }
 
 impl NeighborRelations {
     fn new(domain_count: usize) -> Self {
         Self {
-            masks: vec![0; domain_count],
-            occupied: vec![0; domain_count.div_ceil(64)],
+            words: vec![NeighborWord::default(); domain_count.div_ceil(64)],
             touched_words: Vec::new(),
         }
     }
 
     fn ensure_capacity(&mut self, domain_count: usize) {
-        if self.masks.len() < domain_count {
-            self.masks.resize(domain_count, 0);
-        }
         let words = domain_count.div_ceil(64);
-        if self.occupied.len() < words {
-            self.occupied.resize(words, 0);
+        if self.words.len() < words {
+            self.words.resize(words, NeighborWord::default());
         }
         debug_assert!(self.touched_words.is_empty());
     }
@@ -352,11 +388,13 @@ impl NeighborRelations {
         for edge in row.iter() {
             let neighbor = edge.neighbor() as usize;
             let word = neighbor / 64;
-            if self.occupied[word] == 0 {
+            let bit = neighbor % 64;
+            let slot = &mut self.words[word];
+            if slot.occupied == 0 {
                 self.touched_words.push(word);
             }
-            self.occupied[word] |= 1 << (neighbor % 64);
-            self.masks[neighbor] |= (edge.0 & 7) as u8;
+            slot.occupied |= 1 << bit;
+            slot.masks[bit] |= (edge.0 & 7) as u8;
         }
 
         if self.touched_words.len() > 1 && !self.touched_words.is_sorted() {
@@ -364,10 +402,12 @@ impl NeighborRelations {
         }
         let mut written = 0;
         for word in self.touched_words.drain(..) {
-            let mut bits = std::mem::take(&mut self.occupied[word]);
+            let slot = &mut self.words[word];
+            let mut bits = std::mem::take(&mut slot.occupied);
             while bits != 0 {
-                let neighbor = word * 64 + bits.trailing_zeros() as usize;
-                let relations = std::mem::take(&mut self.masks[neighbor]);
+                let bit = bits.trailing_zeros() as usize;
+                let neighbor = word * 64 + bit;
+                let relations = std::mem::take(&mut slot.masks[bit]);
                 row[written] = PreparedNeighbor(((neighbor as u32) << 3) | u32::from(relations));
                 written += 1;
                 bits &= bits - 1;
@@ -422,15 +462,17 @@ impl PreparedConflicts {
             domain_count < (1 << 29),
             "domain count exceeds 29-bit packed neighbor index"
         );
-        scratch.counts.clear();
-        scratch.counts.resize(domain_count, 0);
+        scratch.domains.clear();
+        scratch
+            .domains
+            .resize(domain_count, DomainConflictScratch::default());
         for interference in &ranges.interference {
             if let (Some(left), Some(right)) =
                 (lookup(interference.lower), lookup(interference.higher))
                 && left != right
             {
-                scratch.counts[left] += 1;
-                scratch.counts[right] += 1;
+                scratch.domains[left].count += 1;
+                scratch.domains[right].count += 1;
             }
         }
         for early_clobber in &ranges.early_clobbers {
@@ -441,33 +483,32 @@ impl PreparedConflicts {
                 if let Some(used_domain) = lookup(used.virtual_register)
                     && definition != used_domain
                 {
-                    scratch.counts[definition] += 1;
-                    scratch.counts[used_domain] += 1;
+                    scratch.domains[definition].count += 1;
+                    scratch.domains[used_domain].count += 1;
                 }
             }
         }
-        self.offsets.clear();
-        self.offsets.resize(domain_count + 1, 0);
-        for domain_index in 0..domain_count {
-            self.offsets[domain_index + 1] =
-                self.offsets[domain_index] + scratch.counts[domain_index];
+        self.domains.clear();
+        self.domains.reserve(domain_count);
+        let mut total_entries = 0u32;
+        for slot in &scratch.domains {
+            let start = total_entries;
+            total_entries += slot.count;
+            self.domains.push(DomainConflictRange {
+                start,
+                end: start,
+                affinity_start: 0,
+                affinity_end: 0,
+            });
         }
-        self.row_ends.clear();
-        self.row_ends.extend_from_slice(&self.offsets);
         self.entries.clear();
-        self.entries.resize(
-            self.offsets[domain_count] as usize,
-            PreparedNeighbor::default(),
-        );
+        self.entries
+            .resize(total_entries as usize, PreparedNeighbor::default());
         let mut neighbors_strictly_sorted = ranges.early_clobbers.is_empty()
             && domains.iter().all(|domain| domain.extra_members.is_empty())
             && domains
                 .windows(2)
                 .all(|pair| pair[0].leader() < pair[1].leader());
-        scratch.row_unsorted.clear();
-        if !neighbors_strictly_sorted {
-            scratch.row_unsorted.resize(domain_count, false);
-        }
         let mut any_row_unsorted = false;
         let mut prev_pair = (VirtualRegisterId(0), VirtualRegisterId(0));
         let mut first_pair = true;
@@ -476,11 +517,10 @@ impl PreparedConflicts {
                 if interference.lower >= interference.higher
                     || (!first_pair && (interference.lower, interference.higher) <= prev_pair)
                 {
-                    neighbors_strictly_sorted = false;
                     // Earlier rows were written while `neighbors_strictly_sorted` held,
                     // so every prior row is already strictly ascending; only subsequent
                     // out-of-order writes need per-row tracking.
-                    scratch.row_unsorted.resize(domain_count, false);
+                    neighbors_strictly_sorted = false;
                 }
                 prev_pair = (interference.lower, interference.higher);
                 first_pair = false;
@@ -498,26 +538,28 @@ impl PreparedConflicts {
                 left_defines: false,
                 right_defines: false,
             };
-            let l_pos = self.row_ends[left] as usize;
+            let left_range = &mut self.domains[left];
+            let l_pos = left_range.end as usize;
             if !neighbors_strictly_sorted
-                && l_pos > self.offsets[left] as usize
+                && l_pos > left_range.start as usize
                 && self.entries[l_pos - 1].neighbor() >= right as u32
             {
-                scratch.row_unsorted[left] = true;
+                scratch.domains[left].row_unsorted = true;
                 any_row_unsorted = true;
             }
             self.entries[l_pos] = PreparedNeighbor::new(right as u32, pair);
-            self.row_ends[left] = (l_pos + 1) as u32;
-            let r_pos = self.row_ends[right] as usize;
+            left_range.end = (l_pos + 1) as u32;
+            let right_range = &mut self.domains[right];
+            let r_pos = right_range.end as usize;
             if !neighbors_strictly_sorted
-                && r_pos > self.offsets[right] as usize
+                && r_pos > right_range.start as usize
                 && self.entries[r_pos - 1].neighbor() >= left as u32
             {
-                scratch.row_unsorted[right] = true;
+                scratch.domains[right].row_unsorted = true;
                 any_row_unsorted = true;
             }
             self.entries[r_pos] = PreparedNeighbor::new(left as u32, pair);
-            self.row_ends[right] = (r_pos + 1) as u32;
+            right_range.end = (r_pos + 1) as u32;
         }
         for early_clobber in &ranges.early_clobbers {
             let Some(definition) = lookup(early_clobber.def_virtual_register) else {
@@ -530,11 +572,12 @@ impl PreparedConflicts {
                 if definition == used_domain {
                     continue;
                 }
-                let d_pos = self.row_ends[definition] as usize;
-                if d_pos > self.offsets[definition] as usize
+                let def_range = &mut self.domains[definition];
+                let d_pos = def_range.end as usize;
+                if d_pos > def_range.start as usize
                     && self.entries[d_pos - 1].neighbor() >= used_domain as u32
                 {
-                    scratch.row_unsorted[definition] = true;
+                    scratch.domains[definition].row_unsorted = true;
                     any_row_unsorted = true;
                 }
                 self.entries[d_pos] = PreparedNeighbor::new(
@@ -545,12 +588,13 @@ impl PreparedConflicts {
                         right_defines: false,
                     },
                 );
-                self.row_ends[definition] = (d_pos + 1) as u32;
-                let u_pos = self.row_ends[used_domain] as usize;
-                if u_pos > self.offsets[used_domain] as usize
+                def_range.end = (d_pos + 1) as u32;
+                let used_range = &mut self.domains[used_domain];
+                let u_pos = used_range.end as usize;
+                if u_pos > used_range.start as usize
                     && self.entries[u_pos - 1].neighbor() >= definition as u32
                 {
-                    scratch.row_unsorted[used_domain] = true;
+                    scratch.domains[used_domain].row_unsorted = true;
                     any_row_unsorted = true;
                 }
                 self.entries[u_pos] = PreparedNeighbor::new(
@@ -561,16 +605,16 @@ impl PreparedConflicts {
                         right_defines: true,
                     },
                 );
-                self.row_ends[used_domain] = (u_pos + 1) as u32;
+                used_range.end = (u_pos + 1) as u32;
             }
         }
         if any_row_unsorted {
-            for domain in 0..domain_count {
-                if !scratch.row_unsorted[domain] {
+            for (domain_slot, domain_range) in scratch.domains.iter().zip(&mut self.domains) {
+                if !domain_slot.row_unsorted {
                     continue;
                 }
-                let start = self.offsets[domain] as usize;
-                let end = self.row_ends[domain] as usize;
+                let start = domain_range.start as usize;
+                let end = domain_range.end as usize;
                 let len = end - start;
                 if len <= 1 {
                     continue;
@@ -598,7 +642,7 @@ impl PreparedConflicts {
                     relations.ensure_capacity(domain_count);
                     relations.merge_sorted(row)
                 };
-                self.row_ends[domain] = (start + new_len) as u32;
+                domain_range.end = (start + new_len) as u32;
             }
         }
         let model = physical.model();
@@ -648,7 +692,7 @@ impl PreparedConflicts {
             let mut uniform = true;
             for view_index in used_views_mask.iter_ones().map(usize::from) {
                 let conflict_count =
-                    (cached.any_conflict_mask[view_index] & used_views_mask).count_ones() as u16;
+                    (cached.views[view_index].any_conflict & used_views_mask).count_ones() as u16;
                 counts[view_index] = conflict_count;
                 let c_usize = conflict_count as usize;
                 max_any = max_any.max(c_usize);
@@ -929,55 +973,45 @@ impl PreparedConflicts {
                 conflict_masks,
             )
         };
-        self.affinity_offsets.clear();
         self.affinity_entries.clear();
         if !affinities.is_empty() {
             // The conflict graph is symmetric (`REV_MASK` commutes with OR), so
             // scanning only the rows of domains that actually carry affinities
             // finds every `(u, v)` where `v` has affinities in ascending `v`
             // order without scanning unrelated conflict rows.
-            scratch.aff_counts.clear();
-            scratch.aff_counts.resize(domain_count, 0);
             scratch.active_affinity_domains.clear();
             for domain_index in 0..domain_count {
                 if affinities.get_domain_affinities(domain_index).is_empty() {
                     continue;
                 }
                 scratch.active_affinity_domains.push(domain_index);
-                let start = self.offsets[domain_index] as usize;
-                let end = self.row_ends[domain_index] as usize;
-                for entry in &self.entries[start..end] {
-                    scratch.aff_counts[entry.neighbor() as usize] += 1;
+                let range = self.domains[domain_index];
+                for entry in &self.entries[range.start as usize..range.end as usize] {
+                    scratch.domains[entry.neighbor() as usize].aff_count += 1;
                 }
             }
-            self.affinity_offsets.resize(domain_count + 1, 0);
-            for domain_index in 0..domain_count {
-                self.affinity_offsets[domain_index + 1] =
-                    self.affinity_offsets[domain_index] + scratch.aff_counts[domain_index];
+            let mut total_aff = 0u32;
+            for (domain_range, slot) in self.domains.iter_mut().zip(&scratch.domains) {
+                domain_range.affinity_start = total_aff;
+                domain_range.affinity_end = total_aff;
+                total_aff += slot.aff_count;
             }
-            let total_aff = self.affinity_offsets[domain_count] as usize;
             if total_aff > 0 {
-                scratch.aff_cursors.clear();
-                scratch
-                    .aff_cursors
-                    .extend_from_slice(&self.affinity_offsets);
                 self.affinity_entries
-                    .resize(total_aff, PreparedNeighbor::default());
+                    .resize(total_aff as usize, PreparedNeighbor::default());
                 for &domain_index in &scratch.active_affinity_domains {
-                    let start = self.offsets[domain_index] as usize;
-                    let end = self.row_ends[domain_index] as usize;
+                    let range = self.domains[domain_index];
                     let domain_shifted = (domain_index as u32) << 3;
-                    for entry in &self.entries[start..end] {
+                    for entry in &self.entries[range.start as usize..range.end as usize] {
                         let neighbor_index = entry.neighbor() as usize;
-                        let entry_position = scratch.aff_cursors[neighbor_index] as usize;
+                        let neighbor_range = &mut self.domains[neighbor_index];
+                        let entry_position = neighbor_range.affinity_end as usize;
                         self.affinity_entries[entry_position] = PreparedNeighbor(
                             domain_shifted | u32::from(entry.rev_relations_mask()),
                         );
-                        scratch.aff_cursors[neighbor_index] = (entry_position + 1) as u32;
+                        neighbor_range.affinity_end = (entry_position + 1) as u32;
                     }
                 }
-            } else {
-                self.affinity_offsets.clear();
             }
         }
         self.view_count = view_count;
@@ -991,7 +1025,7 @@ impl PreparedConflicts {
 
     #[inline]
     pub(crate) fn uses_bitmasks(&self) -> bool {
-        !self.conflict_masks.as_slice().is_empty()
+        !self.conflict_masks.is_empty()
     }
 
     #[inline]
@@ -1006,8 +1040,9 @@ impl PreparedConflicts {
 
     #[inline]
     pub(crate) fn has_affinity_neighbor(&self, domain: usize) -> bool {
-        self.affinity_offsets.get(domain + 1).copied().unwrap_or(0)
-            > self.affinity_offsets.get(domain).copied().unwrap_or(0)
+        self.domains
+            .get(domain)
+            .is_some_and(|range| range.affinity_end > range.affinity_start)
     }
 
     #[inline]
@@ -1015,8 +1050,9 @@ impl PreparedConflicts {
         &self,
         domain: usize,
     ) -> impl Iterator<Item = (usize, DomainPair)> + '_ {
-        let start = self.affinity_offsets.get(domain).copied().unwrap_or(0) as usize;
-        let end = self.affinity_offsets.get(domain + 1).copied().unwrap_or(0) as usize;
+        let (start, end) = self.domains.get(domain).map_or((0, 0), |range| {
+            (range.affinity_start as usize, range.affinity_end as usize)
+        });
         self.affinity_entries[start..end]
             .iter()
             .map(|&entry| (entry.neighbor() as usize, entry.pair()))
@@ -1024,7 +1060,8 @@ impl PreparedConflicts {
 
     #[inline]
     pub(crate) fn degree(&self, domain: usize) -> usize {
-        (self.row_ends[domain] - self.offsets[domain]) as usize
+        let range = self.domains[domain];
+        (range.end - range.start) as usize
     }
 
     #[inline]
@@ -1033,19 +1070,18 @@ impl PreparedConflicts {
         pair: DomainPair,
         other_view: RegisterViewId,
     ) -> RegisterMask {
-        self.conflict_masks.as_slice()[usize::from(other_view.0)][pair.to_mask() as usize]
+        self.conflict_masks.for_view(usize::from(other_view.0))[pair.to_mask() as usize]
     }
 
     #[inline]
     pub(crate) fn conflict_masks_for_view(&self, other_view: RegisterViewId) -> &[RegisterMask; 8] {
-        &self.conflict_masks.as_slice()[usize::from(other_view.0)]
+        self.conflict_masks.for_view(usize::from(other_view.0))
     }
 
     #[inline]
     fn row(&self, domain: usize) -> &[PreparedNeighbor] {
-        let start = self.offsets[domain] as usize;
-        let end = self.row_ends[domain] as usize;
-        &self.entries[start..end]
+        let range = self.domains[domain];
+        &self.entries[range.start as usize..range.end as usize]
     }
 
     pub(crate) fn get_constrained_neighbors(
@@ -1136,7 +1172,7 @@ mod tests {
             let index = usize::from(left.id.0);
             assert!(cached.class_masks[usize::from(left.class.0)].contains(index));
             for right in &model.views {
-                let conflicts = &cached.conflict_masks[usize::from(right.id.0)];
+                let conflicts = &cached.views[usize::from(right.id.0)].masks;
                 assert_eq!(conflicts[1].contains(index), left.footprints_overlap(right));
                 assert_eq!(
                     conflicts[2].contains(index),
@@ -1148,7 +1184,9 @@ mod tests {
                 );
                 assert_eq!(
                     conflicts[7].contains(index),
-                    cached.any_conflict_mask[index].contains(usize::from(right.id.0))
+                    cached.views[index]
+                        .any_conflict
+                        .contains(usize::from(right.id.0))
                 );
             }
         }

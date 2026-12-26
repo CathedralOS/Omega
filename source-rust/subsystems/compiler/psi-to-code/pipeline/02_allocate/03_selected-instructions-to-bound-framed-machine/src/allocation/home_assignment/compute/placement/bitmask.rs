@@ -4,8 +4,9 @@ use super::super::domain::AllocationDomain;
 use super::super::preservation_preference::ViewChoice;
 use super::recolor;
 use super::{
-    BitmaskPlacementState, PackedSelectionTree, PlacementContext, PlacementReadState,
-    PlacementScratch, PreparedPlacementTables, RegAllocPlan, ViableViewPool, assemble_homes,
+    BitmaskPlacementState, DomainPlacementMetrics, PackedSelectionTree, PlacementContext,
+    PlacementReadState, PlacementScratch, PreparedPlacementTables, RegAllocPlan, ViableViewPool,
+    assemble_homes,
 };
 use crate::allocation::{FunctionRegisterHomes, RegisterHomeError};
 use crate::register_mask::RegisterMask;
@@ -46,13 +47,13 @@ impl SelectionOrder for SelectionKey {
 pub(super) fn selection_key(
     domain_index: usize,
     viable: &ViableViewPool,
-    degrees: &[usize],
+    metrics: &[DomainPlacementMetrics],
     domains: &[AllocationDomain<'_>],
 ) -> SelectionKey {
     let domain = &domains[domain_index];
     SelectionKey {
         viable: viable.len(domain_index),
-        degree: Reverse(degrees[domain_index]),
+        degree: Reverse(metrics[domain_index].degree as usize),
         first_point: domain.first_point,
         leader: domain.leader(),
         domain_index,
@@ -221,10 +222,28 @@ pub(super) fn compute_function_bitmask_with_scratch(
     scratch
         .viable_masks
         .extend(domains.iter().map(|domain| domain.candidates_mask));
-    scratch.degrees.clear();
+    scratch.domain_metrics.clear();
     scratch
-        .degrees
-        .extend((0..domains.len()).map(|domain_index| scratch.conflicts.degree(domain_index)));
+        .domain_metrics
+        .extend(
+            domains
+                .iter()
+                .enumerate()
+                .map(|(domain_index, domain)| DomainPlacementMetrics {
+                    degree: scratch.conflicts.degree(domain_index) as u32,
+                    viable_count: domain.candidates_mask.count_ones(),
+                }),
+        );
+    scratch.active.clear();
+    scratch.active.resize(domains.len(), true);
+    scratch.homes.clear();
+    scratch.homes.resize(context.max_reg_id + 1, None);
+    scratch.assigned_partner_mask.clear();
+    if !scratch.affinities.is_empty() {
+        scratch
+            .assigned_partner_mask
+            .resize(domains.len(), RegisterMask::EMPTY);
+    }
     let prepared = PreparedPlacementTables {
         affinities: &scratch.affinities,
         two_address: &scratch.two_address,
@@ -233,11 +252,10 @@ pub(super) fn compute_function_bitmask_with_scratch(
     };
     let mut state = BitmaskPlacementState {
         viable_masks: &mut scratch.viable_masks,
-        degrees: &mut scratch.degrees,
+        metrics: &mut scratch.domain_metrics,
         active: &mut scratch.active,
         homes: &mut scratch.homes,
         assigned_partner_mask: &mut scratch.assigned_partner_mask,
-        viable_counts: &mut scratch.viable_counts,
     };
     if domains.len() <= u16::MAX as usize
         && domains
@@ -247,9 +265,9 @@ pub(super) fn compute_function_bitmask_with_scratch(
             .iter()
             .all(|domain| domain.first_point.0 < (1 << 23))
         && state
-            .degrees
+            .metrics
             .iter()
-            .all(|&degree| degree <= u16::MAX as usize)
+            .all(|metrics| metrics.degree <= u32::from(u16::MAX))
     {
         let mut inline = [0u64; 32];
         let keys = scratch
@@ -300,29 +318,16 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let domains = context.domains;
     let mut unplaced = recolor::Unplaced::new(pressure);
-    state.active.clear();
-    state.active.resize(domains.len(), true);
-    state.homes.clear();
-    state.homes.resize(context.max_reg_id + 1, None);
-    state.assigned_partner_mask.clear();
-    if !prepared.affinities.is_empty() {
-        state
-            .assigned_partner_mask
-            .resize(domains.len(), RegisterMask::EMPTY);
-    }
-    state.viable_counts.clear();
-    state
-        .viable_counts
-        .extend(state.viable_masks.iter().map(|mask| mask.count_ones()));
     let mut colorable_remaining = state
-        .viable_counts
+        .metrics
         .iter()
-        .filter(|&&count| count > 0)
+        .filter(|metrics| metrics.viable_count > 0)
         .count();
     unassigned.reset_from_fn(domains.len(), |domain_index| {
+        let metrics = state.metrics[domain_index];
         K::pack(
-            state.viable_counts[domain_index],
-            state.degrees[domain_index],
+            metrics.viable_count,
+            metrics.degree as usize,
             static_keys[domain_index],
         )
     });
@@ -352,14 +357,14 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
             if colorable_remaining > 0 {
                 for remaining in prepared.conflicts.get_constrained_neighbors(domain_index) {
                     if state.active[remaining] {
-                        let new_degree = state.degrees[remaining] - 1;
-                        state.degrees[remaining] = new_degree;
-                        if state.viable_counts[remaining] > 0 {
+                        let metrics = &mut state.metrics[remaining];
+                        metrics.degree -= 1;
+                        if metrics.viable_count > 0 {
                             unassigned.set_key_increased(
                                 remaining,
                                 K::pack(
-                                    state.viable_counts[remaining],
-                                    new_degree,
+                                    metrics.viable_count,
+                                    metrics.degree as usize,
                                     static_keys[remaining],
                                 ),
                             );
@@ -391,8 +396,9 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
             if !state.active[remaining] {
                 continue;
             }
-            let new_degree = state.degrees[remaining] - 1;
-            state.degrees[remaining] = new_degree;
+            let metrics = &mut state.metrics[remaining];
+            metrics.degree -= 1;
+            let new_degree = metrics.degree as usize;
             let old_mask = state.viable_masks[remaining];
             let conflict_mask = view_conflict_masks[rev_mask as usize];
             if old_mask.intersects(conflict_mask) {
@@ -402,19 +408,15 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
                 if viable_count == 0 {
                     colorable_remaining -= 1;
                 }
-                state.viable_counts[remaining] = viable_count;
+                metrics.viable_count = viable_count;
                 unassigned.set_key(
                     remaining,
                     K::pack(viable_count, new_degree, static_keys[remaining]),
                 );
-            } else if state.viable_counts[remaining] > 0 {
+            } else if metrics.viable_count > 0 {
                 unassigned.set_key_increased(
                     remaining,
-                    K::pack(
-                        state.viable_counts[remaining],
-                        new_degree,
-                        static_keys[remaining],
-                    ),
+                    K::pack(metrics.viable_count, new_degree, static_keys[remaining]),
                 );
             }
         }
