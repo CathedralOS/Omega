@@ -1255,7 +1255,7 @@ fn expression_homes<'b>(
             }
         }
         ExpressionKind::RegisterAccess { inputs, .. } => {
-            for input in inputs {
+            for input in inputs.iter() {
                 expression_homes(input, slots, homes);
             }
         }
@@ -1329,7 +1329,7 @@ fn expression_homes<'b>(
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {
-            for element in elements {
+            for element in elements.iter() {
                 expression_homes(element, slots, homes);
             }
         }
@@ -1357,14 +1357,14 @@ fn expression_homes<'b>(
             expression_homes(value, slots, homes);
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
-            for (_, operand) in fields {
+            for (_, operand) in fields.iter() {
                 expression_homes(operand, slots, homes);
             }
         }
         ExpressionKind::Block {
             statements, value, ..
         } => {
-            for statement in statements {
+            for statement in statements.iter() {
                 statement_homes(statement, slots, homes);
             }
             if let Some(value) = value {
@@ -1377,10 +1377,10 @@ fn expression_homes<'b>(
             default,
             ..
         } => {
-            for subject in subjects {
+            for subject in subjects.iter() {
                 expression_homes(&subject.value, slots, homes);
             }
-            for (selector, arm) in arms {
+            for (selector, arm) in arms.iter() {
                 if let Some(condition) = selector.test() {
                     expression_homes(condition, slots, homes);
                 }
@@ -1406,7 +1406,7 @@ fn expression_homes<'b>(
             if let crate::body::CallTarget::Selected { callable, .. } = callee {
                 expression_homes(callable, slots, homes);
             }
-            for argument in arguments {
+            for argument in arguments.iter() {
                 expression_homes(argument, slots, homes);
             }
         }

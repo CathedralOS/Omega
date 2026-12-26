@@ -1268,7 +1268,7 @@ impl Lowering<'_> {
                     expr = Expression {
                         call_context: None,
                         kind: ExpressionKind::Field {
-                            base: Box::new(expr),
+                            base: std::sync::Arc::new(expr),
                             field: field_index,
                         },
                         result: Some(current_type),
@@ -1297,7 +1297,7 @@ impl Lowering<'_> {
                     };
                     expr = Expression {
                         call_context: None,
-                        kind: ExpressionKind::Referent(Box::new(expr)),
+                        kind: ExpressionKind::Referent(std::sync::Arc::new(expr)),
                         result: Some(current_type),
                         source,
                     };

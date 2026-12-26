@@ -308,7 +308,7 @@ impl<'a> Lowering<'a> {
                 }))
             }
             ExpressionKind::Block { statements, value } => {
-                for statement in statements {
+                for statement in statements.iter() {
                     continuing!(self.statement(statement));
                 }
                 let value = value
@@ -458,7 +458,7 @@ impl<'a> Lowering<'a> {
                     None,
                     OperationKind::EstablishByteSequenceLiteral {
                         destination: root,
-                        bytes: bytes.clone(),
+                        bytes: bytes.to_vec(),
                         qualifications: self.qualifications.structural(
                             self.id,
                             record,
@@ -782,8 +782,8 @@ impl<'a> Lowering<'a> {
                         extent: contract.extent.clone(),
                         scalar_actuals: vec![start, end],
                         result_place: None,
-                        requires: contract.requires.clone(),
-                        ensures: contract.ensures.clone(),
+                        requires: contract.requires.to_vec(),
+                        ensures: contract.ensures.to_vec(),
                         requirement_obligations: Vec::with_capacity(contract.requires.len()),
                     },
                 );

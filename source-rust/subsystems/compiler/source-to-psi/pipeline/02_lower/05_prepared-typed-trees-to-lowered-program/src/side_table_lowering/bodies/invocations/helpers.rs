@@ -83,7 +83,7 @@ pub(super) fn lower_user_measure_ranking(
                 source: subject.source,
                 result: Some(result),
                 kind: ExpressionKind::Field {
-                    base: Box::new(subject.clone()),
+                    base: std::sync::Arc::new(subject.clone()),
                     field,
                 },
             });
@@ -152,12 +152,12 @@ pub(super) fn lower_user_measure_ranking(
         source,
         kind: ExpressionKind::Call {
             callee: CallTarget::Machine(callee_id),
-            arguments: vec![subject_expr],
-            proof_arguments: Vec::new(),
+            arguments: std::sync::Arc::from([subject_expr]),
+            proof_arguments: std::sync::Arc::from([]),
             required_contract: None,
             static_reach_binding: None,
-            static_reach_arguments: Vec::new(),
-            forwarded_binders: Vec::new(),
+            static_reach_arguments: std::sync::Arc::from([]),
+            forwarded_binders: std::sync::Arc::from([]),
             designated: None,
         },
         result: callee_result,
@@ -176,8 +176,8 @@ pub(super) fn ranking_distance(lower: Expression, upper: Expression) -> Expressi
         kind: ExpressionKind::Strict {
             operation: Strict::Subtract,
             policy: Some(Policy::Saturating),
-            left: Box::new(upper),
-            right: Box::new(lower),
+            left: std::sync::Arc::new(upper),
+            right: std::sync::Arc::new(lower),
         },
         result,
     }
@@ -194,8 +194,8 @@ pub(super) fn conjoin_optional_expr(
             call_context: None,
             kind: ExpressionKind::ShortCircuit {
                 conjunction: true,
-                left: Box::new(lhs),
-                right: Box::new(rhs),
+                left: std::sync::Arc::new(lhs),
+                right: std::sync::Arc::new(rhs),
             },
             result: Some(ValueType::plain(ScalarType::Boolean)),
             source: origin,
@@ -217,8 +217,8 @@ pub(super) fn wrap_target_with_bindings(
             Target::Value(Expression {
                 call_context: None,
                 kind: ExpressionKind::Block {
-                    statements: bindings,
-                    value: Some(Box::new(value_expr)),
+                    statements: std::sync::Arc::from(bindings),
+                    value: Some(std::sync::Arc::new(value_expr)),
                 },
                 result,
                 source: origin,
@@ -227,7 +227,7 @@ pub(super) fn wrap_target_with_bindings(
         Target::Unit => Target::Value(Expression {
             call_context: None,
             kind: ExpressionKind::Block {
-                statements: bindings,
+                statements: std::sync::Arc::from(bindings),
                 value: None,
             },
             result: None,
@@ -309,15 +309,15 @@ pub(super) fn default_index_contract(primitive: CollectionPrimitive) -> Collecti
     let u64_scalar = ScalarType::Integer(u64_ty);
     CollectionContract {
         primitive,
-        requires: vec![Proposition::LessThan(
+        requires: std::sync::Arc::from([Proposition::LessThan(
             ScalarTerm::value(ValueId::new(1).expect("val1"), u64_scalar),
             ScalarTerm::ViewExtent {
                 root: PlaceId::new(1).expect("place1"),
                 path: Vec::new(),
                 scalar_type: u64_ty,
             },
-        )],
-        ensures: Vec::new(),
+        )]),
+        ensures: std::sync::Arc::from([]),
         extent: None,
     }
 }
@@ -327,7 +327,7 @@ pub(super) fn default_range_contract() -> CollectionContract {
     let u64_scalar = ScalarType::Integer(u64_ty);
     CollectionContract {
         primitive: CollectionPrimitive::Range,
-        requires: vec![Proposition::Conjunction(vec![
+        requires: std::sync::Arc::from([Proposition::Conjunction(vec![
             Proposition::LessOrEqual(
                 ScalarTerm::value(ValueId::new(1).expect("val1"), u64_scalar),
                 ScalarTerm::value(ValueId::new(2).expect("val2"), u64_scalar),
@@ -340,8 +340,8 @@ pub(super) fn default_range_contract() -> CollectionContract {
                     scalar_type: u64_ty,
                 },
             ),
-        ])],
-        ensures: Vec::new(),
+        ])]),
+        ensures: std::sync::Arc::from([]),
         extent: None,
     }
 }
@@ -788,7 +788,7 @@ pub(super) fn record_expression_binding_spans(
     match &expression.kind {
         ExpressionKind::TheoremApplication { arguments, .. }
         | ExpressionKind::Applied { arguments, .. } => {
-            for argument in arguments {
+            for argument in arguments.iter() {
                 record_expression_binding_spans(argument, binder, out);
             }
         }
@@ -798,7 +798,7 @@ pub(super) fn record_expression_binding_spans(
             }
         }
         ExpressionKind::RegisterAccess { inputs, .. } => {
-            for input in inputs {
+            for input in inputs.iter() {
                 record_expression_binding_spans(input, binder, out);
             }
         }
@@ -828,7 +828,7 @@ pub(super) fn record_expression_binding_spans(
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {
-            for element in elements {
+            for element in elements.iter() {
                 record_expression_binding_spans(element, binder, out);
             }
         }
@@ -856,7 +856,7 @@ pub(super) fn record_expression_binding_spans(
             record_expression_binding_spans(value, binder, out);
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
-            for (_, field) in fields {
+            for (_, field) in fields.iter() {
                 record_expression_binding_spans(field, binder, out);
             }
         }
@@ -897,10 +897,10 @@ pub(super) fn record_expression_binding_spans(
             default,
             ..
         } => {
-            for subject in subjects {
+            for subject in subjects.iter() {
                 record_expression_binding_spans(&subject.value, binder, out);
             }
-            for (_, arm) in arms {
+            for (_, arm) in arms.iter() {
                 record_expression_binding_spans(arm, binder, out);
             }
             if let Some(default) = default {
@@ -947,7 +947,7 @@ pub(super) fn record_expression_binding_spans(
             if let Some(operand) = callee.operand() {
                 record_expression_binding_spans(operand, binder, out);
             }
-            for argument in arguments {
+            for argument in arguments.iter() {
                 record_expression_binding_spans(argument, binder, out);
             }
         }

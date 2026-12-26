@@ -1485,8 +1485,8 @@ impl<'a> Lowering<'a> {
                 extent: contract.extent,
                 scalar_actuals,
                 result_place,
-                requires: contract.requires,
-                ensures: contract.ensures,
+                requires: contract.requires.to_vec(),
+                ensures: contract.ensures.to_vec(),
                 requirement_obligations: Vec::with_capacity(clause_count),
             },
         );

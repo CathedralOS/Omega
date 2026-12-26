@@ -1281,7 +1281,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             }
         }
         ExpressionKind::RegisterAccess { inputs, .. } => {
-            for input in inputs {
+            for input in inputs.iter() {
                 expression(input, false, sites);
             }
         }
@@ -1379,7 +1379,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {
-            for element in elements {
+            for element in elements.iter() {
                 expression(element, false, sites);
             }
         }
@@ -1407,7 +1407,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             expression(value, false, sites);
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
-            for (_, operand) in fields {
+            for (_, operand) in fields.iter() {
                 expression(operand, false, sites);
             }
         }
@@ -1427,10 +1427,10 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             default,
             ..
         } => {
-            for subject in subjects {
+            for subject in subjects.iter() {
                 expression(&subject.value, false, sites);
             }
-            for (selector, arm) in arms {
+            for (selector, arm) in arms.iter() {
                 if let Some(pattern) = selector.test() {
                     expression(pattern, false, sites);
                 }

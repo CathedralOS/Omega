@@ -423,7 +423,7 @@ impl Lowering<'_> {
         &mut self,
         theorem: terminal_psi::TheoremSource,
         arguments: &[Expression],
-        fields: &[Vec<semantic_vocabulary::CanonicalStructuralPathSegment>],
+        fields: &[std::sync::Arc<[semantic_vocabulary::CanonicalStructuralPathSegment]>],
         sums: &[Expression],
         instantiation: &[terminal_psi::TheoremSource],
         source: SourceOrigin,
@@ -690,7 +690,7 @@ impl Lowering<'_> {
             } => {
                 use language_core::inline_assembly::AsmRegisterOperation;
                 let mut lowered = Vec::with_capacity(inputs.len());
-                for input in inputs {
+                for input in inputs.iter() {
                     lowered.push(continuing!(self.scalar(input)));
                 }
                 let event = match (*operation, lowered.as_slice()) {
@@ -1076,7 +1076,7 @@ impl Lowering<'_> {
             } => {
                 use language_core::ReferenceAccess;
                 use language_core::sealed_intrinsics::CpuHintPrimitive::*;
-                match (primitive, operands.as_slice()) {
+                match (primitive, operands.as_ref()) {
                     (StoreStreamU8x16 | StoreStreamF32x8, [destination, value]) => {
                         let (
                             ExpressionKind::Borrow {
@@ -1163,7 +1163,7 @@ impl Lowering<'_> {
             // Arm blocks restore their bound slots on exit, and the join's
             // ownership plan cleans up block-local storage on the outgoing edge.
             ExpressionKind::Block { statements, value } => {
-                for statement in statements {
+                for statement in statements.iter() {
                     continuing!(self.statement(statement));
                 }
                 if let Some(value) = value {

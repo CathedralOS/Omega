@@ -628,7 +628,7 @@ impl BodyLowerer<'_, '_> {
                         source: borrowed.source,
                         call_context: None,
                         result: Some(ValueType::record(schema)),
-                        kind: ExpressionKind::Referent(Box::new(borrowed)),
+                        kind: ExpressionKind::Referent(std::sync::Arc::new(borrowed)),
                     }
                 }
             };
@@ -643,7 +643,7 @@ impl BodyLowerer<'_, '_> {
                 result: Some(ValueType::record(reference)),
                 kind: ExpressionKind::EstablishAccessReference {
                     access: language_core::ReferenceAccess::Mutable,
-                    place: Box::new(place),
+                    place: std::sync::Arc::new(place),
                 },
             }));
         }
@@ -810,7 +810,7 @@ impl BodyLowerer<'_, '_> {
                 result: place.result,
                 kind: ExpressionKind::Borrow {
                     access: borrow.access,
-                    place: Box::new(place),
+                    place: std::sync::Arc::new(place),
                     home: None,
                     window: None,
                 },
@@ -830,10 +830,10 @@ impl BodyLowerer<'_, '_> {
                     },
                     required_contract: None,
                     static_reach_binding: None,
-                    static_reach_arguments: Vec::new(),
-                    forwarded_binders: Vec::new(),
-                    proof_arguments: Vec::new(),
-                    arguments,
+                    static_reach_arguments: std::sync::Arc::from([]),
+                    forwarded_binders: std::sync::Arc::from([]),
+                    proof_arguments: std::sync::Arc::from([]),
+                    arguments: std::sync::Arc::from(arguments),
                     designated: None,
                 },
             }));
@@ -885,7 +885,7 @@ impl BodyLowerer<'_, '_> {
             result: target.result,
             kind: ExpressionKind::Borrow {
                 access: language_core::ReferenceAccess::Mutable,
-                place: Box::new(target),
+                place: std::sync::Arc::new(target),
                 home: None,
                 window: None,
             },
@@ -902,10 +902,10 @@ impl BodyLowerer<'_, '_> {
                     },
                     required_contract: None,
                     static_reach_binding: None,
-                    static_reach_arguments: Vec::new(),
-                    forwarded_binders: Vec::new(),
-                    proof_arguments: Vec::new(),
-                    arguments: vec![borrow_arg, value],
+                    static_reach_arguments: std::sync::Arc::from([]),
+                    forwarded_binders: std::sync::Arc::from([]),
+                    proof_arguments: std::sync::Arc::from([]),
+                    arguments: std::sync::Arc::from([borrow_arg, value]),
                     designated: None,
                 },
             },
@@ -999,7 +999,7 @@ impl BodyLowerer<'_, '_> {
             result: place.result,
             kind: ExpressionKind::Borrow {
                 access: language_core::ReferenceAccess::Shared,
-                place: Box::new(place),
+                place: std::sync::Arc::new(place),
                 home: None,
                 window: None,
             },
@@ -1015,10 +1015,10 @@ impl BodyLowerer<'_, '_> {
                 },
                 required_contract: None,
                 static_reach_binding: None,
-                static_reach_arguments: Vec::new(),
-                forwarded_binders: Vec::new(),
-                proof_arguments: Vec::new(),
-                arguments: vec![borrow_arg],
+                static_reach_arguments: std::sync::Arc::from([]),
+                forwarded_binders: std::sync::Arc::from([]),
+                proof_arguments: std::sync::Arc::from([]),
+                arguments: std::sync::Arc::from([borrow_arg]),
                 designated: None,
             },
         };

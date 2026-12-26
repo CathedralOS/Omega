@@ -442,8 +442,12 @@ impl FrameTypeMap {
 
     fn rebind_case_selector(&self, selector: &mut CaseSelector) {
         if let Some(condition) = &mut selector.condition {
-            self.rebind_expression(condition);
+            self.rebind_arc_expression(condition);
         }
+    }
+
+    fn rebind_arc_expression(&self, expression: &mut std::sync::Arc<Expression>) {
+        self.rebind_expression(std::sync::Arc::make_mut(expression));
     }
 
     fn rebind_target(&self, target: &mut Target) {
@@ -456,23 +460,28 @@ impl FrameTypeMap {
     }
 
     fn rebind_expression(&self, expression: &mut Expression) {
+        use crate::body::expressions::mutate_arc_slice;
         if let Some(result) = &mut expression.result {
             *result = self.value_type(*result);
         }
         match &mut expression.kind {
             ExpressionKind::Atomic(operation) => match operation {
                 AtomicOperation::Access(access) => {
-                    self.rebind_expression(&mut access.place);
-                    for operand in &mut access.operands {
-                        self.rebind_expression(operand);
-                    }
+                    self.rebind_arc_expression(&mut access.place);
+                    mutate_arc_slice(&mut access.operands, |operands| {
+                        for operand in operands {
+                            self.rebind_expression(operand);
+                        }
+                    });
                 }
                 AtomicOperation::Fence(_) => {}
             },
             ExpressionKind::RegisterAccess { inputs, .. } => {
-                for input in inputs {
-                    self.rebind_expression(input);
-                }
+                mutate_arc_slice(inputs, |inputs| {
+                    for input in inputs {
+                        self.rebind_expression(input);
+                    }
+                });
             }
             ExpressionKind::DescriptorControl(operation) => match operation {
                 DescriptorControlOperation::ReadTaskRegister { .. }
@@ -483,9 +492,9 @@ impl FrameTypeMap {
                     scratch,
                     ..
                 } => {
-                    self.rebind_expression(gdt);
-                    self.rebind_expression(selector);
-                    self.rebind_expression(scratch);
+                    self.rebind_arc_expression(gdt);
+                    self.rebind_arc_expression(selector);
+                    self.rebind_arc_expression(scratch);
                 }
                 DescriptorControlOperation::ActivateTaskRegister {
                     gdt,
@@ -494,10 +503,10 @@ impl FrameTypeMap {
                     scratch,
                     ..
                 } => {
-                    self.rebind_expression(gdt);
-                    self.rebind_expression(task_state);
-                    self.rebind_expression(selector);
-                    self.rebind_expression(scratch);
+                    self.rebind_arc_expression(gdt);
+                    self.rebind_arc_expression(task_state);
+                    self.rebind_arc_expression(selector);
+                    self.rebind_arc_expression(scratch);
                 }
             },
             ExpressionKind::Applied {
@@ -510,9 +519,11 @@ impl FrameTypeMap {
                     | AppliedHead::Parameter(_)
                     | AppliedHead::Machine(_) => {}
                 }
-                for argument in arguments {
-                    self.rebind_expression(argument);
-                }
+                mutate_arc_slice(arguments, |arguments| {
+                    for argument in arguments {
+                        self.rebind_expression(argument);
+                    }
+                });
             }
             ExpressionKind::TheoremApplication {
                 arguments,
@@ -520,15 +531,21 @@ impl FrameTypeMap {
                 sums,
                 ..
             } => {
-                for argument in arguments {
-                    self.rebind_expression(argument);
-                }
-                for path in fields {
-                    self.rebind_path(path);
-                }
-                for sum in sums {
-                    self.rebind_expression(sum);
-                }
+                mutate_arc_slice(arguments, |arguments| {
+                    for argument in arguments {
+                        self.rebind_expression(argument);
+                    }
+                });
+                mutate_arc_slice(fields, |fields| {
+                    for path in fields {
+                        mutate_arc_slice(path, |path| self.rebind_path(path));
+                    }
+                });
+                mutate_arc_slice(sums, |sums| {
+                    for sum in sums {
+                        self.rebind_expression(sum);
+                    }
+                });
             }
             ExpressionKind::SavedSubject(_)
             | ExpressionKind::Integer(_)
@@ -547,15 +564,15 @@ impl FrameTypeMap {
             ExpressionKind::TestMembership {
                 subject, predicate, ..
             } => {
-                self.rebind_expression(subject);
-                self.rebind_expression(predicate);
+                self.rebind_arc_expression(subject);
+                self.rebind_arc_expression(predicate);
             }
             ExpressionKind::StorageLocation {
                 place,
                 first_element,
                 ..
             } => {
-                self.rebind_expression(place);
+                self.rebind_arc_expression(place);
                 if let Some(first) = first_element {
                     *first = self.structural_type(*first);
                 }
@@ -565,9 +582,9 @@ impl FrameTypeMap {
                 element_count,
                 ..
             } => {
-                self.rebind_expression(operand);
+                self.rebind_arc_expression(operand);
                 if let Some(count) = element_count {
-                    self.rebind_expression(count);
+                    self.rebind_arc_expression(count);
                 }
             }
             ExpressionKind::CollectionMeasure { base, .. }
@@ -586,24 +603,26 @@ impl FrameTypeMap {
             }
             | ExpressionKind::ReleaseActivationClaim { claim: base }
             | ExpressionKind::EstablishAccessReference { place: base, .. } => {
-                self.rebind_expression(base);
+                self.rebind_arc_expression(base);
             }
 
             ExpressionKind::Borrow { place, window, .. } => {
-                self.rebind_expression(place);
+                self.rebind_arc_expression(place);
                 if let Some(crate::body::BorrowWindow::Runtime { start, end }) = window {
-                    self.rebind_expression(start);
-                    self.rebind_expression(end);
+                    self.rebind_arc_expression(start);
+                    self.rebind_arc_expression(end);
                 }
             }
             ExpressionKind::CpuHint { operands, .. }
             | ExpressionKind::PackedInteger { operands, .. } => {
-                for operand in operands {
-                    self.rebind_expression(operand);
-                }
+                mutate_arc_slice(operands, |operands| {
+                    for operand in operands {
+                        self.rebind_expression(operand);
+                    }
+                });
             }
             ExpressionKind::IntegerBitOp { operand, .. } => {
-                self.rebind_expression(operand);
+                self.rebind_arc_expression(operand);
             }
             ExpressionKind::ByteElement {
                 base,
@@ -611,49 +630,51 @@ impl FrameTypeMap {
                 element,
                 ..
             } => {
-                self.rebind_expression(base);
-                self.rebind_expression(index);
+                self.rebind_arc_expression(base);
+                self.rebind_arc_expression(index);
                 *element = self.structural_type(*element);
             }
             ExpressionKind::ByteWordLoad { base, index, .. } => {
-                self.rebind_expression(base);
-                self.rebind_expression(index);
+                self.rebind_arc_expression(base);
+                self.rebind_arc_expression(index);
             }
             ExpressionKind::ByteWordStore {
                 base, index, value, ..
             } => {
-                self.rebind_expression(base);
-                self.rebind_expression(index);
-                self.rebind_expression(value);
+                self.rebind_arc_expression(base);
+                self.rebind_arc_expression(index);
+                self.rebind_arc_expression(value);
             }
             ExpressionKind::CollectionSubslice {
                 base, start, end, ..
             } => {
-                self.rebind_expression(base);
+                self.rebind_arc_expression(base);
                 if let Some(start) = start {
-                    self.rebind_expression(start);
+                    self.rebind_arc_expression(start);
                 }
                 if let Some(end) = end {
-                    self.rebind_expression(end);
+                    self.rebind_arc_expression(end);
                 }
             }
             ExpressionKind::CollectionView { base, element, .. } => {
-                self.rebind_expression(base);
+                self.rebind_arc_expression(base);
                 *element = self.structural_type(*element);
             }
             ExpressionKind::Array { elements } => {
-                for element in elements {
-                    self.rebind_expression(element);
-                }
+                mutate_arc_slice(elements, |elements| {
+                    for element in elements {
+                        self.rebind_expression(element);
+                    }
+                });
             }
             ExpressionKind::Index { base, index, .. } => {
-                self.rebind_expression(base);
-                self.rebind_expression(index);
+                self.rebind_arc_expression(base);
+                self.rebind_arc_expression(index);
             }
             ExpressionKind::OwnedTemporary {
                 value, scalar_home, ..
             } => {
-                self.rebind_expression(value);
+                self.rebind_arc_expression(value);
                 if let Some(home) = scalar_home {
                     *home = self.structural_type(*home);
                 }
@@ -664,86 +685,108 @@ impl FrameTypeMap {
                 erased,
                 ..
             } => {
-                for witness in package_witnesses {
-                    *witness = self.structural_type(*witness);
-                }
-                for (_, value) in fields {
-                    self.rebind_expression(value);
-                }
-                for (id, value) in erased {
-                    *id = self.field(*id);
-                    self.rebind_expression(value);
-                }
+                mutate_arc_slice(package_witnesses, |package_witnesses| {
+                    for witness in package_witnesses {
+                        *witness = self.structural_type(*witness);
+                    }
+                });
+                mutate_arc_slice(fields, |fields| {
+                    for (_, value) in fields {
+                        self.rebind_expression(value);
+                    }
+                });
+                mutate_arc_slice(erased, |erased| {
+                    for (id, value) in erased {
+                        *id = self.field(*id);
+                        self.rebind_expression(value);
+                    }
+                });
             }
             ExpressionKind::Case { fields, erased, .. } => {
-                for (_, value) in fields {
-                    self.rebind_expression(value);
-                }
-                for (id, value) in erased {
-                    *id = self.field(*id);
-                    self.rebind_expression(value);
-                }
+                mutate_arc_slice(fields, |fields| {
+                    for (_, value) in fields {
+                        self.rebind_expression(value);
+                    }
+                });
+                mutate_arc_slice(erased, |erased| {
+                    for (id, value) in erased {
+                        *id = self.field(*id);
+                        self.rebind_expression(value);
+                    }
+                });
             }
             ExpressionKind::Match {
                 subjects,
                 arms,
                 default,
             } => {
-                for subject in subjects {
-                    self.rebind_expression(&mut subject.value);
-                }
-                for (selector, arm) in arms {
-                    match selector {
-                        Selector::Case(case) => self.rebind_case_selector(case),
-                        Selector::Value(value) | Selector::Guard(value) => {
-                            self.rebind_expression(value);
-                        }
+                mutate_arc_slice(subjects, |subjects| {
+                    for subject in subjects {
+                        self.rebind_expression(&mut subject.value);
                     }
-                    self.rebind_expression(arm);
-                }
+                });
+                mutate_arc_slice(arms, |arms| {
+                    for (selector, arm) in arms {
+                        match selector {
+                            Selector::Case(case) => self.rebind_case_selector(case),
+                            Selector::Value(value) | Selector::Guard(value) => {
+                                self.rebind_expression(value);
+                            }
+                        }
+                        self.rebind_expression(arm);
+                    }
+                });
                 if let Some(default) = default {
-                    self.rebind_expression(default);
+                    self.rebind_arc_expression(default);
                 }
             }
             ExpressionKind::Block { statements, value } => {
-                for statement in statements {
-                    self.rebind_statement(statement);
-                }
+                mutate_arc_slice(statements, |statements| {
+                    for statement in statements {
+                        self.rebind_statement(statement);
+                    }
+                });
                 if let Some(value) = value {
-                    self.rebind_expression(value);
+                    self.rebind_arc_expression(value);
                 }
             }
             ExpressionKind::Strict { left, right, .. }
             | ExpressionKind::ShortCircuit { left, right, .. } => {
-                self.rebind_expression(left);
-                self.rebind_expression(right);
+                self.rebind_arc_expression(left);
+                self.rebind_arc_expression(right);
             }
             ExpressionKind::Establish {
                 operand, clauses, ..
             } => {
-                self.rebind_expression(operand);
-                for clause in clauses {
-                    self.rebind_proposition(clause);
-                }
+                self.rebind_arc_expression(operand);
+                mutate_arc_slice(clauses, |clauses| {
+                    for clause in clauses {
+                        self.rebind_proposition(clause);
+                    }
+                });
             }
             ExpressionKind::RequireValueIndices { operand, indices } => {
-                self.rebind_expression(operand);
-                for (field, expectation) in indices {
-                    *field = self.field(*field);
-                    if let ValueIndexExpectation::Expression(expression) = expectation {
-                        self.rebind_expression(expression);
+                self.rebind_arc_expression(operand);
+                mutate_arc_slice(indices, |indices| {
+                    for (field, expectation) in indices {
+                        *field = self.field(*field);
+                        if let ValueIndexExpectation::Expression(expression) = expectation {
+                            self.rebind_expression(expression);
+                        }
                     }
-                }
+                });
             }
             ExpressionKind::Call {
                 callee, arguments, ..
             } => {
                 if let CallTarget::Selected { callable, .. } = callee {
-                    self.rebind_expression(callable);
+                    self.rebind_arc_expression(callable);
                 }
-                for argument in arguments {
-                    self.rebind_expression(argument);
-                }
+                mutate_arc_slice(arguments, |arguments| {
+                    for argument in arguments {
+                        self.rebind_expression(argument);
+                    }
+                });
             }
         }
     }

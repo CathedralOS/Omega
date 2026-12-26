@@ -136,7 +136,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             }
         }
         ExpressionKind::RegisterAccess { inputs, .. } => {
-            for input in inputs {
+            for input in inputs.iter() {
                 expression(machine, input)?;
             }
         }
@@ -211,7 +211,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             if let crate::body::CallTarget::Selected { callable, .. } = callee {
                 expression(machine, callable)?;
             }
-            for argument in arguments {
+            for argument in arguments.iter() {
                 expression(machine, argument)?;
             }
         }
@@ -222,7 +222,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {
-            for element in elements {
+            for element in elements.iter() {
                 expression(machine, element)?;
             }
         }
@@ -250,7 +250,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             expression(machine, value)?;
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
-            for (_, field) in fields {
+            for (_, field) in fields.iter() {
                 expression(machine, field)?;
             }
         }
@@ -270,10 +270,10 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             default,
             ..
         } => {
-            for subject in subjects {
+            for subject in subjects.iter() {
                 expression(machine, &subject.value)?;
             }
-            for (selector, arm) in arms {
+            for (selector, arm) in arms.iter() {
                 if let Some(pattern) = selector.test() {
                     expression(machine, pattern)?;
                 }

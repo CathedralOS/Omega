@@ -916,19 +916,24 @@ fn visit_expression_calls_mut(
     expr: &mut Expression,
     visitor: &mut impl FnMut(&mut CallTarget, &[Expression]),
 ) {
+    use crate::body::expressions::mutate_arc_slice;
     match &mut expr.kind {
         ExpressionKind::Call {
             callee, arguments, ..
         } => {
-            for arg in arguments.iter_mut() {
-                visit_expression_calls_mut(arg, visitor);
-            }
+            mutate_arc_slice(arguments, |arguments| {
+                for arg in arguments.iter_mut() {
+                    visit_expression_calls_mut(arg, visitor);
+                }
+            });
             visitor(callee, arguments);
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
-            for (_, value) in fields {
-                visit_expression_calls_mut(value, visitor);
-            }
+            mutate_arc_slice(fields, |fields| {
+                for (_, value) in fields {
+                    visit_expression_calls_mut(value, visitor);
+                }
+            });
         }
         ExpressionKind::Field { base, .. }
         | ExpressionKind::Cast(base)
@@ -938,11 +943,11 @@ fn visit_expression_calls_mut(
         | ExpressionKind::Borrow { place: base, .. }
         | ExpressionKind::OwnedTemporary { value: base, .. }
         | ExpressionKind::CollectionMeasure { base, .. } => {
-            visit_expression_calls_mut(base, visitor);
+            visit_expression_calls_mut(Arc::make_mut(base), visitor);
         }
         ExpressionKind::Strict { left, right, .. } => {
-            visit_expression_calls_mut(left, visitor);
-            visit_expression_calls_mut(right, visitor);
+            visit_expression_calls_mut(Arc::make_mut(left), visitor);
+            visit_expression_calls_mut(Arc::make_mut(right), visitor);
         }
         _ => {}
     }
@@ -1534,7 +1539,7 @@ fn lower_single_machine(
                 vec![Expression {
                     call_context: None,
                     kind: ExpressionKind::CollectionMeasure {
-                        base: Box::new(subject_expr),
+                        base: std::sync::Arc::new(subject_expr),
                         measure: crate::declaration_selection::CollectionMeasure::Length,
                     },
                     result: Some(u64_ty),
@@ -1918,7 +1923,7 @@ fn transferred_owners(
             ExpressionKind::Case { fields, .. } | ExpressionKind::Record { fields, .. } => {
                 pending.extend(fields.iter().map(|(_, value)| value))
             }
-            ExpressionKind::Call { arguments, .. } => pending.extend(arguments),
+            ExpressionKind::Call { arguments, .. } => pending.extend(arguments.iter()),
             ExpressionKind::Field { base, .. } => {
                 if let ExpressionKind::Slot(slot) = base.kind
                     && let Some(ValueType::Record(record, ..)) = expression.result
@@ -2119,8 +2124,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source: base.source,
                     kind: ExpressionKind::Zero,
                 };
-                let inner = std::mem::replace(base.as_mut(), placeholder);
-                **base = self.shared_borrow_place(target, inner);
+                let inner = std::mem::replace(Arc::make_mut(base), placeholder);
+                *Arc::make_mut(base) = self.shared_borrow_place(target, inner);
                 return place;
             }
             _ => {}
@@ -2169,7 +2174,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             source: place.source,
             kind: ExpressionKind::OwnedTemporary {
                 occurrence: target.into(),
-                value: Box::new(place),
+                value: std::sync::Arc::new(place),
                 scalar_home,
             },
         }
@@ -2193,7 +2198,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(Expression {
                 call_context: None,
                 source: index.source,
-                kind: ExpressionKind::Cast(Box::new(index)),
+                kind: ExpressionKind::Cast(std::sync::Arc::new(index)),
                 result: Some(index_type),
             });
         }

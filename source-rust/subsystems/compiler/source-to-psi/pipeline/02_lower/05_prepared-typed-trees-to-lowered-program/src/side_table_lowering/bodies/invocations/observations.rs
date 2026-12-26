@@ -524,7 +524,7 @@ impl BodyLowerer<'_, '_> {
                 (
                     ExpressionKind::CpuHint {
                         primitive,
-                        operands,
+                        operands: std::sync::Arc::from(operands),
                     },
                     None,
                 )
@@ -532,21 +532,25 @@ impl BodyLowerer<'_, '_> {
             (CoreObservation::PrefetchReadT0, &[operand]) => (
                 ExpressionKind::CpuHint {
                     primitive: CpuHintPrimitive::PrefetchReadT0,
-                    operands: vec![*self.byte_argument(operand, ReferenceAccess::Shared)?],
+                    operands: std::sync::Arc::from([std::sync::Arc::unwrap_or_clone(
+                        self.byte_argument(operand, ReferenceAccess::Shared)?,
+                    )]),
                 },
                 None,
             ),
             (CoreObservation::PrefetchReadNta, &[operand]) => (
                 ExpressionKind::CpuHint {
                     primitive: CpuHintPrimitive::PrefetchReadNta,
-                    operands: vec![*self.byte_argument(operand, ReferenceAccess::Shared)?],
+                    operands: std::sync::Arc::from([std::sync::Arc::unwrap_or_clone(
+                        self.byte_argument(operand, ReferenceAccess::Shared)?,
+                    )]),
                 },
                 None,
             ),
             (CoreObservation::CpuPause, &[]) => (
                 ExpressionKind::CpuHint {
                     primitive: CpuHintPrimitive::CpuPause,
-                    operands: Vec::new(),
+                    operands: std::sync::Arc::from([]),
                 },
                 None,
             ),
@@ -610,7 +614,7 @@ impl BodyLowerer<'_, '_> {
                             source,
                             call_context: None,
                             result: Some(ValueType::record(*referent)),
-                            kind: ExpressionKind::Referent(Box::new(operand)),
+                            kind: ExpressionKind::Referent(std::sync::Arc::new(operand)),
                         }
                     }
                     (ExpressionKind::Slot(slot), Some(StorageShape::FixedArray { .. }))
@@ -620,7 +624,7 @@ impl BodyLowerer<'_, '_> {
                     }
                     _ => return Err(self.invalid_core_argument()),
                 };
-                (Box::new(place), None, None)
+                (std::sync::Arc::new(place), None, None)
             }
         };
         let Some(ValueType::Record(record, ..)) = place.result else {
@@ -657,20 +661,20 @@ impl BodyLowerer<'_, '_> {
         &mut self,
         handle: ExpressionHandle,
         expected: ReferenceAccess,
-    ) -> Checked<Box<Expression>> {
+    ) -> Checked<std::sync::Arc<Expression>> {
         let operand = self.lower_expression(handle)?;
         if let ExpressionKind::Borrow { access, .. } = &operand.kind {
             if *access == expected {
-                return Ok(Box::new(operand));
+                return Ok(std::sync::Arc::new(operand));
             }
             return Err(self.invalid_core_argument());
         }
-        Ok(Box::new(Expression {
+        Ok(std::sync::Arc::new(Expression {
             source: operand.source,
             result: operand.result,
             call_context: None,
             kind: ExpressionKind::Borrow {
-                place: Box::new(operand),
+                place: std::sync::Arc::new(operand),
                 access: expected,
                 home: None,
                 window: None,
@@ -688,7 +692,7 @@ impl BodyLowerer<'_, '_> {
         &mut self,
         handle: ExpressionHandle,
         bits: u16,
-    ) -> Checked<Box<Expression>> {
+    ) -> Checked<std::sync::Arc<Expression>> {
         let expected = self.unsigned_type(bits)?;
         let mut operand = self.lower_expression(handle)?;
         if operand.result != Some(expected) {
@@ -697,7 +701,7 @@ impl BodyLowerer<'_, '_> {
         if operand.result.and_then(ValueType::scalar) != expected.scalar() {
             return Err(self.invalid_core_argument());
         }
-        Ok(Box::new(operand))
+        Ok(std::sync::Arc::new(operand))
     }
 
     fn invalid_core_argument(&self) -> Refusal {

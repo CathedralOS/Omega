@@ -1399,14 +1399,14 @@ pub(super) fn lower_width_and_layout_forms(
                             target: Target::Value(crate::body::Expression {
                                 call_context: None,
                                 kind: crate::body::ExpressionKind::Establish {
-                                    operand: Box::new(crate::body::Expression {
+                                    operand: std::sync::Arc::new(crate::body::Expression {
                                         call_context: None,
                                         kind: crate::body::ExpressionKind::Slot(0),
                                         result: Some(u64_value_type),
                                         source,
                                     }),
-                                    clauses,
-                                    const_values: Vec::new(),
+                                    clauses: std::sync::Arc::from(clauses),
+                                    const_values: std::sync::Arc::from([]),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(stated.into_boxed_str()),
                                 },
                                 result: Some(u64_value_type),
