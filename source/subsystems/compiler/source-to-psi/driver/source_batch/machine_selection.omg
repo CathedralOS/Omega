@@ -1,6 +1,8 @@
 // Both source inspection and complexity select a published body by its
 // qualified source path. Multiple specializations of one declaration share
 // an identity. Equal paths on different declarations are ambiguous.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/codec_bytes.omg as wire;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -27,6 +29,78 @@ public machine pack_display_names(
         true -> {
             mutable segments: [u32; |symbols|::MAX_WALK_DEPTH];
             pack(resolved, program, bytes, starts, lengths, @mutable segments[..], count, 0u64, 0u64)
+        }
+    }
+}
+
+// Append each qualified name once, without budgeting bytes per machine.
+public machine pack_growing(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|lowered|::LoweredProgram,
+    bytes: @mutable |dyn|::DynamicBuffer<u8>,
+    starts: @mutable |dyn|::DynamicBuffer<u64>,
+    lengths: @mutable |dyn|::DynamicBuffer<u64>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let count: u64 = program.machine_count as u64;
+    |dyn|::clear::<u8>(bytes);
+    |dyn|::clear::<u64>(starts);
+    |dyn|::clear::<u64>(lengths);
+    mutable segments: [u32; |symbols|::MAX_WALK_DEPTH];
+    transition count <= program.machines.length {
+        false -> false,
+        true -> append_paths(resolved, program, bytes, starts, lengths, @mutable segments[..], count, 0)
+    }
+
+    machine append_paths(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|lowered|::LoweredProgram,
+        bytes: @mutable |dyn|::DynamicBuffer<u8>,
+        starts: @mutable |dyn|::DynamicBuffer<u64>,
+        lengths: @mutable |dyn|::DynamicBuffer<u64>,
+        segments: @mutable [u32],
+        count: u64,
+        slot: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        requires slot <= count && count <= program.machines.length
+        terminates by count - slot {
+        transition slot == count {
+            true -> true,
+            false -> {
+                let start: u64 = bytes.length;
+                let symbol: u32 = |lowered|::machines_at(program, slot).sym_id;
+                let depth: u64 = collect(resolved, symbol, false, |symbols|::MAX_WALK_DEPTH, segments, 0);
+                transition {
+                    !append_parts(@resolved.names, @segments[..], depth, bytes) || bytes.length < start -> false,
+                    !|dyn|::push_in_place::<u64>(lengths, bytes.length - start) -> false,
+                    !|dyn|::push_in_place::<u64>(starts, start) -> false,
+                    _ -> append_paths(resolved, program, bytes, starts, lengths, segments, count, slot + 1)
+                }
+            }
+        }
+    }
+
+    machine append_parts(
+        pool: @|symbols|::NamePool,
+        segments: @[u32],
+        count: u64,
+        bytes: @mutable |dyn|::DynamicBuffer<u8>
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        requires count <= segments.length
+        terminates by count {
+        transition count == 0 {
+            true -> true,
+            false -> {
+                let part: @[u8] = name_bytes(pool, segments[count - 1]);
+                transition {
+                    part.length == 0 || !|dyn|::extend_bytes_in_place(bytes, part) -> false,
+                    count == 1 -> true,
+                    !|dyn|::extend_bytes_in_place(bytes, "::") -> false,
+                    _ -> append_parts(pool, segments, count - 1, bytes)
+                }
+            }
         }
     }
 }
@@ -100,17 +174,27 @@ machine append_name(
     cursor: u64
 ) -> |wire|::WriteResult
     requires cursor <= bytes.length {
+    let part: @[u8] = name_bytes(pool, name);
+    transition part.length == 0 {
+        true -> |wire|::WriteResult { ok: false, next_pos: cursor },
+        false -> |wire|::write_bytes(bytes, cursor, part)
+    }
+}
+
+machine name_bytes(
+    pool: @|symbols|::NamePool,
+    name: u32
+) -> @[u8] {
     let slot: u64 = (name as u64) -| 1u64;
-    let refused: |wire|::WriteResult = |wire|::WriteResult { ok: false, next_pos: cursor };
+    let bytes: @[u8] = |symbols|::name_bytes_slice(pool);
     transition name == 0u32 || name > pool.count || slot >= |symbols|::MAX_NAMES {
-        true -> refused,
+        true -> @bytes[..0],
         false -> {
             let start: u64 = |symbols|::name_starts_get(pool, slot) as u64;
             let end: u64 = start + (|symbols|::name_lengths_get(pool, slot) as u64);
-            let bytes_view: @[u8] = |symbols|::name_bytes_slice(pool);
-            transition start < end && end <= (pool.byte_len as u64) && end <= bytes_view.length {
-                false -> refused,
-                true -> |wire|::write_bytes(bytes, cursor, @bytes_view[start..end])
+            transition start < end && end <= (pool.byte_len as u64) && end <= bytes.length {
+                false -> @bytes[..0],
+                true -> @bytes[start..end]
             }
         }
     }

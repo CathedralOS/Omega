@@ -139,8 +139,49 @@ machine create_storage(
                     MultiFileCompileWorkspaceCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as imports } -> {
-                    transition |dyn|::allocate::<|resolve_batch|::ResolvedPage>(0u64) {
+                    create_pages(move entry_parsed, move additional, move resolved, move prepared, move catalog, move imports)
+                }
+            }
+        }
+    }
+}
+
+machine create_pages(
+    entry_parsed: |syntax|::ParsedText,
+    additional: |batch|::ParsedSource,
+    resolved: |rside|::ResolvedSyntaxSideTable,
+    prepared: |prep|::PreparedSyntaxSideTable,
+    catalog: |dyn|::DynamicBuffer<u64>,
+    imports: |dyn|::DynamicBuffer<|sources|::SourceImportBinding>
+) -> MultiFileCompileWorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|resolve_batch|::ResolvedPage>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|sources|::SourceImportBinding>(move imports);
+            |dyn|::release::<u64>(move catalog);
+            |prep|::prepared_syntax_side_table_release(move prepared);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+            |packed|::block_release(move additional);
+            |syntax|::parsed_text_release(move entry_parsed);
+            MultiFileCompileWorkspaceCreateOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as bindings } -> {
+            transition |dyn|::allocate::<|type_batch|::TypedPage>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+                    |dyn|::release::<|sources|::SourceImportBinding>(move imports);
+                    |dyn|::release::<u64>(move catalog);
+                    |prep|::prepared_syntax_side_table_release(move prepared);
+                    |rside|::resolved_syntax_side_table_release(move resolved);
+                    |packed|::block_release(move additional);
+                    |syntax|::parsed_text_release(move entry_parsed);
+                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as typed_pages } -> {
+                    transition |dyn|::allocate::<|prepare|::PreparedPage>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|type_batch|::TypedPage>(move typed_pages);
+                            |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
                             |dyn|::release::<|sources|::SourceImportBinding>(move imports);
                             |dyn|::release::<u64>(move catalog);
                             |prep|::prepared_syntax_side_table_release(move prepared);
@@ -149,47 +190,18 @@ machine create_storage(
                             |syntax|::parsed_text_release(move entry_parsed);
                             MultiFileCompileWorkspaceCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as bindings } -> {
-                            transition |dyn|::allocate::<|type_batch|::TypedPage>(0u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
-                                    |dyn|::release::<|sources|::SourceImportBinding>(move imports);
-                                    |dyn|::release::<u64>(move catalog);
-                                    |prep|::prepared_syntax_side_table_release(move prepared);
-                                    |rside|::resolved_syntax_side_table_release(move resolved);
-                                    |packed|::block_release(move additional);
-                                    |syntax|::parsed_text_release(move entry_parsed);
-                                    MultiFileCompileWorkspaceCreateOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as typed_pages } -> {
-                                    transition |dyn|::allocate::<|prepare|::PreparedPage>(0u64) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<|type_batch|::TypedPage>(move typed_pages);
-                                            |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
-                                            |dyn|::release::<|sources|::SourceImportBinding>(move imports);
-                                            |dyn|::release::<u64>(move catalog);
-                                            |prep|::prepared_syntax_side_table_release(move prepared);
-                                            |rside|::resolved_syntax_side_table_release(move resolved);
-                                            |packed|::block_release(move additional);
-                                            |syntax|::parsed_text_release(move entry_parsed);
-                                            MultiFileCompileWorkspaceCreateOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as prepared_pages } -> {
-                                            MultiFileCompileWorkspaceCreateOutcome::Ok {
-                                                workspace: MultiFileCompileWorkspace {
-                                                    queue: ImportQueue { catalog: move catalog, bindings: move imports },
-                                                    entry_parsed: move entry_parsed,
-                                                    additional: move additional,
-                                                    resolved: move resolved,
-                                                    prepared: move prepared,
-                                                    bindings: move bindings,
-                                                    typed_pages: move typed_pages,
-                                                    prepared_pages: move prepared_pages,
-                                                    ..
-                                                }
-                                            }
-                                        }
-                                    }
+                        |dyn|::CreateOutcome::Ok { buffer as prepared_pages } -> {
+                            MultiFileCompileWorkspaceCreateOutcome::Ok {
+                                workspace: MultiFileCompileWorkspace {
+                                    queue: ImportQueue { catalog: move catalog, bindings: move imports },
+                                    entry_parsed: move entry_parsed,
+                                    additional: move additional,
+                                    resolved: move resolved,
+                                    prepared: move prepared,
+                                    bindings: move bindings,
+                                    typed_pages: move typed_pages,
+                                    prepared_pages: move prepared_pages,
+                                    ..
                                 }
                             }
                         }

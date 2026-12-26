@@ -199,7 +199,7 @@ public machine collect_file_root_syms(
                 };
                 fill_loop(resolved, slot + 1u64, limit, out_syms)
             },
-            _ -> {}
+            slot == limit -> {}
         }
     }
 }

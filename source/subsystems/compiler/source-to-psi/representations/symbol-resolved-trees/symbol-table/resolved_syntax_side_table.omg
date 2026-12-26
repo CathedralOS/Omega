@@ -6304,7 +6304,7 @@ machine clear_u16_rows(
             rows[end - 1u64] = 0u16;
             clear_u16_rows(rows, end - 1u64)
         },
-        _ -> {}
+        end == 0u64 -> {}
     }
 }
 
@@ -9990,7 +9990,7 @@ public machine clear_u32_rows(
             rows[end - 1u64] = 0u32;
             clear_u32_rows(rows, end - 1u64)
         },
-        _ -> {}
+        end == 0u64 -> {}
     }
 }
 
@@ -10016,7 +10016,7 @@ public machine clear_u64_rows(
             rows[end - 1u64] = 0u64;
             clear_u64_rows(rows, end - 1u64)
         },
-        _ -> {}
+        end == 0u64 -> {}
     }
 }
 
@@ -10117,7 +10117,7 @@ public machine clear_expressions(
                 call_routes_set(resolved, slot, CallRoute { kind: CALL_ORDINARY, operation: 0 });
                 clear_rows(resolved, slot)
             },
-            _ -> {}
+            count == 0u64 -> {}
         }
     }
 }

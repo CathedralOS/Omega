@@ -2082,7 +2082,16 @@ machine scan_const_strings(
                     let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
                     materialize_one_string_const(roots, decoded, decoded_len, sym, prepared)
                 },
-                _ -> true
+                |parser|::Root::Data { .. } -> true,
+                |parser|::Root::Measure { .. } -> true,
+                |parser|::Root::Mathematical { .. } -> true,
+                |parser|::Root::Domain { .. } -> true,
+                |parser|::Root::Conformance { .. } -> true,
+                |parser|::Root::Trait { .. } -> true,
+                |parser|::Root::Capability { .. } -> true,
+                |parser|::Root::Package { .. } -> true,
+                |parser|::Root::Machine { .. } -> true,
+                |parser|::Root::Use { .. } -> true
             };
             transition ok {
                 false -> ModuleResult::Capacity,
@@ -2112,7 +2121,28 @@ machine materialize_one_string_const(
                     match |exprs|::expr_nodes_get(@roots.tables.expressions, expr_id - 1u64) {
                         |exprs|::ExpressionNode::String { byte_start, byte_end } ->
                             commit_string_const_row(decoded, decoded_len, byte_start as u64, byte_end as u64, sym_slot, cv, prepared),
-                        _ -> true
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> true,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> true,
+                        |exprs|::ExpressionNode::Match { .. } -> true,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> true,
+                        |exprs|::ExpressionNode::Block { .. } -> true,
+                        |exprs|::ExpressionNode::Float { .. } -> true,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> true,
+                        |exprs|::ExpressionNode::Integer { .. } -> true,
+                        |exprs|::ExpressionNode::Name { .. } -> true,
+                        |exprs|::ExpressionNode::Call { .. } -> true,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> true,
+                        |exprs|::ExpressionNode::Member { .. } -> true,
+                        |exprs|::ExpressionNode::Boolean { .. } -> true,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> true,
+                        |exprs|::ExpressionNode::Indexed { .. } -> true,
+                        |exprs|::ExpressionNode::Range { .. } -> true,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> true,
+                        |exprs|::ExpressionNode::Membership { .. } -> true,
+                        |exprs|::ExpressionNode::Cast { .. } -> true,
+                        |exprs|::ExpressionNode::Borrow { .. } -> true,
+                        |exprs|::ExpressionNode::Unary { .. } -> true,
+                        |exprs|::ExpressionNode::Binary { .. } -> true
                     }
             }
         }

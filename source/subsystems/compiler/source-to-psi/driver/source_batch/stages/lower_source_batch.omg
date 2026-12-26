@@ -184,7 +184,28 @@ machine record_root_const_string(
                         _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
                     }
                 },
-                _ -> {}
+                |exprs|::ExpressionNode::ZeroValue { .. } -> {},
+                |exprs|::ExpressionNode::TypeExpression { .. } -> {},
+                |exprs|::ExpressionNode::Match { .. } -> {},
+                |exprs|::ExpressionNode::SavedSubject { .. } -> {},
+                |exprs|::ExpressionNode::Block { .. } -> {},
+                |exprs|::ExpressionNode::Float { .. } -> {},
+                |exprs|::ExpressionNode::UndeterminedNaN { .. } -> {},
+                |exprs|::ExpressionNode::Integer { .. } -> {},
+                |exprs|::ExpressionNode::Name { .. } -> {},
+                |exprs|::ExpressionNode::Call { .. } -> {},
+                |exprs|::ExpressionNode::StructLiteral { .. } -> {},
+                |exprs|::ExpressionNode::Member { .. } -> {},
+                |exprs|::ExpressionNode::Boolean { .. } -> {},
+                |exprs|::ExpressionNode::ArrayLiteral { .. } -> {},
+                |exprs|::ExpressionNode::Indexed { .. } -> {},
+                |exprs|::ExpressionNode::Range { .. } -> {},
+                |exprs|::ExpressionNode::RequirementBinding { .. } -> {},
+                |exprs|::ExpressionNode::Membership { .. } -> {},
+                |exprs|::ExpressionNode::Cast { .. } -> {},
+                |exprs|::ExpressionNode::Borrow { .. } -> {},
+                |exprs|::ExpressionNode::Unary { .. } -> {},
+                |exprs|::ExpressionNode::Binary { .. } -> {}
             }
     }
 }

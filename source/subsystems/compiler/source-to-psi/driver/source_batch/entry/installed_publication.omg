@@ -66,7 +66,7 @@ public machine native_import(
         _ -> {
             let row: |publisher|::PublishedNativeBinding = workspace.published_native_bindings[index];
             transition {
-                row.boundary_id == 0 || row.parameter_count > 8 -> NativeImport::Invalid,
+                row.boundary_id == 0 || (row.parameter_count as u64) > row.parameter_kinds.length -> NativeImport::Invalid,
                 row.binding_kind == |lowered|::NATIVE_BINDING_INTRINSIC -> NativeImport::Intrinsic,
                 row.binding_kind == |lowered|::NATIVE_BINDING_SYSCALL ->
                     NativeImport::Syscall {
