@@ -125,6 +125,26 @@ machine extract_block_ops_loop(
     }
 }
 
+machine write_edge(
+    edges: @mutable [|complexity_paths|::PathEdge],
+    slot: u64,
+    target: u64,
+    is_true: bool8
+) -> bool8 {
+    transition slot < edges.length {
+        false -> false,
+        true -> {
+            edges[slot] = |complexity_paths|::PathEdge {
+                edge_id: slot + 1u64,
+                target_block_id: target,
+                is_true_branch: is_true,
+                ..
+            };
+            true
+        }
+    }
+}
+
 machine extract_machine_blocks_loop(
     program: @|lowered_ir|::LoweredProgram,
     block_start: u32,
@@ -162,6 +182,9 @@ machine extract_machine_blocks_loop(
                     };
                     transition {
                         term_kind == 255u8 || cursor.edge_count > edges.length || edge_space > edges.length - cursor.edge_count -> cursor,
+                        edge_space > 0 && !write_edge(edges, cursor.edge_count, block_row.term_target_true as u64, true) -> cursor,
+                        edge_space == 2 && (cursor.edge_count >= edges.length || !write_edge(edges, cursor.edge_count + 1u64, block_row.term_target_false as u64, false)) ->
+                            cursor,
                         ops_start > operations.length || block_row.inst_count as u64 > operations.length - ops_start -> cursor,
                         (block_row.inst_start as u64) + (block_row.inst_count as u64) > program.inst_count as u64 -> cursor,
                         (block_row.inst_start as u64) + (block_row.inst_count as u64) > program.insts.length -> cursor,
@@ -177,29 +200,6 @@ machine extract_machine_blocks_loop(
                             let ops_written: u64 = next_op_count -| ops_start;
                             let edges_start: u64 = cursor.edge_count;
                             let next_edge_count: u64 = edges_start + edge_space;
-                            match edge_space > 0 {
-                                true -> {
-                                    edges[edges_start] = |complexity_paths|::PathEdge {
-                                        edge_id: edges_start + 1u64,
-                                        target_block_id: block_row.term_target_true as u64,
-                                        is_true_branch: true,
-                                        ..
-                                    };
-                                },
-                                false -> {}
-                            };
-                            match edge_space == 2 {
-                                true -> {
-                                    edges[edges_start + 1u64] = |complexity_paths|::PathEdge {
-                                        edge_id: edges_start + 2u64,
-                                        target_block_id: block_row.term_target_false as u64,
-                                        is_true_branch: false,
-                                        ..
-                                    };
-                                },
-                                false -> {}
-                            };
-                            let edges_written: u64 = edge_space;
                             blocks[cursor.block_count] = |complexity_paths|::PathBlock {
                                 block_id: block_identity,
                                 params_start: 0u64,
@@ -220,7 +220,7 @@ machine extract_machine_blocks_loop(
                                 invoke_views_start: 0u64,
                                 invoke_views_count: 0u64,
                                 edges_start: edges_start,
-                                edges_count: edges_written,
+                                edges_count: edge_space,
                                 return_cleanup_start: 0u64,
                                 return_cleanup_count: 0u64
                             };
