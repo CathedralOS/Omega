@@ -106,14 +106,14 @@ pub type StructuralWindowRoot = StructuralScalarStoreDestination;
 /// Operand types fixed by this record construction's checked package witnesses.
 /// The public declaration continues to determine field order, offsets and storage.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct InstantiatedFieldTypes(Box<[(StructuralFieldId, StructuralFieldType)]>);
+pub struct InstantiatedFieldTypes(std::sync::Arc<[(StructuralFieldId, StructuralFieldType)]>);
 
 impl InstantiatedFieldTypes {
     /// Field identities are module-wide. One construction stores only the fields
     /// whose types depend on its witnesses, in canonical identity order.
     pub fn from_fields(mut fields: Vec<(StructuralFieldId, StructuralFieldType)>) -> Option<Self> {
         if fields.len() <= 1 {
-            return Some(Self(fields.into_boxed_slice()));
+            return Some(Self(std::sync::Arc::from(fields)));
         }
         if !fields.is_sorted_by_key(|(id, _)| *id) {
             fields.sort_unstable_by_key(|(id, _)| *id);
@@ -121,7 +121,7 @@ impl InstantiatedFieldTypes {
         if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return None;
         }
-        Some(Self(fields.into_boxed_slice()))
+        Some(Self(std::sync::Arc::from(fields)))
     }
 
     pub fn get(&self, id: StructuralFieldId) -> Option<&StructuralFieldType> {

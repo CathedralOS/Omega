@@ -161,7 +161,7 @@ impl VerifiedPsiOptimizationInput {
                 result,
             });
         }
-        self.stack_abi = Some(Box::new(StackAbi {
+        self.stack_abi = Some(std::sync::Arc::new(StackAbi {
             imports,
             functions,
             builtins,

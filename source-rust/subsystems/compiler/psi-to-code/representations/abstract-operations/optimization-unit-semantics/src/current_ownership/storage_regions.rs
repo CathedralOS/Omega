@@ -7,7 +7,7 @@ use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTy
 #[derive(Default)]
 pub(crate) struct EstablishedLoanFreedom {
     dense: Vec<u8>, // Indexed by raw `StructuralTypeId` (< `DENSE_LIMIT`): 0 = unknown, 1 = false, 2 = true.
-    sparse_slots: Option<Box<[Option<(StructuralTypeId, bool)>]>>, // Power-of-two open-addressed table for IDs >= `DENSE_LIMIT`; resized at 75% load.
+    sparse_slots: Option<std::sync::Arc<[Option<(StructuralTypeId, bool)>]>>, // Power-of-two open-addressed table for IDs >= `DENSE_LIMIT`; resized at 75% load.
     sparse_count: usize, // Occupied entries in `sparse_slots`.
 }
 
@@ -55,6 +55,7 @@ impl EstablishedLoanFreedom {
         let slots = self
             .sparse_slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("sparse loan-freedom table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_structural_type_id(id) as usize) & slot_mask;
@@ -75,7 +76,7 @@ impl EstablishedLoanFreedom {
     }
 
     fn grow_sparse(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![None; next_capacity];
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.sparse_slots.take() {
             for entry in previous_slots.iter().flatten().copied() {
@@ -86,7 +87,7 @@ impl EstablishedLoanFreedom {
                 next_slots[slot_position] = Some(entry);
             }
         }
-        self.sparse_slots = Some(next_slots);
+        self.sparse_slots = Some(std::sync::Arc::from(next_slots));
     }
 }
 

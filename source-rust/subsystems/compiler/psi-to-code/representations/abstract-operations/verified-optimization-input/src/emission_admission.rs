@@ -12,7 +12,7 @@ impl super::AdmittedLoweringFacts {
                 DeploymentEntryFacts {
                 terminal: selection.terminal_psi(),
                 profile: target::TargetProfile::from_canonical_target_name(selection.target())
-                    .map_err(|_| Box::from(selection.target())),
+                    .map_err(|_| std::sync::Arc::from(selection.target())),
                 machine: selection
                     .entry(
                         self.terminal,

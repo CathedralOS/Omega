@@ -60,7 +60,7 @@ impl super::VerifiedPsiOptimizationInput {
                 target_vocabulary::BoundarySettlementRealization::Builtin(_) => None,
                 target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(
                     binding,
-                ) => Some(Box::new(binding.clone())),
+                ) => Some(std::sync::Arc::new(binding.clone())),
             });
             let native = settlement.and_then(|row| match row.execution {
                 provider_admission::AdmittedBoundaryExecution::NativeBinding {
@@ -73,7 +73,7 @@ impl super::VerifiedPsiOptimizationInput {
                 completion: boundary.completion,
                 foreign,
                 native,
-                declaration: Box::new(boundary.clone()),
+                declaration: std::sync::Arc::new(boundary.clone()),
                 boundary: boundary.id,
                 requirement: requirement.into(),
                 plan,
