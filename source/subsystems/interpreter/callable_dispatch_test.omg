@@ -177,22 +177,39 @@ public machine test_dispatch_rejects_stale_or_mismatched_operands(
     summary.counts.callable_contract_count = 1;
     summary.counts.callable_descriptor_count = 1;
     let value: |vals|::ScalarVal = |vals|::callable_val(23, 51);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.catalog_bufs) == 8);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 24, 0, false, @summary.counts, @bufs.catalog_bufs) == 0);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 1, false, @summary.counts, @bufs.catalog_bufs) == 0);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, true, @summary.counts, @bufs.catalog_bufs) == 0);
+    let unit: |dispatch|::CallShape = |dispatch|::CallShape { .. };
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @summary.counts, @bufs.catalog_bufs) == 8);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 24, unit, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, |dispatch|::CallShape { scalars: 1,.. }, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, |dispatch|::CallShape { scalar_result: true,.. }, @summary.counts, @bufs.catalog_bufs) == 0);
+    let with_record: |dispatch|::CallShape = |dispatch|::CallShape { structural: 1, .. };
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @summary.counts, @bufs.catalog_bufs) == 0);
+    let contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    contracts[0].structural_parameter_count = 1;
+    contracts[0].parameter_order_count = 1;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @summary.counts, @bufs.catalog_bufs) == 0);
+    let machines: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machines[1].contract.structural_parameter_count = 1;
+    machines[1].contract.parameter_order_count = 1;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @summary.counts, @bufs.catalog_bufs) == 8);
+    let reset_contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    reset_contracts[0].structural_parameter_count = 0;
+    reset_contracts[0].parameter_order_count = 0;
+    let reset_machines: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    reset_machines[1].contract.structural_parameter_count = 0;
+    reset_machines[1].contract.parameter_order_count = 0;
     let cat_144: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
     cat_144[0].contract_id = 24;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @summary.counts, @bufs.catalog_bufs) == 0);
     let cat_146: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
     cat_146[0].contract_id = 23;
     let cat_147: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
     cat_147[1] = cat_147[0];
     summary.counts.callable_descriptor_count = 2;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @summary.counts, @bufs.catalog_bufs) == 0);
     summary.counts.callable_descriptor_count = 1;
     summary.counts.machine_count = 1;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @summary.counts, @bufs.catalog_bufs) == 0);
 }
 
 public machine test_interpreter_entrypoints(

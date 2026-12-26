@@ -3146,7 +3146,7 @@ machine index_one_structural_type(
                 false -> index_field_list(@mutable reader, semantic, tid, 0, vm)
             }
         },
-        tag == |stype|::TAG_RECORD_PACKED -> index_field_list(@mutable reader, semantic, tid, 0, vm),
+        tag == |stype|::TAG_RECORD_PACKED || tag == |stype|::TAG_FINITE_FAMILY -> index_field_list(@mutable reader, semantic, tid, 0, vm),
         tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> index_case_list(@mutable reader, semantic, tid, vm, slot),
         tag == |stype|::TAG_MIXED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES -> {
             let s0: u8 = match tag == |stype|::TAG_MIXED {

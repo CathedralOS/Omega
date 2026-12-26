@@ -1617,11 +1617,12 @@ machine exec_call_op(
     requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
     let has_scalars: bool8 = tag != 41u8;
     let has_structs: bool8 = tag != 33u8;
-    let callee_id: |wire|::ReadU64Result = match tag == 139u8 {
-        true -> |dispatch|::target (reader, semantic, @summary.counts, catalog_bufs, vm, has_sres),
-        false -> |wire|::read_id(reader, semantic)
+    let operand: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let contract: |wire|::ReadU64Result = match tag == 139u8 && operand.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: operand.status, value: 0 }
     };
-    match callee_id.status != |codec|::CODEC_OK {
+    match contract.status != |codec|::CODEC_OK {
         true -> yield_op(RunEvent::Malformed { code: 90u8 }),
         false -> {
             mutable in_sc: u64 = 0u64;
@@ -1655,8 +1656,27 @@ machine exec_call_op(
                         }
                     }
             };
+            // Resolve an indirect call only after evaluating its actual arguments.
+            // Its scalar and structural counts are the ones we pass to the frame.
+            let machine_id: u64 = match tag == 139u8 && st_ok {
+                false -> operand.value,
+                true -> {
+                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operand.value);
+                    match got.found {
+                        true ->
+                            |dispatch|::resolve(
+                                got.val,
+                                contract.value,
+                                |dispatch|::CallShape { scalars: in_sc, structural: in_st, scalar_result: has_sres },
+                                @summary.counts,
+                                catalog_bufs
+                            ),
+                        false -> 0
+                    }
+                }
+            };
             let mcount: u64 = summary.counts.machine_count;
-            transition st_ok && mcount <= |st|::catalog_machines(catalog_bufs).length {
+            transition st_ok && machine_id != 0 && mcount <= |st|::catalog_machines(catalog_bufs).length {
                 false -> yield_op(RunEvent::Malformed { code: 91u8 }),
                 true -> {
                     let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
@@ -1667,16 +1687,7 @@ machine exec_call_op(
                             frames_mut[fidx].result_value_id = sres_id;
                             frames_mut[fidx].has_struct_result = has_pres;
                             frames_mut[fidx].result_place_id = pres_id;
-                            match push_call_frame(
-                                    semantic,
-                                    |st|::catalog_machines_prefix(catalog_bufs, mcount),
-                                    stypes,
-                                    vm,
-                                    callee_id.value,
-                                    in_sc,
-                                    in_st,
-                                    false
-                                ) {
+                            match push_call_frame(semantic, |st|::catalog_machines_prefix(catalog_bufs, mcount), stypes, vm, machine_id, in_sc, in_st, false) {
                                 true -> pushed_op(),
                                 false -> yield_op(RunEvent::Malformed { code: 92u8 })
                             }
