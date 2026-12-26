@@ -783,10 +783,7 @@ machine mapped_instance(
         _ -> |tside|::find_generic_instance(pool, owner, mapped)
     };
     let erased: bool8 = all_erased_data(resolved, owner);
-    let pool_limit: u64 = match (pool.count as u64) <= |tside|::MAX_TYPES {
-        true -> pool.count as u64,
-        false -> |tside|::MAX_TYPES
-    };
+    let pool_limit: u64 = pool.count as u64;
     let compatible: u32 = match found == |tside|::TYPE_NONE && outcome.valid && erased {
         true -> find_compatible_erased_instance(pool, owner, mapped, 0u64, pool_limit),
         false -> found

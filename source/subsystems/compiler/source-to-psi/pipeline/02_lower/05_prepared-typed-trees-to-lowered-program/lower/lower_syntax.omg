@@ -1870,21 +1870,16 @@ machine emit_literal(
                     _ -> {
                         _ = land_integer_destination(tables, typed, prepared, init.value, value, get_sym_type(typed, child), program);
                         let ops_mut: @mutable [FieldOperand] = |dyn|::as_mut_slice::<FieldOperand>(@mutable values.operands);
-                        transition offset < ops_mut.length {
+                        ops_mut[offset] = FieldOperand { symbol: child, value: value };
+                        let inserted: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(
+                            @mutable values.operand_probe_header,
+                            |dyn|::as_mut_slice::<|dp|::DirectProbeSlotU64U32>(@mutable values.operand_probe),
+                            child as u64,
+                            offset as u32
+                        );
+                        transition inserted.status == |dp|::DIRECT_PROBE_OK && !inserted.replaced {
                             false -> false,
-                            true -> {
-                                ops_mut[offset] = FieldOperand { symbol: child, value: value };
-                                let inserted: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(
-                                    @mutable values.operand_probe_header,
-                                    |dyn|::as_mut_slice::<|dp|::DirectProbeSlotU64U32>(@mutable values.operand_probe),
-                                    child as u64,
-                                    offset as u32
-                                );
-                                transition inserted.status == |dp|::DIRECT_PROBE_OK && !inserted.replaced {
-                                    false -> false,
-                                    true -> collect_indexed_loop(source, tables, resolved, typed, prepared, program, owner, values, base, offset + 1, count)
-                                }
-                            }
+                            true -> collect_indexed_loop(source, tables, resolved, typed, prepared, program, owner, values, base, offset + 1, count)
                         }
                     }
                 }
@@ -6515,13 +6510,8 @@ machine enqueue_nested_lower(
                         match position < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<MachineLowerItem>(@mutable stack.items, position + 1u64) {
                             true -> {
                                 let rows: @mutable [MachineLowerItem] = |dyn|::as_mut_slice::<MachineLowerItem>(@mutable stack.items);
-                                match position < rows.length {
-                                    true -> {
-                                        rows[position] = MachineLowerItem { machine_slot: mslot, machine_sym: found_sym };
-                                        stack.len = position + 1u64;
-                                    },
-                                    false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, found_sym)
-                                };
+                                rows[position] = MachineLowerItem { machine_slot: mslot, machine_sym: found_sym };
+                                stack.len = position + 1u64;
                             },
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, found_sym)
                         };
