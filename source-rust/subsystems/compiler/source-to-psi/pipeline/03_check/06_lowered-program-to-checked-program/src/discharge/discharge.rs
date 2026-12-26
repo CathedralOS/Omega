@@ -2104,7 +2104,6 @@ pub(crate) fn finish_discharge<'m>(
         retention,
         PassOneDischargeReuse::None,
         None,
-        None,
         activity,
         monitor,
     )
@@ -2125,7 +2124,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
     retention: DischargeRetention,
     mut pass_one_reuse: PassOneDischargeReuse<'_>,
     prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
-    prior_plan: Option<&crate::publication::prior_proof_reuse::PriorProofPlan>,
     activity: &mut ProofSearchActivity,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Checked<Discharge> {
@@ -2311,18 +2309,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             {
                 drop(owned_formed);
                 let (reused_discharge, reused_seals) = entry.discharge_and_seals();
-                release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
-                return Ok((reused_discharge, reused_seals, None, None));
-            }
-            if let Some(plan) = prior_plan
-                && let Some(reused_seals) = plan.take_reused_seals(machine_slot)
-            {
-                drop(owned_formed);
-                let reused_discharge =
-                    crate::publication::prior_proof_reuse::reused_machine_discharge(
-                        tables,
-                        Vec::new(),
-                    );
                 release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
                 return Ok((reused_discharge, reused_seals, None, None));
             }

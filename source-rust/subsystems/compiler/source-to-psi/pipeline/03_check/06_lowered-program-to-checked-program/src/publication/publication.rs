@@ -26,14 +26,10 @@ mod advisories;
 mod mathematics;
 mod optimization;
 pub(crate) mod prelude_reuse;
-pub(crate) mod prior_proof_reuse;
 pub use accepted_closure::AcceptedClosure;
 pub use advisories::AcceptedAdvisories;
 pub use checked_program::CheckedPublication;
 pub use prelude_reuse::{VerifiedBuildPreludes, VerifiedPreludeRequest};
-pub use prior_proof_reuse::{
-    ModularReuseDecision, PriorProofRequest, PriorProofReuseStats, PriorVerifiedProofSet,
-};
 
 use super::verdict::{
     CompilationJudgment, CompilationJudgmentOptions, CompilationJudgmentRequest,
@@ -90,8 +86,6 @@ pub struct PublicationJudgmentRequest<'a> {
     pub fact_accounting: bool,
     /// Borrow frozen results from matching Build preludes when available.
     pub verified_prelude: Option<VerifiedPreludeRequest<'a>>,
-    /// Optional prior-proof reuse request for incremental rebuilds.
-    pub prior_proof: Option<PriorProofRequest<'a>>,
 }
 
 /// Judge the whole lowered compilation under `request`.
@@ -121,7 +115,6 @@ pub fn judge_publication<Input: CompilationForPublication>(
         eager_advisories,
         fact_accounting,
         verified_prelude,
-        prior_proof,
     } = request;
     let options = CompilationJudgmentOptions::production(
         eager_advisories,
@@ -146,18 +139,6 @@ pub fn judge_publication<Input: CompilationForPublication>(
     } else {
         None
     };
-    let can_use_prior_proof = verified_prelude.is_none();
-    let (prior_input, mut prior_capture_slot, prior_stats_slot, pass2_stats_slot) =
-        match prior_proof {
-            Some(request) if can_use_prior_proof => (
-                request.prior,
-                request.capture,
-                request.stats,
-                request.pass2_stats,
-            ),
-            Some(_) | None => (None, None, None, None),
-        };
-    let capture_prior_enabled = prior_capture_slot.is_some();
     let outcome = judge_compilation_judgment(
         program,
         CompilationJudgmentRequest {
@@ -165,25 +146,12 @@ pub fn judge_publication<Input: CompilationForPublication>(
             options,
             retain_reuse: candidate_closure.is_some(),
             verified_prelude,
-            prior_proof: prior_input,
-            capture_prior_proof: capture_prior_enabled,
-            prior_stats: prior_stats_slot,
         },
     );
     let mut reuse = outcome.reuse;
-    let mut pending_prior_proof = outcome.pending_prior_proof;
     let mut accepted = accept_compilation_judgment(outcome.judgment, reuse.as_mut())?;
-    let mut finalized_prior_pass1 = if capture_prior_enabled {
-        pending_prior_proof.take().and_then(|pending| {
-            let pass1_vocab = accepted.closure.elaboration.module.vocabulary_marker;
-            pending.finalize_with_seals(accepted.closure.seals.clone(), pass1_vocab)
-        })
-    } else {
-        None
-    };
     let mut original_advisories = None;
     let mut pre_encoded_output = None;
-    let mut finalized_prior_pass2 = None;
     if let Some(candidate_closure) = candidate_closure {
         // Each examination owns its watcher. Account for the work between
         // them without reporting it as time spent checking either closure.
@@ -247,18 +215,12 @@ pub fn judge_publication<Input: CompilationForPublication>(
             drop(sample);
             #[cfg(feature = "publication-profile")]
             crate::reports::profile::boundary("optimized");
-            let pass2_prior_input = prior_input.and_then(|set| set.pass2.as_deref());
-            let mut pass2_pending_prior: Option<prior_proof_reuse::PendingPriorProof> = None;
             let rechecked = accept_compilation_judgment(
                 rejudge_optimized_closure(
                     optimized,
                     &mut additional,
                     &reuse,
                     machine_reuse.as_ref(),
-                    pass2_prior_input,
-                    capture_prior_enabled,
-                    &mut pass2_pending_prior,
-                    pass2_stats_slot,
                     policy,
                     options.fact_accounting,
                 ),
@@ -272,15 +234,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             if let Some(reuse_box) = machine_reuse {
                 reuse_box.drop_parallel();
             }
-            let pass2_final = if capture_prior_enabled {
-                pass2_pending_prior.take().and_then(|pending| {
-                    let pass2_vocab = rechecked.closure.elaboration.module.vocabulary_marker;
-                    pending.finalize_with_seals(rechecked.closure.seals.clone(), pass2_vocab)
-                })
-            } else {
-                None
-            };
-            Ok((rechecked, pass2_final))
+            Ok(rechecked)
         };
         // Run Pass 1 `input_identity` + `advisories` + `drop_elaboration`
         // before optimization and Pass 2 rechecking so Pass 1's arenas are
@@ -289,8 +243,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         let rechecked_res = run_optimize_and_recheck();
         let input = input_res?;
         original_advisories = Some(advisories);
-        let (rechecked, pass2_final) = rechecked_res?;
-        finalized_prior_pass2 = pass2_final;
+        let rechecked = rechecked_res?;
         let mut closure = rechecked.closure;
         if let Some(signature) = &reuse.signature {
             mathematics::publish(&mut closure.elaboration.module, signature)
@@ -323,12 +276,6 @@ pub fn judge_publication<Input: CompilationForPublication>(
             closure,
             additional,
         };
-    }
-    if let Some(slot) = prior_capture_slot.take() {
-        if let Some(ref mut pass1) = finalized_prior_pass1 {
-            pass1.pass2 = finalized_prior_pass2.map(Box::new);
-        }
-        *slot = finalized_prior_pass1;
     }
     let AcceptedCompilation {
         closure,

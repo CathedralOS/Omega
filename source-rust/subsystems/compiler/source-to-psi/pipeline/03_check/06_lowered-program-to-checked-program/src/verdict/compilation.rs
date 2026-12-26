@@ -89,9 +89,6 @@ pub(crate) struct CompilationJudgmentRequest<'a> {
     pub options: CompilationJudgmentOptions,
     pub retain_reuse: bool,
     pub verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'a>>,
-    pub prior_proof: Option<&'a crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
-    pub capture_prior_proof: bool,
-    pub prior_stats: Option<&'a mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -102,9 +99,6 @@ impl<'a> CompilationJudgmentRequest<'a> {
             options,
             retain_reuse: false,
             verified_prelude: None,
-            prior_proof: None,
-            capture_prior_proof: false,
-            prior_stats: None,
         }
     }
 }
@@ -112,7 +106,6 @@ impl<'a> CompilationJudgmentRequest<'a> {
 pub(crate) struct CompilationJudgmentOutcome {
     pub judgment: CompilationJudgment,
     pub reuse: Option<PassOneReuse>,
-    pub pending_prior_proof: Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
 }
 
 impl CompilationJudgmentOutcome {
@@ -120,7 +113,6 @@ impl CompilationJudgmentOutcome {
         Self {
             judgment,
             reuse: None,
-            pending_prior_proof: None,
         }
     }
 }
@@ -158,10 +150,6 @@ pub(crate) fn rejudge_optimized_closure(
     additional: &mut [Box<super::AcceptedClosure>],
     reuse: &PassOneReuse,
     machine_reuse: Option<&crate::PassOneMachineReuse>,
-    pass2_prior: Option<&crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
-    capture_pass2_prior: bool,
-    pass2_pending_prior: &mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
-    pass2_prior_stats: Option<&mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
     policy: crate::ProofWorkPolicy,
     fact_accounting: crate::FactAccountingMode,
 ) -> CompilationJudgment {
@@ -256,16 +244,6 @@ pub(crate) fn rejudge_optimized_closure(
             eager_branch_warnings: false,
             fact_accounting,
         };
-        let pass2_prior_ctx = (pass2_prior.is_some() || capture_pass2_prior).then_some(
-            super::examination::PriorProofExamination {
-                prior: pass2_prior,
-                capture: capture_pass2_prior,
-                root_purpose: reuse.root_purpose,
-                synchronization_providers: &reuse.synchronization_providers,
-                pending: pass2_pending_prior,
-                stats: pass2_prior_stats,
-            },
-        );
         examine_with_retention_and_reuse(
             Ok(optimized),
             &carried_list,
@@ -277,7 +255,6 @@ pub(crate) fn rejudge_optimized_closure(
                 None => crate::PassOneDischargeReuse::None,
             },
             None,
-            pass2_prior_ctx,
             policy,
             &mut None,
             &mut activity,
@@ -351,15 +328,11 @@ pub(crate) fn judge_compilation_judgment(
         options,
         retain_reuse,
         verified_prelude,
-        prior_proof,
-        capture_prior_proof,
-        prior_stats,
     } = request;
     let mut activity = crate::ProofSearchActivity::with_mode(policy.automatic_discharge);
     activity.set_mode(policy.automatic_discharge);
     activity.set_index_expansion_terms(policy.index_expansion_terms);
     let activity = &mut activity;
-    let mut pending_prior_proof = None;
     let prepared = match input {
         TerminalCompilation::FormationFailures(formations) => {
             return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(vec![
@@ -428,16 +401,6 @@ pub(crate) fn judge_compilation_judgment(
                 crate::PassOneDischargeReuse::None
             };
             let mut pending_prelude = None;
-            let prior_ctx = (prior_proof.is_some() || capture_prior_proof).then_some(
-                super::examination::PriorProofExamination {
-                    prior: prior_proof,
-                    capture: capture_prior_proof,
-                    root_purpose: prepared.root_purpose,
-                    synchronization_providers: &prepared.synchronization_providers,
-                    pending: &mut pending_prior_proof,
-                    stats: prior_stats,
-                },
-            );
             match examine_with_retention_and_reuse(
                 Ok(closure),
                 &carried,
@@ -446,7 +409,6 @@ pub(crate) fn judge_compilation_judgment(
                 retention,
                 reuse_mode,
                 verified_prelude,
-                prior_ctx,
                 policy,
                 &mut pending_prelude,
                 activity,
@@ -562,7 +524,6 @@ pub(crate) fn judge_compilation_judgment(
             witness_count,
         },
         reuse,
-        pending_prior_proof,
     }
 }
 

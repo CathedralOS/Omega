@@ -349,8 +349,7 @@ impl FactAccountingMode {
 
 // Single production entry and publication outputs.
 pub use publication::{
-    AcceptedAdvisories, CheckedPublication, ModularReuseDecision, PriorProofRequest,
-    PriorProofReuseStats, PriorVerifiedProofSet, PublicationJudgmentRequest, PublicationRejection,
+    AcceptedAdvisories, CheckedPublication, PublicationJudgmentRequest, PublicationRejection,
     VerifiedBuildPreludes, VerifiedPreludeRequest, judge_publication,
 };
 pub use reports::slow_check::with_slow_check_timings;

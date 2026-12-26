@@ -70,24 +70,11 @@ pub(super) fn examine_with_retention(
         retention,
         crate::PassOneDischargeReuse::None,
         None,
-        None,
         crate::ProofWorkPolicy::default(),
         &mut None,
         activity,
         further,
     )
-}
-
-pub(super) struct PriorProofExamination<'a> {
-    pub(super) prior: Option<&'a crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
-    pub(super) capture: bool,
-    pub(super) root_purpose: terminal_check_tables::RootPurpose,
-    pub(super) synchronization_providers: &'a [(
-        semantic_vocabulary::BoundaryMachineId,
-        semantic_vocabulary::MachineId,
-    )],
-    pub(super) pending: &'a mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
-    pub(super) stats: Option<&'a mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,7 +86,6 @@ pub(super) fn examine_with_retention_and_reuse(
     retention: crate::discharge::DischargeRetention,
     pass_one_reuse: crate::PassOneDischargeReuse<'_>,
     verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'_>>,
-    prior_ctx: Option<PriorProofExamination<'_>>,
     policy: crate::ProofWorkPolicy,
     pending_prelude: &mut Option<crate::publication::prelude_reuse::PendingPrelude>,
     activity: &mut crate::ProofSearchActivity,
@@ -286,35 +272,6 @@ pub(super) fn examine_with_retention_and_reuse(
             policy,
         )
     });
-    let seal_operations = matches!(
-        retention,
-        crate::discharge::DischargeRetention::ReleaseProofEvidence {
-            seal_operations: true,
-            ..
-        }
-    );
-    let (prior_plan, pending_prior_slot) = match prior_ctx {
-        Some(prior_context) if prelude_plan.is_none() => {
-            let (plan, pending) =
-                crate::publication::prior_proof_reuse::plan_and_capture_prior_proof(
-                    &elaboration,
-                    prior_context.root_purpose,
-                    prior_context.synchronization_providers,
-                    policy,
-                    laws,
-                    seal_operations,
-                    prior_context.prior,
-                    prior_context.capture,
-                );
-            if let (Some(stats_out), Some(planned)) = (prior_context.stats, &plan) {
-                *stats_out = planned.stats;
-            }
-            *prior_context.pending = pending;
-            (plan, Some(prior_context.pending))
-        }
-        Some(_) | None => (None, None),
-    };
-    let active_prior_plan = prior_plan.as_ref();
     // `prepare_discharge` made the last module edit before publishing rankings.
     // Rebind the cached analyses from inference so affine and machine checks
     // reuse unchanged descriptor rows, call fences, and callee summaries.
@@ -369,7 +326,6 @@ pub(super) fn examine_with_retention_and_reuse(
                     }
                 },
                 prelude_plan.as_ref(),
-                active_prior_plan,
                 activity,
                 monitor.handle(),
             );
@@ -424,14 +380,6 @@ pub(super) fn examine_with_retention_and_reuse(
     match finished.and_then(|discharged| {
         let _phase = monitor.handle().phase("publish_rankings");
         crate::publish_rankings(&mut elaboration.module, &discharged.machines)?;
-        if let Some(plan) = active_prior_plan {
-            plan.apply_settled_rank_comparisons(&mut elaboration.module)?;
-        }
-        if let Some(pending_slot) = pending_prior_slot
-            && let Some(pending) = pending_slot.as_mut()
-        {
-            pending.capture_rank_comparisons(&elaboration.module);
-        }
         Ok(discharged)
     }) {
         Ok(discharged) => Ok(Examined {
@@ -1363,7 +1311,6 @@ mod refusal_tests {
                             fact_accounting: crate::FactAccountingMode::Disabled,
                         },
                         crate::PassOneDischargeReuse::Capture(&mut snapshots),
-                        None,
                         None,
                         crate::ProofWorkPolicy::default(),
                         &mut None,
