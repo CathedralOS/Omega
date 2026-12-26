@@ -108,7 +108,7 @@ pub(in super::super) fn prepare(
             return Err(invalid());
         }
         let mut cases = vec![None; record.cases.len()];
-        for arm in &dispatch.arms {
+        for arm in dispatch.arms.iter() {
             let [pattern] = arm.patterns.as_ref() else {
                 return Err(invalid());
             };

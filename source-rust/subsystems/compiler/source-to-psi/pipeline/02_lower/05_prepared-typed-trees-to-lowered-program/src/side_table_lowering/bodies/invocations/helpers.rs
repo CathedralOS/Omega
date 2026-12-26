@@ -519,7 +519,7 @@ pub(super) fn collect_borrowed_names_in_statement<'ctx>(
             for &subject in syntax.statements.expression_handles(dispatch.subjects) {
                 collect_borrowed_names_in_expr(context, subject, out);
             }
-            for arm in &dispatch.arms {
+            for arm in dispatch.arms.iter() {
                 if let TransitionGuardNode::When(expr) = arm.guard {
                     collect_borrowed_names_in_expr(context, expr, out);
                 }

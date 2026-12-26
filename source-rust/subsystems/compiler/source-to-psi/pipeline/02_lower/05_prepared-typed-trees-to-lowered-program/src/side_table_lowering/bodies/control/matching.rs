@@ -1471,7 +1471,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         expr_stack.extend_from_slice(
                             syntax.statements.expression_handles(dispatch.subjects),
                         );
-                        for arm in &dispatch.arms {
+                        for arm in dispatch.arms.iter() {
                             if let TransitionGuardNode::When(expr) = arm.guard {
                                 expr_stack.push(expr);
                             }

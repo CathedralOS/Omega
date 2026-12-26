@@ -1528,7 +1528,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         let mut arms = Vec::new();
                         let mut default_arm = None;
-                        for arm in &dispatch.arms {
+                        for arm in dispatch.arms.iter() {
                             let arm_origin = SourceOrigin::of(arm.source_span);
                             let saved_subjects_len = self.saved_subjects.len();
                             let first_pat = arm.patterns.first();
@@ -1843,7 +1843,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if col_domains.iter().any(Option::is_some) {
                     let mut matrix: Vec<Vec<Option<usize>>> =
                         Vec::with_capacity(dispatch.arms.len());
-                    for arm in &dispatch.arms {
+                    for arm in dispatch.arms.iter() {
                         let mut row = Vec::with_capacity(lowered_subjects.len());
                         for (subject_index, subject) in lowered_subjects.iter().enumerate() {
                             let pat = arm.patterns.get(subject_index).map(|slot| slot.pattern);

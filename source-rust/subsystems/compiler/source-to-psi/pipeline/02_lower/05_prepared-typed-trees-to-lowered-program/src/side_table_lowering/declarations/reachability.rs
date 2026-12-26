@@ -869,8 +869,8 @@ fn collect_refs_in_stmt(
             {
                 collect_refs_in_expr(context, subject, symbols, call_sites.as_deref_mut(), None);
             }
-            for arm in &dispatch.arms {
-                for pattern in &arm.patterns {
+            for arm in dispatch.arms.iter() {
+                for pattern in arm.patterns.iter() {
                     collect_refs_in_pattern(
                         context,
                         pattern.pattern,
@@ -897,11 +897,11 @@ fn collect_refs_in_stmt(
                 .statements
                 .authored_assembly(*authored_handle);
             let asm_source_id = authored.source_span.source_id;
-            for (_, reg_expr) in &authored.registers {
+            for (_, reg_expr) in authored.registers.iter() {
                 collect_refs_in_expr(context, *reg_expr, symbols, call_sites.as_deref_mut(), None);
             }
-            for block in &authored.blocks {
-                for instr in &block.instructions {
+            for block in authored.blocks.iter() {
+                for instr in block.instructions.iter() {
                     if let syntax_trees::statement::AssemblyOperands::Expressions(ref operands) =
                         instr.operands
                     {

@@ -41,8 +41,8 @@ fn collect_pattern_fields<'trees>(
                         found.extend(parsed.expressions.match_fields(local.pattern_fields));
                     }
                     StatementNode::Dispatch(dispatch) => {
-                        for arm in &parsed.statements.dispatch(*dispatch).arms {
-                            for slot in &arm.patterns {
+                        for arm in parsed.statements.dispatch(*dispatch).arms.iter() {
+                            for slot in arm.patterns.iter() {
                                 if let MatchPattern::Destructure(pattern) = slot.pattern {
                                     found.extend(parsed.expressions.match_fields(pattern.fields));
                                 }

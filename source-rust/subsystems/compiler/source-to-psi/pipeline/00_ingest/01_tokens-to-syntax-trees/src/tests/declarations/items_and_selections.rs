@@ -548,7 +548,7 @@ fn unrelated_or_nonpair_boolean_guards_keep_their_tests() {
         );
         let mut arms = 0;
         for statement in statements {
-            for arm in &crate::tests::dispatch(&parsed, *statement).arms {
+            for arm in crate::tests::dispatch(&parsed, *statement).arms.iter() {
                 arms += 1;
                 assert!(
                     matches!(arm.guard, TransitionGuardNode::When(_))

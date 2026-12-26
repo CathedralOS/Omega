@@ -208,7 +208,7 @@ fn resolve_statement_inner(
             for &subject in subjects {
                 resolve_expression(ast, sink, symbols, scope, source_id, subject, false);
             }
-            for arm in &dispatch.arms {
+            for arm in dispatch.arms.iter() {
                 let arm_scope = symbols.insert_symbol(
                     SideTableSymbolKind::BlockScope,
                     Some(scope),
@@ -217,7 +217,7 @@ fn resolve_statement_inner(
                     false,
                     None,
                 );
-                for slot in &arm.patterns {
+                for slot in arm.patterns.iter() {
                     match &slot.pattern {
                         MatchPattern::Wildcard => {}
                         MatchPattern::Value(value_expr) => {

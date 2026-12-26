@@ -3961,8 +3961,8 @@ fn lowers_requirement_binding_and_root_binding() {
         .statements
         .insert_root_binding_statement(RootBinding {
             receiver: ExpressionHandle::invalid(),
-            slot: Box::new([make_ident("Clock", 10)]),
-            implementation: Box::new([make_ident("SystemClock", 16)]),
+            slot: std::sync::Arc::from([make_ident("Clock", 10)]),
+            implementation: std::sync::Arc::from([make_ident("SystemClock", 16)]),
             implementation_operand: ExpressionHandle::invalid(),
             source_span: dummy_span(10, 28),
         });

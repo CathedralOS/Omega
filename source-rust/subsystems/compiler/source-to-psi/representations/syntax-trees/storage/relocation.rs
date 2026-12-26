@@ -94,6 +94,21 @@ impl<T: SyntaxRelocate + Clone> SyntaxRelocate for Arc<T> {
         Arc::make_mut(self).relocate(relocation);
     }
 }
+impl<T: SyntaxRelocate + Clone> SyntaxRelocate for Arc<[T]> {
+    #[inline]
+    fn relocate(&mut self, relocation: &PageRelocation) {
+        if self.is_empty() {
+            return;
+        }
+        if let Some(slice) = Arc::get_mut(self) {
+            slice.relocate(relocation);
+        } else {
+            let mut items: Vec<T> = self.iter().cloned().collect();
+            items.relocate(relocation);
+            *self = Arc::from(items);
+        }
+    }
+}
 impl<A: SyntaxRelocate, B: SyntaxRelocate> SyntaxRelocate for (A, B) {
     #[inline]
     fn relocate(&mut self, relocation: &PageRelocation) {
@@ -117,6 +132,7 @@ coordinate_free!(
     i64,
     str,
     String,
+    Arc<str>,
     source_text::Span,
     source_text::SourceBytes,
     language_core::PatternComponent,

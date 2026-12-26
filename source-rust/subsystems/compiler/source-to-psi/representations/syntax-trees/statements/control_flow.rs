@@ -23,8 +23,8 @@ pub type StatementHandle = Handle<StatementNode>;
 )]
 pub struct RootBinding {
     pub receiver: ExpressionHandle, // Explicit `Build` receiver argument passed to `Build::bind`.
-    pub slot: Box<[Identifier]>,    // Target root-slot path segments.
-    pub implementation: Box<[Identifier]>, // Non-empty when the implementation operand is a path; empty for non-name expressions.
+    pub slot: std::sync::Arc<[Identifier]>, // Target root-slot path segments.
+    pub implementation: std::sync::Arc<[Identifier]>, // Non-empty when the implementation operand is a path; empty for non-name expressions.
     pub implementation_operand: ExpressionHandle, // Valid for bare non-`self` identifiers or non-name expressions; invalid for qualified paths.
     pub source_span: SourceSpan,
 }
@@ -83,7 +83,11 @@ impl StatementTable {
         dispatch: Handle<TableDispatch>,
         index: usize,
     ) -> &mut DispatchArm {
-        &mut self.dispatches.get_mut(dispatch).arms[index]
+        let arms = &mut self.dispatches.get_mut(dispatch).arms;
+        if std::sync::Arc::get_mut(arms).is_none() {
+            *arms = std::sync::Arc::from(arms.to_vec());
+        }
+        &mut std::sync::Arc::get_mut(arms).expect("uniquely owned dispatch arms")[index]
     }
 
     pub fn has_dispatches(&self) -> bool {
@@ -552,7 +556,7 @@ pub struct TransitionPattern {
 pub struct TableDispatch {
     pub subjects_span: Option<SourceSpan>, // Span of the subject tuple/header; `None` for subjectless guard dispatches.
     pub subjects: HandleSpan<ExpressionHandle>, // Empty for subjectless guard dispatches.
-    pub arms: Box<[DispatchArm]>,
+    pub arms: std::sync::Arc<[DispatchArm]>,
     pub source_span: SourceSpan,
 }
 
@@ -608,8 +612,8 @@ impl TableDispatch {
         for &subject in trees.statements.expression_handles(self.subjects) {
             visit(subject);
         }
-        for arm in &self.arms {
-            for slot in &arm.patterns {
+        for arm in self.arms.iter() {
+            for slot in arm.patterns.iter() {
                 match slot.pattern {
                     crate::expression::MatchPattern::Wildcard => {}
                     crate::expression::MatchPattern::Value(value) => visit(value),
@@ -641,7 +645,7 @@ impl TableDispatch {
     Debug, Clone, PartialEq, Eq, syntax_trees_derive::SyntaxRelocate, record_storage::Record,
 )]
 pub struct DispatchArm {
-    pub patterns: Box<[DispatchPattern]>,
+    pub patterns: std::sync::Arc<[DispatchPattern]>,
     pub guard: TransitionGuardNode,
     pub target: TransitionTargetHandle,
     pub source_span: SourceSpan,
@@ -658,6 +662,12 @@ impl DispatchPattern {
 }
 
 impl DispatchArm {
+    pub fn patterns_mut(&mut self) -> &mut [DispatchPattern] {
+        if std::sync::Arc::get_mut(&mut self.patterns).is_none() {
+            self.patterns = std::sync::Arc::from(self.patterns.to_vec());
+        }
+        std::sync::Arc::get_mut(&mut self.patterns).expect("uniquely owned dispatch patterns")
+    }
     /// Only a single exact result-case pattern can carry proof selectors.
     pub fn proof_selectors(&self) -> HandleSpan<TableOutcomeProofSelector> {
         match self.patterns.as_ref() {
