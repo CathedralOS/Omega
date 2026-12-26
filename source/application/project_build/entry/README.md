@@ -20,10 +20,16 @@ beside the code it exercises. The [Rust implementation](../../../../source-rust/
 splits execution between activation and host calls in the compiler.
 The hosted CLI keeps its adapters here in the application.
 
-## Run one group
+## Run focused tests
 
-For a focused comparison, pass the full group name to `--group`.
-The name includes the directory that owns the test trait.
+To check [registered package closure](host/dependencies/package_closure.omg) and
+[dependency reach](product/dependency_reach.omg) together, run this from the repository root.
+
+```sh
+omega run --tests --group RegisteredPackageTests::run --group DependencyReachTests::run source/application/project_build/entry/build.omg
+```
+
+Use the exact requirement name printed in the test plan for `--group`.
 
 | Owner | Group |
 | --- | --- |

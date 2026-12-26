@@ -435,8 +435,17 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     check(|closure|::validate(@mutable buffers.packages, @buffers.closure_bufs, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
 }
 
+public trait RegisteredPackageTests {
+    machine run(
+        buffers: @mutable |staged|::Buffers
+    )
+        reaches |os_vm|::OsPageMemory
+        crashes? Trap;
+}
+
 machine registered_package(
     buffers: @mutable |staged|::Buffers,
+    with_service: bool8,
     planning: @mutable |product_plan|::Planning
 )
     reaches |os_vm|::OsPageMemory
@@ -445,10 +454,28 @@ machine registered_package(
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
-    buffers.host.roots.issued = 1;
-    buffers.host.roots.consumed = 1;
+    check(|db|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.activation_buffers.pending, 2));
+    let issued: u64 = match with_service {
+        true -> 2,
+        false -> 1
+    };
+    buffers.host.roots.issued = issued;
+    buffers.host.roots.consumed = issued;
     buffers.host.roots.group_sites = 1;
     buffers.host.roots.group_count = 1;
+    match with_service {
+        true -> {
+            let name: @[u8] = "|virtual_memory|::OsPageMemory";
+            buffers.host.roots.descriptions = 1;
+            buffers.host.roots.deferred_count = 1;
+            buffers.host.roots.service_bytes = name.length;
+            check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, name));
+            let deferred: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+            check(deferred.length >= 1);
+            deferred[0] = |paths|::PathSpan { offset: 0, len: name.length };
+        },
+        false -> {}
+    };
     check(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "../system"));
     buffers.host.used = 9;
@@ -458,6 +485,7 @@ machine registered_package(
             check(deps_mut.length >= 1u64);
             deps_mut[0].source = |requests|::Source::Path;
             deps_mut[0].locator.length = 9;
+            deps_mut[0].deferred_count = buffers.host.roots.deferred_count;
         },
         false -> {
             crash Trap;
@@ -514,15 +542,13 @@ machine registered_package(
     check(status in |product_plan|::PlanResult::NeedsPackages);
 }
 
-public machine test_registered_package_closes_only_the_checked_local_plan(
-    buffers: @mutable |staged|::Buffers
-)
-    satisfies SuccessorPlanTests::run
-    reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    mutable planning: |product_plan|::Planning;
-    registered_package(buffers, @mutable planning);
-    check(|closure|::finish_test_package(
+machine close_registered_package(
+    buffers: @mutable |staged|::Buffers,
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    owners: @[|provenance|::PackageKeyIdentity]
+) -> |closure|::Status
+    reaches |os_vm|::OsPageMemory {
+    |closure|::finish_test_package(
         @mutable buffers.packages,
         @mutable buffers.closure_bufs,
         "/project",
@@ -530,9 +556,22 @@ public machine test_registered_package_closes_only_the_checked_local_plan(
         @buffers.host_bufs,
         @buffers.activation_buffers,
         @buffers.work,
-        @mutable planning.validated,
+        owners,
+        plan,
         @buffers.plan_buffers
-    ) in |closure|::Status::Closed);
+    )
+}
+
+public machine test_registered_package_closes_only_the_checked_local_plan(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies RegisteredPackageTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable planning: |product_plan|::Planning;
+    mutable owners: [|provenance|::PackageKeyIdentity; 1];
+    registered_package(buffers, false, @mutable planning);
+    check(close_registered_package(buffers, @mutable planning.validated, @owners[..0]) in |closure|::Status::Closed);
     check(|closure|::readable(@buffers.packages, @buffers.closure_bufs) && buffers.packages.count == 2 && buffers.packages.length == 1);
     let root: [u8; 32] = |identity|::package_key_identity_local_project("suite", "/project");
     check(|views|::view_bytes_equal(@planning.validated.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
@@ -553,29 +592,76 @@ machine refuse_test_package(
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    check(|closure|::finish_test_package(
-        @mutable buffers.packages,
-        @mutable buffers.closure_bufs,
-        "/project",
-        @buffers.host,
-        @buffers.host_bufs,
-        @buffers.activation_buffers,
-        @buffers.work,
-        plan,
-        @buffers.plan_buffers
-    ) in |closure|::Status::Invalid);
+    mutable owners: [|provenance|::PackageKeyIdentity; 1];
+    check(close_registered_package(buffers, plan, @owners[..0]) in |closure|::Status::Invalid);
     check(!|closure|::readable(@buffers.packages, @buffers.closure_bufs));
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
 }
 
-public machine test_registered_package_refuses_authority_from_any_issuer(
+public machine test_registered_package_preserves_the_service_on_its_edge(
     buffers: @mutable |staged|::Buffers
 )
-    satisfies SuccessorPlanTests::run
+    satisfies RegisteredPackageTests::run
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable planning: |product_plan|::Planning;
-    registered_package(buffers, @mutable planning);
+    mutable owners: [|provenance|::PackageKeyIdentity; 1];
+    registered_package(buffers, true, @mutable planning);
+    check(close_registered_package(buffers, @mutable planning.validated, @owners[..0]) in |closure|::Status::Closed);
+    check(|closure|::readable(@buffers.packages, @buffers.closure_bufs));
+    check(buffers.packages.ceilings.count == 1 && buffers.packages.ceilings.bound == 1);
+    let services: @[|ceilings|::Service] = |ceilings|::services_slice(@buffers.closure_bufs.ceilings);
+    let edges: @[|graph|::PackageDependencyEdge] = |closure|::edges_slice(@buffers.closure_bufs);
+    check(services.length == 1 && edges.length == 1 && services[0].bound && services[0].alias_offset == edges[0].alias_offset);
+    check(services[0].identity in |ceilings|::Identity::Deferred);
+    check(|views|::view_bytes_equal(|ceilings|::names_slice(@buffers.closure_bufs.ceilings), services[0].name, "|virtual_memory|::OsPageMemory"));
+}
+
+public machine test_registered_package_refuses_an_open_service_range(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies RegisteredPackageTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable planning: |product_plan|::Planning;
+    registered_package(buffers, true, @mutable planning);
+    // Leave the first service without an edge. Both names are valid.
+    let deferred: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+    check(deferred.length >= 2);
+    deferred[1] = deferred[0];
+    let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(rows.length >= 1);
+    rows[0].deferred_start = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+}
+
+public machine test_registered_package_checks_the_captured_child_owner(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies RegisteredPackageTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable planning: |product_plan|::Planning;
+    registered_package(buffers, true, @mutable planning);
+    mutable owners: [|provenance|::PackageKeyIdentity; 1];
+    owners[0].digest = |identity|::package_key_identity_local_project("timing", "/other");
+    check(close_registered_package(buffers, @mutable planning.validated, @owners[..]) in |closure|::Status::Invalid);
+    check(!|closure|::readable(@buffers.packages, @buffers.closure_bufs));
+    |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
+    owners[0].digest = |identity|::package_key_identity_local_project("timing", "/system");
+    check(close_registered_package(buffers, @mutable planning.validated, @owners[..]) in |closure|::Status::Closed);
+    check(|closure|::readable(@buffers.packages, @buffers.closure_bufs));
+}
+
+public machine test_registered_package_refuses_unretained_authority(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies RegisteredPackageTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable planning: |product_plan|::Planning;
+    mutable owners: [|provenance|::PackageKeyIdentity; 1];
+    registered_package(buffers, false, @mutable planning);
     buffers.host.roots.issued = 2;
     buffers.host.roots.consumed = 2;
     buffers.host.roots.provider_count = 1;
@@ -603,17 +689,7 @@ public machine test_registered_package_refuses_authority_from_any_issuer(
     buffers.packages.ceilings.count = 1;
     buffers.packages.ceilings.bound = 1;
     refuse_test_package(buffers, @mutable planning.validated);
-    check(|closure|::finish_test_package(
-        @mutable buffers.packages,
-        @mutable buffers.closure_bufs,
-        "/project",
-        @buffers.host,
-        @buffers.host_bufs,
-        @buffers.activation_buffers,
-        @buffers.work,
-        @mutable planning.validated,
-        @buffers.plan_buffers
-    ) in |closure|::Status::Closed);
+    check(close_registered_package(buffers, @mutable planning.validated, @owners[..0]) in |closure|::Status::Closed);
 }
 
 public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_issuer(
