@@ -1175,9 +1175,8 @@ enum InlineRefinements {
     Empty,
     One((ValueId, ValueRange)),
     Two([(ValueId, ValueRange); 2]),
-    // Boxing the rarely-spilled Vec keeps the inline enum compact for 0/1/2-entry edges.
-    #[allow(clippy::box_collection)]
-    Spill(Box<Vec<(ValueId, ValueRange)>>),
+    // Keeping the rarely-spilled Vec behind an Arc preserves compact enum layout for 0/1/2-entry edges.
+    Spill(std::sync::Arc<Vec<(ValueId, ValueRange)>>),
 }
 
 impl InlineRefinements {
@@ -1200,7 +1199,7 @@ impl InlineRefinements {
 
     fn clear(&mut self) {
         if let Self::Spill(entries) = self {
-            entries.clear();
+            std::sync::Arc::make_mut(entries).clear();
         } else {
             *self = Self::Empty;
         }
@@ -1214,6 +1213,7 @@ impl InlineRefinements {
             [] => self.clear(),
             &[first] => {
                 if let Self::Spill(entries) = self {
+                    let entries = std::sync::Arc::make_mut(entries);
                     entries.clear();
                     entries.push(first);
                 } else {
@@ -1222,6 +1222,7 @@ impl InlineRefinements {
             }
             &[first, second] => {
                 if let Self::Spill(entries) = self {
+                    let entries = std::sync::Arc::make_mut(entries);
                     entries.clear();
                     entries.extend_from_slice(&[first, second]);
                 } else {
@@ -1230,11 +1231,12 @@ impl InlineRefinements {
             }
             _ => match self {
                 Self::Spill(entries) => {
+                    let entries = std::sync::Arc::make_mut(entries);
                     entries.clear();
                     entries.extend_from_slice(next);
                 }
                 Self::Empty | Self::One(_) | Self::Two(_) => {
-                    *self = Self::Spill(Box::new(next.to_vec()))
+                    *self = Self::Spill(std::sync::Arc::new(next.to_vec()))
                 }
             },
         }

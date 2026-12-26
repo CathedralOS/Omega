@@ -87,7 +87,7 @@ type ObligationCoordinate = (
 #[derive(Default)]
 struct ObligationCoordinateSet {
     entries: Vec<ObligationCoordinate>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl ObligationCoordinateSet {
@@ -110,6 +110,7 @@ impl ObligationCoordinateSet {
         let slots = self
             .slots
             .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("open-addressed obligation coordinate table initialized");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_obligation_coordinate(coordinate) as usize) & slot_mask;
@@ -132,7 +133,7 @@ impl ObligationCoordinateSet {
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut slots = vec![OBLIGATION_COORDINATE_EMPTY_SLOT; slot_capacity].into_boxed_slice();
+        let mut slots = vec![OBLIGATION_COORDINATE_EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         for (entry_index, &entry_coordinate) in self.entries.iter().enumerate() {
             let compact_index =
@@ -145,7 +146,7 @@ impl ObligationCoordinateSet {
             }
             slots[slot_position] = compact_index;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 }
 

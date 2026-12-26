@@ -69,7 +69,7 @@ fn hash_place_raw(raw: u64) -> u64 {
 #[derive(Default)]
 struct ImmutableByteSeqSet {
     inline_words: [u64; 4], // Inline 256-bit bitset covering `PlaceId` values < 256 without heap allocation.
-    overflow_slots: Option<Box<[u64]>>, // Open-addressed table of raw `PlaceId` values >= 256 (`0` = empty).
+    overflow_slots: Option<std::sync::Arc<[u64]>>, // Open-addressed table of raw `PlaceId` values >= 256 (`0` = empty).
     overflow_len: usize,
     non_empty: bool, // Tracks whether any ID was inserted so `is_empty()` is O(1) without scanning `inline_words`.
 }
@@ -125,7 +125,8 @@ impl ImmutableByteSeqSet {
         }
         let slots = self
             .overflow_slots
-            .as_deref_mut()
+            .as_mut()
+            .and_then(std::sync::Arc::get_mut)
             .expect("overflow slots initialized above");
         let slot_mask = slots.len() - 1;
         let mut slot_position = (hash_place_raw(raw) as usize) & slot_mask;
@@ -138,7 +139,7 @@ impl ImmutableByteSeqSet {
     }
 
     fn rehash_overflow(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_PLACE_RAW; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_PLACE_RAW; slot_count];
         let slot_mask = slot_count - 1;
         if let Some(old_slots) = self.overflow_slots.as_deref() {
             for &entry_raw in old_slots {
@@ -152,7 +153,7 @@ impl ImmutableByteSeqSet {
                 slots[slot_position] = entry_raw;
             }
         }
-        self.overflow_slots = Some(slots);
+        self.overflow_slots = Some(std::sync::Arc::from(slots));
     }
 }
 

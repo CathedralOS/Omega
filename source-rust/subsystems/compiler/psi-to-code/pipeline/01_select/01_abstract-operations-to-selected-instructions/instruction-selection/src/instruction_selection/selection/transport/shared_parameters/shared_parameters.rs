@@ -299,7 +299,7 @@ const EMPTY_SLOT: u32 = u32::MAX;
 #[derive(Default)]
 struct InvariantCanonicalTable {
     entries: Vec<(u64, InvariantCanonicalKey, usize)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl InvariantCanonicalTable {
@@ -349,7 +349,7 @@ impl InvariantCanonicalTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, &(entry_hash, _, _)) in self.entries.iter().enumerate() {
             let entry_slot =
@@ -364,7 +364,7 @@ impl InvariantCanonicalTable {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_slot(&mut self, entry_index: usize) {
@@ -375,7 +375,7 @@ impl InvariantCanonicalTable {
             "invariant canonical table exceeded u32 limit"
         );
         let key_hash = self.entries[entry_index].0;
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;
@@ -390,7 +390,7 @@ impl InvariantCanonicalTable {
 #[derive(Default)]
 struct LocalSlotAddressTable {
     entries: Vec<(LocalStorageSlotId, VirtualRegisterId)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<std::sync::Arc<[u32]>>,
 }
 
 impl LocalSlotAddressTable {
@@ -440,7 +440,7 @@ impl LocalSlotAddressTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, &(entry_slot_id, _)) in self.entries.iter().enumerate() {
             let entry_slot =
@@ -455,7 +455,7 @@ impl LocalSlotAddressTable {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = Some(std::sync::Arc::from(slots));
     }
 
     fn place_slot(&mut self, entry_index: usize) {
@@ -466,7 +466,7 @@ impl LocalSlotAddressTable {
             "local slot address table exceeded u32 limit"
         );
         let slot_hash = hash_key(&self.entries[entry_index].0);
-        let Some(slots) = self.slots.as_deref_mut() else {
+        let Some(slots) = self.slots.as_mut().and_then(std::sync::Arc::get_mut) else {
             return;
         };
         let slot_mask = slots.len() - 1;

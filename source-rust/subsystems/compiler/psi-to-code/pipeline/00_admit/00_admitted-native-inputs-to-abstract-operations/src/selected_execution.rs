@@ -194,7 +194,7 @@ impl SelectedProviderResult {
         Ok(Self {
             original: missing.rows.program(),
             target_profile: Some(missing.target),
-            realization: Arc::from(missing.rows),
+            realization: missing.rows,
             package_review: missing.review,
             folded: None,
             entry: Err(vec![
