@@ -262,7 +262,7 @@ public machine test_layout_plan_must_belong_to_the_selected_implementation()
     }
 }
 
-public machine test_last_resolved_symbol_has_a_typed_row()
+public machine test_typed_rows_grow_past_the_previous_resolver_limit()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
     match |symbols|::resolved_syntax_side_table_create() {
@@ -271,14 +271,13 @@ public machine test_last_resolved_symbol_has_a_typed_row()
         },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-            let slot: u64 = |symbols|::MAX_SYMBOLS - 1;
+            let slot: u64 = 1310720;
             resolved.symbol_count = slot as u32;
             resolved.indexed_symbol_count = resolved.symbol_count;
             resolved.symbol_epoch = 1;
-            resolved.symbol_index_wide = true;
             resolved.refusal = |symbols|::ResolveRefusal { .. };
             let last: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_VARIANT, |symbols|::ROOT_SYMBOL, 1, true, 1, 3, 4);
-            require_true(last as u64 == |symbols|::MAX_SYMBOLS && |symbols|::is_ok(@resolved));
+            require_true(last as u64 == slot + 1 && |symbols|::is_ok(@resolved));
 
             match |side|::typed_syntax_side_table_create() {
                 |side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
@@ -292,8 +291,11 @@ public machine test_last_resolved_symbol_has_a_typed_row()
                     require_true(|side|::is_variant(@typed, last));
                     require_true(!|side|::is_variant(@typed, (|symbols|::MAX_SYMBOLS + 1) as u32));
 
-                    let extra: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_FIELD, last, 2, false, 2, 5, 6);
-                    require_true(extra == |symbols|::SYMBOL_NONE && resolved.symbol_count == last);
+                    require_true(extra == last +| 1 && resolved.symbol_count == extra && |symbols|::is_ok(@resolved));
+                    resolved.symbol_count = |symbols|::MAX_SYMBOLS as u32;
+                    let refused: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_FIELD, last, 2, false, 2, 5, 6);
+                    require_true(refused == |symbols|::SYMBOL_NONE && resolved.refusal.kind == |symbols|::REFUSAL_CAPACITY);
+                    require_true(resolved.refusal.capacity.table in |symbols|::CapacityTable::Symbols && resolved.refusal.span_start == 5 && resolved.refusal.span_end == 6);
                     require_true(resolved.refusal.kind == |symbols|::REFUSAL_CAPACITY && resolved.refusal.span_start == 5 && resolved.refusal.span_end == 6);
                     require_true(|symbols|::symbol_kind_get(@resolved, slot) == |symbols|::KIND_VARIANT);
                     |side|::typed_syntax_side_table_release(move typed);
@@ -434,8 +436,8 @@ public machine test_reused_typed_workspace_clears_selections_and_types()
         |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
             |side|::init_typed_side_table(@mutable typed);
-            let symbol: u32 = |symbols|::MAX_SYMBOLS as u32;
-            let row: u64 = |symbols|::MAX_SYMBOLS - 1;
+            let symbol: u32 = 1310721;
+            let row: u64 = (symbol - 1) as u64;
             let expression: u64 = |side|::MAX_EXPR_TYPES - 1;
             let reference: u64 = |side|::MAX_TYPE_REF_TYPES - 1;
             require_true(|side|::ensure_symbol_len(@mutable typed, row + 1u64));

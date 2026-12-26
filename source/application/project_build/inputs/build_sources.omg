@@ -2665,8 +2665,10 @@ public machine resolve_selected(
     let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable page_additional_bindings[..];
     transition {
         inputs.prepared.file_count == 0 || length > used || used > product_pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
-        (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || import_count > inputs.prepared.imports.length ->
-            |resolver|::ModuleResult::Capacity,
+        count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count ->
+            |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourcePages, |packed|::length(additional), count),
+        import_count > inputs.prepared.imports.length ->
+            |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourceImports, inputs.prepared.imports.length, import_count),
         inputs.captured.product && (units.count != 0 || inputs.prepared.roots.namespace_count != 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         units.count > count || (!inputs.captured.product && !|prelude|::prelude_selected(@units, @inputs.selection)) ->
             |resolver|::ModuleResult::InvalidPage { index: 1 },
@@ -2709,8 +2711,10 @@ public machine complete_deferred_bodies(
     let count: u64 = additional_count(inputs);
     let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable page_additional_bindings[..];
     transition {
-        used > product_pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
-            |resolver|::ModuleResult::Capacity,
+        used > product_pool.length -> |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::ProductBytes, product_pool.length, used),
+        count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count ->
+            |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourcePages, |packed|::length(additional), count),
+        count > additional_bindings.length -> |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourcePages, additional_bindings.length, count),
         _ ->
             |resolver|::complete_deferred_bodies(
                 @product_pool[..used],

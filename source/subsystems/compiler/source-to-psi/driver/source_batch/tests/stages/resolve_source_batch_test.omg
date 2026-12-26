@@ -328,7 +328,15 @@ public machine test_duplicate_roots_and_invalid_module_pages()
                             crash Trap;
                         }
                     };
-                    check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[0..1], @mutable symbols) in |resolve_batch|::ModuleResult::Capacity);
+                    match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[0..1], @mutable symbols) {
+                        |resolve_batch|::ModuleResult::Refused { refusal,.. } -> {
+                            check(refusal.kind == |side|::REFUSAL_CAPACITY && refusal.capacity.table in |side|::CapacityTable::SourcePages);
+                            check(refusal.capacity.live == 1 && refusal.capacity.requested == 2);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                     check(|resolve_batch|::resolve_module_pages(@bytes[0..27], |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
                     let _e_gen: @mutable [|packed|::DirectoryEntry] = |dyn|::as_mut_slice::<|packed|::DirectoryEntry>(@mutable pages.entries);
                     check(1 < _e_gen.length);
@@ -961,8 +969,8 @@ public machine test_invalid_computed_measures_point_at_the_final_name()
                             },
                             |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                                 mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                                |packed|::set_source_file(@mutable pages, 0, file(7, 0, bytes.length));
                                 check(|syntax|::parse_page(bytes, 7u32, 1u32, @mutable pages_entry) in |syntax|::ParseResult::Complete);
+                                check(|packed|::append(@mutable pages, 0, file(7, 0, bytes.length), @pages_entry));
                                 |resolve_batch|::resolve_parsed_file(bytes, @pages_entry.roots, @mutable symbols);
                                 check(symbols.refusal.kind == |side|::REFUSAL_INVALID_COMPUTED_MEASURE);
                                 check(symbols.refusal.span_start == 17);
@@ -1601,10 +1609,9 @@ public machine test_natural_ranking_signatures_require_the_installed_page()
                                 check(symbols.refusal.span_start == start);
                                 check(symbols.refusal.span_end == end);
                                 // A toolchain origin alone cannot supply a catalog machine either.
-                                |packed|::set_source_file(@mutable pages, 0, file(7, 0, bytes.length));
-                                mutable sf0_t: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 0);
-                                sf0_t.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-                                |packed|::set_source_file(@mutable pages, 0, sf0_t);
+                                mutable toolchain_file: |custody|::SourceFile = file(7, 0, bytes.length);
+                                toolchain_file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+                                check(|packed|::append(@mutable pages, 0, toolchain_file, @pages_entry));
                                 match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
                                     |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
                                         check(source_id == 7);

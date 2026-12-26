@@ -30,11 +30,15 @@ public machine index_generic_parameters(
     match owner_symbol > 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS {
         true -> {
             |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, (owner_symbol - 1) as u64);
-            |rside|::generic_binders_set(resolved, (owner_symbol - 1) as u64, |rside|::GenericBinders {
-                plain_types: true,
-                bounded: false,
-                lifetimes: generics.lifetime_parameters.count
-            });
+            |rside|::generic_binders_set(
+                resolved,
+                (owner_symbol - 1) as u64,
+                |rside|::GenericBinders {
+                    plain_types: true,
+                    bounded: false,
+                    lifetimes: generics.lifetime_parameters.count
+                }
+            );
         },
         false -> {}
     };
@@ -54,7 +58,10 @@ public machine index_generic_parameters(
                     };
                     walk_type_params(source, tables, start_slot, 0u64, count, owner_symbol, resolved);
                     // A bound can refer to a later parameter. Wait for the whole scope.
-                    match |primitives|::is_ok(resolved) && owner_symbol != 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS && !|rside|::generic_binders_get(resolved, (owner_symbol - 1) as u64).plain_types {
+                    match |primitives|::is_ok(resolved) && owner_symbol != 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS && !|rside|::generic_binders_get(
+                            resolved,
+                            (owner_symbol - 1) as u64
+                        ).plain_types {
                         true -> index_bounds(source, tables, owner_symbol, type_span.start.arena_index -| 1, type_span.count, resolved),
                         false -> {}
                     }
@@ -162,21 +169,27 @@ machine walk_type_params(
                         true -> {
                             |rside|::multiplicity_set(resolved, (binder - 1) as u64, param.bounds.multiplicity);
                             |rside|::mark_cold(resolved, |rside|::COLD_PARAMETER_ROLE, (binder - 1) as u64);
-                            |rside|::parameter_role_set(resolved, (binder - 1) as u64, match param.kind {
-                                |decl|::TypeParameterKind::SomeType -> |rside|::PARAMETER_WITNESS,
-                                |decl|::TypeParameterKind::Const { .. } -> |rside|::PARAMETER_VALUE,
-                                |decl|::TypeParameterKind::Value { .. } -> |rside|::PARAMETER_VALUE,
-                                _ -> |rside|::PARAMETER_TYPE
-                            });
+                            |rside|::parameter_role_set(
+                                resolved,
+                                (binder - 1) as u64,
+                                match param.kind {
+                                    |decl|::TypeParameterKind::SomeType -> |rside|::PARAMETER_WITNESS,
+                                    |decl|::TypeParameterKind::Const { .. } -> |rside|::PARAMETER_VALUE,
+                                    |decl|::TypeParameterKind::Value { .. } -> |rside|::PARAMETER_VALUE,
+                                    _ -> |rside|::PARAMETER_TYPE
+                                }
+                            );
                             match (param.kind in |decl|::TypeParameterKind::Value) && owner_symbol > 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS
                                     && |rside|::symbol_kind_get(resolved, (owner_symbol - 1) as u64) == |rside|::KIND_DATA {
                                 true ->
                                     match |rside|::record_non_inheritable_data_value_param(resolved, binder) {
                                         true -> {},
                                         false ->
-                                            |primitives|::record_refusal(
+                                            |rside|::record_capacity(
                                                 resolved,
-                                                |primitives|::REFUSAL_CAPACITY,
+                                                |rside|::CapacityTable::NonInheritableParameters,
+                                                resolved.non_inheritable_data_value_param_count,
+                                                resolved.non_inheritable_data_value_param_count +| 1,
                                                 param.name.source_span.span.start as u64,
                                                 param.name.source_span.span.end as u64,
                                                 0u32,
@@ -632,8 +645,12 @@ public machine index_type_alias(
                             );
                             |rside|::alias_targets_set(resolved, (alias_sym - 1) as u64, target);
                             let expansion: u64 = definition.expansion.arena_index as u64;
-                            |rside|::callable_alias_set(resolved, (alias_sym - 1) as u64, expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
-                                && |types|::tref_nodes_get(@tables.type_references, expansion - 1) in |types|::TypeReferenceNode::Callable);
+                            |rside|::callable_alias_set(
+                                resolved,
+                                (alias_sym - 1) as u64,
+                                expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
+                                    && |types|::tref_nodes_get(@tables.type_references, expansion - 1) in |types|::TypeReferenceNode::Callable
+                            );
                             |rside|::data_lifetime_count_set(resolved, (alias_sym - 1) as u64, definition.generics.lifetime_parameters.count);
                         },
                         false -> {}
@@ -656,15 +673,7 @@ machine index_predicate_subject(
         true -> {
             let subject: u32 = |primitives|::intern_name(@mutable resolved.names, "self");
             match subject == 0 {
-                true ->
-                    |primitives|::record_refusal(
-                        resolved,
-                        |primitives|::REFUSAL_CAPACITY,
-                        span.start as u64,
-                        span.end as u64,
-                        |primitives|::SYMBOL_NONE,
-                        |primitives|::SYMBOL_NONE
-                    ),
+                true -> |rside|::record_name_capacity(resolved, span.start as u64, span.end as u64, |primitives|::SYMBOL_NONE, |primitives|::SYMBOL_NONE),
                 false -> {
                     _ = |primitives|::insert_unique_symbol(
                         resolved,
@@ -740,41 +749,18 @@ public machine index_domain_declaration(
                             };
                             match |rside|::domain_push(resolved, entry) {
                                 false ->
-                                    |primitives|::record_refusal(
+                                    |rside|::record_capacity(
                                         resolved,
-                                        |primitives|::REFUSAL_CAPACITY,
+                                        |rside|::CapacityTable::Domains,
+                                        resolved.domain_count,
+                                        resolved.domain_count +| 1,
                                         span.start as u64,
                                         span.end as u64,
                                         |primitives|::SYMBOL_NONE,
                                         |primitives|::SYMBOL_NONE
                                     ),
                                 true -> {
-                                    let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner.file.scope, owner.name, |rside|::KIND_DATA);
-                                    let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, leaf, |primitives|::KIND_VARIANT);
-                                    match (leaf == 0) {
-                                true ->
-                                    |primitives|::record_refusal(
-                                        resolved,
-                                        |primitives|::REFUSAL_CAPACITY,
-                                        span.start as u64,
-                                        span.end as u64,
-                                        |primitives|::SYMBOL_NONE,
-                                        |primitives|::SYMBOL_NONE
-                                    ),
-                                false ->
-                                    match (prior != |primitives|::SYMBOL_NONE) {
-                                        true ->
-                                            |primitives|::record_refusal(
-                                                resolved,
-                                                |primitives|::REFUSAL_DUPLICATE_MEMBER,
-                                                span.start as u64,
-                                                span.end as u64,
-                                                prior,
-                                                sym
-                                            ),
-                                        false -> {}
-                                    }
-                            };
+                                    check_domain_member(resolved, entry, span);
                                 }
                             };
                         },
@@ -795,6 +781,23 @@ public machine index_domain_declaration(
             }
         }
     }
+}
+
+machine check_domain_member(
+    resolved: @mutable |primitives|::ResolvedSyntaxSideTable,
+    domain: |rside|::MembershipDomain,
+    span: |rel|::SyntaxSpan
+) {
+    let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, domain.owner_scope, domain.owner_name, |rside|::KIND_DATA);
+    let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, domain.leaf_name, |primitives|::KIND_VARIANT);
+    match (domain.leaf_name == 0) {
+        true -> |rside|::record_name_capacity(resolved, span.start as u64, span.end as u64, |primitives|::SYMBOL_NONE, |primitives|::SYMBOL_NONE),
+        false ->
+            match (prior != |primitives|::SYMBOL_NONE) {
+                true -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_DUPLICATE_MEMBER, span.start as u64, span.end as u64, prior, domain.symbol),
+                false -> {}
+            }
+    };
 }
 
 machine index_mathematical_owner(
@@ -897,7 +900,7 @@ public machine index_measure(
                                     leaf.end as u64
                                 ),
                             false -> {
-                                |primitives|::record_refusal(resolved, |primitives|::REFUSAL_CAPACITY, leaf.start as u64, leaf.end as u64, 0, 0);
+                                |rside|::record_name_capacity(resolved, leaf.start as u64, leaf.end as u64, 0, 0);
                                 |primitives|::SYMBOL_NONE
                             }
                         }
@@ -1226,7 +1229,8 @@ public machine push_nested_machine_span(
         true -> {
             let start_slot: u64 = (nested_span.start.arena_index - 1u32) as u64;
             let count: u64 = nested_span.count as u64;
-            transition start_slot <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - start_slot && start_slot <= 4294967294u64 && count <= 4294967294u64 - start_slot {
+            transition start_slot <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - start_slot && start_slot <= 4294967294u64
+                    && count <= 4294967294u64 - start_slot {
                 true -> enqueue(start_slot, count, parent_symbol, stack, resolved),
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
@@ -1280,9 +1284,11 @@ machine machine_path(
                     match name.kind == |ids|::IDENT_KIND_MISSING {
                         true -> {
                             let leaf: |ids|::Identifier = machine_leaf_identifier(path, members);
-                            |primitives|::record_refusal(
+                            |rside|::record_capacity(
                                 resolved,
-                                |primitives|::REFUSAL_CAPACITY,
+                                |rside|::CapacityTable::IdentifierPath,
+                                scratch.owned_len as u64,
+                                count,
                                 leaf.source_span.span.start as u64,
                                 leaf.source_span.span.end as u64,
                                 0,
@@ -1402,7 +1408,10 @@ machine index_single_machine(
             let peer: bool8 = match {
                 prior == |primitives|::SYMBOL_NONE || (prior as u64) > |primitives|::MAX_SYMBOLS -> false,
                 is_nested && parent_symbol > 0 && (parent_symbol as u64) <= |primitives|::MAX_SYMBOLS ->
-                    |rside|::symbol_kind_get(resolved, (parent_symbol - 1) as u64) == |rside|::KIND_TRAIT && |rside|::symbol_kind_get(resolved, (prior - 1) as u64) == |rside|::KIND_STATE,
+                    |rside|::symbol_kind_get(resolved, (parent_symbol - 1) as u64) == |rside|::KIND_TRAIT && |rside|::symbol_kind_get(
+                        resolved,
+                        (prior - 1) as u64
+                    ) == |rside|::KIND_STATE,
                 free ->
                     |rside|::machine_overloads_get(resolved, (prior - 1) as u64).free && |rside|::machine_name_spans_get(resolved, (prior - 1) as u64).source_id == name.source_span.source_id,
                 _ -> false
@@ -1438,14 +1447,18 @@ machine index_single_machine(
                         true -> {
                             |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_NAME_SPANS | |rside|::COLD_MACHINE_OVERLOADS, (machine_sym - 1u32) as u64);
                             |rside|::machine_name_spans_set(resolved, (machine_sym - 1u32) as u64, name.source_span);
-                            |rside|::machine_overloads_set(resolved, (machine_sym - 1u32) as u64, |rside|::MachineOverload {
-                                free: free,
-                                has_body: !declaration.bodyless,
-                                spelling: declaration.spelling,
-                                group: prior,
-                                parameters: declaration.parameters.start.arena_index,
-                                parameter_count: declaration.parameters.count
-                            });
+                            |rside|::machine_overloads_set(
+                                resolved,
+                                (machine_sym - 1u32) as u64,
+                                |rside|::MachineOverload {
+                                    free: free,
+                                    has_body: !declaration.bodyless,
+                                    spelling: declaration.spelling,
+                                    group: prior,
+                                    parameters: declaration.parameters.start.arena_index,
+                                    parameter_count: declaration.parameters.count
+                                }
+                            );
                             match prior > 0 && (prior as u64) <= |primitives|::MAX_SYMBOLS {
                                 true -> {
                                     |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_OVERLOADS, (prior - 1) as u64);
@@ -1501,7 +1514,7 @@ public machine index_machine_declaration(
         reaches |vm|::OsPageMemory {
         transition |primitives|::machine_work_stack_create() {
             |primitives|::MachineWorkStackCreateOutcome::Failed ->
-                |primitives|::record_refusal(resolved, |primitives|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                |rside|::record_capacity(resolved, |rside|::CapacityTable::MachineWorkItems, 0, 64, 0u64, 0u64, 0u32, 0u32),
             |primitives|::MachineWorkStackCreateOutcome::Ok { stack as created } -> {
                 mutable work: |primitives|::MachineWorkStack = move created;
                 push_nested_machine_span(tables, nested, root_sym, @mutable work, resolved);

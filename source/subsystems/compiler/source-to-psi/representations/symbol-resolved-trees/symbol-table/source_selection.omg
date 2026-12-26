@@ -1,5 +1,8 @@
-// Source map selection, prefix retention, and selected toolchain identity collection,
-// ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs.rs`.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// These constants size the hosted Build input records. Stage 02 consumes
+// borrowed slices and sizes its own rows from the selected source pages.
 
 public const SRC_MAX_FILES: u64 = 4096u64;
 // Each use occupies a binding in the selected batch, even when another
@@ -66,6 +69,112 @@ public data SourceSelection {
     flags: [bool8; SRC_MAX_FILES];
 }
 
+// Hosted Build passes SourceRoots by value. Resolution borrows the active
+// rows instead, so callers with page-backed input have the same lookup path.
+public data RootView<'rows> [copy] {
+    deferred_bodies: DeferredBodies;
+    shared_count: u64;
+    private_count: u64;
+    implementations: @'rows [bool8];
+    namespace_count: u64;
+    namespaces: @'rows [SourceNamespace];
+}
+
+public machine root_view<'rows>(
+    roots: @'rows SourceRoots
+) -> RootView<'rows> {
+    RootView {
+        deferred_bodies: roots.deferred_bodies,
+        shared_count: roots.shared_count,
+        private_count: roots.private_count,
+        implementations: @roots.implementations[..],
+        namespace_count: roots.namespace_count,
+        namespaces: @roots.namespaces[..]
+    }
+}
+
+// Selection flags and implementation rows are dense by additional page.
+// Namespace rows are dense by named module, independent of the page count.
+public data SelectionRows [linear] {
+    flags: |dyn|::DynamicBuffer<bool8>;
+    implementations: |dyn|::DynamicBuffer<bool8>;
+    namespaces: |dyn|::DynamicBuffer<SourceNamespace>;
+}
+
+public data SelectionCreateOutcome {
+    case Ok(rows: SelectionRows);
+    case Failed;
+}
+
+public machine create_selection(
+) -> SelectionCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0) {
+        |dyn|::CreateOutcome::Failed -> SelectionCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as flags } -> {
+            transition |dyn|::allocate::<bool8>(0) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move flags);
+                    SelectionCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as implementations } -> {
+                    transition |dyn|::allocate::<SourceNamespace>(0) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<bool8>(move implementations);
+                            |dyn|::release::<bool8>(move flags);
+                            SelectionCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as namespaces } ->
+                            SelectionCreateOutcome::Ok {
+                                rows: SelectionRows {
+                                    flags: move flags,
+                                    implementations: move implementations,
+                                    namespaces: move namespaces
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine release_selection(
+    rows: SelectionRows
+)
+    reaches |vm|::OsPageMemory {
+    let { flags, implementations, namespaces } = move rows;
+    |dyn|::release::<SourceNamespace>(move namespaces);
+    |dyn|::release::<bool8>(move implementations);
+    |dyn|::release::<bool8>(move flags);
+}
+
+public machine ensure_selection(
+    rows: @mutable SelectionRows,
+    pages: u64,
+    named: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable rows.flags, pages) && |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable rows.implementations, pages)
+        && |dyn|::ensure_len_zeroed_in_place::<SourceNamespace>(@mutable rows.namespaces, named)
+}
+
+public machine selected_roots<'rows>(
+    rows: @'rows SelectionRows,
+    deferred: DeferredBodies,
+    shared_count: u64,
+    private_count: u64
+) -> RootView<'rows> {
+    RootView {
+        deferred_bodies: deferred,
+        shared_count: shared_count,
+        private_count: private_count,
+        implementations: |dyn|::as_slice::<bool8>(@rows.implementations),
+        namespace_count: rows.namespaces.length,
+        namespaces: |dyn|::as_slice::<SourceNamespace>(@rows.namespaces)
+    }
+}
+
 public data SelectedToolchainEntry [copy] {
     source_id: u32;
     digest_tag: u64;
@@ -102,7 +211,7 @@ public machine source_selection_includes_slice(
         true -> true,
         false -> {
             let index: u64 = source_id as u64;
-            match flag_len <= flags.length && index < flag_len {
+            match selection_kind == SEL_EXPLICIT && flag_len <= flags.length && index < flag_len {
                 true -> flags[index],
                 false -> false
             }
@@ -120,7 +229,7 @@ public machine source_map_push_file_slices(
     selected: bool8
 ) -> bool8 {
     let index: u64 = meta.file_len;
-    let flags_ok: bool8 = meta.selection_kind != SEL_EXPLICIT || index < flags.length;
+    let flags_ok: bool8 = meta.selection_kind == SEL_ALL || (meta.selection_kind == SEL_EXPLICIT && index < flags.length);
     match index < files.length && index <= 4294967295u64 && flags_ok {
         false -> false,
         true -> {
@@ -189,7 +298,7 @@ public machine build_selected_toolchain_identities_slices(
     out_entries: @mutable [SelectedToolchainEntry]
 ) -> ToolchainBuildSliceResult
     ensures result.len <= out_entries.length {
-    match file_len <= files.length && (selection_kind != SEL_EXPLICIT || flag_len <= flags.length) {
+    match file_len <= files.length && (selection_kind == SEL_ALL || (selection_kind == SEL_EXPLICIT && flag_len <= flags.length)) {
         false -> ToolchainBuildSliceResult { ok: false, len: 0u64 },
         true -> scan(files, file_len, selection_kind, flags, flag_len, 0u64, 0u64, out_entries)
     }
@@ -231,9 +340,5 @@ public machine source_selection_includes(
     sel: @SourceSelection,
     source_id: u32
 ) -> bool8 {
-    let limit: u64 = match sel.flag_len <= SRC_MAX_FILES {
-        true -> sel.flag_len,
-        false -> SRC_MAX_FILES
-    };
-    source_selection_includes_slice(sel.kind, @sel.flags[..], limit, source_id)
+    source_selection_includes_slice(sel.kind, @sel.flags[..], sel.flag_len, source_id)
 }

@@ -356,7 +356,7 @@ public machine test_import_aliases_keep_the_importer_and_registration_order()
             _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
             _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
             _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
-            let sparse: u64 = |rside|::MAX_IMPORTED_FILES + 7;
+            let sparse: u64 = 4096u64 + 7;
             |rside|::file_aliases_set(@mutable resolved, 0, |rside|::FileAlias { importer: sparse, name: 1, scope: 9,.. });
             |rside|::file_aliases_set(@mutable resolved, 1, |rside|::FileAlias { importer: 7, name: 2, scope: 6,.. });
             |rside|::file_aliases_set(@mutable resolved, 2, |rside|::FileAlias { importer: 3, name: 1, scope: 8,.. });

@@ -21,9 +21,9 @@ public machine imported_scope(
     // The symbol pass indexes a complete batch. Synthetic bindings and
     // edits to the registered count can still require the original scan.
     let indexed: bool8 = index == 0 && resolved.file_alias_count == resolved.indexed_file_alias_count && resolved.file_alias_count <= resolved.file_aliases.length
-        && resolved.first_file_alias.length >= |rside|::MAX_IMPORTED_FILES;
-    let first: u64 = match indexed && resolved.file_alias_count != 0 {
-        true -> |rside|::first_file_alias_get(resolved, source_id % |rside|::MAX_IMPORTED_FILES) as u64,
+        && resolved.first_file_alias.length > 0;
+    let first: u64 = match indexed && resolved.first_file_alias.length > 0 && resolved.file_alias_count != 0 {
+        true -> |rside|::first_file_alias_get(resolved, source_id % resolved.first_file_alias.length) as u64,
         false ->
             match index < 18446744073709551615u64 {
                 true -> index + 1,
@@ -31,12 +31,12 @@ public machine imported_scope(
             }
     };
     let aliases: @[|rside|::FileAlias] = |rside|::file_aliases_slice(resolved);
-    let next_aliases: @[u16] = |rside|::next_file_alias_slice(resolved);
+    let next_aliases: @[u32] = |rside|::next_file_alias_slice(resolved);
     walk(aliases, next_aliases, resolved.file_alias_count, source_id, alias, first, indexed, aliases.length)
 
     machine walk(
         aliases: @[|rside|::FileAlias],
-        next_aliases: @[u16],
+        next_aliases: @[u32],
         alias_count: u64,
         source_id: u64,
         alias: u32,
@@ -138,7 +138,7 @@ public machine identifier_name(
             true -> {
                 let id: u32 = |rside|::intern_name(@mutable resolved.names, spelling);
                 match id == 0 {
-                    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0, 0),
+                    true -> |rside|::record_name_capacity(resolved, span.start as u64, span.end as u64, 0, 0),
                     false -> {}
                 };
                 id
@@ -260,9 +260,8 @@ public machine declaration_path_name(
                     let id: u32 = |rside|::intern_name(@mutable resolved.names, @fast_buf[0..joined.len]);
                     match id == 0u32 {
                         true ->
-                            |rside|::record_refusal(
+                            |rside|::record_name_capacity(
                                 resolved,
-                                |rside|::REFUSAL_CAPACITY,
                                 members[0].source_span.span.start as u64,
                                 members[0].source_span.span.end as u64,
                                 0u32,
@@ -368,7 +367,7 @@ public machine resolve_ranking_view(
                     |rside|::mark_cold(resolved, |rside|::COLD_RANKING_VIEWS, (owner - 1) as u64);
                     |rside|::ranking_views_set(resolved, (owner - 1) as u64, selected);
                 },
-                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, owner, 0)
+                false -> |rside|::record_name_capacity(resolved, 0, 0, owner, 0)
             };
         }
     }
@@ -614,7 +613,7 @@ public machine scoped_name_id(
                         true -> {
                             let id: u32 = |rside|::intern_name(@mutable resolved.names, spelling);
                             match id == 0u32 {
-                                true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, right.start as u64, right.end as u64, 0u32, 0u32),
+                                true -> |rside|::record_name_capacity(resolved, right.start as u64, right.end as u64, 0u32, 0u32),
                                 false -> {}
                             };
                             id
@@ -628,9 +627,11 @@ public machine scoped_name_id(
                     let path: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @parts[..]);
                     transition {
                         path.kind == |ids|::IDENT_KIND_MISSING -> {
-                            |rside|::record_refusal(
+                            |rside|::record_capacity(
                                 resolved,
-                                |rside|::REFUSAL_CAPACITY,
+                                |rside|::CapacityTable::IdentifierPath,
+                                |ids|::IDENT_TEXT_CAP,
+                                left_len + right_len + 2,
                                 right.start as u64,
                                 right.end as u64,
                                 |rside|::SYMBOL_NONE,
@@ -900,7 +901,7 @@ public machine select_membership(
                     };
                     let carrier: bool8 = scoped && (kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_TRAIT
                         || |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, owner_name, |rside|::KIND_MACHINE) != |rside|::SYMBOL_NONE);
-                    let variant: u32 = membership_variant(resolved, owner, leaf, |rside|::MAX_WALK_DEPTH);
+                    let variant: u32 = membership_variant(resolved, owner, leaf, resolved.symbol_count as u64);
                     let domains: DomainMembership = membership_domain_lookup(
                         source,
                         @|exprs|::expr_path_members_slice(@tables.expressions)[at - 1..last],
@@ -1000,7 +1001,7 @@ machine domain_name_reaches(
                 false -> false,
                 true -> {
                     let index: u64 = (name - 1) as u64;
-                    transition index < |rside|::MAX_NAMES {
+                    transition index < resolved.names.starts.length && index < resolved.names.lengths.length {
                         false -> false,
                         true -> {
                             let start: u64 = |rside|::name_starts_get(@resolved.names, index) as u64;
@@ -1189,7 +1190,7 @@ public machine array_domain_name(
                             true -> {
                                 let id: u32 = |rside|::intern_name(@mutable resolved.names, @text[..size]);
                                 match id == 0 {
-                                    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, 0, 0),
+                                    true -> |rside|::record_name_capacity(resolved, 0, 0, 0, 0),
                                     false -> {}
                                 };
                                 id
@@ -1475,7 +1476,7 @@ public machine constraint_carrier(
                 carrier.file.name == 0 && kind == |rside|::KIND_BUILTIN_TYPE -> symbol,
                 |rside|::symbol_parent_get(resolved, slot) != carrier.file.scope -> |rside|::SYMBOL_NONE,
                 carrier.file.name != 0 && kind != |rside|::KIND_DATA && kind != |rside|::KIND_TYPE_ALIAS -> |rside|::SYMBOL_NONE,
-                kind == |rside|::KIND_TYPE_ALIAS -> membership_carrier(resolved, symbol, 0, |rside|::MAX_WALK_DEPTH),
+                kind == |rside|::KIND_TYPE_ALIAS -> membership_carrier(resolved, symbol, 0, resolved.symbol_count as u64),
                 _ -> symbol
             }
         }
@@ -1797,7 +1798,7 @@ machine type_members(
         _ -> {
             let part: |ids|::Identifier = |types|::tref_names_get(@tables.type_references, at);
             let id: u32 = identifier_name(source, @tables.type_references.generated_names, part, true, resolved);
-            let parent: u32 = follow(resolved, owner, |rside|::MAX_WALK_DEPTH);
+            let parent: u32 = follow(resolved, owner, resolved.symbol_count as u64);
             let found: u32 = match parent > 0 && (parent as u64) <= |rside|::MAX_SYMBOLS {
                 false -> 0,
                 true -> {
@@ -2476,7 +2477,7 @@ public machine resolve_named_path(
         transition {
             owner == 0 || (owner as u64) > |rside|::MAX_SYMBOLS || path.length == 0 -> 0,
             position >= path.length || position + 1 >= path.length ->
-                membership_variant(resolved, owner, |rside|::lookup_name_id(@resolved.names, path), |rside|::MAX_WALK_DEPTH),
+                membership_variant(resolved, owner, |rside|::lookup_name_id(@resolved.names, path), resolved.symbol_count as u64),
             path[position] != 58u8 || path[position + 1] != 58u8 -> nested_case(resolved, owner, path, position + 1),
             _ -> {
                 let name: u32 = |rside|::lookup_name_id(@resolved.names, @path[..position]);

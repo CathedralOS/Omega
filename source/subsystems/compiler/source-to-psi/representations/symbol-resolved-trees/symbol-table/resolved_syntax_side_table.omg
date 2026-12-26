@@ -24,22 +24,17 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 
-// One batch retains declarations, parameters and locals from every selected
-// page. Keep the symbol hash tables sized as a power of two above MAX_SYMBOLS.
-public const MAX_SYMBOLS: u64 = 1310720u64;
-public const MAX_FILE_ALIASES: u64 = |sources|::SRC_MAX_IMPORTS;
-public const MAX_IMPORTED_FILES: u64 = |sources|::SRC_MAX_FILES;
-public const MAX_DOMAINS: u64 = 4096u64;
-// The installed Build vocabulary and the imported modules share one pool.
-// Distinct spellings are far fewer than total symbol slots (locals/params/scopes
-// reuse names heavily). Keep each individual spelling within u16 length.
-public const MAX_NAMES: u64 = 262144u64;
-public const MAX_NAME_BYTES: u64 = 4194304u64;
+// Representation bounds only. Zero denotes absence and the final symbol
+// handle is reserved. Spelling lengths use the publication format's u16.
+public const MAX_SYMBOLS: u64 = 4294967294u64;
+public const MAX_FILE_ALIASES: u64 = 4294967295u64;
+public const MAX_DOMAINS: u64 = MAX_SYMBOLS;
+public const MAX_NAMES: u64 = 4294967295u64;
+public const MAX_NAME_BYTES: u64 = 4294967295u64;
 public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_LOCAL_SYMS: u64 = |flow|::STATEMENT_CAPACITY;
 public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
 public const RETAINED_EXPRESSIONS: u64 = 4194304u64;
-public const MAX_WALK_DEPTH: u64 = 64u64;
 
 public const SYMBOL_NONE: u32 = 0u32;
 public const CHECKED_TERMINATES: u8 = |contracts|::TERM_TERMINATES;
@@ -152,9 +147,11 @@ public const REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION: u8 = 19u8;
 public const REFUSAL_INVALID_IMPORTED_INTERFACE: u8 = 20u8;
 public const REFUSAL_PRIVATE_INTERFACE: u8 = 21u8;
 
-const NAME_HASH_BUCKETS: u64 = MAX_NAMES * 2u64;
+// Proof bound for twice the u32 ID space. Allocation follows live rows.
+const HASH_BUCKET_BOUND: u64 = 8589934592u64;
+const NAME_HASH_BUCKETS: u64 = HASH_BUCKET_BOUND;
 const NAME_HASH_MASK: u64 = NAME_HASH_BUCKETS - 1u64;
-const SYMBOL_HASH_BUCKETS: u64 = 2097152u64;
+const SYMBOL_HASH_BUCKETS: u64 = HASH_BUCKET_BOUND;
 const SYMBOL_HASH_MASK: u64 = SYMBOL_HASH_BUCKETS - 1u64;
 
 // Dirty bitmask for rarely-written per-symbol columns so `register_symbol`
@@ -210,9 +207,165 @@ public data NamePool [linear] {
     epoch: u16;
     // False keeps `buckets[0..4096]` L1/L2-resident for <= 2,048 names.
     index_wide: bool8;
+    failure: CapacityDetail;
+}
+
+public data CapacityTable [copy] {
+    case Symbols;
+    case Names;
+    case NameBytes;
+    case NameLengths;
+    case NameBuckets;
+    case ParentNameFirst;
+    case ParentNameLast;
+    case ParentDeclKindFirst;
+    case FileAliases;
+    case NextFileAlias;
+    case FirstFileAlias;
+    case ImportedFiles;
+    case Domains;
+    case NonInheritableParameters;
+    case BuiltinSpelling;
+    case StaticSyms;
+    case TypeSyms;
+    case LocalSyms;
+    case Expressions;
+    case Facts;
+    case BoundaryParents;
+    case WorkItems;
+    case MachineWorkItems;
+    case IdentifierPath;
+    case TypeReferenceNames;
+    case FixedIntegerWidth;
+    case ImportedBindings;
+    case ImportedMachines;
+    case BoundMachineFlags;
+    case RootSymbols;
+    case OccurrenceSymbols;
+    case OccurrenceOwners;
+    case OccurrenceRoutes;
+    case SourceImports;
+    case PageSlots;
+    case Implementations;
+    case PageTargets;
+    case AliasBuckets;
+    case SeenNames;
+    case NamespaceRows;
+    case SourcePages;
+    case ParsedText;
+    case FilenameBytes;
+    case FilenameStarts;
+    case FilenameLengths;
+    case RevisionBytes;
+    case ProductBytes;
+    case RetainedFiles;
+    case BodyDemands;
+}
+
+public data CapacityDetail [copy] {
+    table: CapacityTable;
+    live: u64;
+    requested: u64;
+}
+
+public machine capacity_label(
+    table: CapacityTable
+) -> @[u8] {
+    match table {
+        CapacityTable::Symbols -> "omega: source name resolution failed (REFUSAL_CAPACITY: symbols)",
+        CapacityTable::Names -> "omega: source name resolution failed (REFUSAL_CAPACITY: names)",
+        CapacityTable::NameBytes -> "omega: source name resolution failed (REFUSAL_CAPACITY: name_bytes)",
+        CapacityTable::NameLengths -> "omega: source name resolution failed (REFUSAL_CAPACITY: name_lengths)",
+        CapacityTable::NameBuckets -> "omega: source name resolution failed (REFUSAL_CAPACITY: name_buckets)",
+        CapacityTable::ParentNameFirst -> "omega: source name resolution failed (REFUSAL_CAPACITY: parent_name_first)",
+        CapacityTable::ParentNameLast -> "omega: source name resolution failed (REFUSAL_CAPACITY: parent_name_last)",
+        CapacityTable::ParentDeclKindFirst -> "omega: source name resolution failed (REFUSAL_CAPACITY: parent_decl_kind_first)",
+        CapacityTable::FileAliases -> "omega: source name resolution failed (REFUSAL_CAPACITY: file_aliases)",
+        CapacityTable::NextFileAlias -> "omega: source name resolution failed (REFUSAL_CAPACITY: next_file_alias)",
+        CapacityTable::FirstFileAlias -> "omega: source name resolution failed (REFUSAL_CAPACITY: first_file_alias)",
+        CapacityTable::ImportedFiles -> "omega: source name resolution failed (REFUSAL_CAPACITY: imported_files)",
+        CapacityTable::Domains -> "omega: source name resolution failed (REFUSAL_CAPACITY: domains)",
+        CapacityTable::NonInheritableParameters -> "omega: source name resolution failed (REFUSAL_CAPACITY: non_inheritable_parameters)",
+        CapacityTable::BuiltinSpelling -> "omega: source name resolution failed (REFUSAL_CAPACITY: builtin_spelling)",
+        CapacityTable::StaticSyms -> "omega: source name resolution failed (REFUSAL_CAPACITY: static_syms)",
+        CapacityTable::TypeSyms -> "omega: source name resolution failed (REFUSAL_CAPACITY: type_syms)",
+        CapacityTable::LocalSyms -> "omega: source name resolution failed (REFUSAL_CAPACITY: local_syms)",
+        CapacityTable::Expressions -> "omega: source name resolution failed (REFUSAL_CAPACITY: expressions)",
+        CapacityTable::Facts -> "omega: source name resolution failed (REFUSAL_CAPACITY: facts)",
+        CapacityTable::BoundaryParents -> "omega: source name resolution failed (REFUSAL_CAPACITY: boundary_parents)",
+        CapacityTable::WorkItems -> "omega: source name resolution failed (REFUSAL_CAPACITY: work_items)",
+        CapacityTable::MachineWorkItems -> "omega: source name resolution failed (REFUSAL_CAPACITY: machine_work_items)",
+        CapacityTable::IdentifierPath -> "omega: source name resolution failed (REFUSAL_CAPACITY: identifier_path)",
+        CapacityTable::TypeReferenceNames -> "omega: source name resolution failed (REFUSAL_CAPACITY: type_reference_names)",
+        CapacityTable::FixedIntegerWidth -> "omega: source name resolution failed (REFUSAL_CAPACITY: fixed_integer_width)",
+        CapacityTable::ImportedBindings -> "omega: source name resolution failed (REFUSAL_CAPACITY: imported_bindings)",
+        CapacityTable::ImportedMachines -> "omega: source name resolution failed (REFUSAL_CAPACITY: imported_machines)",
+        CapacityTable::BoundMachineFlags -> "omega: source name resolution failed (REFUSAL_CAPACITY: bound_machine_flags)",
+        CapacityTable::RootSymbols -> "omega: source name resolution failed (REFUSAL_CAPACITY: root_symbols)",
+        CapacityTable::OccurrenceSymbols -> "omega: source name resolution failed (REFUSAL_CAPACITY: occurrence_symbols)",
+        CapacityTable::OccurrenceOwners -> "omega: source name resolution failed (REFUSAL_CAPACITY: occurrence_owners)",
+        CapacityTable::OccurrenceRoutes -> "omega: source name resolution failed (REFUSAL_CAPACITY: occurrence_routes)",
+        CapacityTable::SourceImports -> "omega: source name resolution failed (REFUSAL_CAPACITY: source_imports)",
+        CapacityTable::PageSlots -> "omega: source name resolution failed (REFUSAL_CAPACITY: page_slots)",
+        CapacityTable::Implementations -> "omega: source name resolution failed (REFUSAL_CAPACITY: implementations)",
+        CapacityTable::PageTargets -> "omega: source name resolution failed (REFUSAL_CAPACITY: page_targets)",
+        CapacityTable::AliasBuckets -> "omega: source name resolution failed (REFUSAL_CAPACITY: alias_buckets)",
+        CapacityTable::SeenNames -> "omega: source name resolution failed (REFUSAL_CAPACITY: seen_names)",
+        CapacityTable::NamespaceRows -> "omega: source name resolution failed (REFUSAL_CAPACITY: namespace_rows)",
+        CapacityTable::SourcePages -> "omega: source name resolution failed (REFUSAL_CAPACITY: source_pages)",
+        CapacityTable::ParsedText -> "omega: source name resolution failed (REFUSAL_CAPACITY: parsed_text)",
+        CapacityTable::FilenameBytes -> "omega: source name resolution failed (REFUSAL_CAPACITY: filename_bytes)",
+        CapacityTable::FilenameStarts -> "omega: source name resolution failed (REFUSAL_CAPACITY: filename_starts)",
+        CapacityTable::FilenameLengths -> "omega: source name resolution failed (REFUSAL_CAPACITY: filename_lengths)",
+        CapacityTable::RevisionBytes -> "omega: source name resolution failed (REFUSAL_CAPACITY: revision_bytes)",
+        CapacityTable::ProductBytes -> "omega: source name resolution failed (REFUSAL_CAPACITY: product_bytes)",
+        CapacityTable::RetainedFiles -> "omega: source name resolution failed (REFUSAL_CAPACITY: retained_files)",
+        CapacityTable::BodyDemands -> "omega: source name resolution failed (REFUSAL_CAPACITY: body_demands)"
+    }
+}
+
+public machine record_capacity(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    table: CapacityTable,
+    live: u64,
+    requested: u64,
+    span_start: u64,
+    span_end: u64,
+    existing: u32,
+    related: u32
+) {
+    match is_ok(resolved) {
+        true -> {
+            record_refusal(resolved, REFUSAL_CAPACITY, span_start, span_end, existing, related);
+            resolved.refusal.capacity = CapacityDetail { table: table, live: live, requested: requested };
+        },
+        false -> {}
+    }
+}
+
+public machine record_name_capacity(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    start: u64,
+    end: u64,
+    existing: u32,
+    related: u32
+) {
+    let detail: CapacityDetail = resolved.names.failure;
+    record_capacity(resolved, detail.table, detail.live, detail.requested, start, end, existing, related)
+}
+
+machine name_failure(
+    pool: @mutable NamePool,
+    table: CapacityTable,
+    live: u64,
+    requested: u64
+) -> u32 {
+    pool.failure = CapacityDetail { table: table, live: live, requested: requested };
+    0u32
 }
 
 public data ResolveRefusal [copy] {
+    capacity: CapacityDetail;
     kind: u8;
     span_start: u64;
     span_end: u64;
@@ -659,8 +812,8 @@ public data ResolvedSyntaxSideTable [linear] {
     fact_syms: |dyn|::DynamicBuffer<u32>;
     file_aliases: |dyn|::DynamicBuffer<FileAlias>;
     // One-based row links. Zero ends the importer's chain.
-    first_file_alias: |dyn|::DynamicBuffer<u16>;
-    next_file_alias: |dyn|::DynamicBuffer<u16>;
+    first_file_alias: |dyn|::DynamicBuffer<u32>;
+    next_file_alias: |dyn|::DynamicBuffer<u32>;
     // Only the authenticated layout module supplies atomic result declarations.
     atomic_outcomes: [u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT];
     build_targets: [BuildTargetBinding; BUILD_TARGET_COUNT];
@@ -1018,8 +1171,8 @@ machine rsidecolgroup0_release(
 data RsideColGroup1 [linear] {
     fact_syms: |dyn|::DynamicBuffer<u32>;
     file_aliases: |dyn|::DynamicBuffer<FileAlias>;
-    first_file_alias: |dyn|::DynamicBuffer<u16>;
-    next_file_alias: |dyn|::DynamicBuffer<u16>;
+    first_file_alias: |dyn|::DynamicBuffer<u32>;
+    next_file_alias: |dyn|::DynamicBuffer<u32>;
     symbol_kind: |dyn|::DynamicBuffer<u8>;
     symbol_parent: |dyn|::DynamicBuffer<u32>;
     symbol_name: |dyn|::DynamicBuffer<u32>;
@@ -1044,16 +1197,16 @@ machine rsidecolgroup1_create(
                     RsideColGroup1CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as file_aliases } -> {
-                    transition |dyn|::allocate::<u16>(0u64) {
+                    transition |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<FileAlias>(move file_aliases);
                             |dyn|::release::<u32>(move fact_syms);
                             RsideColGroup1CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as first_file_alias } -> {
-                            transition |dyn|::allocate::<u16>(0u64) {
+                            transition |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u16>(move first_file_alias);
+                                    |dyn|::release::<u32>(move first_file_alias);
                                     |dyn|::release::<FileAlias>(move file_aliases);
                                     |dyn|::release::<u32>(move fact_syms);
                                     RsideColGroup1CreateOutcome::Failed
@@ -1061,8 +1214,8 @@ machine rsidecolgroup1_create(
                                 |dyn|::CreateOutcome::Ok { buffer as next_file_alias } -> {
                                     transition |dyn|::allocate::<u8>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<u16>(move next_file_alias);
-                                            |dyn|::release::<u16>(move first_file_alias);
+                                            |dyn|::release::<u32>(move next_file_alias);
+                                            |dyn|::release::<u32>(move first_file_alias);
                                             |dyn|::release::<FileAlias>(move file_aliases);
                                             |dyn|::release::<u32>(move fact_syms);
                                             RsideColGroup1CreateOutcome::Failed
@@ -1071,8 +1224,8 @@ machine rsidecolgroup1_create(
                                             transition |dyn|::allocate::<u32>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u8>(move symbol_kind);
-                                                    |dyn|::release::<u16>(move next_file_alias);
-                                                    |dyn|::release::<u16>(move first_file_alias);
+                                                    |dyn|::release::<u32>(move next_file_alias);
+                                                    |dyn|::release::<u32>(move first_file_alias);
                                                     |dyn|::release::<FileAlias>(move file_aliases);
                                                     |dyn|::release::<u32>(move fact_syms);
                                                     RsideColGroup1CreateOutcome::Failed
@@ -1082,8 +1235,8 @@ machine rsidecolgroup1_create(
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<u32>(move symbol_parent);
                                                             |dyn|::release::<u8>(move symbol_kind);
-                                                            |dyn|::release::<u16>(move next_file_alias);
-                                                            |dyn|::release::<u16>(move first_file_alias);
+                                                            |dyn|::release::<u32>(move next_file_alias);
+                                                            |dyn|::release::<u32>(move first_file_alias);
                                                             |dyn|::release::<FileAlias>(move file_aliases);
                                                             |dyn|::release::<u32>(move fact_syms);
                                                             RsideColGroup1CreateOutcome::Failed
@@ -1132,8 +1285,8 @@ machine rsidecolgroup1_release(
     |dyn|::release::<u32>(move symbol_name);
     |dyn|::release::<u32>(move symbol_parent);
     |dyn|::release::<u8>(move symbol_kind);
-    |dyn|::release::<u16>(move next_file_alias);
-    |dyn|::release::<u16>(move first_file_alias);
+    |dyn|::release::<u32>(move next_file_alias);
+    |dyn|::release::<u32>(move first_file_alias);
     |dyn|::release::<FileAlias>(move file_aliases);
     |dyn|::release::<u32>(move fact_syms);
 }
@@ -2378,7 +2531,7 @@ public machine file_aliases_set(
                 false -> {}
             }
         },
-        false -> {}
+        false -> record_capacity(resolved, CapacityTable::FileAliases, resolved.file_alias_count, slot +| 1, 0, 0, 0, 0)
     }
 }
 
@@ -2396,28 +2549,28 @@ public machine file_aliases_get(
 
 public machine first_file_alias_slice(
     resolved: @ResolvedSyntaxSideTable
-) -> @[u16]
+) -> @[u32]
     ensures result.length == resolved.first_file_alias.length
     reaches none {
-    |dyn|::as_slice::<u16>(@resolved.first_file_alias)
+    |dyn|::as_slice::<u32>(@resolved.first_file_alias)
 }
 
 public machine first_file_alias_mut_slice(
     resolved: @mutable ResolvedSyntaxSideTable
-) -> @mutable [u16]
+) -> @mutable [u32]
     ensures result.length == resolved.first_file_alias.length
     reaches none {
-    |dyn|::as_mut_slice::<u16>(@mutable resolved.first_file_alias)
+    |dyn|::as_mut_slice::<u32>(@mutable resolved.first_file_alias)
 }
 
 public machine first_file_alias_set(
     resolved: @mutable ResolvedSyntaxSideTable,
     slot: u64,
-    value: u16
+    value: u32
 )
     ensures resolved.first_file_alias.length == old(resolved.first_file_alias.length)
     reaches none {
-    let rows: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable resolved.first_file_alias);
+    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable resolved.first_file_alias);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -2429,39 +2582,39 @@ public machine first_file_alias_set(
 public machine first_file_alias_get(
     resolved: @ResolvedSyntaxSideTable,
     slot: u64
-) -> u16
+) -> u32
     reaches none {
-    let rows: @[u16] = |dyn|::as_slice::<u16>(@resolved.first_file_alias);
+    let rows: @[u32] = |dyn|::as_slice::<u32>(@resolved.first_file_alias);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<u16>()
+        false -> zero_value::<u32>()
     }
 }
 
 public machine next_file_alias_slice(
     resolved: @ResolvedSyntaxSideTable
-) -> @[u16]
+) -> @[u32]
     ensures result.length == resolved.next_file_alias.length
     reaches none {
-    |dyn|::as_slice::<u16>(@resolved.next_file_alias)
+    |dyn|::as_slice::<u32>(@resolved.next_file_alias)
 }
 
 public machine next_file_alias_mut_slice(
     resolved: @mutable ResolvedSyntaxSideTable
-) -> @mutable [u16]
+) -> @mutable [u32]
     ensures result.length == resolved.next_file_alias.length
     reaches none {
-    |dyn|::as_mut_slice::<u16>(@mutable resolved.next_file_alias)
+    |dyn|::as_mut_slice::<u32>(@mutable resolved.next_file_alias)
 }
 
 public machine next_file_alias_set(
     resolved: @mutable ResolvedSyntaxSideTable,
     slot: u64,
-    value: u16
+    value: u32
 )
     ensures resolved.next_file_alias.length == old(resolved.next_file_alias.length)
     reaches none {
-    let rows: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable resolved.next_file_alias);
+    let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable resolved.next_file_alias);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -2473,12 +2626,12 @@ public machine next_file_alias_set(
 public machine next_file_alias_get(
     resolved: @ResolvedSyntaxSideTable,
     slot: u64
-) -> u16
+) -> u32
     reaches none {
-    let rows: @[u16] = |dyn|::as_slice::<u16>(@resolved.next_file_alias);
+    let rows: @[u32] = |dyn|::as_slice::<u32>(@resolved.next_file_alias);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> zero_value::<u16>()
+        false -> zero_value::<u32>()
     }
 }
 
@@ -4851,6 +5004,19 @@ public machine ensure_symbol_len(
     )
 }
 
+machine record_hash_capacity(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    needed: u64
+) {
+    match {
+        resolved.parent_name_first.length < needed ->
+            record_capacity(resolved, CapacityTable::ParentNameFirst, resolved.parent_name_first.length, needed, 0, 0, 0, 0),
+        resolved.parent_name_last.length < needed ->
+            record_capacity(resolved, CapacityTable::ParentNameLast, resolved.parent_name_last.length, needed, 0, 0, 0, 0),
+        _ -> record_capacity(resolved, CapacityTable::ParentDeclKindFirst, resolved.parent_decl_kind_first.length, needed, 0, 0, 0, 0)
+    }
+}
+
 public machine ensure_symbol_hash_len(
     resolved: @mutable ResolvedSyntaxSideTable,
     needed: u64
@@ -4913,10 +5079,7 @@ public machine ensure_file_len(
     needed: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    |dyn|::ensure_len_zeroed_in_place::<u16>(@mutable resolved.first_file_alias, needed) && |dyn|::ensure_len_zeroed_in_place::<ModuleFile>(
-        @mutable resolved.imported_files,
-        needed
-    )
+    |dyn|::ensure_len_zeroed_in_place::<ModuleFile>(@mutable resolved.imported_files, needed)
 }
 
 public machine ensure_file_alias_len(
@@ -4924,10 +5087,21 @@ public machine ensure_file_alias_len(
     needed: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    |dyn|::ensure_len_zeroed_in_place::<FileAlias>(@mutable resolved.file_aliases, needed) && |dyn|::ensure_len_zeroed_in_place::<u16>(
-        @mutable resolved.next_file_alias,
-        needed
-    )
+    transition needed <= MAX_FILE_ALIASES && |dyn|::ensure_len_zeroed_in_place::<FileAlias>(@mutable resolved.file_aliases, needed) {
+        false -> {
+            record_capacity(resolved, CapacityTable::FileAliases, resolved.file_alias_count, needed, 0, 0, 0, 0);
+            false
+        },
+        true -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.next_file_alias, needed) {
+                false -> {
+                    record_capacity(resolved, CapacityTable::NextFileAlias, resolved.next_file_alias.length, needed, 0, 0, 0, 0);
+                    false
+                },
+                true -> true
+            }
+        }
+    }
 }
 
 public data NamePoolCreateOutcome {
@@ -5007,7 +5181,8 @@ public machine name_pool_release(
         indexed_count as _,
         indexed_byte_len as _,
         epoch as _,
-        index_wide as _
+        index_wide as _,
+        failure as _
     } = move pool;
     |dyn|::release::<u64>(move buckets);
     |dyn|::release::<u32>(move hashes);
@@ -5859,8 +6034,8 @@ public machine resolved_syntax_side_table_release(
     |dyn|::release::<u32>(move symbol_name);
     |dyn|::release::<u32>(move symbol_parent);
     |dyn|::release::<u8>(move symbol_kind);
-    |dyn|::release::<u16>(move next_file_alias);
-    |dyn|::release::<u16>(move first_file_alias);
+    |dyn|::release::<u32>(move next_file_alias);
+    |dyn|::release::<u32>(move first_file_alias);
     |dyn|::release::<FileAlias>(move file_aliases);
     |dyn|::release::<u32>(move fact_syms);
     |dyn|::release::<u32>(move scalar_guarantee_owner);
@@ -6223,8 +6398,8 @@ data NameProbeResult [copy] {
     bucket: u64;
 }
 
-const NAME_BUCKET_ID_MASK: u64 = 1048575u64;
-const NAME_BUCKET_TAG_MASK: u64 = 18446744073708503040u64;
+const NAME_BUCKET_ID_MASK: u64 = 4294967295u64;
+const NAME_BUCKET_TAG_MASK: u64 = 18446744069414584320u64;
 
 machine pack_name_bucket(
     epoch: u16,
@@ -6232,7 +6407,7 @@ machine pack_name_bucket(
     length: u64,
     name_id: u32
 ) -> u64 {
-    ((epoch as u64) << 48u64) | (((hash & 65535u32) as u64) << 32u64) | (((length & 4095u64) << 20u64) | ((name_id as u64) & NAME_BUCKET_ID_MASK))
+    pack_name_tag(epoch, hash, length) | (name_id as u64)
 }
 
 machine pack_name_tag(
@@ -6240,7 +6415,7 @@ machine pack_name_tag(
     hash: u32,
     length: u64
 ) -> u64 {
-    ((epoch as u64) << 48u64) | (((hash & 65535u32) as u64) << 32u64) | ((length & 4095u64) << 20u64)
+    ((epoch as u64) << 48u64) | ((((hash as u64) ^ length) & 65535u64) << 32u64)
 }
 
 // These short columns fit together in a small frame.
@@ -6264,32 +6439,6 @@ machine clear_name_buckets(
         true -> clear_u64_rows(dst, NAME_HASH_BUCKETS),
         false -> clear_u64_rows(dst, dst.length)
     };
-}
-
-machine clear_u16_rows(
-    rows: @mutable [u16],
-    end: u64
-)
-    requires end <= rows.length
-    terminates by end {
-    transition {
-        end >= 8u64 -> {
-            rows[end - 1u64] = 0u16;
-            rows[end - 2u64] = 0u16;
-            rows[end - 3u64] = 0u16;
-            rows[end - 4u64] = 0u16;
-            rows[end - 5u64] = 0u16;
-            rows[end - 6u64] = 0u16;
-            rows[end - 7u64] = 0u16;
-            rows[end - 8u64] = 0u16;
-            clear_u16_rows(rows, end - 8u64)
-        },
-        end > 0u64 -> {
-            rows[end - 1u64] = 0u16;
-            clear_u16_rows(rows, end - 1u64)
-        },
-        _ -> {}
-    }
 }
 
 machine clear_parent_name_first(
@@ -6316,8 +6465,8 @@ machine clear_parent_child_first(
 machine clear_first_file_alias(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    let dst: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable resolved.first_file_alias);
-    clear_u16_rows(dst, dst.length)
+    let dst: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable resolved.first_file_alias);
+    clear_u32_rows(dst, dst.length)
 }
 
 machine clear_result_owner(
@@ -6422,22 +6571,26 @@ public machine rebuild_name_index(
     pool: @mutable NamePool
 )
     reaches |vm|::OsPageMemory {
-    bump_name_epoch(pool);
-    let raw_count: u64 = pool.count as u64;
-    let limit: u64 = match raw_count <= MAX_NAMES {
-        true -> raw_count,
-        false -> MAX_NAMES
+    let limit: u64 = pool.count as u64;
+    let needed: u64 = hash_capacity(limit, SMALL_NAME_HASH_BUCKETS);
+    match {
+        !ensure_name_buckets_len(pool, needed) -> {
+            _ = name_failure(pool, CapacityTable::NameBuckets, pool.buckets.length, needed);
+        },
+        !ensure_name_slots_len(pool, limit) -> {
+            _ = name_failure(pool, CapacityTable::Names, pool.starts.length, limit);
+        },
+        _ -> {
+            bump_name_epoch(pool);
+            pool.index_wide = needed > SMALL_NAME_HASH_BUCKETS;
+            let mask: u64 = active_name_mask(pool);
+            let bucket_cap: u64 = active_name_buckets(pool);
+            let epoch: u16 = pool.epoch;
+            insert_all(pool, epoch, epoch as u64, mask, bucket_cap, 0u64, limit);
+            pool.indexed_count = pool.count;
+            pool.indexed_byte_len = pool.byte_len;
+        }
     };
-    pool.index_wide = limit > SMALL_NAME_LIMIT;
-    let mask: u64 = active_name_mask(pool);
-    let bucket_cap: u64 = active_name_buckets(pool);
-    _ = ensure_name_buckets_len(pool, bucket_cap);
-    _ = ensure_name_slots_len(pool, limit);
-    let epoch: u16 = pool.epoch;
-    let epoch_u64: u64 = epoch as u64;
-    insert_all(pool, epoch, epoch_u64, mask, bucket_cap, 0u64, limit);
-    pool.indexed_count = pool.count;
-    pool.indexed_byte_len = pool.byte_len;
 
     machine insert_all(
         pool: @mutable NamePool,
@@ -6602,57 +6755,46 @@ public machine intern_name(
 ) -> u32
     reaches |vm|::OsPageMemory {
     let slot: u64 = pool.count as u64;
-    transition slot > MAX_NAMES {
-        true -> 0u32,
-        false -> {
-            match name_index_fresh(pool) {
-                true -> {},
-                false -> rebuild_name_index(pool)
-            };
-            let bucket_cap: u64 = active_name_buckets(pool);
-            transition ensure_name_buckets_len(pool, bucket_cap) {
-                false -> 0u32,
-                true -> {
-                    let hash: u32 = hash_name_bytes(text);
-                    let probe: NameProbeResult = probe_name_text(pool, text, hash, slot);
-                    transition probe.found {
-                        true -> probe.name_id,
-                        false -> {
-                            let base: u64 = pool.byte_len as u64;
-                            transition slot < MAX_NAMES && base <= MAX_NAME_BYTES && text.length <= 65535u64 && text.length <= MAX_NAME_BYTES - base
-                                    && probe.bucket < NAME_HASH_BUCKETS {
-                                false -> 0u32,
-                                true -> {
-                                    transition ensure_name_bytes_len(pool, base + text.length) && ensure_name_slots_len(pool, slot + 1u64) {
-                                        false -> 0u32,
-                                        true -> {
-                                            let bytes_mut: @mutable [u8] = name_bytes_mut_slice(pool);
-                                            match base + text.length <= bytes_mut.length {
-                                                true -> copy_slice_into_slice(@mutable bytes_mut[base..base + text.length], text, 0u64),
-                                                false -> {}
-                                            };
-                                            name_starts_set(pool, slot, base as u32);
-                                            name_lengths_set(pool, slot, text.length as u16);
-                                            name_hashes_set(pool, slot, hash);
-                                            let new_id: u32 = (slot + 1u64) as u32;
-                                            pool.count = new_id;
-                                            pool.byte_len = (base + text.length) as u32;
-                                            transition !pool.index_wide && (new_id as u64) > SMALL_NAME_LIMIT {
-                                                true -> {
-                                                    rebuild_name_index(pool);
-                                                    new_id
-                                                },
-                                                false -> {
-                                                    name_buckets_set(pool, probe.bucket, pack_name_bucket(pool.epoch, hash, text.length, new_id));
-                                                    pool.indexed_count = new_id;
-                                                    pool.indexed_byte_len = pool.byte_len;
-                                                    new_id
-                                                }
-                                            }
-                                        }
-                                    }
+    sync_name_index(pool);
+    let buckets: u64 = active_name_buckets(pool);
+    transition {
+        !name_index_fresh(pool) -> 0u32,
+        !ensure_name_buckets_len(pool, buckets) -> name_failure(pool, CapacityTable::NameBuckets, pool.buckets.length, buckets),
+        _ -> {
+            let hash: u32 = hash_name_bytes(text);
+            let probe: NameProbeResult = probe_name_text(pool, text, hash, slot);
+            let base: u64 = pool.byte_len as u64;
+            let needed: u64 = base +| text.length;
+            let grow: bool8 = slot >= buckets / 2u64;
+            transition {
+                probe.found -> probe.name_id,
+                slot >= MAX_NAMES -> name_failure(pool, CapacityTable::Names, slot, slot + 1),
+                text.length > 65535u64 -> name_failure(pool, CapacityTable::NameLengths, 65535, text.length),
+                needed > MAX_NAME_BYTES || !ensure_name_bytes_len(pool, needed) -> name_failure(pool, CapacityTable::NameBytes, base, needed),
+                !ensure_name_slots_len(pool, slot + 1) -> name_failure(pool, CapacityTable::Names, slot, slot + 1),
+                probe.bucket >= buckets || (grow && !ensure_name_buckets_len(pool, buckets * 2)) ->
+                    name_failure(pool, CapacityTable::NameBuckets, buckets, buckets * 2),
+                _ -> {
+                    let bytes_mut: @mutable [u8] = name_bytes_mut_slice(pool);
+                    transition base <= needed && needed <= bytes_mut.length && needed - base == text.length {
+                        false -> name_failure(pool, CapacityTable::NameBytes, base, needed),
+                        true -> {
+                            copy_slice_into_slice(@mutable bytes_mut[base..needed], text, 0u64);
+                            name_starts_set(pool, slot, base as u32);
+                            name_lengths_set(pool, slot, text.length as u16);
+                            name_hashes_set(pool, slot, hash);
+                            let new_id: u32 = (slot + 1u64) as u32;
+                            pool.count = new_id;
+                            pool.byte_len = needed as u32;
+                            match grow {
+                                true -> rebuild_name_index(pool),
+                                false -> {
+                                    name_buckets_set(pool, probe.bucket, pack_name_bucket(pool.epoch, hash, text.length, new_id));
+                                    pool.indexed_count = new_id;
+                                    pool.indexed_byte_len = pool.byte_len;
                                 }
-                            }
+                            };
+                            new_id
                         }
                     }
                 }
@@ -6817,15 +6959,9 @@ machine resolve_source_in_kind_fast(
                 };
                 let name_count: u64 = resolved.names.count as u64;
                 let name_epoch: u64 = resolved.names.epoch as u64;
-                let name_mask: u64 = match resolved.names.index_wide {
-                    true -> NAME_HASH_MASK,
-                    false -> SMALL_NAME_HASH_MASK
-                };
-                let name_cap: u64 = match resolved.names.index_wide {
-                    true -> NAME_HASH_BUCKETS,
-                    false -> SMALL_NAME_HASH_BUCKETS
-                };
-                let want_name_tag: u64 = (name_epoch << 48u64) | (((hash & 65535u32) as u64) << 32u64) | ((size & 4095u64) << 20u64);
+                let name_mask: u64 = active_name_mask(@resolved.names);
+                let name_cap: u64 = active_name_buckets(@resolved.names);
+                let want_name_tag: u64 = pack_name_tag(resolved.names.epoch, hash, size);
                 let name_id: u32 = find_name_fast(
                     @resolved.names,
                     text,
@@ -6844,7 +6980,17 @@ machine resolve_source_in_kind_fast(
                         let sym_limit: u64 = resolved.symbol_count as u64;
                         let sym_epoch: u64 = resolved.symbol_epoch as u64;
                         let bloom_mask: u64 = name_bloom_mask(name_id);
-                        let found: u32 = walk_fast(resolved, scope_symbol, name_id, bloom_mask, sym_epoch, sym_limit, kind_bits, allow_runtime, MAX_WALK_DEPTH);
+                        let found: u32 = walk_fast(
+                            resolved,
+                            scope_symbol,
+                            name_id,
+                            bloom_mask,
+                            sym_epoch,
+                            sym_limit,
+                            kind_bits,
+                            allow_runtime,
+                            resolved.symbol_count as u64
+                        );
                         transition found == SYMBOL_NONE || (check_overload && overloaded(resolved, found)) {
                             true -> SYMBOL_NONE,
                             false -> found
@@ -7084,35 +7230,56 @@ machine symbol_index_fresh(
     resolved.indexed_symbol_count == resolved.symbol_count
 }
 
-// Symbol hash buckets pack `(epoch: u16 << 48) | (tag: u27 << 21) | (first_id: u21)`.
-// `MAX_SYMBOLS = 1_310_720 < 2_097_152 = 1 << 21`. Disjoint 27-bit tag rejects
-// hash collisions without loading `symbol_parent`, `symbol_name`, or `symbol_decl_index`.
-const SYMBOL_BUCKET_ID_MASK: u64 = 2097151u64;
-const SYMBOL_BUCKET_TAG_MASK: u64 = 281474974613504u64;
+// A bucket holds a full one-based u32 handle, a 16-bit fingerprint and a
+// 16-bit generation. Always compare keys on a fingerprint match.
+const SYMBOL_BUCKET_ID_MASK: u64 = 4294967295u64;
+const SYMBOL_BUCKET_TAG_MASK: u64 = 281470681743360u64;
 const SMALL_SYMBOL_HASH_BUCKETS: u64 = 4096u64;
-const SMALL_SYMBOL_HASH_MASK: u64 = 4095u64;
-const SMALL_SYMBOL_LIMIT: u64 = 2048u64;
+const SMALL_SYMBOL_HASH_MASK: u64 = SMALL_SYMBOL_HASH_BUCKETS - 1u64;
 const SMALL_NAME_HASH_BUCKETS: u64 = 4096u64;
-const SMALL_NAME_HASH_MASK: u64 = 4095u64;
-const SMALL_NAME_LIMIT: u64 = 2048u64;
+const SMALL_NAME_LIMIT: u64 = SMALL_NAME_HASH_BUCKETS / 2u64;
 
-machine active_symbol_mask(
-    resolved: @ResolvedSyntaxSideTable
+// Keep the seed layout at half load. Start at the seed layout, double only
+// when needed, and keep the seed layout available after an epoch reset.
+machine hash_capacity(
+    rows: u64,
+    buckets: u64
 ) -> u64
-    ensures result <= SYMBOL_HASH_MASK {
-    match resolved.symbol_index_wide {
-        true -> SYMBOL_HASH_MASK,
-        false -> SMALL_SYMBOL_HASH_MASK
+    requires buckets > 0 && buckets <= HASH_BUCKET_BOUND
+    ensures result > 0 && result <= HASH_BUCKET_BOUND
+    terminates by HASH_BUCKET_BOUND - buckets {
+    transition rows <= buckets / 2u64 || buckets > HASH_BUCKET_BOUND - buckets {
+        true -> buckets,
+        false -> hash_capacity(rows, buckets + buckets)
     }
 }
 
 machine active_symbol_buckets(
     resolved: @ResolvedSyntaxSideTable
 ) -> u64
-    ensures result <= SYMBOL_HASH_BUCKETS {
-    match resolved.symbol_index_wide {
-        true -> SYMBOL_HASH_BUCKETS,
+    ensures result > 0 && result <= SYMBOL_HASH_BUCKETS {
+    let length: u64 = resolved.parent_name_first.length;
+    match resolved.symbol_index_wide && length > SMALL_SYMBOL_HASH_BUCKETS && length <= SYMBOL_HASH_BUCKETS {
+        true -> length,
         false -> SMALL_SYMBOL_HASH_BUCKETS
+    }
+}
+
+machine active_symbol_mask(
+    resolved: @ResolvedSyntaxSideTable
+) -> u64
+    ensures result <= SYMBOL_HASH_MASK {
+    active_symbol_buckets(resolved) - 1u64
+}
+
+machine active_name_buckets(
+    pool: @NamePool
+) -> u64
+    ensures result > 0 && result <= NAME_HASH_BUCKETS {
+    let length: u64 = pool.buckets.length;
+    match pool.index_wide && length > SMALL_NAME_HASH_BUCKETS && length <= NAME_HASH_BUCKETS {
+        true -> length,
+        false -> SMALL_NAME_HASH_BUCKETS
     }
 }
 
@@ -7120,20 +7287,7 @@ machine active_name_mask(
     pool: @NamePool
 ) -> u64
     ensures result <= NAME_HASH_MASK {
-    match pool.index_wide {
-        true -> NAME_HASH_MASK,
-        false -> SMALL_NAME_HASH_MASK
-    }
-}
-
-machine active_name_buckets(
-    pool: @NamePool
-) -> u64
-    ensures result <= NAME_HASH_BUCKETS {
-    match pool.index_wide {
-        true -> NAME_HASH_BUCKETS,
-        false -> SMALL_NAME_HASH_BUCKETS
-    }
+    active_name_buckets(pool) - 1u64
 }
 
 machine symbol_bucket_tag(
@@ -7203,8 +7357,6 @@ machine bump_symbol_epoch(
             clear_parent_name_first(resolved);
             clear_parent_decl_kind_first(resolved);
             clear_parent_child_first(resolved);
-            _ = ensure_symbol_hash_len(resolved, SMALL_SYMBOL_HASH_BUCKETS);
-            _ = ensure_symbol_len(resolved, 64u64);
             resolved.symbol_epoch = 1u16;
         }
     };
@@ -7420,7 +7572,7 @@ machine link_symbol_decl_kind(
         requires mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
         terminates by remaining {
         transition remaining == 0u64 || bucket >= resolved.parent_decl_kind_first.length {
-            true -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0),
+            true -> record_capacity(resolved, CapacityTable::ParentDeclKindFirst, resolved.parent_decl_kind_first.length, bucket + 1, 0, 0, 0, 0),
             false -> {
                 let word: u64 = claim_symbol_bucket(|dyn|::as_mut_slice::<u64>(@mutable resolved.parent_decl_kind_first), bucket, packed);
                 let first: u64 = word & SYMBOL_BUCKET_ID_MASK;
@@ -7530,7 +7682,7 @@ machine link_symbol_into_index(
         requires slot < MAX_SYMBOLS && mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
         terminates by remaining {
         transition remaining == 0u64 || bucket >= resolved.parent_name_first.length || bucket >= resolved.parent_name_last.length {
-            true -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0),
+            true -> record_capacity(resolved, CapacityTable::ParentNameFirst, resolved.parent_name_first.length, bucket + 1, 0, 0, 0, 0),
             false -> {
                 let word: u64 = claim_symbol_bucket(|dyn|::as_mut_slice::<u64>(@mutable resolved.parent_name_first), bucket, packed);
                 let first: u64 = word & SYMBOL_BUCKET_ID_MASK;
@@ -7567,24 +7719,26 @@ public machine rebuild_symbol_index(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     reaches |vm|::OsPageMemory {
-    bump_symbol_epoch(resolved);
-    let raw_count: u64 = resolved.symbol_count as u64;
-    let limit: u64 = match raw_count <= MAX_SYMBOLS {
-        true -> raw_count,
-        false -> MAX_SYMBOLS
+    let limit: u64 = resolved.symbol_count as u64;
+    let needed: u64 = hash_capacity(limit, SMALL_SYMBOL_HASH_BUCKETS);
+    match {
+        limit > MAX_SYMBOLS || !ensure_symbol_len(resolved, limit) ->
+            record_capacity(resolved, CapacityTable::Symbols, resolved.symbol_kind.length, limit, 0, 0, 0, 0),
+        !ensure_symbol_hash_len(resolved, needed) -> record_hash_capacity(resolved, needed),
+        _ -> {
+            bump_symbol_epoch(resolved);
+            resolved.symbol_index_wide = needed > SMALL_SYMBOL_HASH_BUCKETS;
+            match resolved.symbol_count > resolved.high_water_symbol_count {
+                true -> {
+                    resolved.high_water_symbol_count = resolved.symbol_count;
+                },
+                false -> {}
+            };
+            clear_blooms(resolved, 0u64, limit);
+            link_all(resolved, 0u64, limit);
+            resolved.indexed_symbol_count = resolved.symbol_count;
+        }
     };
-    resolved.symbol_index_wide = limit > SMALL_SYMBOL_LIMIT;
-    _ = ensure_symbol_hash_len(resolved, active_symbol_buckets(resolved));
-    _ = ensure_symbol_len(resolved, limit);
-    match resolved.symbol_count > resolved.high_water_symbol_count {
-        true -> {
-            resolved.high_water_symbol_count = resolved.symbol_count;
-        },
-        false -> {}
-    };
-    clear_blooms(resolved, 0u64, limit);
-    link_all(resolved, 0u64, limit);
-    resolved.indexed_symbol_count = resolved.symbol_count;
 
     machine clear_blooms(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -7628,18 +7782,19 @@ public machine rebuild_symbol_index(
 // when importers are interleaved. Sparse source IDs can share a bucket.
 machine index_file_aliases(
     resolved: @mutable ResolvedSyntaxSideTable,
-    remaining: u64
+    remaining: u64,
+    buckets: u64
 )
-    requires remaining <= MAX_FILE_ALIASES
+    requires remaining <= MAX_FILE_ALIASES && buckets > 0
     terminates by remaining {
     transition remaining > 0 {
         true -> {
             let slot: u64 = remaining - 1;
-            let bucket: u64 = file_aliases_get(resolved, slot).importer % MAX_IMPORTED_FILES;
-            let prev_alias: u16 = first_file_alias_get(resolved, bucket);
-            next_file_alias_set(resolved, slot, prev_alias);
-            first_file_alias_set(resolved, bucket, remaining as u16);
-            index_file_aliases(resolved, slot)
+            let bucket: u64 = file_aliases_get(resolved, slot).importer % buckets;
+            let previous: u32 = first_file_alias_get(resolved, bucket);
+            next_file_alias_set(resolved, slot, previous);
+            first_file_alias_set(resolved, bucket, remaining as u32);
+            index_file_aliases(resolved, slot, buckets)
         },
         false -> {}
     }
@@ -7650,13 +7805,23 @@ public machine sync_symbol_index(
 )
     reaches |vm|::OsPageMemory {
     let count: u64 = resolved.file_alias_count;
-    match count != resolved.indexed_file_alias_count && count <= MAX_FILE_ALIASES {
+    match count != resolved.indexed_file_alias_count {
         true -> {
-            clear_first_file_alias(resolved);
-            _ = ensure_file_len(resolved, MAX_IMPORTED_FILES);
-            _ = ensure_file_alias_len(resolved, count);
-            index_file_aliases(resolved, count);
-            resolved.indexed_file_alias_count = count;
+            let needed: u64 = hash_capacity(count, 4u64);
+            match {
+                count > MAX_FILE_ALIASES || count > resolved.file_aliases.length ->
+                    record_capacity(resolved, CapacityTable::FileAliases, resolved.file_aliases.length, count, 0, 0, 0, 0),
+                count > resolved.next_file_alias.length ->
+                    record_capacity(resolved, CapacityTable::NextFileAlias, resolved.next_file_alias.length, count, 0, 0, 0, 0),
+                !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.first_file_alias, needed) ->
+                    record_capacity(resolved, CapacityTable::FirstFileAlias, resolved.first_file_alias.length, needed, 0, 0, 0, 0),
+                _ -> {
+                    clear_first_file_alias(resolved);
+                    let buckets: u64 = resolved.first_file_alias.length;
+                    index_file_aliases(resolved, count, buckets);
+                    resolved.indexed_file_alias_count = count;
+                }
+            }
         },
         false -> {}
     };
@@ -8049,7 +8214,7 @@ public machine collides_with_visible_machine(
     transition binding_symbol == SYMBOL_NONE || limit == 0u64 || limit > MAX_SYMBOLS || slot >= limit || slot >= resolved.symbol_parent.length
             || slot >= resolved.symbol_name.length {
         true -> false,
-        false -> walk_parents(resolved, symbol_parent_get(resolved, slot), symbol_name_get(resolved, slot), MAX_WALK_DEPTH)
+        false -> walk_parents(resolved, symbol_parent_get(resolved, slot), symbol_name_get(resolved, slot), resolved.symbol_count as u64)
     }
 
     machine walk_parents(
@@ -8101,7 +8266,7 @@ machine lexical_candidate_with_runtime(
                 false,
                 limit,
                 symbol_index_fresh(resolved),
-                MAX_WALK_DEPTH
+                resolved.symbol_count as u64
             )
     }
 
@@ -8458,12 +8623,22 @@ public machine insert_symbol_raw(
 ) -> u32
     reaches |vm|::OsPageMemory {
     let slot: u64 = resolved.symbol_count as u64;
-    transition slot < MAX_SYMBOLS && ensure_symbol_len(resolved, slot + 1u64) && ensure_symbol_hash_len(resolved, active_symbol_buckets(resolved)) {
-        false -> {
-            record_refusal(resolved, REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+    let buckets: u64 = active_symbol_buckets(resolved);
+    let grow: bool8 = slot >= buckets / 2;
+    let needed: u64 = match grow {
+        true -> hash_capacity(slot + 1, buckets),
+        false -> buckets
+    };
+    transition {
+        slot >= MAX_SYMBOLS || !ensure_symbol_len(resolved, slot + 1u64) -> {
+            record_capacity(resolved, CapacityTable::Symbols, slot, slot + 1, span_start, span_end, 0, 0);
             SYMBOL_NONE
         },
-        true -> {
+        !ensure_symbol_hash_len(resolved, needed) -> {
+            record_hash_capacity(resolved, needed);
+            SYMBOL_NONE
+        },
+        _ -> {
             sync_symbol_index(resolved);
             let new_id: u32 = (slot + 1u64) as u32;
             symbol_kind_set(resolved, slot, kind);
@@ -8494,7 +8669,7 @@ public machine insert_symbol_raw(
                 false -> {}
             };
             resolved.symbol_count = new_id;
-            transition !resolved.symbol_index_wide && (new_id as u64) > SMALL_SYMBOL_LIMIT {
+            transition grow {
                 true -> {
                     rebuild_symbol_index(resolved);
                     new_id
@@ -8590,7 +8765,7 @@ machine seed_builtin_symbol(
     reaches |vm|::OsPageMemory {
     let name_id: u32 = intern_name(@mutable resolved.names, name_text);
     match name_id == 0 {
-        true -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0),
+        true -> record_name_capacity(resolved, 0, 0, 0, 0),
         false -> {
             _ = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name_id, true, NO_ROOT_DECLARATION, 0, 0);
         }
@@ -8617,7 +8792,7 @@ machine seed_builtin_types(
                     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, @spelling[..byte_length]);
                     seed_builtin_types(resolved, ordinal + 1)
                 },
-                false -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0)
+                false -> record_capacity(resolved, CapacityTable::BuiltinSpelling, spelling.length, byte_length, 0, 0, 0, 0)
             }
         },
         false -> {}
@@ -9672,9 +9847,6 @@ public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     reaches |vm|::OsPageMemory {
-    _ = ensure_name_buckets_len(@mutable resolved.names, SMALL_NAME_HASH_BUCKETS);
-    _ = ensure_symbol_hash_len(resolved, SMALL_SYMBOL_HASH_BUCKETS);
-    _ = ensure_symbol_len(resolved, 64u64);
     let fresh_zeroed: bool8 = resolved.names.epoch == 0u16 && resolved.symbol_count == 0u32 && resolved.occurrence_count == 0u64 && resolved.imported_file_count == 0u64;
     resolved.seeded_intact = false;
     resolved.first_fixed_core = SYMBOL_NONE;
@@ -9746,6 +9918,10 @@ public machine init_side_table(
     };
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
+    match root_name == 0 {
+        true -> record_name_capacity(resolved, 0, 0, 0, 0),
+        false -> {}
+    };
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);
 
     seed_builtin_types(resolved, 0);
@@ -9759,6 +9935,34 @@ public machine init_side_table(
 // Call this directly after initialization, while every page column is empty.
 // The next reset then clears these rows instead of whole columns. The page
 // must not write a row past the counts given here.
+machine ensure_syntax_rows(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    rows: SyntaxRows
+)
+    reaches |vm|::OsPageMemory {
+    match {
+        !ensure_static_sym_len(resolved, rows.static_arguments) ->
+            record_capacity(resolved, CapacityTable::StaticSyms, resolved.static_syms.length, rows.static_arguments, 0, 0, 0, 0),
+        !ensure_type_sym_len(resolved, rows.type_references) ->
+            record_capacity(resolved, CapacityTable::TypeSyms, resolved.type_syms.length, rows.type_references, 0, 0, 0, 0),
+        !ensure_local_sym_len(resolved, rows.statements) ->
+            record_capacity(resolved, CapacityTable::LocalSyms, resolved.local_syms.length, rows.statements, 0, 0, 0, 0),
+        !ensure_fact_len(resolved, rows.facts) -> record_capacity(resolved, CapacityTable::Facts, resolved.fact_syms.length, rows.facts, 0, 0, 0, 0),
+        _ -> {}
+    }
+}
+
+machine ensure_expression_rows(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    expressions: u64
+)
+    reaches |vm|::OsPageMemory {
+    match ensure_expr_len(resolved, expressions) {
+        true -> {},
+        false -> record_capacity(resolved, CapacityTable::Expressions, resolved.expr_syms.length, expressions, 0, 0, 0, 0)
+    }
+}
+
 public machine begin_page(
     resolved: @mutable ResolvedSyntaxSideTable,
     expressions: u64,
@@ -9767,41 +9971,14 @@ public machine begin_page(
     reaches |vm|::OsPageMemory {
     resolved.expression_extent = match expressions <= MAX_EXPR_SYMS {
         true -> {
-            _ = ensure_expr_len(resolved, expressions);
+            ensure_expression_rows(resolved, expressions);
             ExpressionExtent::Rows { count: expressions }
         },
         false -> ExpressionExtent::Unknown
     };
     match extent {
         SyntaxExtent::Rows { rows } -> {
-            _ = ensure_static_sym_len(
-                resolved,
-                match rows.static_arguments <= |values|::STATIC_ARGUMENT_CAPACITY {
-                    true -> rows.static_arguments,
-                    false -> |values|::STATIC_ARGUMENT_CAPACITY
-                }
-            );
-            _ = ensure_type_sym_len(
-                resolved,
-                match rows.type_references <= MAX_TYPE_SYMS {
-                    true -> rows.type_references,
-                    false -> MAX_TYPE_SYMS
-                }
-            );
-            _ = ensure_local_sym_len(
-                resolved,
-                match rows.statements <= MAX_LOCAL_SYMS {
-                    true -> rows.statements,
-                    false -> MAX_LOCAL_SYMS
-                }
-            );
-            _ = ensure_fact_len(
-                resolved,
-                match rows.facts <= |machines|::CONTRACT_ROW_CAPACITY {
-                    true -> rows.facts,
-                    false -> |machines|::CONTRACT_ROW_CAPACITY
-                }
-            );
+            ensure_syntax_rows(resolved, rows);
         },
         SyntaxExtent::Unknown -> {}
     };
@@ -9837,38 +10014,11 @@ public machine cover_syntax(
     reaches |vm|::OsPageMemory {
     match extent {
         SyntaxExtent::Rows { rows } -> {
-            _ = ensure_static_sym_len(
-                resolved,
-                match rows.static_arguments <= |values|::STATIC_ARGUMENT_CAPACITY {
-                    true -> rows.static_arguments,
-                    false -> |values|::STATIC_ARGUMENT_CAPACITY
-                }
-            );
-            _ = ensure_type_sym_len(
-                resolved,
-                match rows.type_references <= MAX_TYPE_SYMS {
-                    true -> rows.type_references,
-                    false -> MAX_TYPE_SYMS
-                }
-            );
-            _ = ensure_local_sym_len(
-                resolved,
-                match rows.statements <= MAX_LOCAL_SYMS {
-                    true -> rows.statements,
-                    false -> MAX_LOCAL_SYMS
-                }
-            );
-            _ = ensure_fact_len(
-                resolved,
-                match rows.facts <= |machines|::CONTRACT_ROW_CAPACITY {
-                    true -> rows.facts,
-                    false -> |machines|::CONTRACT_ROW_CAPACITY
-                }
-            );
+            ensure_syntax_rows(resolved, rows);
         },
         SyntaxExtent::Unknown -> {}
     };
-    resolved.syntax_extent = match resolved.syntax_extent {
+    let combined: SyntaxExtent = match resolved.syntax_extent {
         SyntaxExtent::Unknown -> SyntaxExtent::Unknown,
         SyntaxExtent::Rows { rows as current } ->
             match extent {
@@ -9882,6 +10032,22 @@ public machine cover_syntax(
                     )
             }
     };
+    // An unscoped write may have touched a row outside both declarations.
+    resolved.syntax_extent = match combined {
+        SyntaxExtent::Unknown -> SyntaxExtent::Unknown,
+        SyntaxExtent::Rows { rows } ->
+            match contains_dirty_rows(rows, resolved.dirty_syntax) {
+                true -> combined,
+                false -> SyntaxExtent::Unknown
+            }
+    };
+}
+
+machine contains_dirty_rows(
+    rows: SyntaxRows,
+    dirty: SyntaxRows
+) -> bool8 {
+    dirty.static_arguments <= rows.static_arguments && dirty.type_references <= rows.type_references && dirty.statements <= rows.statements && dirty.facts <= rows.facts
 }
 
 machine larger(
@@ -9931,7 +10097,16 @@ public machine clear_syntax(
             clear_syntax_columns(resolved);
         }
     };
-    resolved.syntax_extent = SyntaxExtent::Unknown;
+    // Only a partial clear can leave an untracked suffix. A full clear
+    // establishes a known empty page for the next cover operation.
+    resolved.syntax_extent = match extent {
+        SyntaxExtent::Unknown -> syntax_extent(0, 0, 0, 0),
+        SyntaxExtent::Rows { rows } ->
+            match !cleared || contains_dirty_rows(rows, dirty) {
+                true -> syntax_extent(0, 0, 0, 0),
+                false -> SyntaxExtent::Unknown
+            }
+    };
 }
 
 // An index epoch wraps once in 65,535 resets. Assigning a whole zero column
@@ -10028,13 +10203,7 @@ public machine cover_expressions(
     expressions: u64
 )
     reaches |vm|::OsPageMemory {
-    _ = ensure_expr_len(
-        resolved,
-        match expressions <= MAX_EXPR_SYMS {
-            true -> expressions,
-            false -> MAX_EXPR_SYMS
-        }
-    );
+    ensure_expression_rows(resolved, expressions);
     // Occurrence restoration writes directly into all three buffers after
     // covering the page. Account for that prefix even on a partial restore.
     resolved.dirty_result_owner_end = larger(resolved.dirty_result_owner_end, expressions);
@@ -10323,8 +10492,10 @@ public machine retain_file(
     let count: u64 = resolved.imported_file_count;
     let slot: u64 = (file.scope as u64) -| 1;
     transition {
-        count >= MAX_IMPORTED_FILES -> false,
-        !ensure_file_len(resolved, count + 1u64) -> false,
+        count == 18446744073709551615u64 || !ensure_file_len(resolved, count + 1u64) -> {
+            record_capacity(resolved, CapacityTable::ImportedFiles, count, count +| 1, 0, 0, 0, 0);
+            false
+        },
         count >= resolved.imported_files.length || file.filename == 0 || file.scope == 0 || file.scope > resolved.symbol_count -> false,
         slot >= resolved.module_filename.length || module_filename_get(resolved, slot) != 0 || file.filename > resolved.names.count -> false,
         duplicate(@imported_files_slice(resolved)[..count], file, 0) -> false,

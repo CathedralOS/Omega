@@ -25,8 +25,6 @@ public const MAX_TYPE_SYMS: u64 = |rside|::MAX_TYPE_SYMS;
 
 public const MAX_EXPR_SYMS: u64 = |rside|::MAX_EXPR_SYMS;
 
-public const MAX_WALK_DEPTH: u64 = |rside|::MAX_WALK_DEPTH;
-
 // One walk can cross the syntax pages. The stack separately
 // limits the number of pending siblings.
 public const WORKLIST_FUEL: u64 = MAX_TYPE_SYMS + MAX_EXPR_SYMS + |exprs|::STATIC_ARGUMENT_CAPACITY + |flow|::STATEMENT_CAPACITY;
@@ -148,19 +146,22 @@ public data WorkStack [linear] {
 
 public data WorkStackCreateOutcome {
     case Ok(stack: WorkStack);
-    case Failed;
+    case Failed(table: |rside|::CapacityTable, requested: u64);
 }
 
 public machine work_stack_create(
 ) -> WorkStackCreateOutcome
     reaches |vm|::OsPageMemory {
     transition |dyn|::allocate_zeroed::<WorkItem>(256u64) {
-        |dyn|::CreateOutcome::Failed -> WorkStackCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Failed -> WorkStackCreateOutcome::Failed { table: |rside|::CapacityTable::WorkItems, requested: 256 },
         |dyn|::CreateOutcome::Ok { buffer } -> {
             transition |dyn|::allocate_zeroed::<MachineWorkItem>(64u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<WorkItem>(move buffer);
-                    WorkStackCreateOutcome::Failed
+                    WorkStackCreateOutcome::Failed {
+                        table: |rside|::CapacityTable::MachineWorkItems,
+                        requested: 64
+                    }
                 },
                 |dyn|::CreateOutcome::Ok { buffer as machine_buffer } ->
                     WorkStackCreateOutcome::Ok {
@@ -322,7 +323,7 @@ public machine push_work_with_span(
                             };
                             stack.len = slot + 1u64;
                         },
-                        false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                        false -> |rside|::record_capacity(resolved, |rside|::CapacityTable::WorkItems, slot, needed, 0, 0, 0, 0)
                     }
                 }
             }
@@ -375,7 +376,7 @@ public machine push_work_machine_item(
                             };
                             stack.machine_len = slot + 1u64;
                         },
-                        false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                        false -> |rside|::record_capacity(resolved, |rside|::CapacityTable::MachineWorkItems, slot, needed, 0, 0, 0, 0)
                     }
                 }
             }
@@ -444,7 +445,7 @@ public machine push_machine_work(
                             };
                             stack.len = slot + 1u64;
                         },
-                        false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                        false -> |rside|::record_capacity(resolved, |rside|::CapacityTable::MachineWorkItems, slot, needed, 0, 0, 0, 0)
                     }
                 }
             }

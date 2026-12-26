@@ -606,7 +606,6 @@ public data BoundaryTypes [linear] {
 
 // Body typing checks one literal or destructure at a time, after its children.
 // A new epoch makes all previous selections absent, including after refusal.
-const FIELD_WORDS: u64 = (MAX_TYPED_SYMBOLS + 63) / 64;
 
 public data FieldSelection [linear] {
     epoch: u32;
@@ -1312,8 +1311,6 @@ public machine begin_field_selection(
     selection: @mutable FieldSelection
 )
     reaches |vm|::OsPageMemory {
-    _ = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable selection.epochs, FIELD_WORDS);
-    _ = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable selection.words, FIELD_WORDS);
     match selection.epoch == 4294967295u32 {
         true -> {
             clear_field_epochs(selection);
@@ -1337,7 +1334,8 @@ public machine select_field_once(
             let word: u64 = slot / 64;
             let bit: u64 = 1u64 << ((slot % 64) as u8);
             transition {
-                word >= selection.words.length -> false,
+                !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable selection.epochs, word + 1) || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable selection.words, word + 1) ->
+                    false,
                 fsel_epochs_get(selection, word) != selection.epoch -> {
                     fsel_epochs_set(selection, word, selection.epoch);
                     fsel_words_set(selection, word, bit);

@@ -5636,11 +5636,10 @@ public machine test_numeric_policy_propagation_and_removal_cast()
 public machine test_domain_bounds_follow_symbol_ownership()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
-    require_ok(|lpir|::MAX_DOMAIN_BOUNDS >= |rside|::MAX_DOMAINS);
-    require_ok(|lpir|::MAX_RECORD_SYMBOLS >= |rside|::MAX_SYMBOLS);
+    require_ok(|lpir|::MAX_DOMAIN_BOUNDS >= 4096 && |lpir|::MAX_RECORD_SYMBOLS >= 1310720);
     mutable program: |lpir|::LoweredProgram = test_make_program();
     |lpir|::init_lowered_program(@mutable program);
-    let last: u32 = |rside|::MAX_SYMBOLS as u32;
+    let last: u32 = |lpir|::MAX_RECORD_SYMBOLS as u32;
     let initial: |lpir|::DomainBounds = |lpir|::DomainBounds { carrier: |tside|::TYPE_U64, complete: true, .. };
     |lpir|::set_domain_bounds(@mutable program, last, initial);
     let absent: |lpir|::DomainBounds = |lpir|::domain_bounds(@program, 1);
