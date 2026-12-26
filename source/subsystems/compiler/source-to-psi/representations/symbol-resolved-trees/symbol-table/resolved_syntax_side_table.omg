@@ -581,6 +581,9 @@ public data ResolvedSyntaxSideTable [linear] {
     // An extent bounds possible writes. The dirty ends bound actual writes.
     // A mutable slice escapes the setters, so charge its whole live length.
     dirty_syntax: SyntaxRows;
+    dirty_result_owner_end: u64;
+    dirty_expr_syms_end: u64;
+    dirty_call_routes_end: u64;
     // Page-local occurrences share a dense module arena. Only the active
     // page uses the full parser limit during resolution.
     occurrence_count: u64;
@@ -2126,6 +2129,7 @@ public machine result_owner_mut_slice(
 ) -> @mutable [u32]
     ensures result.length == resolved.result_owner.length
     reaches none {
+    resolved.dirty_result_owner_end = larger(resolved.dirty_result_owner_end, resolved.result_owner.length);
     |dyn|::as_mut_slice::<u32>(@mutable resolved.result_owner)
 }
 
@@ -2140,6 +2144,7 @@ public machine result_owner_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            resolved.dirty_result_owner_end = larger(resolved.dirty_result_owner_end, slot + 1u64);
         },
         false -> {}
     }
@@ -2170,6 +2175,7 @@ public machine expr_syms_mut_slice(
 ) -> @mutable [u32]
     ensures result.length == resolved.expr_syms.length
     reaches none {
+    resolved.dirty_expr_syms_end = larger(resolved.dirty_expr_syms_end, resolved.expr_syms.length);
     |dyn|::as_mut_slice::<u32>(@mutable resolved.expr_syms)
 }
 
@@ -2184,6 +2190,7 @@ public machine expr_syms_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            resolved.dirty_expr_syms_end = larger(resolved.dirty_expr_syms_end, slot + 1u64);
         },
         false -> {}
     }
@@ -2214,6 +2221,7 @@ public machine call_routes_mut_slice(
 ) -> @mutable [CallRoute]
     ensures result.length == resolved.call_routes.length
     reaches none {
+    resolved.dirty_call_routes_end = larger(resolved.dirty_call_routes_end, resolved.call_routes.length);
     |dyn|::as_mut_slice::<CallRoute>(@mutable resolved.call_routes)
 }
 
@@ -2228,6 +2236,7 @@ public machine call_routes_set(
     match slot < rows.length {
         true -> {
             rows[slot] = value;
+            resolved.dirty_call_routes_end = larger(resolved.dirty_call_routes_end, slot + 1u64);
         },
         false -> {}
     }
@@ -7141,6 +7150,24 @@ machine pack_symbol_bucket(
     ((epoch_u64 & 65535u64) << 48u64) | tag | (one_based & SYMBOL_BUCKET_ID_MASK)
 }
 
+// Read and install through the same checked slice. A live word still
+// needs a full key comparison before it can be treated as a duplicate.
+machine claim_symbol_bucket(
+    rows: @mutable [u64],
+    bucket: u64,
+    packed: u64
+) -> u64
+    requires bucket < rows.length {
+    let word: u64 = rows[bucket];
+    transition (word >> 48u64) != (packed >> 48u64) || (word & SYMBOL_BUCKET_ID_MASK) == 0u64 {
+        true -> {
+            rows[bucket] = packed;
+            0u64
+        },
+        false -> word
+    }
+}
+
 machine symbol_bucket_first(
     resolved: @ResolvedSyntaxSideTable,
     bucket: u64
@@ -7376,63 +7403,38 @@ machine link_symbol_decl_kind(
 )
     requires slot < MAX_SYMBOLS {
     let hash: u64 = hash_parent_decl_kind(parent_symbol, decl_index, kind);
-    let want_tag: u64 = symbol_bucket_tag(hash);
-    let epoch_u64: u64 = resolved.symbol_epoch as u64;
+    let packed: u64 = pack_symbol_bucket(resolved.symbol_epoch as u64, symbol_bucket_tag(hash), slot + 1u64);
     let mask: u64 = active_symbol_mask(resolved);
-    let bucket_cap: u64 = active_symbol_buckets(resolved);
-    place(resolved, slot, parent_symbol, decl_index, kind, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64)
+    place(resolved, parent_symbol, decl_index, kind, packed, mask, hash & mask, mask + 1u64)
 
     machine place(
         resolved: @mutable ResolvedSyntaxSideTable,
-        slot: u64,
         parent_symbol: u32,
         decl_index: u32,
         kind: u8,
-        want_tag: u64,
-        epoch_u64: u64,
+        packed: u64,
         mask: u64,
-        bucket_cap: u64,
         bucket: u64,
-        steps: u64
+        remaining: u64
     )
-        requires slot < MAX_SYMBOLS
-            && mask <= SYMBOL_HASH_MASK
-            && bucket_cap <= SYMBOL_HASH_BUCKETS
-            && bucket < SYMBOL_HASH_BUCKETS
-            && steps <= SYMBOL_HASH_BUCKETS
-        terminates by SYMBOL_HASH_BUCKETS - steps {
-        transition steps >= bucket_cap {
-            true -> {},
+        requires mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
+        terminates by remaining {
+        transition remaining == 0u64 || bucket >= resolved.parent_decl_kind_first.length {
+            true -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0),
             false -> {
-                let word: u64 = parent_decl_kind_first_get(resolved, bucket);
-                let first: u32 = match (word >> 48u64) == epoch_u64 {
-                    true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
-                    false -> 0u32
-                };
-                transition first == 0u32 {
-                    true -> {
-                        parent_decl_kind_first_set(resolved, bucket, pack_symbol_bucket(epoch_u64, want_tag, slot + 1u64));
-                    },
+                let word: u64 = claim_symbol_bucket(|dyn|::as_mut_slice::<u64>(@mutable resolved.parent_decl_kind_first), bucket, packed);
+                let first: u64 = word & SYMBOL_BUCKET_ID_MASK;
+                transition first == 0u64 {
+                    true -> {},
                     false -> {
-                        let existing_slot: u64 = (first as u64) - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && existing_slot < MAX_SYMBOLS && symbol_parent_get(resolved, existing_slot) == parent_symbol
-                                && symbol_decl_index_get(resolved, existing_slot) == decl_index && symbol_kind_get(resolved, existing_slot) == kind {
+                        let existing_slot: u64 = first - 1u64;
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && existing_slot < MAX_SYMBOLS && symbol_parent_get(
+                                resolved,
+                                existing_slot
+                            ) == parent_symbol && symbol_decl_index_get(resolved, existing_slot) == decl_index && symbol_kind_get(resolved, existing_slot) == kind {
                             // Preserve first-match semantics matching forward linear scans.
                             true -> {},
-                            false ->
-                                place(
-                                    resolved,
-                                    slot,
-                                    parent_symbol,
-                                    decl_index,
-                                    kind,
-                                    want_tag,
-                                    epoch_u64,
-                                    mask,
-                                    bucket_cap,
-                                    (bucket + 1u64) & mask,
-                                    steps + 1u64
-                                )
+                            false -> place(resolved, parent_symbol, decl_index, kind, packed, mask, (bucket + 1u64) & mask, remaining - 1u64)
                         }
                     }
                 }
@@ -7504,11 +7506,9 @@ machine link_symbol_into_index(
                 false -> {}
             };
             let hash: u64 = hash_parent_name(parent_symbol, name_id);
-            let want_tag: u64 = symbol_bucket_tag(hash);
-            let epoch_u64: u64 = resolved.symbol_epoch as u64;
+            let packed: u64 = pack_symbol_bucket(resolved.symbol_epoch as u64, symbol_bucket_tag(hash), slot + 1u64);
             let mask: u64 = active_symbol_mask(resolved);
-            let bucket_cap: u64 = active_symbol_buckets(resolved);
-            place(resolved, slot, parent_symbol, name_id, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64)
+            place(resolved, slot, parent_symbol, name_id, packed, mask, hash & mask, mask + 1u64)
         }
     };
     match kind_needs_decl_index(kind) && decl_index != NO_ROOT_DECLARATION {
@@ -7522,37 +7522,27 @@ machine link_symbol_into_index(
         slot: u64,
         parent_symbol: u32,
         name_id: u32,
-        want_tag: u64,
-        epoch_u64: u64,
+        packed: u64,
         mask: u64,
-        bucket_cap: u64,
         bucket: u64,
-        steps: u64
+        remaining: u64
     )
-        requires slot < MAX_SYMBOLS
-            && mask <= SYMBOL_HASH_MASK
-            && bucket_cap <= SYMBOL_HASH_BUCKETS
-            && bucket < SYMBOL_HASH_BUCKETS
-            && steps <= SYMBOL_HASH_BUCKETS
-        terminates by SYMBOL_HASH_BUCKETS - steps {
-        transition steps >= bucket_cap {
-            true -> {},
+        requires slot < MAX_SYMBOLS && mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
+        terminates by remaining {
+        transition remaining == 0u64 || bucket >= resolved.parent_name_first.length || bucket >= resolved.parent_name_last.length {
+            true -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0),
             false -> {
-                let word: u64 = parent_name_first_get(resolved, bucket);
-                let first: u32 = match (word >> 48u64) == epoch_u64 {
-                    true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
-                    false -> 0u32
-                };
+                let word: u64 = claim_symbol_bucket(|dyn|::as_mut_slice::<u64>(@mutable resolved.parent_name_first), bucket, packed);
+                let first: u64 = word & SYMBOL_BUCKET_ID_MASK;
                 let one_based: u32 = (slot + 1u64) as u32;
-                transition first == 0u32 {
-                    true -> {
-                        parent_name_first_set(resolved, bucket, pack_symbol_bucket(epoch_u64, want_tag, one_based as u64));
-                        parent_name_last_set(resolved, bucket, one_based);
-                    },
+                transition first == 0u64 {
+                    true -> parent_name_last_set(resolved, bucket, one_based),
                     false -> {
-                        let head_slot: u64 = (first as u64) - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && head_slot < MAX_SYMBOLS && symbol_parent_get(resolved, head_slot) == parent_symbol
-                                && symbol_name_get(resolved, head_slot) == name_id {
+                        let head_slot: u64 = first - 1u64;
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && head_slot < MAX_SYMBOLS && symbol_parent_get(
+                                resolved,
+                                head_slot
+                            ) == parent_symbol && symbol_name_get(resolved, head_slot) == name_id {
                             true -> {
                                 let old_last: u32 = parent_name_last_get(resolved, bucket);
                                 match old_last > 0u32 && (old_last as u64) <= MAX_SYMBOLS {
@@ -7564,19 +7554,7 @@ machine link_symbol_into_index(
                                 };
                                 parent_name_last_set(resolved, bucket, one_based);
                             },
-                            false ->
-                                place(
-                                    resolved,
-                                    slot,
-                                    parent_symbol,
-                                    name_id,
-                                    want_tag,
-                                    epoch_u64,
-                                    mask,
-                                    bucket_cap,
-                                    ((bucket + 1u64) & mask) & SYMBOL_HASH_MASK,
-                                    steps + 1u64
-                                )
+                            false -> place(resolved, slot, parent_symbol, name_id, packed, mask, (bucket + 1u64) & mask, remaining - 1u64)
                         }
                     }
                 }
@@ -9964,25 +9942,41 @@ public machine clear_u32_rows(
     rows: @mutable [u32],
     end: u64
 )
-    requires end <= rows.length
-    terminates by end {
-    transition {
-        end >= 8u64 -> {
-            rows[end - 1u64] = 0u32;
-            rows[end - 2u64] = 0u32;
-            rows[end - 3u64] = 0u32;
-            rows[end - 4u64] = 0u32;
-            rows[end - 5u64] = 0u32;
-            rows[end - 6u64] = 0u32;
-            rows[end - 7u64] = 0u32;
-            rows[end - 8u64] = 0u32;
-            clear_u32_rows(rows, end - 8u64)
-        },
-        end > 0u64 -> {
-            rows[end - 1u64] = 0u32;
-            clear_u32_rows(rows, end - 1u64)
-        },
-        _ -> {}
+    requires end <= rows.length {
+    clear_u32_prefix(rows, 0u64, end);
+
+    machine clear_u32_prefix(
+        rows: @mutable [u32],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index {
+        transition {
+            limit >= 8u64 && index <= limit - 8u64 -> {
+                rows[index] = 0u32;
+                rows[index + 1u64] = 0u32;
+                rows[index + 2u64] = 0u32;
+                rows[index + 3u64] = 0u32;
+                rows[index + 4u64] = 0u32;
+                rows[index + 5u64] = 0u32;
+                rows[index + 6u64] = 0u32;
+                rows[index + 7u64] = 0u32;
+                clear_u32_prefix(rows, index + 8u64, limit)
+            },
+            limit >= 4u64 && index <= limit - 4u64 -> {
+                rows[index] = 0u32;
+                rows[index + 1u64] = 0u32;
+                rows[index + 2u64] = 0u32;
+                rows[index + 3u64] = 0u32;
+                clear_u32_prefix(rows, index + 4u64, limit)
+            },
+            index >= limit -> {},
+            _ -> {
+                rows[index] = 0u32;
+                clear_u32_prefix(rows, index + 1u64, limit)
+            }
+        }
     }
 }
 
@@ -10041,6 +10035,11 @@ public machine cover_expressions(
             false -> MAX_EXPR_SYMS
         }
     );
+    // Occurrence restoration writes directly into all three buffers after
+    // covering the page. Account for that prefix even on a partial restore.
+    resolved.dirty_result_owner_end = larger(resolved.dirty_result_owner_end, expressions);
+    resolved.dirty_expr_syms_end = larger(resolved.dirty_expr_syms_end, expressions);
+    resolved.dirty_call_routes_end = larger(resolved.dirty_call_routes_end, expressions);
     resolved.expression_extent = match resolved.expression_extent {
         ExpressionExtent::Unknown -> ExpressionExtent::Unknown,
         ExpressionExtent::Rows { count } ->
@@ -10061,10 +10060,23 @@ public machine clear_expressions(
         ExpressionExtent::Unknown -> clear_columns(resolved),
         ExpressionExtent::Rows { count } ->
             match count <= MAX_EXPR_SYMS {
-                true -> clear_rows(resolved, count),
+                true -> {
+                    let owners: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable resolved.result_owner);
+                    let symbols: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable resolved.expr_syms);
+                    let routes: @mutable [CallRoute] = |dyn|::as_mut_slice::<CallRoute>(@mutable resolved.call_routes);
+                    let owner_end: u64 = dirty_limit(count, resolved.dirty_result_owner_end, owners.length);
+                    let symbol_end: u64 = dirty_limit(count, resolved.dirty_expr_syms_end, symbols.length);
+                    let route_end: u64 = dirty_limit(count, resolved.dirty_call_routes_end, routes.length);
+                    clear_u32_rows(owners, owner_end);
+                    clear_u32_rows(symbols, symbol_end);
+                    clear_routes(routes, route_end);
+                },
                 false -> clear_columns(resolved)
             }
     };
+    resolved.dirty_result_owner_end = 0u64;
+    resolved.dirty_expr_syms_end = 0u64;
+    resolved.dirty_call_routes_end = 0u64;
     resolved.expression_extent = ExpressionExtent::Unknown;
 
     machine clear_columns(
@@ -10075,41 +10087,39 @@ public machine clear_expressions(
         clear_call_routes(resolved);
     }
 
-    machine clear_rows(
-        resolved: @mutable ResolvedSyntaxSideTable,
-        count: u64
-    )
-        requires count <= MAX_EXPR_SYMS
-        terminates by count {
+    machine dirty_limit(
+        count: u64,
+        dirty_end: u64,
+        length: u64
+    ) -> u64
+        ensures result <= length {
         transition {
-            count >= 4u64 -> {
-                let s0: u64 = count - 1u64;
-                let s1: u64 = count - 2u64;
-                let s2: u64 = count - 3u64;
-                let s3: u64 = count - 4u64;
-                let empty_route: CallRoute = CallRoute { kind: CALL_ORDINARY, operation: 0 };
-                result_owner_set(resolved, s0, SYMBOL_NONE);
-                result_owner_set(resolved, s1, SYMBOL_NONE);
-                result_owner_set(resolved, s2, SYMBOL_NONE);
-                result_owner_set(resolved, s3, SYMBOL_NONE);
-                expr_syms_set(resolved, s0, SYMBOL_NONE);
-                expr_syms_set(resolved, s1, SYMBOL_NONE);
-                expr_syms_set(resolved, s2, SYMBOL_NONE);
-                expr_syms_set(resolved, s3, SYMBOL_NONE);
-                call_routes_set(resolved, s0, empty_route);
-                call_routes_set(resolved, s1, empty_route);
-                call_routes_set(resolved, s2, empty_route);
-                call_routes_set(resolved, s3, empty_route);
-                clear_rows(resolved, s3)
+            count > length -> length,
+            dirty_end < count -> dirty_end,
+            _ -> count
+        }
+    }
+
+    machine clear_routes(
+        rows: @mutable [CallRoute],
+        end: u64
+    )
+        requires end <= rows.length
+        terminates by end {
+        let empty: CallRoute = CallRoute { kind: CALL_ORDINARY, operation: 0 };
+        transition {
+            end >= 4u64 -> {
+                rows[end - 1u64] = empty;
+                rows[end - 2u64] = empty;
+                rows[end - 3u64] = empty;
+                rows[end - 4u64] = empty;
+                clear_routes(rows, end - 4u64)
             },
-            count != 0u64 -> {
-                let slot: u64 = count - 1u64;
-                result_owner_set(resolved, slot, SYMBOL_NONE);
-                expr_syms_set(resolved, slot, SYMBOL_NONE);
-                call_routes_set(resolved, slot, CallRoute { kind: CALL_ORDINARY, operation: 0 });
-                clear_rows(resolved, slot)
-            },
-            _ -> {}
+            end == 0u64 -> {},
+            _ -> {
+                rows[end - 1u64] = empty;
+                clear_routes(rows, end - 1u64)
+            }
         }
     }
 }
