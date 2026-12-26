@@ -130,15 +130,16 @@ pub fn review_source_providers(
     ),
     Vec<Diagnostic>,
 > {
-    let (issued, _) = source_demand(
-        &authorization,
-        target.profile,
-        ExecutionEngine::Native,
-        &[],
-        target.package_permissions,
-        target.semantic_bindings,
+    let (issued, _) = source_demand(SourceDemandRequest {
+        authorization: &authorization,
+        profile: target.profile,
+        engine: ExecutionEngine::Native,
+        test_entries: &[],
+        permissions: target.package_permissions,
+        bindings: target.semantic_bindings,
         supply,
-    )?;
+        precomputed_reach: None,
+    })?;
     let artifact = Arc::clone(authorization.shared_artifact());
     let selected =
         match provider_realization::bind(provider_realization::PublishedProviderSelection {
@@ -209,16 +210,16 @@ pub fn prepare_source_cohort_program(
     let (issued, packages) = timings.record_result(
         StageMeta::new("Native 00 demand", "PublishedPsi", "IssuedDemand"),
         || {
-            source_demand_with_reach(
-                &authorization,
-                target.profile,
+            source_demand(SourceDemandRequest {
+                authorization: &authorization,
+                profile: target.profile,
                 engine,
                 test_entries,
-                target.package_permissions,
-                target.semantic_bindings,
-                SourceProviderInput::Program(native_bindings),
+                permissions: target.package_permissions,
+                bindings: target.semantic_bindings,
+                supply: SourceProviderInput::Program(native_bindings),
                 precomputed_reach,
-            )
+            })
         },
     )?;
     let supplied = super::components::verify(packages, target.profile, publish)?;
@@ -238,14 +239,19 @@ pub fn prepare_source_cohort_program(
     Ok(program)
 }
 
-fn source_demand(
-    authorization: &psi_authorization::AuthorizedTerminalArtifact,
+struct SourceDemandRequest<'a> {
+    authorization: &'a psi_authorization::AuthorizedTerminalArtifact,
     profile: target::TargetProfile,
     engine: ExecutionEngine,
-    test_entries: &[semantic_vocabulary::MachineId],
+    test_entries: &'a [semantic_vocabulary::MachineId],
     permissions: Option<declaration_scope::ProductDeclarationScope>,
     bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
     supply: SourceProviderInput,
+    precomputed_reach: Option<PrecomputedProgramReach>,
+}
+
+fn source_demand(
+    request: SourceDemandRequest<'_>,
 ) -> Result<
     (
         provider_demand::IssuedProviderDemand<terminal_codec::TerminalArtifactIdentity>,
@@ -253,7 +259,7 @@ fn source_demand(
     ),
     Vec<Diagnostic>,
 > {
-    source_demand_with_reach(
+    let SourceDemandRequest {
         authorization,
         profile,
         engine,
@@ -261,27 +267,8 @@ fn source_demand(
         permissions,
         bindings,
         supply,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn source_demand_with_reach(
-    authorization: &psi_authorization::AuthorizedTerminalArtifact,
-    profile: target::TargetProfile,
-    engine: ExecutionEngine,
-    test_entries: &[semantic_vocabulary::MachineId],
-    permissions: Option<declaration_scope::ProductDeclarationScope>,
-    bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
-    supply: SourceProviderInput,
-    precomputed_reach: Option<PrecomputedProgramReach>,
-) -> Result<
-    (
-        provider_demand::IssuedProviderDemand<terminal_codec::TerminalArtifactIdentity>,
-        Vec<semantic_vocabulary::PackageKeyIdentity>,
-    ),
-    Vec<Diagnostic>,
-> {
+        precomputed_reach,
+    } = request;
     let artifact = authorization.shared_artifact();
     let (demand, reusable_analyses) = match supply {
         SourceProviderInput::Deployment(publication) => {
