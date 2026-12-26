@@ -1882,19 +1882,7 @@ machine emit_literal(
                                 );
                                 transition inserted.status == |dp|::DIRECT_PROBE_OK && !inserted.replaced {
                                     false -> false,
-                                    true -> collect_indexed_loop(
-                                        source,
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        program,
-                                        owner,
-                                        values,
-                                        base,
-                                        offset + 1,
-                                        count
-                                    )
+                                    true -> collect_indexed_loop(source, tables, resolved, typed, prepared, program, owner, values, base, offset + 1, count)
                                 }
                             }
                         }
