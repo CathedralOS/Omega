@@ -328,77 +328,75 @@ pub(super) fn try_spec(
                 ];
                 Ok(spec)
             }
-            Kind::PackedAbsF32x4Reg | Kind::PackedAbsF64x2Reg | Kind::PackedNegF64x2Reg => {
+            _ => {
                 // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
                 #[allow(clippy::wildcard_enum_match_arm)]
-                let fam = match kind {
-                    Kind::PackedAbsF32x4Reg => Family::PackedAbsF32x4Reg,
-                    Kind::PackedAbsF64x2Reg => Family::PackedAbsF64x2Reg,
-                    Kind::PackedNegF64x2Reg => Family::PackedNegF64x2Reg,
-                    _ => unreachable!(),
+                let (family, shift_instruction, negate) = match kind {
+                    Kind::PackedAbsF32x4Reg => (
+                        Family::PackedAbsF32x4Reg,
+                        Insn::VpsrldImm {
+                            destination_xmm: 1,
+                            source_xmm: 1,
+                            count: 1,
+                        },
+                        false,
+                    ),
+                    Kind::PackedAbsF64x2Reg => (
+                        Family::PackedAbsF64x2Reg,
+                        Insn::VpsrlqImm {
+                            destination_xmm: 1,
+                            source_xmm: 1,
+                            count: 1,
+                        },
+                        false,
+                    ),
+                    Kind::PackedNegF64x2Reg => (
+                        Family::PackedNegF64x2Reg,
+                        Insn::VpsllqImm {
+                            destination_xmm: 1,
+                            source_xmm: 1,
+                            count: 63,
+                        },
+                        true,
+                    ),
+                    _ => {
+                        handled = false;
+                        return Err(Error::EncodedFormMismatch);
+                    }
                 };
-                check_alt(physical, alternative, fam)?;
-                let &[src_id, dst_id] = operands else {
+                check_alt(physical, alternative, family)?;
+                let &[source_id, destination_id] = operands else {
                     return Err(Error::OperandCountMismatch);
                 };
-                let (source, destination) = (
-                    resolve_xmm(physical, src_id)?,
-                    resolve_xmm(physical, dst_id)?,
-                );
-                let mut insns = Vec::with_capacity(if source != 0 { 4 } else { 3 });
+                let source = resolve_xmm(physical, source_id)?;
+                let destination = resolve_xmm(physical, destination_id)?;
+                let mut instructions = Vec::with_capacity(if source != 0 { 4 } else { 3 });
                 if source != 0 {
-                    insns.push(Insn::VmovapsReg {
+                    instructions.push(Insn::VmovapsReg {
                         destination_xmm: 0,
                         source_xmm: source,
                     });
                 }
-                insns.push(Insn::Vpcmpeqd {
+                instructions.push(Insn::Vpcmpeqd {
                     destination_xmm: 1,
                     left_xmm: 1,
                     right_xmm: 1,
                 });
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                match kind {
-                    Kind::PackedAbsF32x4Reg => {
-                        insns.push(Insn::VpsrldImm {
-                            destination_xmm: 1,
-                            source_xmm: 1,
-                            count: 1,
-                        });
-                        insns.push(Insn::Vpand {
-                            destination_xmm: destination,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
+                instructions.push(shift_instruction);
+                instructions.push(if negate {
+                    Insn::Vpxor {
+                        destination_xmm: destination,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     }
-                    Kind::PackedAbsF64x2Reg => {
-                        insns.push(Insn::VpsrlqImm {
-                            destination_xmm: 1,
-                            source_xmm: 1,
-                            count: 1,
-                        });
-                        insns.push(Insn::Vpand {
-                            destination_xmm: destination,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
+                } else {
+                    Insn::Vpand {
+                        destination_xmm: destination,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     }
-                    Kind::PackedNegF64x2Reg => {
-                        insns.push(Insn::VpsllqImm {
-                            destination_xmm: 1,
-                            source_xmm: 1,
-                            count: 63,
-                        });
-                        insns.push(Insn::Vpxor {
-                            destination_xmm: destination,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
-                    }
-                    _ => unreachable!(),
-                }
-                let mut spec = pure_spec(insns, operands, 1);
+                });
+                let mut spec = pure_spec(instructions, operands, 1);
                 spec.clobbers = &[
                     MachineRegister::X86Xmm(0),
                     MachineRegister::X86Xmm(1),
@@ -406,10 +404,6 @@ pub(super) fn try_spec(
                     MachineRegister::X86Xmm(3),
                 ];
                 Ok(spec)
-            }
-            _ => {
-                handled = false;
-                Err(Error::EncodedFormMismatch)
             }
         }
     })();

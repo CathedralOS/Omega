@@ -37,157 +37,96 @@ pub(super) fn spec(
 }
 
 fn sse_binary(operation: SseIntegerOp, destination_xmm: u8, source_xmm: u8) -> Insn {
-    match operation {
-        SseIntegerOp::AddBytesUnsignedSaturating => Insn::AddBytesUnsignedSaturating {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::SubBytesUnsignedSaturating => Insn::SubBytesUnsignedSaturating {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::AddWordsSignedSaturating => Insn::AddWordsSignedSaturating {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::SubWordsSignedSaturating => Insn::SubWordsSignedSaturating {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::AddBytes => Insn::AddBytes {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::SubBytes => Insn::SubBytes {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::AddWords => Insn::AddWords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::SubWords => Insn::SubWords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MulLowWords => Insn::MulLowWords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::AddDoublewords => Insn::AddDoublewords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::SubDoublewords => Insn::SubDoublewords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MulLowDoublewords => Insn::MulLowDoublewords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::And => Insn::BitwiseAndPacked {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::Or => Insn::BitwiseOrPacked {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::Xor => Insn::XorPacked {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::AddFloat32 => Insn::AddFloat32 {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::SubFloat32 => Insn::SubFloat32 {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MulFloat32 => Insn::MulFloat32 {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::UnpackLowQuadwords => Insn::UnpackLowQuadwords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::SadUnsignedBytes => Insn::SadUnsignedBytes {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MinBytesUnsigned => Insn::MinBytesUnsigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MaxBytesUnsigned => Insn::MaxBytesUnsigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MinWordsSigned => Insn::MinWordsSigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MaxWordsSigned => Insn::MaxWordsSigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MinWordsUnsigned => Insn::MinWordsUnsigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MaxWordsUnsigned => Insn::MaxWordsUnsigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MinDoublewordsSigned => Insn::MinDoublewordsSigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MaxDoublewordsSigned => Insn::MaxDoublewordsSigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MinDoublewordsUnsigned => Insn::MinDoublewordsUnsigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseIntegerOp::MaxDoublewordsUnsigned => Insn::MaxDoublewordsUnsigned {
-            destination_xmm,
-            source_xmm,
-        },
+    macro_rules! map_sse_binary {
+        (
+            same: { $($same:ident),+ $(,)? }
+            renamed: { $($source:ident => $target:ident),+ $(,)? }
+        ) => {
+            match operation {
+                $(SseIntegerOp::$same => Insn::$same {
+                    destination_xmm,
+                    source_xmm,
+                },)+
+                $(SseIntegerOp::$source => Insn::$target {
+                    destination_xmm,
+                    source_xmm,
+                },)+
+            }
+        };
+    }
+
+    map_sse_binary! {
+        same: {
+            AddBytesUnsignedSaturating,
+            SubBytesUnsignedSaturating,
+            AddWordsSignedSaturating,
+            SubWordsSignedSaturating,
+            AddBytes,
+            SubBytes,
+            AddWords,
+            SubWords,
+            MulLowWords,
+            AddDoublewords,
+            SubDoublewords,
+            MulLowDoublewords,
+            AddFloat32,
+            SubFloat32,
+            MulFloat32,
+            UnpackLowQuadwords,
+            SadUnsignedBytes,
+            MinBytesUnsigned,
+            MaxBytesUnsigned,
+            MinWordsSigned,
+            MaxWordsSigned,
+            MinWordsUnsigned,
+            MaxWordsUnsigned,
+            MinDoublewordsSigned,
+            MaxDoublewordsSigned,
+            MinDoublewordsUnsigned,
+            MaxDoublewordsUnsigned,
+        }
+        renamed: {
+            And => BitwiseAndPacked,
+            Or => BitwiseOrPacked,
+            Xor => XorPacked,
+        }
     }
 }
 
 fn sse_unary(operation: SseUnaryOp, destination_xmm: u8, source_xmm: u8) -> Insn {
-    match operation {
-        SseUnaryOp::SplatFloat32 => Insn::ShuffleDoublewords {
-            destination_xmm,
-            source_xmm,
-            control: 0,
-        },
-        SseUnaryOp::AbsWords => Insn::AbsWordsSigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseUnaryOp::AbsDoublewords => Insn::AbsDoublewordsSigned {
-            destination_xmm,
-            source_xmm,
-        },
-        SseUnaryOp::SignExtendWordsToDoublewords => Insn::SignExtendWordsToDoublewords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseUnaryOp::ZeroExtendBytesToWords => Insn::ZeroExtendBytesToWords {
-            destination_xmm,
-            source_xmm,
-        },
-        SseUnaryOp::ZeroExtendBytesToDoublewords => Insn::ZeroExtendBytesToDoublewords {
-            destination_xmm,
-            source_xmm,
-        },
+    macro_rules! map_sse_unary {
+        (
+            same: { $($same:ident),+ $(,)? }
+            renamed: { $($source:ident => $target:ident),+ $(,)? }
+        ) => {
+            match operation {
+                SseUnaryOp::SplatFloat32 => Insn::ShuffleDoublewords {
+                    destination_xmm,
+                    source_xmm,
+                    control: 0,
+                },
+                $(SseUnaryOp::$same => Insn::$same {
+                    destination_xmm,
+                    source_xmm,
+                },)+
+                $(SseUnaryOp::$source => Insn::$target {
+                    destination_xmm,
+                    source_xmm,
+                },)+
+            }
+        };
+    }
+
+    map_sse_unary! {
+        same: {
+            SignExtendWordsToDoublewords,
+            ZeroExtendBytesToWords,
+            ZeroExtendBytesToDoublewords,
+        }
+        renamed: {
+            AbsWords => AbsWordsSigned,
+            AbsDoublewords => AbsDoublewordsSigned,
+        }
     }
 }
 

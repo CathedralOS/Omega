@@ -263,88 +263,6 @@ pub(super) fn try_spec(
                 ];
                 Ok(spec)
             }
-            Kind::PackedMinF32x4
-            | Kind::PackedMaxF32x4
-            | Kind::PackedMinF64x2
-            | Kind::PackedMaxF64x2 => {
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                let (family, is_max, lanes) = match kind {
-                    Kind::PackedMinF32x4 => (Family::PackedMinF32x4, false, FloatLanes::F32x4),
-                    Kind::PackedMaxF32x4 => (Family::PackedMaxF32x4, true, FloatLanes::F32x4),
-                    Kind::PackedMinF64x2 => (Family::PackedMinF64x2, false, FloatLanes::F64x2),
-                    Kind::PackedMaxF64x2 => (Family::PackedMaxF64x2, true, FloatLanes::F64x2),
-                    _ => unreachable!(),
-                };
-                let [left, right, destination] =
-                    loop_regs::<3>(physical, alternative, family, operands, 3)?;
-                let mut insns = Vec::with_capacity(3 + MINMAX_LEN);
-                insns.push(Insn::VmovdquLoad {
-                    destination_xmm: 0,
-                    base: left,
-                    disp: 0,
-                });
-                insns.push(Insn::VmovdquLoad {
-                    destination_xmm: 1,
-                    base: right,
-                    disp: 0,
-                });
-                insns.extend(float_minmax_num_insns(is_max, lanes, 0));
-                insns.push(Insn::VmovdquStore {
-                    base: destination,
-                    disp: 0,
-                    source_xmm: 0,
-                });
-                Ok(mem_spec(
-                    insns,
-                    operands,
-                    &[
-                        MachineRegister::X86Xmm(0),
-                        MachineRegister::X86Xmm(1),
-                        MachineRegister::X86Xmm(2),
-                        MachineRegister::X86Xmm(3),
-                    ],
-                    BINARY_MEM,
-                ))
-            }
-            Kind::PackedMinF32x4Reg
-            | Kind::PackedMaxF32x4Reg
-            | Kind::PackedMinF64x2Reg
-            | Kind::PackedMaxF64x2Reg => {
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                let (family, is_max, lanes) = match kind {
-                    Kind::PackedMinF32x4Reg => {
-                        (Family::PackedMinF32x4Reg, false, FloatLanes::F32x4)
-                    }
-                    Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, FloatLanes::F32x4),
-                    Kind::PackedMinF64x2Reg => {
-                        (Family::PackedMinF64x2Reg, false, FloatLanes::F64x2)
-                    }
-                    Kind::PackedMaxF64x2Reg => (Family::PackedMaxF64x2Reg, true, FloatLanes::F64x2),
-                    _ => unreachable!(),
-                };
-                check_alt(physical, alternative, family)?;
-                let &[left_id, right_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let (left, right, destination) = (
-                    resolve_xmm(physical, left_id)?,
-                    resolve_xmm(physical, right_id)?,
-                    resolve_xmm(physical, dst_id)?,
-                );
-                let mut insns = Vec::with_capacity(pair_to_xmm01_len(left, right) + MINMAX_LEN);
-                push_pair_to_xmm01(&mut insns, left, right);
-                insns.extend(float_minmax_num_insns(is_max, lanes, destination));
-                let mut spec = pure_spec(insns, operands, 2);
-                spec.clobbers = &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                    MachineRegister::X86Xmm(3),
-                ];
-                Ok(spec)
-            }
             Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count } => {
                 if count > 8 {
                     return Err(Error::EncodedFormMismatch);
@@ -426,144 +344,191 @@ pub(super) fn try_spec(
                     });
                 }
                 let mut spec = pure_spec(insns, operands, 1);
-                spec.clobbers = &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                    MachineRegister::X86Xmm(3),
-                ];
-                Ok(spec)
-            }
-            Kind::PackedCmpGeU16x8Reg
-            | Kind::PackedCmpGtU16x8Reg
-            | Kind::PackedSubHalvingU16x8Reg => {
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                let fam = match kind {
-                    Kind::PackedCmpGeU16x8Reg => Family::PackedCmpGeU16x8Reg,
-                    Kind::PackedCmpGtU16x8Reg => Family::PackedCmpGtU16x8Reg,
-                    Kind::PackedSubHalvingU16x8Reg => Family::PackedSubHalvingU16x8Reg,
-                    _ => unreachable!(),
-                };
-                check_alt(physical, alternative, fam)?;
-                let &[left_id, right_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let (left, right, destination) = (
-                    resolve_xmm(physical, left_id)?,
-                    resolve_xmm(physical, right_id)?,
-                    resolve_xmm(physical, dst_id)?,
-                );
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                let body_len = match kind {
-                    Kind::PackedCmpGeU16x8Reg => 3,
-                    Kind::PackedCmpGtU16x8Reg => 5,
-                    Kind::PackedSubHalvingU16x8Reg => 7,
-                    _ => unreachable!(),
-                };
-                let mut insns = Vec::with_capacity(pair_to_xmm01_len(left, right) + body_len);
-                push_pair_to_xmm01(&mut insns, left, right);
-                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                match kind {
-                    Kind::PackedCmpGeU16x8Reg => {
-                        insns.push(Insn::Vpsubusw {
-                            destination_xmm: 2,
-                            left_xmm: 1,
-                            right_xmm: 0,
-                        });
-                        insns.push(Insn::Vpxor {
-                            destination_xmm: 3,
-                            left_xmm: 3,
-                            right_xmm: 3,
-                        });
-                        insns.push(Insn::Vpcmpeqw {
-                            destination_xmm: destination,
-                            left_xmm: 2,
-                            right_xmm: 3,
-                        });
-                    }
-                    Kind::PackedCmpGtU16x8Reg => {
-                        insns.push(Insn::Vpsubusw {
-                            destination_xmm: 2,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
-                        insns.push(Insn::Vpxor {
-                            destination_xmm: 3,
-                            left_xmm: 3,
-                            right_xmm: 3,
-                        });
-                        insns.push(Insn::Vpcmpeqw {
-                            destination_xmm: 2,
-                            left_xmm: 2,
-                            right_xmm: 3,
-                        });
-                        insns.push(Insn::Vpcmpeqw {
-                            destination_xmm: 3,
-                            left_xmm: 3,
-                            right_xmm: 3,
-                        });
-                        insns.push(Insn::Vpxor {
-                            destination_xmm: destination,
-                            left_xmm: 2,
-                            right_xmm: 3,
-                        });
-                    }
-                    Kind::PackedSubHalvingU16x8Reg => {
-                        insns.push(Insn::VpsrlwImm {
-                            destination_xmm: 2,
-                            source_xmm: 0,
-                            count: 1,
-                        });
-                        insns.push(Insn::VpsrlwImm {
-                            destination_xmm: 3,
-                            source_xmm: 1,
-                            count: 1,
-                        });
-                        insns.push(Insn::Vpsubw {
-                            destination_xmm: 2,
-                            left_xmm: 2,
-                            right_xmm: 3,
-                        });
-                        insns.push(Insn::Vpandn {
-                            destination_xmm: 3,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        });
-                        insns.push(Insn::VpsllwImm {
-                            destination_xmm: 3,
-                            source_xmm: 3,
-                            count: 15,
-                        });
-                        insns.push(Insn::VpsrlwImm {
-                            destination_xmm: 3,
-                            source_xmm: 3,
-                            count: 15,
-                        });
-                        insns.push(Insn::Vpsubw {
-                            destination_xmm: destination,
-                            left_xmm: 2,
-                            right_xmm: 3,
-                        });
-                    }
-                    _ => unreachable!(),
-                }
-                let mut spec = pure_spec(insns, operands, 2);
-                spec.clobbers = &[
-                    MachineRegister::X86Xmm(0),
-                    MachineRegister::X86Xmm(1),
-                    MachineRegister::X86Xmm(2),
-                    MachineRegister::X86Xmm(3),
-                ];
+                spec.clobbers = XMM0_TO_3;
                 Ok(spec)
             }
             _ => {
+                if let Some(result) = try_float_minmax_op(physical, kind, alternative, operands)
+                    .or_else(|| try_u16x8_extra_op(physical, kind, alternative, operands))
+                {
+                    return result;
+                }
                 handled = false;
                 Err(Error::EncodedFormMismatch)
             }
         }
     })();
     handled.then_some(result)
+}
+
+const XMM0_TO_3: &[MachineRegister] = &[
+    MachineRegister::X86Xmm(0),
+    MachineRegister::X86Xmm(1),
+    MachineRegister::X86Xmm(2),
+    MachineRegister::X86Xmm(3),
+];
+
+fn try_float_minmax_op(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Option<Result<PackedSpec, Error>> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    let (family, is_max, lanes, is_reg) = match kind {
+        Kind::PackedMinF32x4 => (Family::PackedMinF32x4, false, FloatLanes::F32x4, false),
+        Kind::PackedMaxF32x4 => (Family::PackedMaxF32x4, true, FloatLanes::F32x4, false),
+        Kind::PackedMinF64x2 => (Family::PackedMinF64x2, false, FloatLanes::F64x2, false),
+        Kind::PackedMaxF64x2 => (Family::PackedMaxF64x2, true, FloatLanes::F64x2, false),
+        Kind::PackedMinF32x4Reg => (Family::PackedMinF32x4Reg, false, FloatLanes::F32x4, true),
+        Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, FloatLanes::F32x4, true),
+        Kind::PackedMinF64x2Reg => (Family::PackedMinF64x2Reg, false, FloatLanes::F64x2, true),
+        Kind::PackedMaxF64x2Reg => (Family::PackedMaxF64x2Reg, true, FloatLanes::F64x2, true),
+        _ => return None,
+    };
+    Some((|| {
+        if !is_reg {
+            let [left, right, destination] =
+                loop_regs::<3>(physical, alternative, family, operands, 3)?;
+            let mut instructions = Vec::with_capacity(3 + MINMAX_LEN);
+            instructions.push(Insn::VmovdquLoad {
+                destination_xmm: 0,
+                base: left,
+                disp: 0,
+            });
+            instructions.push(Insn::VmovdquLoad {
+                destination_xmm: 1,
+                base: right,
+                disp: 0,
+            });
+            instructions.extend(float_minmax_num_insns(is_max, lanes, 0));
+            instructions.push(Insn::VmovdquStore {
+                base: destination,
+                disp: 0,
+                source_xmm: 0,
+            });
+            return Ok(mem_spec(instructions, operands, XMM0_TO_3, BINARY_MEM));
+        }
+        check_alt(physical, alternative, family)?;
+        let &[left_id, right_id, destination_id] = operands else {
+            return Err(Error::OperandCountMismatch);
+        };
+        let (left, right, destination) = (
+            resolve_xmm(physical, left_id)?,
+            resolve_xmm(physical, right_id)?,
+            resolve_xmm(physical, destination_id)?,
+        );
+        let mut instructions = Vec::with_capacity(pair_to_xmm01_len(left, right) + MINMAX_LEN);
+        push_pair_to_xmm01(&mut instructions, left, right);
+        instructions.extend(float_minmax_num_insns(is_max, lanes, destination));
+        let mut spec = pure_spec(instructions, operands, 2);
+        spec.clobbers = XMM0_TO_3;
+        Ok(spec)
+    })())
+}
+
+fn try_u16x8_extra_op(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Option<Result<PackedSpec, Error>> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    let (family, body_len) = match kind {
+        Kind::PackedCmpGeU16x8Reg => (Family::PackedCmpGeU16x8Reg, 3),
+        Kind::PackedCmpGtU16x8Reg => (Family::PackedCmpGtU16x8Reg, 5),
+        Kind::PackedSubHalvingU16x8Reg => (Family::PackedSubHalvingU16x8Reg, 7),
+        _ => return None,
+    };
+    Some((|| {
+        check_alt(physical, alternative, family)?;
+        let &[left_id, right_id, destination_id] = operands else {
+            return Err(Error::OperandCountMismatch);
+        };
+        let (left, right, destination) = (
+            resolve_xmm(physical, left_id)?,
+            resolve_xmm(physical, right_id)?,
+            resolve_xmm(physical, destination_id)?,
+        );
+        let mut instructions = Vec::with_capacity(pair_to_xmm01_len(left, right) + body_len);
+        push_pair_to_xmm01(&mut instructions, left, right);
+        if family == Family::PackedSubHalvingU16x8Reg {
+            instructions.extend([
+                Insn::VpsrlwImm {
+                    destination_xmm: 2,
+                    source_xmm: 0,
+                    count: 1,
+                },
+                Insn::VpsrlwImm {
+                    destination_xmm: 3,
+                    source_xmm: 1,
+                    count: 1,
+                },
+                Insn::Vpsubw {
+                    destination_xmm: 2,
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+                Insn::Vpandn {
+                    destination_xmm: 3,
+                    left_xmm: 0,
+                    right_xmm: 1,
+                },
+                Insn::VpsllwImm {
+                    destination_xmm: 3,
+                    source_xmm: 3,
+                    count: 15,
+                },
+                Insn::VpsrlwImm {
+                    destination_xmm: 3,
+                    source_xmm: 3,
+                    count: 15,
+                },
+                Insn::Vpsubw {
+                    destination_xmm: destination,
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+            ]);
+        } else {
+            let greater_than = family == Family::PackedCmpGtU16x8Reg;
+            let (first, second) = if greater_than { (0, 1) } else { (1, 0) };
+            instructions.extend([
+                Insn::Vpsubusw {
+                    destination_xmm: 2,
+                    left_xmm: first,
+                    right_xmm: second,
+                },
+                Insn::Vpxor {
+                    destination_xmm: 3,
+                    left_xmm: 3,
+                    right_xmm: 3,
+                },
+                Insn::Vpcmpeqw {
+                    destination_xmm: if greater_than { 2 } else { destination },
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+            ]);
+            if greater_than {
+                instructions.extend([
+                    Insn::Vpcmpeqw {
+                        destination_xmm: 3,
+                        left_xmm: 3,
+                        right_xmm: 3,
+                    },
+                    Insn::Vpxor {
+                        destination_xmm: destination,
+                        left_xmm: 2,
+                        right_xmm: 3,
+                    },
+                ]);
+            }
+        }
+        let mut spec = pure_spec(instructions, operands, 2);
+        spec.clobbers = XMM0_TO_3;
+        Ok(spec)
+    })())
 }
