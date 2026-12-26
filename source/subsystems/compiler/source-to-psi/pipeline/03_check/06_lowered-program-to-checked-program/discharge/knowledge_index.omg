@@ -1,5 +1,7 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega_arena}/epoch_marks.omg as marks;
+use {stage06_proof_search}/translation.omg as graph;
+use {stage06_proof_search}/fact_tables.omg as tables;
 // Stage 06 dominating knowledge indexing, cone-of-influence construction,
 // and stamped BFS connectedness filtering.
 // 1:1 port of `06_lowered-program-to-checked-program/src/discharge/knowledge_index.rs`
@@ -24,6 +26,278 @@ public const NARROW_NARROWED: u8 = 1u8;
 
 public const NO_DEF: u32 = 4294967295u32;
 public const NO_IDOM: u64 = 18446744073709551615u64;
+
+// Packed row identity and visibility for the compositional prover. PropIds
+// point into the immutable problem. Reverse value ranges are built in the
+// per-query scratch columns after filtering out non-dominating rows.
+public const ROW_AXIOM: u8 = 2u8;
+public const ROW_INCOMPLETE: u8 = 4u8;
+
+public data IndexedRow [copy] {
+    prop: u32;
+    block: u32;
+    position: u32;
+    edge: u32;
+    cleanup: u32;
+    kind: u8;
+    flags: u8;
+}
+
+public data SharedKnowledgeIndex [copy] {
+    count: u32;
+    failed: bool8;
+}
+
+public data UsePoint [copy] {
+    block: u32;
+    position: u32;
+    edge: u32;
+    cleanup: u32;
+    kind: u8;
+}
+
+public machine register(
+    index: @mutable SharedKnowledgeIndex,
+    rows: @mutable [IndexedRow],
+    row: IndexedRow
+) {
+    let count: u32 = index.count;
+    let slot: u64 = count as u64;
+    match count < NO_DEF && slot < rows.length && row.prop != NO_DEF && row.kind <= LOC_CLEANUP && (row.flags == 0u8 || row.flags == ROW_AXIOM) {
+        false -> {
+            index.failed = true;
+        },
+        true -> {
+            rows[slot] = row;
+            index.count = count + 1u32;
+        }
+    }
+}
+
+public machine visible(
+    row: IndexedRow,
+    point: UsePoint,
+    doms: @[DominanceInterval]
+) -> bool8 {
+    let block: u64 = point.block as u64;
+    transition {
+        point.kind > QUERY_CLEANUP_POINT || row.kind > LOC_CLEANUP || (row.flags != 0u8 && row.flags != ROW_AXIOM) -> false,
+        row.kind == LOC_BLOCK && row.block == point.block -> row.position <= point.position,
+        block >= doms.length -> false,
+        _ ->
+            row_dominates_query(
+                RowLocation {
+                    kind: row.kind,
+                    block_slot: row.block as u64,
+                    pos: row.position as u64,
+                    edge_id: row.edge as u64,
+                    cleanup_ordinal: row.cleanup as u64
+                },
+                point.kind,
+                block,
+                point.position as u64,
+                point.edge as u64,
+                point.cleanup as u64,
+                doms
+            )
+    }
+}
+
+// Pack the reverse DAG in CSR order. A binary node contributes exactly
+// two references. Each arena slot supplies two packed edge positions and
+// one queue position, independent of the number of parents of that node.
+machine binary(
+    row: |graph|::Cell
+) -> bool8 {
+    row.eligible && row.node.kind != |graph|::TERM && row.node.kind != |tables|::PROP_TRUTH && row.node.kind != |tables|::PROP_FALSEHOOD
+}
+
+machine count_parents(
+    cells: @mutable [|graph|::Cell],
+    remaining: u64
+) -> bool8
+    requires remaining <= cells.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> true,
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            let row: |graph|::Cell = cells[slot];
+            let left: u64 = row.node.left.subject as u64;
+            let right: u64 = row.node.right.subject as u64;
+            transition {
+                !binary(row) -> count_parents(cells, slot),
+                left >= slot || right >= slot -> false,
+                _ -> {
+                    cells[left].eligible = true;
+                    cells[right].eligible = true;
+                    cells[left].links.end = cells[left].links.end +| 1u32;
+                    cells[right].links.end = cells[right].links.end +| 1u32;
+                    count_parents(cells, slot)
+                }
+            }
+        }
+    }
+}
+
+machine prefix_links(
+    cells: @mutable [|graph|::Cell],
+    position: u64,
+    start: u64
+) -> bool8
+    requires position <= cells.length
+    terminates by cells.length - position {
+    transition {
+        start > 4294967295u64 -> false,
+        position == cells.length -> true,
+        _ -> {
+            let end: u64 = start + (cells[position].links.end as u64);
+            cells[position].links.start = start as u32;
+            cells[position].links.end = start as u32;
+            prefix_links(cells, position + 1u64, end)
+        }
+    }
+}
+
+machine link_parent(
+    cells: @mutable [|graph|::Cell],
+    child: u32,
+    parent: u32
+) -> bool8 {
+    let index: u64 = child as u64;
+    transition index < cells.length {
+        false -> false,
+        true -> {
+            let cursor: u32 = cells[index].links.end;
+            let slot: u64 = (cursor as u64) / 2u64;
+            match slot < cells.length && cursor < NO_DEF {
+                false -> false,
+                true -> {
+                    match (cursor & 1u32) == 0u32 {
+                        true -> {
+                            cells[slot].links.first = parent;
+                        },
+                        false -> {
+                            cells[slot].links.second = parent;
+                        }
+                    };
+                    cells[index].links.end = cursor + 1u32;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine scatter_links(
+    cells: @mutable [|graph|::Cell],
+    remaining: u64
+) -> bool8
+    requires remaining <= cells.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> true,
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            let row: |graph|::Cell = cells[slot];
+            transition {
+                !binary(row) -> scatter_links(cells, slot),
+                slot >= 4294967295u64 -> false,
+                !link_parent(cells, row.node.left.subject, slot as u32) -> false,
+                !link_parent(cells, row.node.right.subject, slot as u32) -> false,
+                _ -> scatter_links(cells, slot)
+            }
+        }
+    }
+}
+
+machine enqueue(
+    cells: @mutable [|graph|::Cell],
+    subject: u32,
+    tail: u64
+) -> u64 {
+    let slot: u64 = subject as u64;
+    transition {
+        slot >= cells.length -> 18446744073709551615u64,
+        cells[slot].reached -> tail,
+        tail >= cells.length -> 18446744073709551615u64,
+        _ -> {
+            cells[slot].reached = true;
+            cells[tail].links.pending = subject;
+            tail + 1u64
+        }
+    }
+}
+
+machine visit_parents(
+    cells: @mutable [|graph|::Cell],
+    start: u64,
+    end: u64,
+    tail: u64
+) -> u64
+    requires start <= end
+    terminates by end - start {
+    let slot: u64 = start / 2u64;
+    transition {
+        start == end -> tail,
+        slot >= cells.length -> 18446744073709551615u64,
+        _ -> {
+            let parent: u32 = match (start & 1u64) == 0u64 {
+                true -> cells[slot].links.first,
+                false -> cells[slot].links.second
+            };
+            let next: u64 = enqueue(cells, parent, tail);
+            visit_parents(cells, start + 1u64, end, next)
+        }
+    }
+}
+
+machine walk_cone(
+    cells: @mutable [|graph|::Cell],
+    head: u64,
+    tail: u64
+) -> bool8
+    requires head <= cells.length
+    terminates by cells.length - head {
+    transition {
+        tail > cells.length -> false,
+        head == tail -> true,
+        head >= cells.length -> false,
+        _ -> {
+            let slot: u64 = cells[head].links.pending as u64;
+            transition slot < cells.length {
+                false -> false,
+                true -> {
+                    let row: |graph|::Cell = cells[slot];
+                    let after: u64 = match binary(row) {
+                        false -> tail,
+                        true -> {
+                            let first: u64 = enqueue(cells, row.node.left.subject, tail);
+                            enqueue(cells, row.node.right.subject, first)
+                        }
+                    };
+                    let start: u64 = row.links.start as u64;
+                    let end: u64 = row.links.end as u64;
+                    transition start <= end {
+                        false -> false,
+                        true -> {
+                            let next: u64 = visit_parents(cells, start, end, after);
+                            walk_cone(cells, head + 1u64, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine narrow_dominating(
+    cells: @mutable [|graph|::Cell],
+    goal: u32
+) -> bool8 {
+    let tail: u64 = enqueue(cells, goal, 0u64);
+    count_parents(cells, cells.length) && prefix_links(cells, 0u64, 0u64) && scatter_links(cells, cells.length) && walk_cone(cells, 0u64, tail)
+}
 
 public data DominanceInterval [copy] {
     start: u64;

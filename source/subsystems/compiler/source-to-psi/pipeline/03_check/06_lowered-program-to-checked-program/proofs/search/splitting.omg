@@ -1,0 +1,188 @@
+use fact_tables.omg as tables;
+use translation.omg as graph;
+use structural.omg;
+use transport.omg;
+
+public const CASE_COMBINATION_BUDGET: u64 = 64u64;
+
+machine candidate(
+    rows: @[|graph|::Cell],
+    remaining: u64
+) -> u64
+    requires remaining <= rows.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> rows.length,
+        true -> {
+            let row: |graph|::Cell = rows[remaining - 1u64];
+            let left: u64 = row.node.left.subject as u64;
+            let right: u64 = row.node.right.subject as u64;
+            transition {
+                row.level != 0u64 && row.node.kind == |tables|::PROP_FALSEHOOD -> remaining - 1u64,
+                row.level != 0u64 && row.node.kind == |tables|::PROP_DISJUNCTION && left < rows.length && right < rows.length && rows[left].level == 0u64 && rows[right].level == 0u64 ->
+                    remaining - 1u64,
+                _ -> candidate(rows, remaining - 1u64)
+            }
+        }
+    }
+}
+
+const RETURN: u8 = 0u8;
+const BOTH: u8 = 1u8;
+const EITHER: u8 = 2u8;
+
+data Advance [copy] {
+    descend: bool8;
+    proved: bool8;
+    child: |graph|::Frame;
+    continuation: |graph|::Frame;
+}
+
+machine decompose(
+    rows: @mutable [|graph|::Cell],
+    request: |graph|::Frame,
+    level: u64
+) -> Advance {
+    let slot: u64 = request.goal as u64;
+    transition slot >= rows.length || request.cases == 0u64 {
+        true -> Advance { .. },
+        false -> {
+            _ = |structural|::assume(rows, request.extra, level);
+            |structural|::close(rows, level, rows.length);
+            let node: |graph|::Node = rows[slot].node;
+            let branch: u64 = candidate(rows, rows.length);
+            let cases: u64 = request.cases;
+            transition {
+                rows[slot].level != 0u64 -> Advance { proved: true, .. },
+                branch < rows.length && rows[branch].node.kind == |tables|::PROP_FALSEHOOD -> Advance { proved: true, .. },
+                |transport|::contradictory(rows, rows.length) -> Advance { proved: true, .. },
+                node.kind == |tables|::PROP_IMPLICATION ->
+                    Advance {
+                        descend: true,
+                        child: |graph|::Frame {
+                            goal: node.right.subject,
+                            extra: node.left.subject,
+                            cases: cases,
+                            ..
+                        },
+                        ..
+                    },
+                branch < rows.length && cases >= 2u64 -> {
+                    let split: |graph|::Node = rows[branch].node;
+                    Advance {
+                        descend: true,
+                        child: |graph|::Frame {
+                            goal: request.goal,
+                            extra: split.left.subject,
+                            cases: cases / 2u64,
+                            ..
+                        },
+                        continuation: |graph|::Frame {
+                            goal: request.goal,
+                            extra: split.right.subject,
+                            cases: cases / 2u64,
+                            continuation: BOTH
+                        },
+                        ..
+                    }
+                },
+                node.kind == |tables|::PROP_CONJUNCTION || node.kind == |tables|::PROP_DISJUNCTION ->
+                    Advance {
+                        descend: true,
+                        child: |graph|::Frame {
+                            goal: node.left.subject,
+                            extra: |graph|::INVALID,
+                            cases: cases,
+                            ..
+                        },
+                        continuation: |graph|::Frame {
+                            goal: node.right.subject,
+                            extra: |graph|::INVALID,
+                            cases: cases,
+                            continuation: match node.kind == |tables|::PROP_CONJUNCTION {
+                                true -> BOTH,
+                                false -> EITHER
+                            }
+                        },
+                        ..
+                    },
+                _ -> Advance { .. }
+            }
+        }
+    }
+}
+
+// Depth-first traversal with explicit continuations. Each descent consumes
+// a goal connective or resolves an active disjunction. A sibling starts
+// only after the previous child's local assumptions have been rewound.
+public machine prove_under(
+    rows: @mutable [|graph|::Cell],
+    request: |graph|::Frame,
+    fuel: u64
+) -> bool8 {
+    let slot: u64 = request.goal as u64;
+    transition request.extra != |graph|::INVALID || request.cases > CASE_COMBINATION_BUDGET || slot >= rows.length || rows.length > 4294967295u64 {
+        true -> false,
+        false -> {
+            let ok: bool8 = walk(rows, request, 0u64, false, false, fuel);
+            match ok {
+                true -> true,
+                false -> {
+                    // Even a budget exit in a child must discard its assumptions.
+                    _ = |structural|::initialize(rows, rows.length);
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine walk(
+    rows: @mutable [|graph|::Cell],
+    request: |graph|::Frame,
+    depth: u64,
+    returning: bool8,
+    proved: bool8,
+    fuel: u64
+) -> bool8
+    terminates by fuel {
+    transition {
+        fuel == 0u64 -> false,
+        returning && depth == 0u64 && rows.length > 0u64 && rows[0].frame.continuation == RETURN -> {
+            |structural|::rewind(rows, 2u64, rows.length);
+            proved
+        },
+        depth >= rows.length -> false,
+        returning -> {
+            let pending: |graph|::Frame = rows[depth].frame;
+            transition (pending.continuation == BOTH && proved) || (pending.continuation == EITHER && !proved) {
+                true -> {
+                    rows[depth].frame.continuation = RETURN;
+                    walk(rows, pending, depth + 1u64, false, false, fuel - 1u64)
+                },
+                false -> {
+                    rows[depth].frame.continuation = RETURN;
+                    |structural|::rewind(rows, depth +| 2u64, rows.length);
+                    walk(rows, request, depth -| 1u64, true, proved, fuel - 1u64)
+                }
+            }
+        },
+        _ -> {
+            let next: Advance = decompose(rows, request, depth +| 2u64);
+            transition {
+                next.descend -> {
+                    rows[depth].frame = next.continuation;
+                    walk(rows, next.child, depth + 1u64, false, false, fuel - 1u64)
+                },
+                depth == 0u64 -> {
+                    |structural|::rewind(rows, 2u64, rows.length);
+                    next.proved
+                },
+                _ -> {
+                    |structural|::rewind(rows, depth +| 2u64, rows.length);
+                    walk(rows, request, depth -| 1u64, true, next.proved, fuel - 1u64)
+                }
+            }
+        }
+    }
+}

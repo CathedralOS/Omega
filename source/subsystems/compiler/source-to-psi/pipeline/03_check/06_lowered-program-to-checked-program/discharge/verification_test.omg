@@ -1,0 +1,86 @@
+use goals.omg;
+use knowledge_index.omg as knowledge;
+use substitution.omg as bindings;
+use verification.omg;
+use {stage06_proof_search}/translation.omg as graph;
+use {stage06_proof_search}/fact_tables.omg as tables;
+
+public trait VerificationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    ok: bool8
+)
+    crashes? Trap {
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine active_rows_only()
+    satisfies VerificationTests::run
+    crashes? Trap {
+    mutable cells: [|graph|::Cell; 10];
+    mutable rows: [|knowledge|::IndexedRow; 3];
+    mutable goals: |goals|::Goals;
+    mutable index: |knowledge|::SharedKnowledgeIndex;
+    let doms: [|knowledge|::DominanceInterval; 3] = [
+        |knowledge|::DominanceInterval { start: 1, end: 6, .. },
+        |knowledge|::DominanceInterval { start: 2, end: 3, .. },
+        |knowledge|::DominanceInterval { start: 4, end: 5, .. }
+    ];
+    let point: |knowledge|::UsePoint = |knowledge|::UsePoint { block: 1, position: 7, .. };
+    let lower: |graph|::Endpoint = |bindings|::bind(@mutable goals, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 1,.. }, 64);
+    let middle: |graph|::Endpoint = |bindings|::bind(@mutable goals, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 2,.. }, 64);
+    let upper: |graph|::Endpoint = |bindings|::bind(@mutable goals, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 3,.. }, 64);
+    let other: |graph|::Endpoint = |bindings|::bind(@mutable goals, @mutable cells[..], |graph|::TermKey { origin: |bindings|::SSA, root: 1,.. }, 64);
+    let first: u32 = |goals|::relation(@mutable goals, @mutable cells[..], |tables|::PROP_EQUAL, lower, middle);
+    let second: u32 = |goals|::relation(@mutable goals, @mutable cells[..], |tables|::PROP_LESS_THAN, middle, upper);
+    let unrelated: u32 = |goals|::relation(@mutable goals, @mutable cells[..], |tables|::PROP_EQUAL, other, other);
+    let goal: u32 = |goals|::relation(@mutable goals, @mutable cells[..], |tables|::PROP_LESS_THAN, lower, upper);
+    |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: first,.. });
+    |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: second, block: 1, position: 7,.. });
+    |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: unrelated,.. });
+    expect(|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    expect(!cells[6].premise);
+    rows[1].position = 8;
+    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    rows[1].block = 2;
+    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    rows[1].block = 0;
+    rows[1].flags = |knowledge|::ROW_INCOMPLETE;
+    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    rows[1].flags = 0;
+    rows[1].prop = 9;
+    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+}
+
+machine extent(
+    state: @mutable |goals|::Goals,
+    cells: @mutable [|graph|::Cell],
+    version: u32,
+    position: u32
+) -> |graph|::Endpoint {
+    let root: |graph|::Endpoint = |bindings|::bind(state, cells, |graph|::TermKey { origin: |bindings|::SSA, root: 4, version: version,.. }, 64);
+    let field: |graph|::Endpoint = |bindings|::bind(state, cells, |graph|::TermKey { origin: |bindings|::FIELD, root: root.subject, field: position,.. }, 64);
+    |bindings|::bind(state, cells, |graph|::TermKey { origin: |bindings|::EXTENT, root: field.subject,.. }, 64)
+}
+
+public machine projection_substitution()
+    satisfies VerificationTests::run
+    crashes? Trap {
+    mutable cells: [|graph|::Cell; 8];
+    mutable state: |goals|::Goals;
+    let initial: |graph|::Endpoint = extent(@mutable state, @mutable cells[..], 1, 1);
+    expect(initial.subject == extent(@mutable state, @mutable cells[..], 1, 1).subject);
+    expect(initial.subject != extent(@mutable state, @mutable cells[..], 1, 2).subject);
+    expect(initial.subject != extent(@mutable state, @mutable cells[..], 2, 1).subject);
+    expect(!state.failed);
+    expect(extent(@mutable state, @mutable cells[..], 3, 1).subject == |graph|::INVALID);
+    expect(state.failed);
+}

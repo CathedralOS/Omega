@@ -1,10 +1,16 @@
 // Build plan for Stage 06 proof-search fact tables and reachability classifier.
 
+use {omega}/build/dependency.omg;
 use search_test.omg as test_mod;
+use combinators_test.omg as combinators;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_search" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../ordering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../equality" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../arithmetic" }));
     _ = builder.tests.group::<|test_mod|::SearchTests::run>();
+    _ = builder.tests.group::<|combinators|::CombinatorTests::run>();
 }

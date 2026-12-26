@@ -1,0 +1,68 @@
+use {stage06_proof_equality}/declarations.omg as equality;
+use {stage06_proof_ordering}/premise_order.omg as order;
+use translation.omg as graph;
+use fact_tables.omg as tables;
+
+machine carrier(
+    width: u32
+) -> |equality|::ScalarTypeSpec {
+    |equality|::ScalarTypeSpec {
+        kind: match width == 0u32 {
+            true -> |equality|::SCALAR_KIND_BOOLEAN,
+            false -> |equality|::SCALAR_KIND_INTEGER
+        },
+        bit_width: width as u64,
+        ..
+    }
+}
+
+public machine compatible(
+    left: |graph|::Node,
+    right: |graph|::Node,
+    kind: u64
+) -> bool8 {
+    let first: |equality|::ScalarTypeSpec = carrier(left.width);
+    let second: |equality|::ScalarTypeSpec = carrier(right.width);
+    left.kind == |graph|::TERM && right.kind == |graph|::TERM && match left.width == 0u32 {
+        true -> kind == |tables|::PROP_EQUAL && |equality|::scalar_types_equal(first, second),
+        false -> |equality|::is_bridged_integer(first, first, second)
+    }
+}
+
+// Equality supplies both directed edges. Antisymmetry also transports
+// through chains containing weak inequalities, without rewriting the DAG.
+public machine value_equality_transport(
+    rows: @mutable [|graph|::Cell],
+    goal: |graph|::Node
+) -> bool8 {
+    |graph|::proves_order(rows, goal.left, goal.right, false) && |graph|::proves_order(rows, goal.right, goal.left, false)
+}
+
+// An equality assigning opposite Boolean literals (represented by 0 and
+// 1 relative to the same origin) entails a strictly positive return path.
+// The same witness refutes a strict order cycle in an integer component.
+public machine contradictory(
+    rows: @mutable [|graph|::Cell],
+    remaining: u64
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> false,
+        true -> {
+            let row: |graph|::Cell = rows[remaining - 1u64];
+            let conflict: bool8 = match row.level != 0u64 && |graph|::relation(row.node.kind) {
+                false -> false,
+                true -> {
+                    let subject: u32 = row.node.left.subject;
+                    let path: |order|::OptI64 = |graph|::distance(rows, subject, subject);
+                    path.present && path.value > 0i64
+                }
+            };
+            transition conflict {
+                true -> true,
+                false -> contradictory(rows, remaining - 1u64)
+            }
+        }
+    }
+}
