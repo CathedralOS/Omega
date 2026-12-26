@@ -1,3 +1,4 @@
+use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/layout/record_inputs.omg as inputs;
 use foundation_validation/foundation_validation.omg as foundation;
 use codecs/machines/structural_cases.omg as cases;
@@ -463,7 +464,9 @@ public machine validate_tails_slices_with_records(
             let source: u64 = unique_edge_source(table, block_rows, body, tail_owner_edge, 0, |scalar|::NO_BLOCK_SLOT);
             let root: u64 = destination(block_rows, body, source);
             let root_offset: u64 = root -| body.first_block;
-            let records_match: bool8 = !has_records || (root >= body.first_block && root_offset < block_transfers.length && |inputs|::matches(
+            let records_match: bool8 = !has_records || (root >= body.first_block && root_offset < block_transfers.length && |field_layout|::arguments_match(
+                @body.layout,
+                @body.layout,
                 @table.records,
                 record_rows,
                 block_transfers[root_offset].parameters,

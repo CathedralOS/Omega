@@ -114,6 +114,25 @@ public machine test_divisibility_survives_exact_arithmetic_and_joins()
     }
 }
 
+public machine test_signed_remainder_keeps_the_dividend_sign()
+    satisfies ScalarIntervalTests::run
+    crashes? Trap {
+    let carrier: |scalar|::ScalarType = |scalar|::signed_type(32);
+    let mixed: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: -110, hi: 100, ty: carrier, .. };
+    let negative: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: -80, hi: -1, ty: carrier, .. };
+    let divisor: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 100, hi: 101, ty: carrier, .. };
+    let crossing: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, mixed, divisor, carrier);
+    let below: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, negative, divisor, carrier);
+    let unproved: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, negative, mixed, carrier);
+    transition crossing.valid && crossing.lo == -100 && crossing.hi == 100 && below.valid && below.lo == -80 && below.hi == 0 && unproved.lo < -100
+            && unproved.hi > 100 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_boolean_intervals_preserve_truth_and_carrier()
     satisfies ScalarIntervalTests::run
     crashes? Trap {

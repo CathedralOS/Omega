@@ -1,4 +1,5 @@
 use codecs/machines/records/callback_writes.omg as writes;
+use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 // A closed callback application binds the invocations of a specialized
 // machine to its retained template parameters. Keep the selected public
@@ -94,7 +95,11 @@ public machine published(
 ) -> bool8 {
     transition writes == 0 {
         true -> body.has_empty_write_frame,
-        false -> body.frame.precise && body.frame.writable && !body.frame.has_paths && body.frame.roots == writes
+        false -> {
+            mutable selected: |sets|::PlaceSet;
+            selected.words[0] = writes;
+            body.frame.precise && body.frame.writable && !body.frame.has_paths && |sets|::equal(body.frame.roots, selected)
+        }
     }
 }
 

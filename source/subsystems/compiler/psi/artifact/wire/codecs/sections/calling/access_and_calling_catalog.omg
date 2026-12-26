@@ -242,6 +242,8 @@ public data BoundaryMachineRow [copy] {
     has_result_lifetimes: bool8;
     result_lifetime_count: u64;
     has_contract_clauses: bool8;
+    // A nonempty list ends at the first scalar predicate list.
+    scalar_domains_start: u64;
     predicates: |contracts|::ScalarPredicates;
     has_crash_routes: bool8;
     service_reach_is_installation_bound: bool8;

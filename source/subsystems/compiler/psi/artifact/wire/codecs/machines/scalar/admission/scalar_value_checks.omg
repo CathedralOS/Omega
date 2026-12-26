@@ -1,3 +1,4 @@
+use codecs/machines/records/field_sources.omg;
 use codecs/machines/scalar/rows/scalar_policies.omg as policies;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
@@ -161,7 +162,7 @@ machine valid_arms(
         transition {
             remaining == 0 -> true,
             field >= table.cases.used || field >= table.cases.fields.length || param >= table.param_count || param >= block_params.length -> false,
-            !|scalar|::same_qualified_type(|field_layout|::local_field_type(layout, source, table.cases.fields[field] as u64), block_params[param].scalar_type) ->
+            !|scalar|::same_qualified_type(|field_layout|::local_field_type(layout, source, table.cases.fields[field]), block_params[param].scalar_type) ->
                 false,
             _ -> bind(table, block_params, layout, source, field + 1, param + 1, remaining - 1)
         }
@@ -191,9 +192,22 @@ machine check_transfer(
             false,
         _ -> {
             let target: |scalar|::ScalarBlock = block_rows[index];
-            |inputs|::matches(@table.records, record_rows, records, transfers[index - body.first_block].parameters) && target.param_count == successor.argument_count
-                && target.first_param <= block_params.length && target.param_count <= block_params.length - target.first_param && bindings.total <= bindings.changes.length
-                && |call_linking|::argument_types(
+            |field_layout|::arguments_match(@body.layout, @body.layout, @table.records, record_rows, records, transfers[index - body.first_block].parameters)
+                && (!body.has_indexed_transfer || indices(
+                block_rows,
+                block_params,
+                block_slot,
+                params,
+                body,
+                ops,
+                at,
+                arguments,
+                record_rows,
+                false,
+                records.first as u64,
+                records.count as u64
+            )) && target.param_count == successor.argument_count && target.first_param <= block_params.length && target.param_count <= block_params.length - target.first_param
+                && bindings.total <= bindings.changes.length && |call_linking|::argument_types(
                 @mutable bindings.changes[..bindings.total],
                 match jump {
                     true -> successor.edge,
@@ -215,6 +229,51 @@ machine check_transfer(
     }
 }
 
+machine indices(
+    blocks: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    block: u64,
+    params: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    operations: @[|scalar|::ScalarOperation],
+    at: u64,
+    arguments: @[u64],
+    rows: @[|inputs|::Input],
+    call: bool8,
+    slot: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        slot >= rows.length -> false,
+        _ -> {
+            let element: |inputs|::ElementBorrow = rows[slot].element;
+            let operand: u64 = element.operand;
+            let expected: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+            let valid: bool8 = element.index == 0 || (
+                operand < arguments.length && arguments[operand] == element.index && |scalar|::same_type(
+                    visible_type(blocks, block_params, block, params, body, operations, at, element.index),
+                    expected
+                ) && match call {
+                    true ->
+                        element.fixed_extent != 0 && element.measurement == 0 && at < operations.length && operations[at].id != 0 && !operations[at].invoke_no_normal
+                            && operations[at].external in |scalar|::ExternalCall::None && !reserved_obligation(body, operations, element.obligation),
+                    false ->
+                        element.fixed_extent == 0 && |scalar|::same_type(
+                            visible_type(blocks, block_params, block, params, body, operations, at, element.measurement),
+                            expected
+                        )
+                }
+            );
+            transition valid {
+                false -> false,
+                true -> indices(blocks, block_params, block, params, body, operations, at, arguments, rows, call, slot + 1, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine check_values(
     bindings: @mutable |policies|::Bindings,
     bytes: @[u8],
@@ -224,6 +283,7 @@ public machine check_values(
     block_params: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     transfers: @[|inputs|::BlockInputs],
     body: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
@@ -243,6 +303,7 @@ public machine check_values(
         block_params,
         record_rows,
         rt_rows,
+        rr_rows,
         transfers,
         body,
         params,
@@ -263,6 +324,7 @@ public machine check_values_with_scratch(
     block_params: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     transfers: @[|inputs|::BlockInputs],
     body: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
@@ -287,6 +349,7 @@ public machine check_values_with_scratch(
         block_params,
         record_rows,
         rt_rows,
+        rr_rows,
         transfers,
         body,
         params,
@@ -430,6 +493,7 @@ machine check_values_loop(
     block_params: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     transfers: @[|inputs|::BlockInputs],
     body: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
@@ -472,6 +536,7 @@ machine check_values_loop(
                         block_params,
                         record_rows,
                         rt_rows,
+                        rr_rows,
                         body,
                         params,
                         ops,
@@ -587,6 +652,7 @@ machine check_values_loop(
                                 block_params,
                                 record_rows,
                                 rt_rows,
+                                rr_rows,
                                 transfers,
                                 body,
                                 params,
@@ -666,6 +732,68 @@ public machine scalar_position(
     }
 }
 
+// A constructor can take scalar arguments and entire nested records.
+// Check each constrained byte at its destination, following the same
+// reaching writes and block transfers as a field used by a contract.
+machine initial_bytes(
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    block_slot: u64,
+    operation: |scalar|::ScalarOperation,
+    field: u64
+) -> bool8
+    terminates by operation.constant -| field {
+    let place: u64 = operation.left;
+    transition {
+        place == 0 || place > body.layout.first.length -> false,
+        field == operation.constant -> true,
+        field > operation.constant -> false,
+        _ -> {
+            let offset: u64 = (body.layout.first[place - 1] as u64) +| field;
+            transition {
+                offset >= body.layout.field_count || offset >= body.layout.field_keys.length -> false,
+                _ -> {
+                    let predicates: u8 = body.layout.field_keys[offset].byte_predicates;
+                    let valid: bool8 = match predicates == 0 {
+                        true -> true,
+                        false ->
+                            match |field_sources|::source(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, ops, place, field, block_slot) {
+                                |conditions|::Term::Constant { bits } -> |field_layout|::byte_member(predicates, bits),
+                                |conditions|::Term::Value { id } -> literal(ops, id, predicates),
+                                _ -> false
+                            }
+                    };
+                    transition valid {
+                        false -> false,
+                        true -> initial_bytes(table, block_rows, record_rows, rt_rows, rr_rows, body, ops, arguments, block_slot, operation, field + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine literal(
+        ops: @[|scalar|::ScalarOperation],
+        value: u64,
+        predicates: u8
+    ) -> bool8 {
+        let position: u64 = |crash_guards|::producer(ops, ops.length -| 1, value);
+        transition {
+            position >= ops.length -> false,
+            _ -> {
+                let source: |scalar|::ScalarOperation = ops[position];
+                source.kind == |scalar|::INTEGER_CONSTANT && source.constant_high == 0 && |field_layout|::byte_member(predicates, source.constant)
+            }
+        }
+    }
+}
+
 machine valid_initializers(
     definitions: @BlockDefinitions,
     locals: @|local_records|::Locals,
@@ -698,8 +826,8 @@ machine valid_initializers(
             );
             let expected: |scalar|::ScalarType = match {
                 operation.kind != |structural|::OP_ESTABLISH_SCALAR_ARRAY -> |field_layout|::local_field_type(@body.layout, operation.left, offset),
-                operation.left == 0 || operation.left > locals.slots.length -> |scalar|::unknown_type(),
-                _ -> |scalar|::admitted_type(locals.slots[operation.left - 1].element)
+                operation.left == 0 || operation.left > locals.slots.length || operation.left > body.layout.array_elements.length -> |scalar|::unknown_type(),
+                _ -> body.layout.array_elements[operation.left - 1]
             };
             let value: u64 = arguments[base + field];
             transition expected.tag != 0 && |scalar|::same_qualified_type(
@@ -729,7 +857,7 @@ machine valid_initializers(
     }
 }
 
-// Stage 07 numbers obligations in encounter order. Each call owns a
+// Runs may be out of order after block scheduling. Each call owns a
 // consecutive run, but operations between calls can have their own IDs.
 public machine reserved_obligation(
     body: @|scalar|::ScalarBodyResult,
@@ -756,7 +884,7 @@ public machine reserved_obligation(
             _ -> {
                 let run: |conditions|::Obligations = ops[remaining - 1].requirements;
                 transition {
-                    run.count != 0 && id >= run.first -> id -| run.first < run.count,
+                    run.count != 0 && id >= run.first && id -| run.first < run.count -> true,
                     _ -> belongs_to_call(ops, id, remaining - 1)
                 }
             }
@@ -867,6 +995,7 @@ machine valid_ops(
     block_params: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     body: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -885,7 +1014,10 @@ machine valid_ops(
             let operation: |scalar|::ScalarOperation = ops[index];
             let rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, operation.runtime_index_slot);
             transition {
-                reserved_obligation(body, ops, operation.obligation) || reserved_obligation(body, ops, rt_idx.obligation) -> false,
+                reserved_obligation(body, ops, operation.obligation) || reserved_obligation(body, ops, operation.store_obligation) || reserved_obligation(body, ops, rt_idx.obligation) || reserved_obligation(body, ops, rt_idx.outer_obligation) ->
+                    false,
+                |scalar|::invocation(operation.kind) && !indices(block_rows, block_params, block_slot, params, body, ops, index, arguments, record_rows, true, operation.record_arguments.first as u64, operation.record_arguments.count as u64) ->
+                    false,
                 (!operation.invoke_no_normal && repeated_operation(definitions, ops, index, operation.id)) || repeated_result(definitions, params, body, ops, index, operation.result.id) ->
                     false,
                 operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && !|scalar|::same_qualified_type(operation.result.scalar_type, |field_layout|::local_field_type(@body.layout, operation.left, operation.constant)) ->
@@ -899,6 +1031,8 @@ machine valid_ops(
                 operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE && !valid_element_view_write(locals, @operation, rt_idx.field, operand_type(definitions, block_rows, block_params, block_slot, params, body, ops, index, operation.right)) ->
                     false,
                 operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE && operation.constant != 0 && !dominating_zero_offset(definitions, block_rows, block_slot, body, ops, index, operation.constant) ->
+                    false,
+                operation.kind == |structural|::OP_ESTABLISH_RECORD && !initial_bytes(table, block_rows, record_rows, rt_rows, rr_rows, body, @ops[..index + 1], arguments, block_slot, operation, 0) ->
                     false,
                 |scalar|::local_constructor(operation.kind) && !valid_initializers(definitions, locals, table, block_rows, block_params, record_rows, body, params, ops, arguments, block_slot, index, operation, 0) ->
                     false,
@@ -925,6 +1059,7 @@ machine valid_ops(
                         block_params,
                         record_rows,
                         rt_rows,
+                        rr_rows,
                         body,
                         params,
                         ops,
@@ -991,7 +1126,7 @@ machine valid_element_view_write(
                     rt_field > 0 && field_slot >= home.view_field_first && field_slot < home.view_field_first +| home.view_field_count && field_slot < locals.view_field_count
                         && field_slot < locals.view_fields.length && |scalar|::same_qualified_type(
                         value_type,
-                        |scalar|::admitted_type(locals.view_fields[field_slot].scalar)
+                        |element_views|::view_field_type(locals.view_fields[field_slot])
                     )
                 }
             }

@@ -1,0 +1,357 @@
+use codecs/layout/record_write_frames.omg as frames;
+// Fixed byte arrays have no flattened scalar fields. Their contracts can
+// name each index separately. Retain a common bound only if the typed
+// clauses cover every element, including the last one.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/machines/scalar/calls/scalar_range_evidence.omg as evidence;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/sections/structure/structural_domain_catalog.omg as domains;
+use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+
+public machine coverage(
+    rows: @[|conditions|::Comparison],
+    place: u64,
+    extent: u64
+) -> u8 {
+    let both: u8 = |domains|::BYTE_PREDICATE_ASCII_ONLY | |domains|::BYTE_PREDICATE_NO_NUL;
+    transition {
+        place == 0 || extent == 0 || extent > rows.length -> 0,
+        _ -> elements(rows, place, extent, extent, both)
+    }
+
+    machine elements(
+        rows: @[|conditions|::Comparison],
+        place: u64,
+        extent: u64,
+        remaining: u64,
+        common: u8
+    ) -> u8
+        terminates by remaining {
+        transition {
+            remaining == 0 || common == 0 -> common,
+            _ -> {
+                let term: |conditions|::Term = |conditions|::Term::ArrayElement { place: place, extent: extent, index: remaining - 1 };
+                let range: |ranges|::ScalarInterval = |evidence|::narrow_rows(rows, term, |ranges|::full_range(|scalar|::unsigned_type(8)), rows.length);
+                let ascii: u8 = match range.hi <= 127 {
+                    true -> |domains|::BYTE_PREDICATE_ASCII_ONLY,
+                    false -> 0
+                };
+                let nonzero: u8 = match range.lo > 0 {
+                    true -> |domains|::BYTE_PREDICATE_NO_NUL,
+                    false -> 0
+                };
+                transition range.valid && range.lo <= range.hi {
+                    true -> elements(rows, place, extent, remaining - 1, common & (ascii | nonzero)),
+                    false -> 0
+                }
+            }
+        }
+    }
+}
+
+public machine bind_entry(
+    rows: @[|conditions|::Comparison],
+    body: @|scalar|::ScalarBodyResult,
+    records: @mutable [|inputs|::Input]
+) -> bool8 {
+    let count: u64 = body.requirements.count +| body.requirements.additional;
+    let span: |inputs|::Span = body.layout.parameters.span;
+    let first: u64 = span.first as u64;
+    let size: u64 = span.count as u64;
+    transition {
+        size == 0 || count == 0 -> true,
+        first > records.length || size > records.length - first -> false,
+        count <= rows.length -> bind(@rows[..count], @body.layout, @mutable records[first..first + size], size),
+        count > body.requirements.rows.length || body.requirements.additional != 0 -> false,
+        _ -> bind(@body.requirements.rows[..count], @body.layout, @mutable records[first..first + size], size)
+    }
+
+    machine bind(
+        rows: @[|conditions|::Comparison],
+        layout: @|scalar|::FieldLayout,
+        records: @mutable [|inputs|::Input],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > records.length || remaining > layout.array_elements.length -> false,
+            _ -> {
+                let formal: |inputs|::Input = records[remaining - 1];
+                match formal.place == remaining && formal.array_extent != 0 && formal.count == 0 && formal.access == |tags|::ACCESS_MUTABLE_BORROW
+                        && |scalar|::same_type(layout.array_elements[remaining - 1], |scalar|::unsigned_type(8)) {
+                    true -> {
+                        records[remaining - 1].entry_bytes = coverage(rows, remaining, formal.array_extent);
+                    },
+                    false -> {}
+                };
+                bind(rows, layout, records, remaining - 1)
+            }
+        }
+    }
+}
+
+// Only an admitted contract on the actual writable parameters can
+// restore the predicate across a call. The callee must discharge all
+// its own normal exits, including a recursive component's base cases.
+public machine returned(
+    callee: @|scalar|::ScalarBodyResult,
+    records: @[|inputs|::Input]
+) -> u8 {
+    let span: |inputs|::Span = callee.layout.parameters.span;
+    let count: u64 = callee.result_bound.exit_conditions.count;
+    let first: u64 = span.first as u64;
+    let size: u64 = span.count as u64;
+    transition {
+        !callee.ok || !callee.result_bound.present || callee.declared_must_crash || count == 0 || count > callee.result_bound.exit_conditions.rows.length -> 0,
+        first > records.length || size > records.length - first || size == 0 -> 0,
+        _ -> outputs(@callee.layout, @records[first..first + size], @callee.result_bound.exit_conditions.rows[..count], size, 0, false)
+    }
+
+    machine outputs(
+        layout: @|scalar|::FieldLayout,
+        records: @[|inputs|::Input],
+        rows: @[|conditions|::Comparison],
+        remaining: u64,
+        mask: u8,
+        found: bool8
+    ) -> u8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> mask,
+            remaining > records.length || remaining > layout.array_elements.length -> 0,
+            _ -> {
+                let parameter: |inputs|::Input = records[remaining - 1];
+                transition {
+                    !|inputs|::writable(parameter.access) -> outputs(layout, records, rows, remaining - 1, mask, found),
+                    parameter.place != remaining || parameter.array_extent == 0 || parameter.count != 0 || !|scalar|::same_type(layout.array_elements[remaining - 1], |scalar|::unsigned_type(8)) ->
+                        0,
+                    _ -> {
+                        let proved: u8 = coverage(rows, remaining, parameter.array_extent);
+                        let common: u8 = match found {
+                            true -> mask & proved,
+                            false -> proved
+                        };
+                        outputs(layout, records, rows, remaining - 1, common, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine proves(
+    records: @[|inputs|::Input],
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @[|scalar|::ScalarBlock],
+    prior: @[|scalar|::ScalarOperation],
+    block: u64,
+    goal: |conditions|::Comparison
+) -> bool8 {
+    let upper: bool8 = goal.left in |conditions|::Term::ArrayElement;
+    let term: |conditions|::Term = match upper {
+        true -> goal.left,
+        false -> goal.right
+    };
+    let other: |conditions|::Term = match upper {
+        true -> goal.right,
+        false -> goal.left
+    };
+    transition term {
+        |conditions|::Term::ArrayElement { place, extent, index } -> {
+            transition {
+                place == 0 || index >= extent || place > body.layout.array_elements.length -> false,
+                block < body.first_block || block -| body.first_block >= body.block_count || block >= blocks.length -> false,
+                !|scalar|::same_type(goal.ty, |scalar|::unsigned_type(8)) || !|scalar|::same_type(body.layout.array_elements[place - 1], goal.ty) -> false,
+                _ -> {
+                    let mask: u8 = |frames|::entry_bytes(body, blocks, records, place, extent);
+                    transition other {
+                        |conditions|::Term::Constant { bits } -> {
+                            matches_bound(mask, goal.ty, goal.relation, bits, upper) && (prior.length == body.operation_count || linear(
+                                body,
+                                blocks,
+                                block,
+                                body.block_count
+                            )) && preserved(records, prior, place, extent, mask, prior.length)
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Member policies constrain the entire array at the call boundary.
+// The receiving store checks and restores_array protect the same leaves.
+// Never copy a bound to a sibling, a dynamic selection or an indirect loan.
+public machine projected(
+    layout: @|scalar|::FieldLayout,
+    input: |inputs|::Input,
+    extent: u64,
+    index: u64,
+    goal: |conditions|::Comparison
+) -> bool8 {
+    let place: u64 = input.place;
+    let first: u64 = input.projection.position -| 1;
+    let count: u64 = input.projection.owner_width;
+    let upper: bool8 = goal.left in |conditions|::Term::ArrayElement;
+    let other: |conditions|::Term = match upper {
+        true -> goal.right,
+        false -> goal.left
+    };
+    transition {
+        place == 0 || place >(layout.parameters.span.count as u64) || place > layout.first.length -> false,
+        input.projection.position == 0 || first >= count || input.count != 0 || input.array_extent != extent || index >= extent || extent > count - first ->
+            false,
+        input.via != 0 || input.reference || input.element.index != 0 || input.element.fixed_extent != 0 -> false,
+        input.access != |tags|::ACCESS_SHARED_BORROW && input.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+        !|scalar|::same_type(goal.ty, |scalar|::unsigned_type(8)) -> false,
+        _ -> {
+            let slot: u64 = (layout.first[place - 1] as u64) +| first +| index;
+            transition {
+                slot >= layout.field_count || slot >= layout.fields.length || slot >= layout.field_keys.length || slot >= layout.field_cases.length -> false,
+                !|scalar|::same_type(goal.ty, layout.fields[slot]) || layout.field_cases[slot] != 0 || layout.field_keys[slot].element != index + 1 -> false,
+                _ ->
+                    match other {
+                        |conditions|::Term::Constant { bits } -> matches_bound(layout.field_keys[slot].byte_predicates, goal.ty, goal.relation, bits, upper),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine matches_bound(
+    mask: u8,
+    ty: |scalar|::ScalarType,
+    relation: u8,
+    bits: u64,
+    upper: bool8
+) -> bool8 {
+    let literal: |ranges|::ScalarInterval = |evidence|::literal_range(bits, ty);
+    let value: |ranges|::ScalarInterval = |evidence|::byte_range(mask);
+    mask != 0 && literal.valid && match upper {
+        true -> |ranges|::satisfy(value, literal, false, relation),
+        false -> |ranges|::satisfy(literal, value, false, relation)
+    }
+}
+
+// At a call only a prefix is available. It covers all earlier writes
+// when the control flow is acyclic and ordered. For a loop require
+// the entire body, including every write after this observation.
+machine linear(
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @[|scalar|::ScalarBlock],
+    block: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let slot: u64 = body.first_block +| (remaining -| 1);
+    let previous: u64 = slot -| 1;
+    transition {
+        remaining == 0 -> !body.cyclic && block >= body.first_block && block -| body.first_block < body.block_count,
+        slot >= blocks.length -> false,
+        blocks[slot].transfers.parameters.count != 0 -> false,
+        previous >= blocks.length -> false,
+        slot > body.first_block && blocks[previous].id >= blocks[slot].id -> false,
+        _ -> {
+            let row: |scalar|::ScalarBlock = blocks[slot];
+            let forward: bool8 = match row.exit {
+                |scalar|::ScalarExit::Jump { successor } -> successor.target > row.id,
+                |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target > row.id && when_false.target > row.id,
+                |scalar|::ScalarExit::StructuralCase { .. } -> false,
+                |scalar|::ScalarExit::Crash { .. } -> true,
+                |scalar|::ScalarExit::Return { .. } -> true,
+                |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                |scalar|::ScalarExit::ReturnStructural { .. } -> false,
+                |scalar|::ScalarExit::ExternalCompletion { .. } -> false
+            };
+            transition forward {
+                false -> false,
+                true -> linear(body, blocks, block, remaining - 1)
+            }
+        }
+    }
+}
+
+machine preserved(
+    records: @[|inputs|::Input],
+    prior: @[|scalar|::ScalarOperation],
+    place: u64,
+    extent: u64,
+    mask: u8,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining > prior.length -> false,
+        _ -> {
+            let operation: |scalar|::ScalarOperation = prior[remaining - 1];
+            let kind: u8 = operation.kind;
+            let valid: bool8 = match {
+                |scalar|::invocation(kind) ->
+                    |scalar|::direct_call(kind) && operation.callee != 0 && !operation.has_binding && operation.record_result_slot == 0 && arguments(
+                        records,
+                        operation.record_arguments,
+                        mask,
+                        operation.restored_bytes,
+                        extent,
+                        operation.record_arguments.count as u64
+                    ),
+                kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED ->
+                    // A store to any alias has to preserve the same
+                    // receiving bound, even on a later backedge.
+                    operation.left != 0 && operation.store_obligation != 0 && (operation.store_predicates & mask) == mask,
+                kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> operation.left != 0 && operation.left != place,
+                |scalar|::local_record_operation(kind) ->
+                    kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_RELEASE_REFERENCE
+                        || kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |storage_ops|::OP_ELEMENT_VIEW_READ || kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE
+                        || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW,
+                _ ->
+                    !(|scalar|::leaf_operands(kind) in |scalar|::ScalarLeafOperands::Unsupported) || kind == |structural|::OP_EXACT_INTEGER_ADD
+                        || kind == |structural|::OP_INTEGER_EXACT_CAST
+            };
+            transition valid {
+                false -> false,
+                true -> preserved(records, prior, place, extent, mask, remaining - 1)
+            }
+        }
+    }
+}
+
+machine arguments(
+    rows: @[|inputs|::Input],
+    span: |inputs|::Span,
+    mask: u8,
+    restored: u8,
+    extent: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let slot: u64 = (span.first as u64) +| (remaining -| 1);
+    transition {
+        remaining == 0 -> true,
+        slot >= rows.length -> false,
+        _ -> {
+            let input: |inputs|::Input = rows[slot];
+            let valid: bool8 = match input.access {
+                |tags|::ACCESS_SHARED_BORROW -> true,
+                |tags|::ACCESS_MUTABLE_BORROW ->
+                    input.via == 0 && !input.reference && input.element.index == 0 && input.projection.position == 0 && input.place != 0 && input.element.fixed_extent == 0
+                        && input.array_extent == extent && (restored & mask) == mask,
+                _ -> false
+            };
+            transition valid {
+                false -> false,
+                true -> arguments(rows, span, mask, restored, extent, remaining - 1)
+            }
+        }
+    }
+}

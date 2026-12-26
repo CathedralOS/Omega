@@ -5,6 +5,10 @@ use codecs/structural/structural_operation_encode.omg as sop_enc;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/declarations/places.omg;
 
+// Internal relation for two opposite strict integer comparisons.
+// This value never appears as a proposition tag on the wire.
+public const NOT_EQUAL: u8 = 128;
+
 public data ScalarInterval [copy] {
     valid: bool8;
     lo: i128;
@@ -192,6 +196,7 @@ public machine satisfy(
     transition {
         !left.valid || !right.valid || left.lo > left.hi || right.lo > right.hi || !|scalar|::same_type(left.ty, right.ty) -> false,
         |scalar|::is_boolean(left.ty) && relation_tag != |proposition|::EQUAL -> false,
+        relation_tag == NOT_EQUAL -> !same_value && (left.hi < right.lo || right.hi < left.lo),
         relation_tag == |proposition|::EQUAL -> same_value || (left.lo == left.hi && right.lo == right.hi && left.lo == right.lo),
         relation_tag == |proposition|::LESS_OR_EQUAL -> same_value || left.hi <= right.lo,
         relation_tag == |proposition|::LESS -> !same_value && left.hi < right.lo,
@@ -694,8 +699,18 @@ machine eval_rem_interval(
     let divisor: u64 = word(right.lo);
     transition {
         !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
-        left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi -> range,
+        left.lo < range.lo || left.hi < left.lo || left.hi > range.hi -> range,
         right.lo <= 0i128 || right.hi < right.lo || right.hi > range.hi || right.hi > SAFE_ADD_BOUND -> range,
+        // Truncation toward zero keeps the dividend's sign. A negative
+        // dividend has a zero or negative remainder bounded by the divisor.
+        left.lo < 0i128 ->
+            ScalarInterval {
+                valid: true,
+                lo: interval_max(left.lo, 1i128 - right.hi),
+                hi: interval_min(interval_max(0i128, left.hi), right.hi - 1i128),
+                ty: ty,
+                ..
+            },
         left.lo == left.hi && right.lo == right.hi && divisor != 0 -> {
             let value: i128 = (word(left.lo) % divisor) as i128;
             ScalarInterval { valid: true, lo: value, hi: value, ty: ty, .. }

@@ -16,7 +16,33 @@ public data Subject [copy] {
     selected: u64;
 }
 
+// A store can inherit a whole clause only if it leaves all of the
+// clause's input fields intact. New values and unknown terms require
+// a proof, even when another operand is unchanged.
+public data Dependency [copy] {
+    case NeedsProof;
+    case Literal;
+    case Unchanged;
+}
+
+public machine dependencies(
+    left: Dependency,
+    right: Dependency
+) -> Dependency {
+    match left {
+        Dependency::NeedsProof -> Dependency::NeedsProof,
+        Dependency::Literal -> right,
+        Dependency::Unchanged ->
+            match right {
+                Dependency::NeedsProof -> Dependency::NeedsProof,
+                Dependency::Literal -> Dependency::Unchanged,
+                Dependency::Unchanged -> Dependency::Unchanged
+            }
+    }
+}
+
 public data Field [copy] {
+    dependency: Dependency;
     // Nonzero only for a direct SSA operand of this construction or
     // mutation. Arithmetic produces a new value and drops its identity.
     source: u64;
@@ -72,7 +98,8 @@ public machine evaluate(
                         transition value.valid {
                             false -> invalid,
                             true -> {
-                                stack[live - 2] = Field { value: value, .. };
+                                let inputs: Dependency = dependencies(stack[live - 2].dependency, stack[live - 1].dependency);
+                                stack[live - 2] = Field { value: value, dependency: inputs, .. };
                                 rows(bytes, reader, subject, fields, stack, live - 1, remaining - 1)
                             }
                         }
@@ -128,7 +155,11 @@ machine leaf(
     let invalid: Field = Field { .. };
     transition {
         tag == 3 -> {
-            Field { value: literal(bytes, reader), .. }
+            Field {
+                value: literal(bytes, reader),
+                dependency: Dependency::Literal,
+                ..
+            }
         },
         tag == 35 -> {
             let root: u64 = |wire|::read_id(reader, bytes).value;
@@ -164,9 +195,14 @@ machine leaf(
                         key.depth = key.depth + 1;
                         bind_key(path, key, index + 1)
                     },
-                    segment.tag == |paths|::SEG_FIXED_INDEX && index + 1 == path.len && key.depth != 0 && segment.value < 18446744073709551615u64 -> {
+                    segment.tag == |paths|::SEG_FIXED_INDEX && key.element == 0 && key.depth != 0 && segment.value < 18446744073709551615u64 && index + 1 == path.len -> {
                         key.element = segment.value + 1;
                         true
+                    },
+                    segment.tag == |paths|::SEG_FIXED_INDEX && key.record_element == 0 && key.depth != 0 && segment.value < 18446744073709551615u64 && index + 1 < path.len && index + 1 < path.segments.length && path.segments[index + 1].tag == |paths|::SEG_FIELD -> {
+                        key.record_element = segment.value + 1;
+                        key.record_depth = key.depth;
+                        bind_key(path, key, index + 1)
                     },
                     _ -> false
                 }
@@ -184,7 +220,7 @@ machine leaf(
         terminates by fields.length - index {
         transition {
             index == fields.length -> Field { .. },
-            fields[index].key.depth == key.depth && fields[index].key.element == key.element && same(@fields[index].key, key, key.depth) && |scalar|::same_type(fields[index].value.ty, ty) ->
+            fields[index].key.depth == key.depth && fields[index].key.element == key.element && fields[index].key.record_depth == key.record_depth && fields[index].key.record_element == key.record_element && same(@fields[index].key, key, key.depth) && |scalar|::same_type(fields[index].value.ty, ty) ->
                 fields[index],
             _ -> lookup(fields, index + 1, key, ty)
         }

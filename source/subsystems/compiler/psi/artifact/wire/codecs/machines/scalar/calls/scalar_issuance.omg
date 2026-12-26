@@ -1,0 +1,295 @@
+// A qualified scalar can enter this body from a checked caller, a direct
+// call, or a jump whose completion names an authorized issuer. The ordinary
+// call and transfer checks already require identical carrier and membership
+// at every other use. Bind each retained issuance to its actual destination.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/rows/scalar_policies.omg as policies;
+use codecs/machines/scalar/admission/scalar_crash_guards.omg as guards;
+use codecs/machines/records/result_choices.omg as choices;
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as catalog;
+use codecs/sections/contracts/proof_and_crash_catalog.omg as proof;
+use codecs/layout/native_record_places.omg as homes;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/wire.omg;
+
+const FORWARDED: u8 = 0;
+const ESTABLISHED: u8 = 1;
+
+machine predicate(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    domain: |catalog|::IntegerDomain
+) -> |choices|::Span {
+    let subject: |scalar|::ScalarValue = |scalar|::ScalarValue {
+        id: domain.subject,
+        scalar_type: |scalar|::admitted_type(domain.carrier)
+    };
+    |choices|::exclusion(bytes, locals, domain.predicate_start, domain.predicate_end, subject)
+}
+
+public machine authorized(
+    domain: |catalog|::IntegerDomain,
+    declaration: u32,
+    callable: u32,
+    change: |catalog|::Coercion,
+    row: |catalog|::MembershipReturn
+) -> bool8 {
+    declaration != 0 && callable != 0 && domain.issuer_declaration == declaration && domain.issuer_callable == callable && row.status == 0 && row.domain == domain.id
+        && domain.id != 0 && row.origins == 1 && row.origin == ESTABLISHED && row.route == 0 && row.completion && change.ordinal == row.ordinal
+        && change.source == row.source && change.destination == row.result && change.edge == row.edge
+}
+
+public machine valid(
+    bytes: @[u8],
+    invariant: |proof|::InvariantSpan,
+    rows: @|catalog|::QualificationRows,
+    owner: u64,
+    bindings: @|policies|::Bindings,
+    locals: @|homes|::Locals,
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation]
+) -> bool8 {
+    let result: |catalog|::IntegerDomain = |policies|::issued(rows, body.result.scalar_type.qualifications);
+    let first: u64 = body.first_block;
+    let count: u64 = body.block_count;
+    transition {
+        rows.returns_start > rows.returns_end || rows.returns_end > bytes.length -> false,
+        first > blocks.length || count > blocks.length - first || bindings.total > bindings.changes.length -> false,
+        body.operation_count > operations.length || !supported(bytes, locals, rows, rows.domain_count) || !producers(rows, operations, body.operation_count) ->
+            false,
+        _ -> {
+            let outgoing: |choices|::Span = body.result_bound.choices;
+            let expected: |choices|::Span = predicate(bytes, locals, result);
+            let admitted: @[|scalar|::ScalarBlock] = @blocks[first..first + count];
+            let changes: @[|catalog|::Coercion] = @bindings.changes[..bindings.total];
+            let introductions: u64 = issued_changes(rows, changes, changes.length, 0);
+            let returns: u64 = match result.id != 0 {
+                true -> exits(admitted, count, 0),
+                false -> 0
+            };
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: rows.returns_start };
+            transition {
+                result.id != 0 && (!expected.excludes || !outgoing.excludes || outgoing.excluded != expected.excluded || returns == 0) -> false,
+                introductions > 0 && (invariant.start >= invariant.end || invariant.end > bytes.length) -> false,
+                _ ->
+                    check_rows(
+                        bytes,
+                        @mutable reader,
+                        rows,
+                        owner,
+                        locals,
+                        body,
+                        admitted,
+                        parameters,
+                        changes,
+                        invariant,
+                        result.id,
+                        introductions +| returns,
+                        rows.returns_end - rows.returns_start
+                    )
+            }
+        }
+    }
+}
+
+// Only the exact typed predicate understood here can be used for issuance.
+// Other domain definitions still decode for module inspection.
+machine supported(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    rows: @|catalog|::QualificationRows,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining > rows.domains.length -> false,
+        rows.domains[remaining - 1].issuer_declaration != 0 && !predicate(bytes, locals, rows.domains[remaining - 1]).excludes -> false,
+        _ -> supported(bytes, locals, rows, remaining - 1)
+    }
+}
+
+machine producers(
+    rows: @|catalog|::QualificationRows,
+    operations: @[|scalar|::ScalarOperation],
+    remaining: u64
+) -> bool8
+    requires remaining <= operations.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        operations[remaining - 1].kind != |scalar|::SCALAR_CALL && |policies|::issued(rows, operations[remaining - 1].result.scalar_type.qualifications).id != 0 ->
+            false,
+        _ -> producers(rows, operations, remaining - 1)
+    }
+}
+
+machine issued_changes(
+    rows: @|catalog|::QualificationRows,
+    changes: @[|catalog|::Coercion],
+    remaining: u64,
+    total: u64
+) -> u64
+    requires remaining <= changes.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> total,
+        _ -> {
+            let introduced: bool8 = |policies|::issued(rows, changes[remaining - 1].destination_set).id != 0;
+            let count: u64 = match introduced {
+                true -> 1,
+                false -> 0
+            };
+            issued_changes(rows, changes, remaining - 1, total +| count)
+        }
+    }
+}
+
+machine exits(
+    blocks: @[|scalar|::ScalarBlock],
+    remaining: u64,
+    total: u64
+) -> u64
+    requires remaining <=
+    blocks.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> total,
+        _ -> {
+            let count: u64 = match blocks[remaining - 1].exit in |scalar|::ScalarExit::Return {
+                true -> 1,
+                false -> 0
+            };
+            exits(blocks, remaining - 1, total +| count)
+        }
+    }
+}
+
+// Rows are strictly ordered by owner, edge and domain. This prevents two
+// completions from discharging one transfer while a second goes unchecked.
+machine check_rows(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    rows: @|catalog|::QualificationRows,
+    owner: u64,
+    locals: @|homes|::Locals,
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    changes: @[|catalog|::Coercion],
+    invariant: |proof|::InvariantSpan,
+    result_domain: u64,
+    pending: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let start: u64 = reader.offset;
+    transition {
+        start == rows.returns_end -> pending == 0,
+        start > rows.returns_end || rows.returns_end > bytes.length || remaining == 0 -> false,
+        _ -> {
+            let row: |catalog|::MembershipReturn = |catalog|::read_membership_return(reader, @bytes[..rows.returns_end]);
+            transition {
+                row.status != 0 || reader.offset <= start -> false,
+                row.machine_id > owner -> pending == 0,
+                row.machine_id < owner ->
+                    check_rows(bytes, reader, rows, owner, locals, body, blocks, parameters, changes, invariant, result_domain, pending, remaining - 1),
+                pending == 0 || row.origins != 1 -> false,
+                row.completion && !completion(bytes, rows, locals, body, blocks, parameters, changes, invariant, row, changes.length) -> false,
+                !row.completion && (row.domain != result_domain || result_domain == 0 || row.origin != FORWARDED || row.result != body.result.id || !forwarded(blocks, row, blocks.length)) ->
+                    false,
+                _ -> check_rows(bytes, reader, rows, owner, locals, body, blocks, parameters, changes, invariant, result_domain, pending - 1, remaining - 1)
+            }
+        }
+    }
+}
+
+machine forwarded(
+    blocks: @[|scalar|::ScalarBlock],
+    row: |catalog|::MembershipReturn,
+    remaining: u64
+) -> bool8
+    requires remaining <=
+    blocks.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> false,
+        _ -> {
+            let found: bool8 = match blocks[remaining - 1].exit {
+                |scalar|::ScalarExit::Return { value, edge } -> edge == row.edge && value == row.source,
+                _ -> false
+            };
+            transition found {
+                true -> true,
+                false -> forwarded(blocks, row, remaining - 1)
+            }
+        }
+    }
+}
+
+machine completion(
+    bytes: @[u8],
+    rows: @|catalog|::QualificationRows,
+    locals: @|homes|::Locals,
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    changes: @[|catalog|::Coercion],
+    invariant: |proof|::InvariantSpan,
+    row: |catalog|::MembershipReturn,
+    remaining: u64
+) -> bool8
+    requires remaining <= changes.length
+    terminates by remaining {
+    transition {
+        remaining == 0 || invariant.start >= invariant.end || invariant.end > bytes.length -> false,
+        _ -> {
+            let change: |catalog|::Coercion = changes[remaining - 1];
+            let domain: |catalog|::IntegerDomain = |policies|::issued(rows, change.destination_set);
+            transition {
+                change.edge != row.edge || change.ordinal != row.ordinal ->
+                    completion(bytes, rows, locals, body, blocks, parameters, changes, invariant, row, remaining - 1),
+                !authorized(domain, body.semantic_declaration, body.direct_callable, change, row) -> false,
+                _ -> arrival(@bytes[invariant.start..invariant.end], locals, blocks, parameters, row, predicate(bytes, locals, domain), blocks.length)
+            }
+        }
+    }
+}
+
+// The transfer checker has matched the jump to its argument and destination.
+// The ordinary arrival proof must establish this same predicate on each edge.
+machine arrival(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    row: |catalog|::MembershipReturn,
+    expected: |choices|::Span,
+    remaining: u64
+) -> bool8
+    requires remaining <=
+    blocks.length
+    terminates by remaining {
+    transition {
+        remaining == 0 || !expected.excludes -> false,
+        _ -> {
+            let header: |scalar|::ScalarBlock = blocks[remaining - 1];
+            let ordinal: u64 = row.ordinal as u64;
+            let index: u64 = header.first_param +| ordinal;
+            transition {
+                ordinal >= header.param_count || index >= parameters.length || parameters[index].id != row.result ->
+                    arrival(bytes, locals, blocks, parameters, row, expected, remaining - 1),
+                _ -> {
+                    let start: u64 = |guards|::invariant_position(bytes, row.machine_id, header.id, 0, bytes.length);
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+                    let claim: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
+                    let checked: |choices|::Span = |choices|::exclusion(bytes, locals, start, reader.offset, parameters[index]);
+                    start != 0 && claim.status == 0 && checked.excludes && checked.excluded == expected.excluded
+                }
+            }
+        }
+    }
+}
