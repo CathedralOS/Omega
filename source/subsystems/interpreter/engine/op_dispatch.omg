@@ -663,10 +663,11 @@ machine exec_op_payload(
             }
         },
         // A purely interpreted body has no native addresses or regions.
-        122u8 -> match |idx|::code_layout_result(semantic, stypes, pres_ty) {
-            true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
-            false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 6u8 })
-        },
+        122u8 ->
+            match |idx|::code_layout_result(semantic, stypes, pres_ty) {
+                true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 6u8 })
+            },
         // 69, 111: EstablishReference (plain / with storage), 124: MoveStructuralValue, 146: UpgradeMutability
         69u8 -> |struct_ops|::exec_rebind_struct_arg(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         111u8 -> |struct_ops|::establish_stored_reference(reader, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),

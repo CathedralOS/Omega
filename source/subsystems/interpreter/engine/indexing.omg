@@ -164,11 +164,13 @@ machine code_layout_result(
             _ -> {
                 let row: |structural|::StructuralRow = rows[index];
                 let start: u64 = |structural|::record_fields_start(bytes, row);
+                let end: u64 = row.payload_end;
                 mutable first: |sfield|::FieldDeclaration;
                 transition {
-                    start == 0 || row.field_count != 2 || row.payload_end > bytes.length -> false,
-                    |sfield|::decode_field(@bytes[..row.payload_end], start, @mutable first) != |sfield|::OK -> false,
-                    |sfield|::decode_field(@bytes[..row.payload_end], first.end, second) != |sfield|::OK -> false,
+                    end > bytes.length -> false,
+                    start == 0 || row.field_count != 2 -> false,
+                    |sfield|::decode_field(@bytes[..end], start, @mutable first) != |sfield|::OK -> false,
+                    |sfield|::decode_field(@bytes[..end], first.end, second) != |sfield|::OK -> false,
                     first.header.relevance != |sfield|::TAG_RELEVANCE_RELEVANT || second.header.relevance != |sfield|::TAG_RELEVANCE_RELEVANT -> false,
                     _ ->
                         match first.field_type {
