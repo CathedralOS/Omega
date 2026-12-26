@@ -1443,7 +1443,7 @@
 2 source-rust/subsystems/interpreter/memory/primitives/sorted_id_tables.rs
 1 source-rust/subsystems/interpreter/memory/primitives/storage_addresses.rs
 2 source-rust/subsystems/interpreter/memory/providers/backing.rs
-4 source-rust/subsystems/interpreter/memory/providers/core_resident.rs
+3 source-rust/subsystems/interpreter/memory/providers/core_resident.rs
 3 source-rust/subsystems/interpreter/memory/providers/entry/entry.rs
 1 source-rust/subsystems/interpreter/memory/providers/value_image/decoding.rs
 1 source-rust/subsystems/interpreter/memory/records_and_arrays/record/operands.rs
