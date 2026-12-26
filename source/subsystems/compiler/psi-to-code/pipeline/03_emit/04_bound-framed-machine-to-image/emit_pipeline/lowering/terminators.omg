@@ -944,13 +944,14 @@ machine encode_terminator(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let after_epi: u64 = |frames|::emit_function_epilogue(
+                            let after_epi: u64 = |frames|::emit_function_epilogue_mode(
                                 text_store,
                                 target_arch,
                                 frame_bytes,
                                 spill_slot_count,
                                 has_calls,
                                 callee_saved_mask,
+                                selected_profile != |target_profile_mod|::PROFILE_WINDOWS_ARM64,
                                 after_move,
                                 workspace
                             );

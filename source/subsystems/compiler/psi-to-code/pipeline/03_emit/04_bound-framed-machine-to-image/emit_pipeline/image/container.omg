@@ -8,6 +8,7 @@ use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/emit_pe.omg as pe_emit;
 use {image_pe}/headers.omg as pe_headers;
 use {image_pe}/imports/imports.omg as pe_imports;
+use {image_pe}/unwind/unwind.omg as pe_unwind;
 use {native_machine_forms}/entry.omg as publication;
 use {image_macho}/emit_macho.omg as macho_emit;
 use {image_macho}/dyld_linking/imports.omg as macho_imports;
@@ -812,6 +813,484 @@ machine allocate_macho_imports(
     }
 }
 
+machine finalize_pe_coff_image(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    text_length: u64,
+    encoded_count: u64,
+    selected_profile: u8,
+    native_target: |target_profile_mod|::NativeTarget,
+    text_raw: u64,
+    entry_rva: u32,
+    bytes_written: u64,
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage
+    requires container_scratch.length >= 8192u64 && bytes_written <= image_output.length {
+    let pe_sym_cap: u64 = container_scratch.length / 2u64;
+    let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
+    let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
+        functions,
+        function_offsets,
+        text_length,
+        @mutable container_scratch[..],
+        pe_sym_cap,
+        pe_str_cap
+    );
+    let final_bytes: u64 = match pe_syms.nsyms > 0u64 && pe_syms.nlist_len <= pe_sym_cap && pe_syms.strtab_len <= pe_str_cap {
+        true ->
+            |pe_emit|::append_pe_coff_symtab(
+                image_output,
+                bytes_written,
+                @container_scratch[0u64..pe_syms.nlist_len],
+                @container_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
+                pe_syms.nsyms
+            ),
+        false -> bytes_written
+    };
+    |pipeline|::EmittedNativeImage {
+        admitted: true,
+        status: |pipeline|::EMIT_OK,
+        refusal_site: 0u64,
+        target_profile: selected_profile,
+        object_format: native_target.object_format,
+        architecture: native_target.architecture,
+        encoded_instruction_count: encoded_count,
+        text_byte_length: text_length,
+        text_file_offset: text_raw,
+        entry_address: entry_rva as u64,
+        image_byte_length: final_bytes
+    }
+}
+
+machine run_pe_with_unwind_no_imports(
+    pe_isa: u8,
+    subsystem: u16,
+    stack_reserve: u64,
+    entry_offset: u64,
+    text_store: @mutable [u8],
+    text_length: u64,
+    empty_slice: @[u8],
+    unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    pdata_slice: @mutable [|pe_unwind|::PePdataRow],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pe_emit|::PeEmitWithUnwindResult
+    requires text_length <= text_store.length
+    ensures result.base.bytes_written <= image_output.length {
+    mutable empty_specs: [|pe_imports|::PeImportSpec; 0] = [];
+    mutable empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
+    mutable empty_sites: [|thk|::SlotCallSite; 0] = [];
+    mutable empty_groups: [|pe_imports|::PeLibraryGroup; 0] = [];
+    mutable empty_next: [u64; 0] = [];
+    mutable empty_hints: [u64; 0] = [];
+    mutable empty_iat: [u64; 0] = [];
+    mutable empty_epi_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
+    mutable empty_epi_offs: [u32; 0] = [];
+    |pe_emit|::emit_pe_executable_with_imports_and_unwind(
+        pe_isa,
+        subsystem,
+        stack_reserve,
+        entry_offset,
+        0u64,
+        text_store,
+        text_length,
+        empty_slice,
+        empty_slice,
+        empty_slice,
+        @empty_specs[..],
+        @empty_thunks[..],
+        @empty_sites[..],
+        @mutable empty_groups[..],
+        @mutable empty_next[..],
+        @mutable empty_hints[..],
+        @mutable empty_iat[..],
+        unwind_functions,
+        prologue_steps,
+        @empty_epi_steps[..],
+        @empty_epi_offs[..],
+        pdata_slice,
+        container_scratch,
+        image_output
+    )
+}
+
+machine emit_pe_no_imports_with_unwind(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    text_store: @mutable [u8],
+    selected_profile: u8,
+    native_target: |target_profile_mod|::NativeTarget,
+    pe_isa: u8,
+    subsystem: u16,
+    encoded_count: u64,
+    text_length: u64,
+    entry_offset: u64,
+    stack_reserve: u64,
+    empty_slice: @[u8],
+    unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage
+    requires text_length <= text_store.length && container_scratch.length >= 8192u64
+    reaches |vm|::OsPageMemory {
+    transition prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
+        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, unwind_functions.length, selected_profile),
+        false -> {
+            let pdata_cap: u64 = unwind_functions.length + prologue_steps.length;
+            match |dyn|::allocate_zeroed::<|pe_unwind|::PePdataRow>(pdata_cap) {
+                |dyn|::CreateOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pdata_cap, selected_profile),
+                |dyn|::CreateOutcome::Ok { buffer as raw_pdata } -> {
+                    mutable pdata_buf: |dyn|::DynamicBuffer<|pe_unwind|::PePdataRow> = move raw_pdata;
+                    let pdata_slice: @mutable [|pe_unwind|::PePdataRow] = |dyn|::as_mut_slice::<|pe_unwind|::PePdataRow>(@mutable pdata_buf);
+                    let emitted: |pe_emit|::PeEmitWithUnwindResult = run_pe_with_unwind_no_imports(
+                        pe_isa,
+                        subsystem,
+                        stack_reserve,
+                        entry_offset,
+                        text_store,
+                        text_length,
+                        empty_slice,
+                        unwind_functions,
+                        prologue_steps,
+                        pdata_slice,
+                        container_scratch,
+                        image_output
+                    );
+                    |dyn|::release::<|pe_unwind|::PePdataRow>(move pdata_buf);
+                    match emitted.base.ok {
+                        false ->
+                            match emitted.base.output_too_small {
+                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                                false ->
+                                    |pipeline|::failed_emit(
+                                        |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
+                                        (emitted.base.status as u64) * 256u64 + (emitted.base.detail_code as u64),
+                                        selected_profile
+                                    )
+                            },
+                        true ->
+                            finalize_pe_coff_image(
+                                functions,
+                                function_offsets,
+                                text_length,
+                                encoded_count,
+                                selected_profile,
+                                native_target,
+                                emitted.base.plan.text_raw,
+                                emitted.base.entry_rva,
+                                emitted.base.bytes_written,
+                                container_scratch,
+                                image_output
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_pe_with_imports_and_unwind(
+    pe_isa: u8,
+    subsystem: u16,
+    stack_reserve: u64,
+    entry_offset: u64,
+    text_store: @mutable [u8],
+    text_length: u64,
+    empty_slice: @[u8],
+    imports: @|publication|::ExternalImportTable,
+    import_count: u64,
+    slot_calls: @[|thk|::SlotCallSite],
+    iat_count: u64,
+    scratch: @mutable PeImportScratch,
+    unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    pdata_slice: @mutable [|pe_unwind|::PePdataRow],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pe_emit|::PeEmitWithUnwindResult
+    requires text_length <= text_store.length
+        && import_count <= imports.count
+        && imports.count <= imports.entries.length
+        && imports.name_len <= imports.name_pool.length
+        && iat_count <= slot_calls.length
+    ensures result.base.bytes_written <= image_output.length {
+    let specs: @mutable [|pe_imports|::PeImportSpec] = |dyn|::as_mut_slice::<|pe_imports|::PeImportSpec>(@mutable scratch.specs);
+    let scratch_groups: @mutable [|pe_imports|::PeLibraryGroup] = |dyn|::as_mut_slice::<|pe_imports|::PeLibraryGroup>(@mutable scratch.scratch_groups);
+    let scratch_next: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_next);
+    let scratch_hints: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_hints);
+    let out_iat_offsets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.out_iat_offsets);
+    transition specs.length != import_count || scratch_groups.length != import_count || scratch_next.length != import_count || scratch_hints.length != import_count
+            || out_iat_offsets.length != import_count {
+        true ->
+            |pe_emit|::PeEmitWithUnwindResult {
+                base: |pe_emit|::PeEmitWithImportsResult {
+                    ok: false,
+                    status: |pe_emit|::PE_IMPORT_EMIT_ERR_IMPORT_TABLE,
+                    ..
+                },
+                ..
+            },
+        false -> {
+            build_pe_import_specs(imports, @mutable specs[..import_count], 0u64);
+            mutable empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
+            mutable empty_epi_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
+            mutable empty_epi_offs: [u32; 0] = [];
+            |pe_emit|::emit_pe_executable_with_imports_and_unwind(
+                pe_isa,
+                subsystem,
+                stack_reserve,
+                entry_offset,
+                0u64,
+                text_store,
+                text_length,
+                empty_slice,
+                empty_slice,
+                @imports.name_pool[..imports.name_len],
+                @specs[..import_count],
+                @empty_thunks[..],
+                @slot_calls[..iat_count],
+                @mutable scratch_groups[..],
+                @mutable scratch_next[..import_count],
+                @mutable scratch_hints[..import_count],
+                @mutable out_iat_offsets[..import_count],
+                unwind_functions,
+                prologue_steps,
+                @empty_epi_steps[..],
+                @empty_epi_offs[..],
+                pdata_slice,
+                container_scratch,
+                image_output
+            )
+        }
+    }
+}
+
+machine emit_pe_imports_with_unwind(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    slot_calls: @[|thk|::SlotCallSite],
+    imports: @|publication|::ExternalImportTable,
+    text_store: @mutable [u8],
+    selected_profile: u8,
+    native_target: |target_profile_mod|::NativeTarget,
+    pe_isa: u8,
+    subsystem: u16,
+    encoded_count: u64,
+    text_length: u64,
+    entry_offset: u64,
+    stack_reserve: u64,
+    empty_slice: @[u8],
+    import_count: u64,
+    iat_count: u64,
+    unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage
+    requires text_length <= text_store.length
+        && import_count <= imports.count
+        && imports.count <= imports.entries.length
+        && imports.name_len <= imports.name_pool.length
+        && iat_count <= slot_calls.length
+        && container_scratch.length >= 8192u64
+    reaches |vm|::OsPageMemory {
+    transition prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
+        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, unwind_functions.length, selected_profile),
+        false -> {
+            let pdata_cap: u64 = unwind_functions.length + prologue_steps.length;
+            match allocate_pe_imports(import_count) {
+                PeImportScratchOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
+                PeImportScratchOutcome::Ok { storage } -> {
+                    mutable scratch: PeImportScratch = move storage;
+                    match |dyn|::allocate_zeroed::<|pe_unwind|::PePdataRow>(pdata_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            release_pe_imports(move scratch);
+                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pdata_cap, selected_profile)
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as raw_pdata } -> {
+                            mutable pdata_buf: |dyn|::DynamicBuffer<|pe_unwind|::PePdataRow> = move raw_pdata;
+                            let pdata_slice: @mutable [|pe_unwind|::PePdataRow] = |dyn|::as_mut_slice::<|pe_unwind|::PePdataRow>(@mutable pdata_buf);
+                            let emitted: |pe_emit|::PeEmitWithUnwindResult = run_pe_with_imports_and_unwind(
+                                pe_isa,
+                                subsystem,
+                                stack_reserve,
+                                entry_offset,
+                                text_store,
+                                text_length,
+                                empty_slice,
+                                imports,
+                                import_count,
+                                slot_calls,
+                                iat_count,
+                                @mutable scratch,
+                                unwind_functions,
+                                prologue_steps,
+                                pdata_slice,
+                                container_scratch,
+                                image_output
+                            );
+                            |dyn|::release::<|pe_unwind|::PePdataRow>(move pdata_buf);
+                            release_pe_imports(move scratch);
+                            match emitted.base.ok {
+                                false ->
+                                    match emitted.base.output_too_small {
+                                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                                        false ->
+                                            |pipeline|::failed_emit(
+                                                |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
+                                                (emitted.base.status as u64) * 256u64 + (emitted.base.detail_code as u64),
+                                                selected_profile
+                                            )
+                                    },
+                                true ->
+                                    finalize_pe_coff_image(
+                                        functions,
+                                        function_offsets,
+                                        text_length,
+                                        encoded_count,
+                                        selected_profile,
+                                        native_target,
+                                        emitted.base.plan.text_raw,
+                                        emitted.base.entry_rva,
+                                        emitted.base.bytes_written,
+                                        container_scratch,
+                                        image_output
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_pe_coff_container(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    slot_calls: @[|thk|::SlotCallSite],
+    imports: @|publication|::ExternalImportTable,
+    text_store: @mutable [u8],
+    selected_profile: u8,
+    native_target: |target_profile_mod|::NativeTarget,
+    encoded_count: u64,
+    text_length: u64,
+    entry_offset: u64,
+    stack_reserve: u64,
+    workspace: @mutable |pipeline|::EmitScratch,
+    unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|pe_unwind|::FrameProtocolStep],
+    empty_slice: @[u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage
+    requires text_length > 0u64 && text_length <= text_store.length && entry_offset < text_length && container_scratch.length >= 8192u64
+    reaches |vm|::OsPageMemory {
+    let standalone_meta: |target_profile_mod|::StandaloneAppMeta = |target_profile_mod|::profile_standalone_app_meta(selected_profile);
+    let pe_isa: u8 = match native_target.architecture == |target_profile_mod|::ARCH_X86_64 {
+        true -> |pe_headers|::PE_ISA_X86_64,
+        false -> |pe_headers|::PE_ISA_AARCH64
+    };
+    let import_count: u64 = imports.count;
+    let iat_count: u64 = workspace.slot_call_count;
+    transition {
+        import_count > imports.entries.length || imports.name_len > imports.name_pool.length || iat_count > slot_calls.length || (iat_count > 0 && import_count == 0) ->
+            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
+        import_count > 0u64 ->
+            emit_pe_imports_with_unwind(
+                functions,
+                function_offsets,
+                slot_calls,
+                imports,
+                text_store,
+                selected_profile,
+                native_target,
+                pe_isa,
+                standalone_meta.subsystem,
+                encoded_count,
+                text_length,
+                entry_offset,
+                stack_reserve,
+                empty_slice,
+                import_count,
+                iat_count,
+                unwind_functions,
+                prologue_steps,
+                container_scratch,
+                image_output
+            ),
+        unwind_functions.length > 0u64 ->
+            emit_pe_no_imports_with_unwind(
+                functions,
+                function_offsets,
+                text_store,
+                selected_profile,
+                native_target,
+                pe_isa,
+                standalone_meta.subsystem,
+                encoded_count,
+                text_length,
+                entry_offset,
+                stack_reserve,
+                empty_slice,
+                unwind_functions,
+                prologue_steps,
+                container_scratch,
+                image_output
+            ),
+        _ -> {
+            let pe_spec: |pe_emit|::PeContainerSpec = |pe_emit|::PeContainerSpec {
+                isa: pe_isa,
+                kind: |pe_emit|::PE_KIND_EXECUTABLE,
+                subsystem: standalone_meta.subsystem,
+                stack_reserve: stack_reserve,
+                entry_text_offset: entry_offset,
+                bss_size: 0u64,
+                import_directory_rva: 0u32,
+                import_directory_size: 0u32,
+                iat_rva: 0u32,
+                iat_size: 0u32,
+                export_directory_rva: 0u32,
+                export_directory_size: 0u32,
+                exception_directory_rva: 0u32,
+                exception_directory_size: 0u32
+            };
+            let emitted: |pe_emit|::PeEmitResult = |pe_emit|::emit_pe_container(
+                pe_spec,
+                @text_store[0u64..text_length],
+                empty_slice,
+                empty_slice,
+                empty_slice,
+                image_output
+            );
+            transition emitted.ok {
+                false ->
+                    match emitted.output_too_small {
+                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                        false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
+                    },
+                true ->
+                    finalize_pe_coff_image(
+                        functions,
+                        function_offsets,
+                        text_length,
+                        encoded_count,
+                        selected_profile,
+                        native_target,
+                        emitted.plan.text_raw,
+                        emitted.entry_rva,
+                        emitted.bytes_written,
+                        container_scratch,
+                        image_output
+                    )
+            }
+        }
+    }
+}
+
 machine emit_container(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
@@ -825,6 +1304,55 @@ machine emit_container(
     entry_offset: u64,
     stack_reserve: u64,
     workspace: @mutable |pipeline|::EmitScratch,
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage
+    requires text_length > 0u64
+        && text_length <= text_store.length
+        && entry_offset < text_length
+        && container_scratch.length >= 8192u64
+        && container_scratch.length <= 67108864u64
+        && signature_scratch.length >= 1024u64
+    reaches |vm|::OsPageMemory {
+    mutable empty_unwind: [|pe_unwind|::PeFunctionUnwindSpan; 0] = [];
+    mutable empty_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
+    emit_container_with_unwind(
+        functions,
+        function_offsets,
+        slot_calls,
+        imports,
+        text_store,
+        selected_profile,
+        native_target,
+        encoded_count,
+        text_length,
+        entry_offset,
+        stack_reserve,
+        workspace,
+        @empty_unwind[..],
+        @empty_steps[..],
+        signature_scratch,
+        container_scratch,
+        image_output
+    )
+}
+
+machine emit_container_with_unwind(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    slot_calls: @[|thk|::SlotCallSite],
+    imports: @|publication|::ExternalImportTable,
+    text_store: @mutable [u8],
+    selected_profile: u8,
+    native_target: |target_profile_mod|::NativeTarget,
+    encoded_count: u64,
+    text_length: u64,
+    entry_offset: u64,
+    stack_reserve: u64,
+    workspace: @mutable |pipeline|::EmitScratch,
+    unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|pe_unwind|::FrameProtocolStep],
     signature_scratch: @mutable [u8],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
@@ -895,181 +1423,26 @@ machine emit_container(
                 _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
             }
         },
-        native_target.object_format == |target_profile_mod|::FMT_COFF -> {
-            let standalone_meta: |target_profile_mod|::StandaloneAppMeta = |target_profile_mod|::profile_standalone_app_meta(selected_profile);
-            let pe_isa: u8 = match native_target.architecture == |target_profile_mod|::ARCH_X86_64 {
-                true -> |pe_headers|::PE_ISA_X86_64,
-                false -> |pe_headers|::PE_ISA_AARCH64
-            };
-            let import_count: u64 = imports.count;
-            let iat_count: u64 = workspace.slot_call_count;
-            transition {
-                import_count > imports.entries.length || imports.name_len > imports.name_pool.length || iat_count > slot_calls.length || (iat_count > 0 && import_count == 0) ->
-                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
-                import_count > 0u64 -> {
-                    match allocate_pe_imports(import_count) {
-                        PeImportScratchOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
-                        PeImportScratchOutcome::Ok { storage } -> {
-                            mutable scratch: PeImportScratch = move storage;
-                            let specs: @mutable [|pe_imports|::PeImportSpec] = |dyn|::as_mut_slice::<|pe_imports|::PeImportSpec>(@mutable scratch.specs);
-                            let scratch_groups: @mutable [|pe_imports|::PeLibraryGroup] = |dyn|::as_mut_slice::<|pe_imports|::PeLibraryGroup>(@mutable scratch.scratch_groups);
-                            let scratch_next: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_next);
-                            let scratch_hints: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_hints);
-                            let out_iat_offsets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.out_iat_offsets);
-                            let result: |pipeline|::EmittedNativeImage = match specs.length == import_count && scratch_groups.length == import_count
-                                    && scratch_next.length == import_count && scratch_hints.length == import_count && out_iat_offsets.length == import_count {
-                                false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
-                                true -> {
-                                    build_pe_import_specs(imports, @mutable specs[..import_count], 0u64);
-                                    let empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
-                                    let pool_len: u64 = imports.name_len;
-                                    let emitted: |pe_emit|::PeEmitWithImportsResult = |pe_emit|::emit_pe_executable_with_imports(
-                                        pe_isa,
-                                        standalone_meta.subsystem,
-                                        stack_reserve,
-                                        entry_offset,
-                                        0u64,
-                                        text_store,
-                                        text_length,
-                                        empty_slice,
-                                        empty_slice,
-                                        @imports.name_pool[..pool_len],
-                                        @specs[..import_count],
-                                        @empty_thunks[..],
-                                        @slot_calls[..iat_count],
-                                        @mutable scratch_groups[..],
-                                        @mutable scratch_next[..import_count],
-                                        @mutable scratch_hints[..import_count],
-                                        @mutable out_iat_offsets[..import_count],
-                                        @mutable container_scratch[..],
-                                        image_output
-                                    );
-                                    match emitted.ok {
-                                        false ->
-                                            match emitted.output_too_small {
-                                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
-                                                false ->
-                                                    |pipeline|::failed_emit(
-                                                        |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
-                                                        (emitted.status as u64) * 256u64 + (emitted.detail_code as u64),
-                                                        selected_profile
-                                                    )
-                                            },
-                                        true -> {
-                                            let pe_sym_cap: u64 = container_scratch.length / 2u64;
-                                            let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
-                                            let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
-                                                functions,
-                                                function_offsets,
-                                                text_length,
-                                                @mutable container_scratch[..],
-                                                pe_sym_cap,
-                                                pe_str_cap
-                                            );
-                                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 && pe_syms.nlist_len <= pe_sym_cap && pe_syms.strtab_len <= pe_str_cap {
-                                                true ->
-                                                    |pe_emit|::append_pe_coff_symtab(
-                                                        image_output,
-                                                        emitted.bytes_written,
-                                                        @container_scratch[0u64..pe_syms.nlist_len],
-                                                        @container_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
-                                                        pe_syms.nsyms
-                                                    ),
-                                                false -> emitted.bytes_written
-                                            };
-                                            |pipeline|::EmittedNativeImage {
-                                                admitted: true,
-                                                status: |pipeline|::EMIT_OK,
-                                                refusal_site: 0u64,
-                                                target_profile: selected_profile,
-                                                object_format: native_target.object_format,
-                                                architecture: native_target.architecture,
-                                                encoded_instruction_count: encoded_count,
-                                                text_byte_length: text_length,
-                                                text_file_offset: emitted.plan.text_raw,
-                                                entry_address: emitted.entry_rva as u64,
-                                                image_byte_length: final_bytes
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-                            release_pe_imports(move scratch);
-                            result
-                        }
-                    }
-                },
-                _ -> {
-                    let pe_spec: |pe_emit|::PeContainerSpec = |pe_emit|::PeContainerSpec {
-                        isa: pe_isa,
-                        kind: |pe_emit|::PE_KIND_EXECUTABLE,
-                        subsystem: standalone_meta.subsystem,
-                        stack_reserve: stack_reserve,
-                        entry_text_offset: entry_offset,
-                        bss_size: 0u64,
-                        import_directory_rva: 0u32,
-                        import_directory_size: 0u32,
-                        iat_rva: 0u32,
-                        iat_size: 0u32,
-                        export_directory_rva: 0u32,
-                        export_directory_size: 0u32,
-                        exception_directory_rva: 0u32,
-                        exception_directory_size: 0u32
-                    };
-                    let emitted: |pe_emit|::PeEmitResult = |pe_emit|::emit_pe_container(
-                        pe_spec,
-                        text_slice,
-                        empty_slice,
-                        empty_slice,
-                        empty_slice,
-                        image_output
-                    );
-                    transition emitted.ok {
-                        false ->
-                            match emitted.output_too_small {
-                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
-                                false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
-                            },
-                        true -> {
-                            let pe_sym_cap: u64 = container_scratch.length / 2u64;
-                            let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
-                            let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
-                                functions,
-                                function_offsets,
-                                text_length,
-                                @mutable container_scratch[..],
-                                pe_sym_cap,
-                                pe_str_cap
-                            );
-                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 && pe_syms.nlist_len <= pe_sym_cap && pe_syms.strtab_len <= pe_str_cap {
-                                true ->
-                                    |pe_emit|::append_pe_coff_symtab(
-                                        image_output,
-                                        emitted.bytes_written,
-                                        @container_scratch[0u64..pe_syms.nlist_len],
-                                        @container_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
-                                        pe_syms.nsyms
-                                    ),
-                                false -> emitted.bytes_written
-                            };
-                            |pipeline|::EmittedNativeImage {
-                                admitted: true,
-                                status: |pipeline|::EMIT_OK,
-                                refusal_site: 0u64,
-                                target_profile: selected_profile,
-                                object_format: native_target.object_format,
-                                architecture: native_target.architecture,
-                                encoded_instruction_count: encoded_count,
-                                text_byte_length: text_length,
-                                text_file_offset: emitted.plan.text_raw,
-                                entry_address: emitted.entry_rva as u64,
-                                image_byte_length: final_bytes
-                            }
-                        }
-                    }
-                }
-            }
-        },
+        native_target.object_format == |target_profile_mod|::FMT_COFF ->
+            emit_pe_coff_container(
+                functions,
+                function_offsets,
+                slot_calls,
+                imports,
+                text_store,
+                selected_profile,
+                native_target,
+                encoded_count,
+                text_length,
+                entry_offset,
+                stack_reserve,
+                workspace,
+                unwind_functions,
+                prologue_steps,
+                empty_slice,
+                container_scratch,
+                image_output
+            ),
         // The Mach-O writer bounds the signed text region independently.
         native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length > 67108864u64 ->
             |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, text_length, selected_profile),

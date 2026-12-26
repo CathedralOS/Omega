@@ -24,6 +24,8 @@ use x86/x86_instructions.omg as x86;
 use image/text_buffer.omg as text;
 use image/hosted_image.omg as hosted;
 use lowering/frames.omg;
+use {image_pe}/image_pe.omg as pe_ep;
+use {image_pe}/unwind/records.omg as pe_ur;
 
 // The longest fixture crosses one 4 KiB text page. Keep a second page for
 // the patched branch and its destination, independent of the image buffer.
@@ -5659,7 +5661,7 @@ public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
         @bufs.bf_terminators[..],
         @bufs.bf_trapping[..],
         @bufs.bf_arg_rows[..],
-        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
@@ -5682,7 +5684,7 @@ public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
         @bufs.bf_terminators[..],
         @bufs.bf_trapping[..],
         @bufs.bf_arg_rows[..],
-        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
@@ -12454,4 +12456,160 @@ public machine test_live_emit_pipeline_runs_x86_carry_fusion_with_twins(
         @mutable bufs.image_output[..]
     );
     require_ok(inter_base.admitted && inter_opt.admitted && inter_base.text_byte_length >= 5u64 && inter_opt.text_byte_length == inter_base.text_byte_length - 5u64);
+}
+
+public machine test_live_emit_pipeline_pe_unwind_x64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    mutable secs: [|pe_ur|::PeSectionSpan; 4];
+    mutable frames: [|pe_ur|::PeFunctionFrame; 4];
+    mutable saved: [|pe_ur|::PeSavedRegister; 16];
+    mutable epis: [u32; 8];
+    mutable child_x64: [|pe_ur|::X64SavedRegister; 8];
+    mutable epi_tmp: [|pe_ur|::PeSavedRegister; 8];
+
+    // 1. Positive Windows x64: entry with 8208B frame, pushed RBX, and stack probes; helper frameless.
+    bufs.bound.external_imports.count = 0u64;
+    bufs.bound.external_imports.name_len = 0u64;
+    seed_two_function_call_program(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    bufs.bf_functions[0].frame_size_bytes = 8208u64;
+    bufs.bf_functions[0].spill_slot_count = 1025u64;
+    bufs.bf_functions[0].callee_saved_mask = 1u32 << 3u32;
+    bufs.bf_functions[0].callee_saved_count = 1u64;
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.object_format == |target_profile_mod|::FMT_COFF && x64_img.image_byte_length <= bufs.image_output.length);
+    let x64_bytes: @[u8] = @bufs.image_output[..x64_img.image_byte_length];
+    require_ok(checked_word(x64_bytes, 0x120u64) != 0u32 && checked_word(x64_bytes, 0x124u64) == 12u32);
+    let x64_dec: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+        x64_bytes,
+        @mutable secs[..],
+        @mutable frames[..],
+        @mutable saved[..],
+        @mutable epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..]
+    );
+    require_ok(x64_dec.status == |pe_ur|::PE_UW_OK && x64_dec.frame_count == 1u64 && x64_dec.saved_count == 1u64);
+    require_ok(frames[0u64].frame_bytes == 8216u64);
+    require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_X86_GPR && saved[0u64].reg_num == 3u8 && saved[0u64].offset == 8208u64);
+}
+
+public machine test_live_emit_pipeline_pe_unwind_arm64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    mutable secs: [|pe_ur|::PeSectionSpan; 4];
+    mutable frames: [|pe_ur|::PeFunctionFrame; 4];
+    mutable saved: [|pe_ur|::PeSavedRegister; 16];
+    mutable epis: [u32; 8];
+    mutable child_x64: [|pe_ur|::X64SavedRegister; 8];
+    mutable epi_tmp: [|pe_ur|::PeSavedRegister; 8];
+    bufs.bound.external_imports.count = 0u64;
+    bufs.bound.external_imports.name_len = 0u64;
+    // 2. Positive Windows ARM64: framed entry (16B, LR saved via STR at +8, non-pre-indexed).
+    seed_bound_add_constants(
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    bufs.bf_functions[0].frame_size_bytes = 16u64;
+    bufs.bf_functions[0].has_calls = true;
+    bufs.bf_functions[0].spill_slot_count = 0u64;
+    bufs.bf_functions[0].callee_saved_mask = 0u32;
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_img.admitted && arm_img.object_format == |target_profile_mod|::FMT_COFF && arm_img.image_byte_length <= bufs.image_output.length);
+    let arm_bytes: @[u8] = @bufs.image_output[..arm_img.image_byte_length];
+    require_ok(checked_word(arm_bytes, 0x120u64) != 0u32 && checked_word(arm_bytes, 0x124u64) == 8u32);
+    let arm_dec: |pe_ur|::PeReadFramesResult = |pe_ep|::pe_read_pe_function_frames_into(
+        arm_bytes,
+        @mutable secs[..],
+        @mutable frames[..],
+        @mutable saved[..],
+        @mutable epis[..],
+        @mutable child_x64[..],
+        @mutable epi_tmp[..]
+    );
+    require_ok(arm_dec.status == |pe_ur|::PE_UW_OK && arm_dec.frame_count == 1u64 && arm_dec.saved_count == 1u64);
+    require_ok(frames[0u64].frame_bytes == 16u64);
+    require_ok(saved[0u64].reg_class == |pe_ur|::PE_REG_AARCH64_X && saved[0u64].reg_num == 30u8 && saved[0u64].offset == 8u64);
+}
+
+public machine test_live_emit_pipeline_pe_unwind_frameless_twin(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    bufs.bound.external_imports.count = 0u64;
+    bufs.bound.external_imports.name_len = 0u64;
+    // 3. Negative twin: frameless Windows x64 program emits an empty exception directory.
+    seed_bound_add_constants(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    let flat_img: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(flat_img.admitted && flat_img.object_format == |target_profile_mod|::FMT_COFF && flat_img.image_byte_length <= bufs.image_output.length);
+    let flat_bytes: @[u8] = @bufs.image_output[..flat_img.image_byte_length];
+    require_ok(checked_word(flat_bytes, 0x120u64) == 0u32 && checked_word(flat_bytes, 0x124u64) == 0u32);
 }
