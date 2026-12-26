@@ -64,6 +64,28 @@ pub(in crate::selected_rewrites::vector_promotion) struct DceScratch {
     settled_blocks_buf: StampSet,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::selected_rewrites::vector_promotion) struct DceInputs<'a> {
+    pub(in crate::selected_rewrites::vector_promotion) slot_sizes: &'a SlotMap<usize>,
+    pub(in crate::selected_rewrites::vector_promotion) non_escaping_slots:
+        &'a FlatSet<LocalStorageSlotId>,
+    pub(in crate::selected_rewrites::vector_promotion) structural_edge_read_slots:
+        &'a FlatMap<usize, FlatSet<LocalStorageSlotId>>,
+    pub(in crate::selected_rewrites::vector_promotion) allow_store_forwarding: bool,
+}
+
+impl DceScratch {
+    pub(in crate::selected_rewrites::vector_promotion) fn run(
+        &mut self,
+        function: &mut SelectedFunction,
+        inputs: DceInputs<'_>,
+        is_multi_def: &dyn Fn(VirtualRegisterId) -> bool,
+        is_folded_ext_load: &dyn Fn(SelectedInstructionId) -> bool,
+    ) -> bool {
+        run_dce_and_copy_prop(function, inputs, is_multi_def, is_folded_ext_load, self)
+    }
+}
+
 #[cfg(test)]
 pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop(
     function: &mut SelectedFunction,
@@ -73,52 +95,32 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     is_folded_ext_load: impl Fn(SelectedInstructionId) -> bool,
 ) -> bool {
-    let mut scratch = DceScratch::default();
-    dce_and_copy_prop_with_scratch(
+    DceScratch::default().run(
         function,
-        slot_sizes,
-        non_escaping_slots,
-        structural_edge_read_slots,
-        is_multi_def,
-        is_folded_ext_load,
-        true,
-        &mut scratch,
+        DceInputs {
+            slot_sizes,
+            non_escaping_slots,
+            structural_edge_read_slots,
+            allow_store_forwarding: true,
+        },
+        &is_multi_def,
+        &is_folded_ext_load,
     )
 }
 
-pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_policy(
+fn run_dce_and_copy_prop(
     function: &mut SelectedFunction,
-    slot_sizes: &SlotMap<usize>,
-    non_escaping_slots: &FlatSet<LocalStorageSlotId>,
-    structural_edge_read_slots: &FlatMap<usize, FlatSet<LocalStorageSlotId>>,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    is_folded_ext_load: impl Fn(SelectedInstructionId) -> bool,
-    allow_store_forwarding: bool,
-) -> bool {
-    let mut scratch = DceScratch::default();
-    dce_and_copy_prop_with_scratch(
-        function,
-        slot_sizes,
-        non_escaping_slots,
-        structural_edge_read_slots,
-        is_multi_def,
-        is_folded_ext_load,
-        allow_store_forwarding,
-        &mut scratch,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scratch(
-    function: &mut SelectedFunction,
-    slot_sizes: &SlotMap<usize>,
-    non_escaping_slots: &FlatSet<LocalStorageSlotId>,
-    structural_edge_read_slots: &FlatMap<usize, FlatSet<LocalStorageSlotId>>,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    is_folded_ext_load: impl Fn(SelectedInstructionId) -> bool,
-    allow_store_forwarding: bool,
+    inputs: DceInputs<'_>,
+    is_multi_def: &dyn Fn(VirtualRegisterId) -> bool,
+    is_folded_ext_load: &dyn Fn(SelectedInstructionId) -> bool,
     scratch: &mut DceScratch,
 ) -> bool {
+    let DceInputs {
+        slot_sizes,
+        non_escaping_slots,
+        structural_edge_read_slots,
+        allow_store_forwarding,
+    } = inputs;
     let max_vreg = function
         .virtual_registers
         .iter()

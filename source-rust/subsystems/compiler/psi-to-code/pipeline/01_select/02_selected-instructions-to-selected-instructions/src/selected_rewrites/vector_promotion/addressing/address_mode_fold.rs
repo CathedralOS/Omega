@@ -141,6 +141,28 @@ pub(super) struct AddressFoldScratch {
     upgraded: StampSet,
 }
 
+impl AddressFoldScratch {
+    pub(super) fn fold_load_store_addressing_modes(
+        &mut self,
+        function: &mut SelectedFunction,
+        environment: &ValidatedTargetRegisterEnvironment,
+        keys: &SelectedConstraintKeys,
+        gpr64_class: RegisterClassId,
+        is_multi_def: &dyn Fn(VirtualRegisterId) -> bool,
+        allow_address_offset_fold: bool,
+    ) -> bool {
+        fold_addressing_modes(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            is_multi_def,
+            allow_address_offset_fold,
+            self,
+        )
+    }
+}
+
 #[cfg(test)]
 pub(super) fn fold_load_store_addressing_modes(
     function: &mut SelectedFunction,
@@ -149,43 +171,22 @@ pub(super) fn fold_load_store_addressing_modes(
     gpr64_class: RegisterClassId,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
-    let mut scratch = AddressFoldScratch::default();
-    fold_load_store_addressing_modes_with_policy_and_scratch(
+    AddressFoldScratch::default().fold_load_store_addressing_modes(
         function,
         environment,
         keys,
         gpr64_class,
-        is_multi_def,
+        &is_multi_def,
         true,
-        &mut scratch,
     )
 }
 
-pub(super) fn fold_load_store_addressing_modes_with_scratch(
+fn fold_addressing_modes(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    scratch: &mut AddressFoldScratch,
-) -> bool {
-    fold_load_store_addressing_modes_with_policy_and_scratch(
-        function,
-        environment,
-        keys,
-        gpr64_class,
-        is_multi_def,
-        true,
-        scratch,
-    )
-}
-
-pub(super) fn fold_load_store_addressing_modes_with_policy_and_scratch(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    gpr64_class: RegisterClassId,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    is_multi_def: &dyn Fn(VirtualRegisterId) -> bool,
     allow_address_offset_fold: bool,
     scratch: &mut AddressFoldScratch,
 ) -> bool {

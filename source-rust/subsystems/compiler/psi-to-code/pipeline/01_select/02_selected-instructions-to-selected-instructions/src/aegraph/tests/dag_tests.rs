@@ -1228,10 +1228,13 @@ fn packed_promotion_tracks_entry_words_across_dead_register_compaction() {
             dead.operands[1].virtual_register = VirtualRegisterId(0);
             rows[0] = dead;
             selected_instructions::verify_selected_function_invariants(function).unwrap();
-            crate::selected_rewrites::vector_promotion::promote_and_simplify_with_contracts(
+            crate::selected_rewrites::vector_promotion::promote_and_simplify_functions(
                 std::slice::from_mut(function),
                 &environment,
-                Some(&plan.contracts),
+                crate::selected_rewrites::vector_promotion::PromoteAndSimplifyOptions {
+                    contracts: Some(&plan.contracts),
+                    ..Default::default()
+                },
             )
             .unwrap();
             selected_instructions::verify_selected_function_invariants(function).unwrap();

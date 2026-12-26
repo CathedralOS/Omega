@@ -2496,14 +2496,16 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
 
     let multi_def =
         crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
-    crate::selected_rewrites::vector_promotion::cleanup::dce_and_copy_prop_with_policy(
+    crate::selected_rewrites::vector_promotion::cleanup::DceScratch::default().run(
         &mut func,
-        &super::SlotMap::new(),
-        &super::FlatSet::new(),
-        &super::FlatMap::new(),
-        |v| multi_def.contains(&v),
-        |_| false,
-        false,
+        crate::selected_rewrites::vector_promotion::cleanup::DceInputs {
+            slot_sizes: &super::SlotMap::new(),
+            non_escaping_slots: &super::FlatSet::new(),
+            structural_edge_read_slots: &super::FlatMap::new(),
+            allow_store_forwarding: false,
+        },
+        &|v| multi_def.contains(&v),
+        &|_| false,
     );
 
     let block_insts = &func.blocks[0].instructions;
@@ -3000,14 +3002,16 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
 
     let multi_def =
         crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
-    crate::selected_rewrites::vector_promotion::cleanup::dce_and_copy_prop_with_policy(
+    crate::selected_rewrites::vector_promotion::cleanup::DceScratch::default().run(
         &mut func,
-        &super::SlotMap::new(),
-        &super::FlatSet::new(),
-        &super::FlatMap::new(),
-        |v| multi_def.contains(&v),
-        |_| false,
-        false,
+        crate::selected_rewrites::vector_promotion::cleanup::DceInputs {
+            slot_sizes: &super::SlotMap::new(),
+            non_escaping_slots: &super::FlatSet::new(),
+            structural_edge_read_slots: &super::FlatMap::new(),
+            allow_store_forwarding: false,
+        },
+        &|v| multi_def.contains(&v),
+        &|_| false,
     );
 
     assert!(
