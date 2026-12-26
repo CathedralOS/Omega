@@ -20,8 +20,8 @@ pub struct LinuxStaticElfArguments {
 #[derive(Debug)]
 struct LinuxStaticElfArgumentsInner {
     argc: u64,
-    stack_bytes: Box<[u8]>, // Immutable validated snapshot of the initial stack image.
-    arg_ranges: Box<[(usize, usize)]>, // Pre-scanned NUL-excluded byte ranges into `stack_bytes`, length == `argc`.
+    stack_bytes: Arc<[u8]>, // Immutable validated snapshot of the initial stack image.
+    arg_ranges: Arc<[(usize, usize)]>, // Pre-scanned NUL-excluded byte ranges into `stack_bytes`, length == `argc`.
 }
 
 impl LinuxStaticElfArguments {
@@ -119,7 +119,7 @@ impl LinuxStaticElfArguments {
             inner: Arc::new(LinuxStaticElfArgumentsInner {
                 argc,
                 stack_bytes: stack_bytes.into(),
-                arg_ranges: arg_ranges.into_boxed_slice(),
+                arg_ranges: Arc::from(arg_ranges),
             }),
         })
     }

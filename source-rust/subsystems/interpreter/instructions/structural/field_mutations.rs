@@ -1002,7 +1002,7 @@ impl TerminalExecution<'_> {
         let failure = |phase, cause| TerminalInterpretError::StructuralReplacement {
             operation: operation.id,
             phase,
-            cause: Box::new(cause),
+            cause: std::sync::Arc::new(cause),
         };
         // A whole move retired this owned root's home. A whole assignment
         // stores into the same home, so it re-establishes it vacant first,

@@ -218,13 +218,13 @@ pub enum TerminalInterpretError {
         block: BlockId,
         operation: Option<OperationId>,
         operation_tag: Option<terminal_semantics::OperationSemanticTag>,
-        cause: Box<TerminalInterpretError>,
+        cause: std::sync::Arc<TerminalInterpretError>,
     },
     // Wraps a failure encountered while staging or publishing a structural subtree replacement.
     StructuralReplacement {
         operation: OperationId,
         phase: &'static str,
-        cause: Box<TerminalInterpretError>,
+        cause: std::sync::Arc<TerminalInterpretError>,
     },
     VerifiedStructuralPlaceMissing(PlaceId),
     VerifiedValueMissing(ValueId),
