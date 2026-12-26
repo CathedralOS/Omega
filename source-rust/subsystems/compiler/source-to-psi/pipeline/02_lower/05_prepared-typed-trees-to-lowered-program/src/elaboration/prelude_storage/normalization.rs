@@ -198,7 +198,7 @@ pub(super) fn normalize_structural_type(
     }
     NormalizedStructuralType {
         item: cloned,
-        identity_texts,
+        identity_texts: identity_texts.into(),
     }
 }
 
@@ -475,7 +475,7 @@ pub(super) fn normalize_domain(
     }
     NormalizedStructuralDomain {
         item: cloned,
-        identity_texts,
+        identity_texts: identity_texts.into(),
     }
 }
 
@@ -517,7 +517,7 @@ pub(super) fn normalize_boundary(
     }
     Some(NormalizedBoundaryMachine {
         item: cloned,
-        identity_texts,
+        identity_texts: identity_texts.into(),
     })
 }
 

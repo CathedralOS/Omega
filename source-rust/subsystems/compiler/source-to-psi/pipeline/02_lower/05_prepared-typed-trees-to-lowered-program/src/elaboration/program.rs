@@ -723,7 +723,7 @@ pub(super) fn lower_program_with_parallel(
                         "frozen prelude tail identity table prefix mismatch",
                     ));
                 }
-                for text in &tail.added_identities {
+                for text in tail.added_identities.iter() {
                     let _ = qualifications.identities.intern(text);
                 }
             }

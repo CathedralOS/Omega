@@ -297,7 +297,7 @@ impl FinishedPreludeSession {
         {
             let tables = elaboration.tables.machines.get(machine.id)?;
             let machine_sources = elaboration.sources.get(machine.id)?;
-            let data_requires_origins: Vec<(MachineId, OperationId, u32, u32)> = elaboration
+            let data_requires_origins: Arc<[(MachineId, OperationId, u32, u32)]> = elaboration
                 .data_requires_origins
                 .iter()
                 .copied()
@@ -318,8 +318,8 @@ impl FinishedPreludeSession {
             first_machine_id,
             last_machine_id,
             pre_identities,
-            added_identities,
-            entries,
+            added_identities: added_identities.into(),
+            entries: entries.into(),
         })
     }
 
@@ -368,7 +368,7 @@ impl FinishedPreludeSession {
             let Some(sources) = elaboration.sources.get(pending.machine_id) else {
                 continue;
             };
-            let data_requires_origins: Vec<(MachineId, OperationId, u32, u32)> = elaboration
+            let data_requires_origins: Arc<[(MachineId, OperationId, u32, u32)]> = elaboration
                 .data_requires_origins
                 .iter()
                 .copied()

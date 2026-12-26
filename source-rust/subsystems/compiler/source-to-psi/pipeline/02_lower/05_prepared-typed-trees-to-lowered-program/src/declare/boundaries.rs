@@ -134,11 +134,11 @@ impl BoundaryNamespace {
                 )
             {
                 let mut builder = std::mem::take(&mut module.identities).into_builder();
-                for text in &added_identities {
+                for text in added_identities.iter() {
                     let _ = builder.intern(text);
                 }
                 module.identities = builder.build();
-                module.interfaces.boundary_machines = declarations;
+                module.interfaces.boundary_machines = declarations.to_vec();
                 return Ok(());
             }
             Some(module.identities.clone())
