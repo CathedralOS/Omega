@@ -922,3 +922,49 @@ public machine test_provider_call_values_reaching_supply_and_clobber_twins()
     case_query.asked_kind = |lat|::ASKED_CASE;
     assert_true(!|ep|::reaching_resolve_provider_call_value_supply(case_query, @call_values[..]).supplied);
 }
+
+public machine test_runtime_selector_cannot_collide_with_fixed_selector_base()
+    satisfies StorageReachingTests::run
+    crashes? Trap {
+    let colliding_selector: u64 = |prov|::FIXED_SELECTOR_BASE + 2u64;
+    let segs: [|prov|::BackingSegment; 3] = [
+        |prov|::BackingSegment { kind: |prov|::SEG_RUNTIME_INDEX, value: colliding_selector },
+        |prov|::BackingSegment { kind: |prov|::SEG_FIXED_INDEX, value: 3u64 },
+        |prov|::BackingSegment { kind: |prov|::SEG_RUNTIME_INDEX, value: 2u64 }
+    ];
+    let p_colliding: |prov|::BackingPath = |prov|::BackingPath { root_id: 1u64, seg_offset: 0u64, seg_len: 1u64 };
+    let p_fixed_3: |prov|::BackingPath = |prov|::BackingPath { root_id: 1u64, seg_offset: 1u64, seg_len: 1u64 };
+    let p_runtime_2: |prov|::BackingPath = |prov|::BackingPath { root_id: 1u64, seg_offset: 2u64, seg_len: 1u64 };
+    let stabs: [|prov|::SelectorStability; 2] = [
+        |prov|::SelectorStability {
+            selector: colliding_selector,
+            from_block: 1u64,
+            to_block: 1u64,
+            same_eval: true
+        },
+        |prov|::SelectorStability {
+            selector: 2u64,
+            from_block: 1u64,
+            to_block: 1u64,
+            same_eval: true
+        }
+    ];
+    let rels: [|prov|::IndexRelationFact; 2] = [
+        |prov|::IndexRelationFact {
+            block_id: 1u64,
+            left_selector: |prov|::FIXED_SELECTOR_BASE + 2u64,
+            right_selector: |prov|::FIXED_SELECTOR_BASE + 3u64,
+            relation: |prov|::INDEX_REL_NOT_EQUAL
+        },
+        |prov|::IndexRelationFact {
+            block_id: 1u64,
+            left_selector: 2u64,
+            right_selector: |prov|::FIXED_SELECTOR_BASE + 3u64,
+            relation: |prov|::INDEX_REL_NOT_EQUAL
+        }
+    ];
+    // Negative twin: runtime selector `FIXED_SELECTOR_BASE + 2` must NOT alias fixed index 2.
+    assert_true(!|prov|::row_disjoint_from_watched(@segs[..], p_colliding, 1u64, p_fixed_3, 1u64, @stabs[..], @rels[..]));
+    // Positive twin: normal runtime selector `2 < FIXED_SELECTOR_BASE` proves disjoint from fixed index 3.
+    assert_true(|prov|::row_disjoint_from_watched(@segs[..], p_runtime_2, 1u64, p_fixed_3, 1u64, @stabs[..], @rels[..]));
+}

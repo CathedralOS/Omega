@@ -29,13 +29,122 @@ public machine compatible(
     }
 }
 
-// Equality supplies both directed edges. Antisymmetry also transports
-// through chains containing weak inequalities, without rewriting the DAG.
+// Return exact `target - anchor` from one active, unpruned `PROP_EQUAL` row.
+machine equality_delta(
+    row: |graph|::Cell,
+    target: u32,
+    anchor: u32
+) -> |order|::OptI64 {
+    match {
+        row.pruned || row.level == 0u64 || row.node.kind != |tables|::PROP_EQUAL -> |order|::OptI64 { .. },
+        row.node.left.subject == target && row.node.right.subject == anchor -> |order|::checked_sub_i64(row.node.right.offset, row.node.left.offset),
+        row.node.right.subject == target && row.node.left.subject == anchor -> |order|::checked_sub_i64(row.node.left.offset, row.node.right.offset),
+        _ -> |order|::OptI64 { .. }
+    }
+}
+
+machine find_anchor_delta(
+    rows: @[|graph|::Cell],
+    remaining: u64,
+    target: u32,
+    anchor: u32
+) -> |order|::OptI64
+    requires remaining <= rows.length
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> |order|::OptI64 { .. },
+        false -> {
+            let delta: |order|::OptI64 = equality_delta(rows[remaining - 1u64], target, anchor);
+            match delta.present {
+                true -> delta,
+                false -> find_anchor_delta(rows, remaining - 1u64, target, anchor)
+            }
+        }
+    }
+}
+
+machine equal_with_delta(
+    left_delta: |order|::OptI64,
+    left_offset: i64,
+    right_delta: |order|::OptI64,
+    right_offset: i64
+) -> bool8 {
+    let left_val: |order|::OptI64 = |order|::checked_add_i64(left_delta.value, left_offset);
+    let right_val: |order|::OptI64 = |order|::checked_add_i64(right_delta.value, right_offset);
+    left_delta.present && right_delta.present && left_val.present && right_val.present && left_val.value == right_val.value
+}
+
+// Mirror `feb5e6b2e`: close `left == right` directly when active equalities
+// tie both endpoints to the same anchor (such as the same literal) with matching
+// checked displacements, avoiding full Bellman-Ford passes on dead disjuncts.
+machine shared_anchor_equal_loop(
+    rows: @[|graph|::Cell],
+    remaining: u64,
+    left: |graph|::Endpoint,
+    right: |graph|::Endpoint
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> false,
+        false -> {
+            let row: |graph|::Cell = rows[remaining - 1u64];
+            let active_eq: bool8 = !row.pruned && row.level != 0u64 && row.node.kind == |tables|::PROP_EQUAL;
+            let matched: bool8 = match active_eq {
+                false -> false,
+                true -> {
+                    let row_left: |graph|::Endpoint = row.node.left;
+                    let row_right: |graph|::Endpoint = row.node.right;
+                    match {
+                        row_left.subject == left.subject && row_right.subject != left.subject -> {
+                            let left_delta: |order|::OptI64 = |order|::checked_sub_i64(row_right.offset, row_left.offset);
+                            let right_delta: |order|::OptI64 = match row_right.subject == right.subject {
+                                true -> |order|::OptI64 { present: true, value: 0i64 },
+                                false -> find_anchor_delta(rows, rows.length, right.subject, row_right.subject)
+                            };
+                            equal_with_delta(left_delta, left.offset, right_delta, right.offset)
+                        },
+                        row_right.subject == left.subject && row_left.subject != left.subject -> {
+                            let left_delta: |order|::OptI64 = |order|::checked_sub_i64(row_left.offset, row_right.offset);
+                            let right_delta: |order|::OptI64 = match row_left.subject == right.subject {
+                                true -> |order|::OptI64 { present: true, value: 0i64 },
+                                false -> find_anchor_delta(rows, rows.length, right.subject, row_left.subject)
+                            };
+                            equal_with_delta(left_delta, left.offset, right_delta, right.offset)
+                        },
+                        _ -> false
+                    }
+                }
+            };
+            match matched {
+                true -> true,
+                false -> shared_anchor_equal_loop(rows, remaining - 1u64, left, right)
+            }
+        }
+    }
+}
+
+// Equality supplies both directed edges. Reflexivity and matching active
+// equality anchors close directly before falling back to weak-order transport.
 public machine value_equality_transport(
     rows: @mutable [|graph|::Cell],
     goal: |graph|::Node
 ) -> bool8 {
-    |graph|::proves_order(rows, goal.left, goal.right, false) && |graph|::proves_order(rows, goal.right, goal.left, false)
+    let left_slot: u64 = goal.left.subject as u64;
+    let right_slot: u64 = goal.right.subject as u64;
+    transition left_slot >= rows.length || right_slot >= rows.length {
+        true -> false,
+        false ->
+            match (goal.left.subject == goal.right.subject && goal.left.offset == goal.right.offset) || shared_anchor_equal_loop(
+                    rows,
+                    rows.length,
+                    goal.left,
+                    goal.right
+                ) {
+                true -> true,
+                false -> |graph|::proves_order(rows, goal.left, goal.right, false) && |graph|::proves_order(rows, goal.right, goal.left, false)
+            }
+    }
 }
 
 // An equality assigning opposite Boolean literals (represented by 0 and
