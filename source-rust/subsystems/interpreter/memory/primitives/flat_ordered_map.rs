@@ -332,6 +332,19 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         self.find_position_by(|existing| existing.cmp(key)).is_ok()
     }
 
+    /// Locate an existing row or initialize it at the same search position.
+    #[inline]
+    pub(crate) fn get_or_default(&mut self, key: Key) -> &mut Value
+    where
+        Key: Ord,
+        Value: Default,
+    {
+        match self.find_position_by(|existing| existing.cmp(&key)) {
+            Ok((chunk, entry)) => &mut self.chunks[chunk][entry].1,
+            Err((chunk, entry)) => self.insert_at(chunk, entry, key, Value::default()),
+        }
+    }
+
     pub(crate) fn insert(&mut self, key: Key, value: Value) -> Option<Value>
     where
         Key: Ord,

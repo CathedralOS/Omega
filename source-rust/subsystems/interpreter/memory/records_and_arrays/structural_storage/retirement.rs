@@ -309,10 +309,7 @@ pub(crate) struct StorageLifetimes {
 
 impl StorageLifetimes {
     fn allocation(&mut self, id: u64) -> &mut Allocation {
-        if !self.allocations.contains_key(&id) {
-            self.allocations.insert(id, Allocation::default());
-        }
-        self.allocations.get_mut(&id).unwrap()
+        self.allocations.get_or_default(id)
     }
 
     fn acquire(&mut self, loans: &StorageLoans) {
@@ -325,11 +322,7 @@ impl StorageLifetimes {
             }
         }
         for slot in &loans.arrays {
-            if let Some(count) = self.arrays.get_mut(slot) {
-                *count += 1;
-            } else {
-                self.arrays.insert(*slot, 1);
-            }
+            *self.arrays.get_or_default(*slot) += 1;
         }
     }
 
@@ -543,7 +536,12 @@ impl TerminalExecution<'_> {
         prune_rows(&mut self.package_owner_storage, &home);
     }
 
-    fn release_unborrowed_fields(&mut self, id: u64, allocation: &Allocation) {
+    fn release_unborrowed_fields(&mut self, id: u64) {
+        let allocation = self
+            .storage_lifetimes
+            .allocations
+            .get(&id)
+            .expect("outstanding projection");
         self.reference_referents
             .remove_matching_in_range(super::identity_bounds(id), |place, _| {
                 !allocation.covers(place, false)
@@ -606,7 +604,7 @@ impl TerminalExecution<'_> {
             }};
         }
 
-        let mut life = std::mem::take(&mut self.storage_lifetimes);
+        let life = &mut self.storage_lifetimes;
         let active = self.call_stack.current();
         while let Some(slot) = self.call_stack.take_changed_slot() {
             if slot == active {
@@ -702,37 +700,42 @@ impl TerminalExecution<'_> {
         fields.sort_unstable();
         fields.dedup();
         for id in fields {
-            life.transfer_fields(id, self.descriptor_loans(id));
+            self.storage_lifetimes
+                .transfer_fields(id, self.descriptor_loans(id));
         }
 
         if let Some(next) = self.local_structural_identities.cursor() {
-            for id in life.issued..next {
-                if !life.allocations.contains_key(&id)
+            for id in self.storage_lifetimes.issued..next {
+                if !self.storage_lifetimes.allocations.contains_key(&id)
                     && self.local_structural_identities.owns_allocated(id)
                 {
                     self.release_allocation(id);
                 }
             }
-            life.issued = next;
+            self.storage_lifetimes.issued = next;
         }
-        while let Some(id) = life.ended.pop_front() {
-            if let Some(allocation) = life.allocations.get(&id)
+        while let Some(id) = self.storage_lifetimes.ended.pop_front() {
+            if let Some(allocation) = self.storage_lifetimes.allocations.get(&id)
                 && !allocation.ended()
             {
                 if allocation.owners == 0 {
-                    self.release_unborrowed_fields(id, allocation);
-                    life.transfer_fields(id, self.descriptor_loans(id));
+                    self.release_unborrowed_fields(id);
+                    self.storage_lifetimes
+                        .transfer_fields(id, self.descriptor_loans(id));
                 }
                 continue;
             }
-            if let Some(allocation) = life.allocations.remove(&id) {
-                life.release(allocation.fields);
+            if let Some(allocation) = self.storage_lifetimes.allocations.remove(&id)
+                && (!allocation.fields.regions.is_empty() || !allocation.fields.arrays.is_empty())
+            {
+                self.storage_lifetimes.release(allocation.fields);
             }
             if self.local_structural_identities.owns_allocated(id) {
                 self.release_allocation(id);
             }
         }
 
+        let life = &mut self.storage_lifetimes;
         if self.scalar_array_values.has_retired() {
             self.scalar_array_values
                 .release_unborrowed(|place| life.arrays.contains_key(&(active, place)));
@@ -746,7 +749,6 @@ impl TerminalExecution<'_> {
                     .release_unborrowed(|place| life.arrays.contains_key(&(slot, place)));
             }
         }
-        self.storage_lifetimes = life;
         self.retired_storage_dirty = false;
     }
 }
