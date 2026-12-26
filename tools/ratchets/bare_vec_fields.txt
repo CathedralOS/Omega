@@ -694,7 +694,7 @@
 1 source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/memory_inspection.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/abi/frame_protocol.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/generated_entry.rs
-39 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/cfg/stackifier.rs
+37 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/cfg/stackifier.rs
 21 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/module.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/mod.rs
 24 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs

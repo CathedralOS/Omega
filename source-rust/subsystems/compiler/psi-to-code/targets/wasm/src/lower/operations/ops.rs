@@ -20,8 +20,9 @@ use crate::wasm::lower::activation::{
 };
 use crate::wasm::lower::imports_exports::intern_type_vec;
 use crate::wasm::lower::scalar::{
-    IntegerLocal, emit_checked_int_conversion, emit_integer_carrier, emit_integer_shift,
-    emit_trap_if_true, emit_trapping_arithmetic, integer_bit_width, scalar_to_val_type,
+    IntegerLocal, emit_checked_int_conversion, emit_exact_int_conversion, emit_exact_integer_shift,
+    emit_integer_carrier, emit_integer_shift, emit_trap_if_true, emit_trapping_arithmetic,
+    integer_bit_width, scalar_to_val_type,
 };
 use crate::wasm::lower::storage::{
     emit_addr_add, emit_addr_const, emit_addr_load, emit_addr_store, emit_addr_sub,
@@ -288,14 +289,14 @@ pub(in crate::wasm::lower) fn lower_operation(
             let count = integer_local(context, *count, *count_type, out);
             let destination = context.bind_value(*result, vt);
             context.value_scalars.insert(*result, sc);
-            emit_integer_shift(
-                value,
-                count,
-                *direction,
-                *policy == IntegerShiftPolicy::Wrapping,
-                context.is_memory64,
-                out,
-            )?;
+            match *policy {
+                IntegerShiftPolicy::Exact { .. } => {
+                    emit_exact_integer_shift(value, count, *direction, context.is_memory64, out)?;
+                }
+                IntegerShiftPolicy::Wrapping => {
+                    emit_integer_shift(value, count, *direction, true, context.is_memory64, out)?;
+                }
+            }
             out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerWiden {
@@ -333,7 +334,7 @@ pub(in crate::wasm::lower) fn lower_operation(
             let destination =
                 context.bind_value(*result, scalar_to_val_type(dst_sc, context.is_memory64));
             context.value_scalars.insert(*result, dst_sc);
-            emit_checked_int_conversion(source, *target_type, context.is_memory64, out)?;
+            emit_exact_int_conversion(source, *target_type, context.is_memory64, out)?;
             out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerEqual {

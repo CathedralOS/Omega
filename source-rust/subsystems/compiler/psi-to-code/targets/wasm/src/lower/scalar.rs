@@ -134,6 +134,44 @@ impl IntegerLocal {
     }
 }
 
+pub(super) fn emit_exact_integer_shift(
+    value: IntegerLocal,
+    count: IntegerLocal,
+    direction: IntegerShiftDirection,
+    memory64: bool,
+    out: &mut Vec<Instruction>,
+) -> Result<(), Vec<Diagnostic>> {
+    use Instruction::*;
+    checked_width(value.ty, memory64)?;
+    checked_width(count.ty, memory64)?;
+    let vt = integer_to_val_type(value.ty, memory64);
+    out.push(LocalGet(value.index));
+    count.load(memory64, vt, out);
+    let signed = value.ty.sign() == IntegerSign::Signed;
+    let left = direction == IntegerShiftDirection::Left;
+    out.push(match (vt, left, signed) {
+        (ValType::I32, true, _) => I32Shl,
+        (ValType::I32, false, true) => I32ShrS,
+        (ValType::I32, false, false) => I32ShrU,
+        (_, true, _) => I64Shl,
+        (_, false, true) => I64ShrS,
+        (_, false, false) => I64ShrU,
+    });
+    Ok(())
+}
+
+pub(super) fn emit_exact_int_conversion(
+    source: IntegerLocal,
+    target: IntegerType,
+    memory64: bool,
+    out: &mut Vec<Instruction>,
+) -> Result<(), Vec<Diagnostic>> {
+    checked_width(source.ty, memory64)?;
+    checked_width(target, memory64)?;
+    source.load(memory64, integer_to_val_type(target, memory64), out);
+    Ok(())
+}
+
 pub fn emit_integer_shift(
     value: IntegerLocal,
     count: IntegerLocal,
