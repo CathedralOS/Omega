@@ -740,9 +740,10 @@ public machine init_side_table(
         seed_if_absent(resolved, KIND_CONSTANT, NS_VALUE, "Publish", false);
         seed_if_absent(resolved, KIND_CONSTANT, NS_VALUE, "Receive", false);
 
-        // Extra built-in layout query functions matching Rust Stage 02 EXTRA_BUILTIN_FUNCTIONS.
+        // Extra built-in layout query and contract predicate functions matching Rust Stage 02 EXTRA_BUILTIN_FUNCTIONS.
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_FUNCTION, |rside|::NS_BUILTIN_FUNCTION, "size_of", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_FUNCTION, |rside|::NS_BUILTIN_FUNCTION, "align_of", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_FUNCTION, |rside|::NS_BUILTIN_FUNCTION, "no_wrap", false);
 
         // Built-in core domain and data access policies from core/memory/layout.omg.
         seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "IssuedBy", false);

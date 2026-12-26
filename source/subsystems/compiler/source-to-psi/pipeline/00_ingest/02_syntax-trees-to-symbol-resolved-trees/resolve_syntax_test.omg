@@ -1995,6 +1995,8 @@ public machine test_standard_builtins_and_conformance_member_lookup()
             require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, global_order_name, |resolver|::NS_VALUE) != 0u32);
             let size_of_name: u32 = |resolver|::lookup_name_id(@resolved.names, "size_of");
             require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, size_of_name, |rside|::NS_BUILTIN_FUNCTION) != 0u32);
+            let no_wrap_name: u32 = |resolver|::lookup_name_id(@resolved.names, "no_wrap");
+            require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, no_wrap_name, |rside|::NS_BUILTIN_FUNCTION) != 0u32);
             let issued_by_name: u32 = |resolver|::lookup_name_id(@resolved.names, "IssuedBy");
             require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, issued_by_name, |rside|::NS_CONFORMANCE) != 0u32);
             let consumed_by_name: u32 = |resolver|::lookup_name_id(@resolved.names, "ConsumedBy");

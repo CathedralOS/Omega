@@ -6,6 +6,7 @@ use expressions/walk/work_stack.omg as work;
 use declarations/saved_subjects.omg;
 use expressions/calls/builtin_operators.omg as ops;
 use types/domains/domain_bindings_and_casts.omg as domains;
+use expressions/walk/member_resolution.omg as members;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -124,20 +125,25 @@ machine check_destructure(
     span: |rel|::SyntaxSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let storage_carrier: u32 = |members|::layout_storage_carrier_type(resolved, @typed.pool, subject);
+    let unwrapped_subject: u32 = match storage_carrier != |tside|::TYPE_NONE {
+        true -> storage_carrier,
+        false -> subject
+    };
     let head: u64 = pattern.head.arena_index as u64;
     let owner: u32 = match {
-        head == 0 -> |tside|::type_data_a(@typed.pool, subject),
+        head == 0 -> |tside|::type_data_a(@typed.pool, unwrapped_subject),
         head > 0 && head <= resolved.expr_syms.length -> |rside|::expr_syms_get(resolved, head - 1),
         _ -> 0
     };
     let expected: u32 = match pattern.application_type.arena_index == 0 {
-        true -> subject,
+        true -> unwrapped_subject,
         false -> |type_declarations|::lower_type_reference(tables, resolved, pattern.application_type, typed)
     };
     let limit: u64 = resolved.symbol_count as u64;
     transition {
-        subject != expected || !|saved_subjects|::matches(typed, subject, owner) ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start as u64, span.end as u64, expected, subject),
+        unwrapped_subject != expected || !|saved_subjects|::matches(typed, unwrapped_subject, owner) ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start as u64, span.end as u64, expected, unwrapped_subject),
         limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
         _ -> {
             |tside|::begin_field_selection(@mutable typed.selected_fields);

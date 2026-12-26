@@ -542,7 +542,7 @@ machine builtin_function_call_return_type(
                 },
                 |rside|::name_equals(@resolved.names, name_id, "address_of") -> |tside|::TYPE_ADDRESS,
                 |rside|::name_equals(@resolved.names, name_id, "size_of") || |rside|::name_equals(@resolved.names, name_id, "align_of") -> |tside|::TYPE_U64,
-                |rside|::name_equals(@resolved.names, name_id, "Identity") || |rside|::name_equals(@resolved.names, name_id, "ensures") || |rside|::name_equals(@resolved.names, name_id, "requires") || |rside|::name_equals(@resolved.names, name_id, "holds") ->
+                |rside|::name_equals(@resolved.names, name_id, "Identity") || |rside|::name_equals(@resolved.names, name_id, "ensures") || |rside|::name_equals(@resolved.names, name_id, "requires") || |rside|::name_equals(@resolved.names, name_id, "holds") || (value.receiver.arena_index == 0u32 && |rside|::name_equals(@resolved.names, name_id, "no_wrap")) ->
                     |tside|::TYPE_BOOL,
                 |rside|::name_equals(@resolved.names, name_id, "old") || |rside|::name_equals(@resolved.names, name_id, "separate") -> {
                     let first_index: u64 = value.arguments.start.arena_index as u64;

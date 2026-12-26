@@ -69,13 +69,35 @@ public machine complete_arguments(
                 // parameter is also the result. Stage 05 lands and range-checks
                 // the literal against the instantiated formal.
                 let returned: u32 = |types|::type_data_c(@typed.pool, signature);
-                let value: u32 = match selected == |types|::TYPE_UNTYPED_INT && |types|::type_kind(@typed.pool, destination) == |types|::TY_KIND_INT
-                        && |types|::type_kind(@typed.pool, returned) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, returned) == binding {
-                    true -> destination,
-                    false -> selected
+                let returns_this_binder: bool8 = |types|::type_kind(@typed.pool, returned) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(
+                    @typed.pool,
+                    returned
+                ) == binding;
+                let bool_width_arg: u32 = operand(@typed.pool, |types|::type_data_b(@typed.pool, destination), 0u32);
+                let closed_bool_family: bool8 = |types|::type_kind(@typed.pool, destination) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_c(
+                    @typed.pool,
+                    destination
+                ) == 1u32 && |types|::type_kind(@typed.pool, bool_width_arg) == |types|::TY_KIND_CONST_INTEGER && |types|::type_data_a(
+                    @typed.pool,
+                    bool_width_arg
+                ) == |types|::TYPE_U64 && |type_declarations|::boolean_family(resolved, |types|::type_data_a(@typed.pool, destination));
+                let bool_dest_ok: bool8 = selected == |types|::TYPE_BOOL && returns_this_binder && closed_bool_family && has_fresh_bool_arg(
+                    tables,
+                    @typed.pool,
+                    signature,
+                    binding,
+                    arguments,
+                    0
+                );
+                let value: u32 = match {
+                    selected == |types|::TYPE_UNTYPED_INT && |types|::type_kind(@typed.pool, destination) == |types|::TY_KIND_INT && returns_this_binder ->
+                        destination,
+                    bool_dest_ok -> destination,
+                    _ -> selected
                 };
                 transition {
-                    binding == 0 || !closed(@typed.pool, value) && |types|::structured_argument(resolved, @typed.pool, value) == |types|::TYPE_NONE -> false,
+                    binding == 0 || (!bool_dest_ok && !closed(@typed.pool, value) && |types|::structured_argument(resolved, @typed.pool, value) == |types|::TYPE_NONE) ->
+                        false,
                     !|types|::append_type_arg(@mutable typed.pool, value) -> {
                         |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
                         false
@@ -476,6 +498,41 @@ machine argument_type(
                 |types|::expr_types_get(typed, index) != |types|::TYPE_UNTYPED_INT -> |types|::expr_types_get(typed, index),
                 |exprs|::expr_nodes_get(@tables.expressions, index) in |exprs|::ExpressionNode::Integer -> |types|::TYPE_UNTYPED_INT,
                 _ -> |types|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine has_fresh_bool_arg(
+    tables: @|trees|::SyntaxTreeTables,
+    pool: @|types|::TypePool,
+    signature: u32,
+    binder: u32,
+    arguments: |rel|::PageHandleSpan,
+    offset: u32
+) -> bool8
+    requires offset <= arguments.count
+    terminates by arguments.count - offset {
+    transition offset >= arguments.count || arguments.start.arena_index == 0u32 {
+        true -> false,
+        false -> {
+            let formal: u32 = operand(pool, |types|::type_data_a(pool, signature), offset);
+            let slot: u64 = ((arguments.start.arena_index - 1u32) as u64) + (offset as u64);
+            let matches_binder: bool8 = |types|::type_kind(pool, formal) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(pool, formal) == binder;
+            transition {
+                !matches_binder -> has_fresh_bool_arg(tables, pool, signature, binder, arguments, offset + 1u32),
+                slot >= tables.expressions.expression_handles.length || slot >= (tables.expressions.handle_count as u64) -> false,
+                _ -> {
+                    let arg: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
+                    let id: u64 = arg.arena_index as u64;
+                    transition arg.generation == arguments.start.generation && id > 0u64 && id <= tables.expressions.count && id <= tables.expressions.nodes.length {
+                        false -> false,
+                        true -> {
+                            let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, id - 1u64);
+                            node in |exprs|::ExpressionNode::Boolean || node in |exprs|::ExpressionNode::Binary
+                        }
+                    }
+                }
             }
         }
     }

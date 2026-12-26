@@ -1419,6 +1419,17 @@ public machine test_primitive_home_mirror_and_outer_frame_symbol_lookup()
     // `#24497`: nested arg scope selection uses matched outer frame when present, else inner scope.
     assert_eq_u64(|r|::select_nested_arg_parameter_scope(true, 55u64, 77u64), 55u64);
     assert_eq_u64(|r|::select_nested_arg_parameter_scope(false, 55u64, 77u64), 77u64);
+
+    // `#28559`: existential `some` parameters are excluded from public spec arg indexing.
+    let mixed_syms: [u64; 3] = [100u64, 200u64, 300u64];
+    let mixed_some: [bool8; 3] = [false, true, false];
+    assert_eq_u64(|r|::spec_index_in_public_frame_params(@mixed_syms[..], @mixed_some[..], 0u64, 3u64, 2u64, 100u64), 0u64);
+    assert_eq_u64(|r|::spec_index_in_public_frame_params(@mixed_syms[..], @mixed_some[..], 0u64, 3u64, 2u64, 300u64), 1u64);
+    assert_eq_u64(|r|::spec_index_in_public_frame_params(@mixed_syms[..], @mixed_some[..], 0u64, 3u64, 3u64, 300u64), 2u64);
+    assert_eq_u64(|r|::spec_index_in_public_frame_params(@mixed_syms[..], @mixed_some[..], 0u64, 3u64, 2u64, 200u64), |r|::OUTER_FRAME_ABSENT);
+    assert_eq_u64(|r|::spec_index_in_public_frame_params(@mixed_syms[..], @mixed_some[..], 0u64, 3u64, 1u64, 100u64), |r|::OUTER_FRAME_ABSENT);
+    let all_some: [bool8; 2] = [true, true];
+    assert_eq_u64(|r|::spec_index_in_public_frame_params(@mixed_syms[..], @all_some[..], 0u64, 2u64, 2u64, 100u64), |r|::OUTER_FRAME_ABSENT);
 }
 
 public machine test_data_requires_authored_clause_origin_lookup()

@@ -5,6 +5,7 @@ use type_syntax_test.omg as type_tests;
 use declaration_context_test.omg as context;
 use expressions/inferred_call_types_test.omg as inferred;
 use side_table_fnv_lookups_test.omg as fnv_lookups_test;
+use semantic_fixes_test.omg as semantic_fixes;
 
 machine build(
     builder: @mutable BuildPlan
@@ -76,4 +77,5 @@ machine build(
     _ = builder.tests.group::<|type_tests|::StatementSpanCursorTests::run>();
     _ = builder.tests.group::<|type_tests|::NestedGenericStateCallTests::run>();
     _ = builder.tests.group::<|type_tests|::RequirementBindingAndNanTests::run>();
+    _ = builder.tests.group::<|semantic_fixes|::SemanticFixesTests::run>();
 }
