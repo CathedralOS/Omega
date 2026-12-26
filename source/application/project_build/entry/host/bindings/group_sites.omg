@@ -15,6 +15,7 @@ use host/bindings/group_requests.omg as adapter;
 
 machine collect_small(
     rows: @|groups|::Bindings,
+    group_names: @|companion_names|::CompanionNames,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -31,10 +32,10 @@ machine collect_small(
                 row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |companion_names|::path(@rows.names, row.request.subject.name).length == 0 -> false,
-                row.request.provider.name != 0 && |companion_names|::path(@rows.names, row.request.provider.name).length == 0 -> false,
+                |companion_names|::path(group_names, row.request.subject.name).length == 0 -> false,
+                row.request.provider.name != 0 && |companion_names|::path(group_names, row.request.provider.name).length == 0 -> false,
                 !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.registration, count +| 1) -> false,
-                _ -> collect_small(rows, calls, count +| 2, index + 1)
+                _ -> collect_small(rows, group_names, calls, count +| 2, index + 1)
             }
         }
     }
@@ -42,6 +43,7 @@ machine collect_small(
 
 machine check_and_append_groups(
     rows: @|groups|::Bindings,
+    group_names: @|companion_names|::CompanionNames,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -61,13 +63,13 @@ machine check_and_append_groups(
                 row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |companion_names|::path(@rows.names, row.request.subject.name).length == 0 -> false,
-                row.request.provider.name != 0 && |companion_names|::path(@rows.names, row.request.provider.name).length == 0 -> false,
+                |companion_names|::path(group_names, row.request.subject.name).length == 0 -> false,
+                row.request.provider.name != 0 && |companion_names|::path(group_names, row.request.provider.name).length == 0 -> false,
                 !|bindings|::site_valid(first) || !|bindings|::site_valid(second) -> false,
                 _ -> {
                     calls[count] = first;
                     calls[count + 1] = second;
-                    check_and_append_groups(rows, calls, count + 2, index + 1)
+                    check_and_append_groups(rows, group_names, calls, count + 2, index + 1)
                 }
             }
         }
@@ -76,6 +78,7 @@ machine check_and_append_groups(
 
 machine collect(
     rows: @|groups|::Bindings,
+    group_names: @|companion_names|::CompanionNames,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -88,9 +91,9 @@ machine collect(
             let remaining: u64 = rows.count - index;
             transition {
                 remaining >(calls.length - count) / 2 -> false,
-                (count +| remaining) +| remaining <= 16 -> collect_small(rows, calls, count, index),
+                (count +| remaining) +| remaining <= 16 -> collect_small(rows, group_names, calls, count, index),
                 !|bindings|::check_existing_sites_valid(@calls[..count], 0) -> false,
-                !check_and_append_groups(rows, calls, count, index) -> false,
+                !check_and_append_groups(rows, group_names, calls, count, index) -> false,
                 _ -> |bindings|::sort_and_verify_sites(calls, (count +| remaining) +| remaining)
             }
         }
@@ -101,6 +104,7 @@ machine install(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     companion: @|source|::Companions,
+    group_name_count: u32,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     catalog_bufs: @|storage|::CatalogBuffers,
@@ -115,7 +119,7 @@ machine install(
     transition {
         companion.groups.count == 0 -> true,
         types > st_rows.length || declarations > bm_rows.length -> false,
-        _ -> |adapter|::install(host, buffers, companion, summary, semantic, names, @st_rows[..types], @bm_rows[..declarations])
+        _ -> |adapter|::install(host, buffers, companion, group_name_count, summary, semantic, names, @st_rows[..types], @bm_rows[..declarations])
     }
 }
 

@@ -93,6 +93,7 @@ data Projection [copy] {
 // Select only roots projected from this exact parsed and typed page.
 machine select(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     index: u64,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -135,6 +136,7 @@ machine select(
                 Projection::Selected { root as declaration } -> {
                     |declarations|::select_in_scope(
                         session,
+                        group_names,
                         index,
                         build,
                         resolved,
@@ -161,7 +163,7 @@ machine select(
                 |declarations|::Selection::Requirement { symbol,.. } -> symbol,
                 |declarations|::Selection::Fixture { symbol } -> symbol,
                 |declarations|::Selection::Refused ->
-                    select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, root + 1, required)
+                    select(session, group_names, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, root + 1, required)
             }
         }
     }
@@ -387,6 +389,7 @@ machine same_entry(
 // The original evaluated settings stay at session.groups.rows[event_ordinal].
 public machine admit(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -398,13 +401,14 @@ public machine admit(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
-    admit_pools(session, pool, build, roots, resolved, typed, pool, file, product, binding, page, output)
+    admit_pools(session, group_names, pool, build, roots, resolved, typed, pool, file, product, binding, page, output)
 }
 
 // The live CLI retains the Build and captured Product in separate pools.
 // Each source span belongs to exactly one of them.
 public machine admit_pools(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -417,7 +421,7 @@ public machine admit_pools(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
-    admit_single_page(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
+    admit_single_page(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
 }
 
 // Local file slots are assigned on first occurrence. They locate a
@@ -492,6 +496,7 @@ const ADMIT_ROWS_MEDIUM: u64 = 128u64;
 
 machine admit_single_page_in(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -528,6 +533,7 @@ machine admit_single_page_in(
         true -> {
             let status: u8 = collect_single(
                 session,
+                group_names,
                 build_pool,
                 build,
                 roots,
@@ -548,6 +554,7 @@ machine admit_single_page_in(
 
 machine admit_single_page_small(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -564,6 +571,7 @@ machine admit_single_page_small(
     mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_SMALL];
     admit_single_page_in(
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -582,6 +590,7 @@ machine admit_single_page_small(
 
 machine admit_single_page_medium(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -598,6 +607,7 @@ machine admit_single_page_medium(
     mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_MEDIUM];
     admit_single_page_in(
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -616,6 +626,7 @@ machine admit_single_page_medium(
 
 machine admit_single_page_large(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -632,6 +643,7 @@ machine admit_single_page_large(
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
     admit_single_page_in(
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -650,6 +662,7 @@ machine admit_single_page_large(
 
 machine admit_single_page(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -665,15 +678,16 @@ machine admit_single_page(
     let total_count: u64 = session.groups.count;
     transition {
         total_count <= ADMIT_ROWS_SMALL ->
-            admit_single_page_small(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
+            admit_single_page_small(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
         total_count <= ADMIT_ROWS_MEDIUM ->
-            admit_single_page_medium(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
-        _ -> admit_single_page_large(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
+            admit_single_page_medium(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
+        _ -> admit_single_page_large(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
     }
 }
 
 machine admit_pages_in<'a>(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -721,6 +735,7 @@ machine admit_pages_in<'a>(
         true -> {
             let status: u8 = collect(
                 session,
+                group_names,
                 build_pool,
                 build,
                 roots,
@@ -744,6 +759,7 @@ machine admit_pages_in<'a>(
 
 machine admit_pages_small<'a>(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -763,6 +779,7 @@ machine admit_pages_small<'a>(
     mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_SMALL];
     admit_pages_in(
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -784,6 +801,7 @@ machine admit_pages_small<'a>(
 
 machine admit_pages_medium<'a>(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -803,6 +821,7 @@ machine admit_pages_medium<'a>(
     mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_MEDIUM];
     admit_pages_in(
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -824,6 +843,7 @@ machine admit_pages_medium<'a>(
 
 machine admit_pages_large<'a>(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -843,6 +863,7 @@ machine admit_pages_large<'a>(
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
     admit_pages_in(
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -864,6 +885,7 @@ machine admit_pages_large<'a>(
 
 public machine admit_pages<'a>(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -884,6 +906,7 @@ public machine admit_pages<'a>(
         total_count <= ADMIT_ROWS_SMALL ->
             admit_pages_small(
                 session,
+                group_names,
                 build_pool,
                 build,
                 roots,
@@ -902,6 +925,7 @@ public machine admit_pages<'a>(
         total_count <= ADMIT_ROWS_MEDIUM ->
             admit_pages_medium(
                 session,
+                group_names,
                 build_pool,
                 build,
                 roots,
@@ -920,6 +944,7 @@ public machine admit_pages<'a>(
         _ ->
             admit_pages_large(
                 session,
+                group_names,
                 build_pool,
                 build,
                 roots,
@@ -947,6 +972,7 @@ data Operands [copy] {
 // page remains loaded and the checked Product is borrowed read-only.
 machine additional<'a>(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     index: u64,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -966,6 +992,7 @@ machine additional<'a>(
         _ ->
             operands(
                 session,
+                group_names,
                 index,
                 build_pool,
                 build,
@@ -983,6 +1010,7 @@ machine additional<'a>(
 
 machine operands(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     index: u64,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -995,9 +1023,9 @@ machine operands(
     parsed: @|parser|::ParsedRootItems,
     fixture: bool8
 ) -> Operands {
-    let requirement: u32 = select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, 0, true);
+    let requirement: u32 = select(session, group_names, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, 0, true);
     let adapter: u32 = match fixture {
-        true -> select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, 0, false),
+        true -> select(session, group_names, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, 0, false),
         false -> 0
     };
     Operands { requirement: requirement, adapter: adapter }
@@ -1061,6 +1089,7 @@ machine store_collected_row(
 
 machine collect_single(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -1081,11 +1110,12 @@ machine collect_single(
         index >= rows.length || index >= session.groups.rows.length -> |policy|::DECL_CAPACITY_EXCEEDED,
         _ -> {
             let row: |returned|::Registration = session.groups.rows[index];
-            let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, @session.groups.names, typed.selection_count, 0);
+            let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, group_names, typed.selection_count, 0);
             let issuer: u32 = author(build_pool, build, resolved, row.selecting_machine);
             let fixture: bool8 = row.request.provider.name != 0;
             let selected: Operands = operands(
                 session,
+                group_names,
                 index,
                 build_pool,
                 build,
@@ -1101,7 +1131,23 @@ machine collect_single(
             let stored: u8 = store_collected_row(session, resolved, typed, row, request, issuer, fixture, selected, rows, events, index);
             transition stored == |policy|::DECL_OK {
                 false -> stored,
-                true -> collect_single(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, rows, events, index + 1)
+                true ->
+                    collect_single(
+                        session,
+                        group_names,
+                        build_pool,
+                        build,
+                        roots,
+                        resolved,
+                        typed,
+                        product_pool,
+                        file,
+                        product,
+                        binding,
+                        rows,
+                        events,
+                        index + 1
+                    )
             }
         }
     }
@@ -1109,6 +1155,7 @@ machine collect_single(
 
 machine collect<'a>(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -1132,13 +1179,28 @@ machine collect<'a>(
         index >= rows.length || index >= session.groups.rows.length -> |policy|::DECL_CAPACITY_EXCEEDED,
         _ -> {
             let row: |returned|::Registration = session.groups.rows[index];
-            let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, @session.groups.names, typed.selection_count, 0);
+            let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, group_names, typed.selection_count, 0);
             let issuer: u32 = author(build_pool, build, resolved, row.selecting_machine);
             let fixture: bool8 = row.request.provider.name != 0;
             let selected: Operands = match input {
                 |product_pages|::Input::Batch { pages } if index < indices.length && indices[index] != 0 ->
-                    additional(session, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture, parsed_scratch),
-                _ -> operands(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, @product.parsed.roots, fixture)
+                    additional(session, group_names, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture, parsed_scratch),
+                _ ->
+                    operands(
+                        session,
+                        group_names,
+                        index,
+                        build_pool,
+                        build,
+                        roots,
+                        resolved,
+                        product_pool,
+                        file,
+                        product,
+                        binding,
+                        @product.parsed.roots,
+                        fixture
+                    )
             };
             let stored: u8 = store_collected_row(session, resolved, typed, row, request, issuer, fixture, selected, rows, events, index);
             transition stored == |policy|::DECL_OK {
@@ -1146,6 +1208,7 @@ machine collect<'a>(
                 true ->
                     collect(
                         session,
+                        group_names,
                         build_pool,
                         build,
                         roots,

@@ -141,7 +141,7 @@ machine install(
         start: written.span.start as u64,
         end: written.span.end as u64
     };
-    operand.subject.name = |companion_names|::intern_name(@mutable buffer.companion.native_names, path);
+    operand.subject.name = |companion_names|::intern_name(@mutable buffer.session_buffers.published_names.natives, path);
     buffer.companion.calls[0].request = |source|::Request::PrepareNative {
         occurrence: 5,
         selecting_machine: |published|::Origin {
@@ -163,9 +163,11 @@ machine install(
     |tickets|::begin(@mutable buffer.session.host.roots, @mutable buffer.session_buffers.activation, owner, |tickets|::Receiver { root: 2, record_type: 7 });
     |pages|::check(|sites|::install(
         @mutable buffer.session.host.native_bindings,
+        @mutable buffer.session_buffers.native_site_names,
         @mutable buffer.session.host.roots,
         @mutable buffer.session_buffers.activation,
-        @buffer.companion
+        @buffer.companion,
+        @buffer.session_buffers.published_names.natives
     ));
     |fields|::prepare(@mutable buffer.session.host.roots, @mutable buffer.session_buffers.activation);
 }
@@ -186,7 +188,7 @@ machine selects(
     output.used = 13;
     let result: |deferred|::Selection = |native|::select(
         @buffer.session,
-        @buffer.session_buffers.activation,
+        @buffer.session_buffers,
         index,
         @input.file,
         text,
@@ -237,7 +239,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     |calls|::stage(@mutable fixture, @mutable b.session_buffers.activation, @mutable b.vm);
     |calls|::declaration(@mutable fixture, |places|::INT_WIRE_UNSIGNED);
     |calls|::store(@mutable b.vm, |values|::u64_val(7));
-    |calls|::publish(@mutable b.companion, 5, 1, 0);
+    |calls|::publish(@mutable b.companion, @mutable b.session_buffers.published_names.natives, 5, 1, 0);
     install(b, original, |pages|::span(262, 280), |pages|::span(283, 324), "|linux_x86_64_wait|::LinuxClockWait::poll");
     selects(b, @input, text, 0, "");
     |pages|::check(|sites|::commit(
@@ -252,9 +254,9 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     ) in |sites|::Outcome::Committed);
     |returned|::finish(@mutable b.session.host.roots, @mutable b.session_buffers.activation);
     |pages|::check(|returned|::retain(b, 2, 7));
-    b.companion.native_names.count = 0;
+    |companion_names|::companion_names_clear(@mutable b.session_buffers.published_names.natives);
     selects(b, @input, text, 0, "time/platforms/linux/x86_64/clock_native.omg");
-    |declarations|::verify(@b.session, @b.session_buffers.activation, @input.file, @input.resolved, @input.items[..], @input.members[..]);
+    |declarations|::verify(@b.session, @b.session_buffers, @input.file, @input.resolved, @input.items[..], @input.members[..]);
     selects(b, @input, text, 1, "");
     b.session.native.rows[0].declaration.selecting_machine = other;
     selects(b, @input, text, 0, "");

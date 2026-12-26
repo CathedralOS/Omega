@@ -456,7 +456,16 @@ machine check_formal_verify(
     build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     build.source = |custody|::TextSpan { start: 11, len: 87 };
     mutable query: |queries|::Query;
-    mutable names: |companion_names|::CompanionNames;
+    mutable names: |companion_names|::CompanionNames = match |companion_names|::companion_names_create() {
+        |companion_names|::CompanionNamesOutcome::Ok { names as owned_names } -> move owned_names,
+        |companion_names|::CompanionNamesOutcome::Failed -> {
+            |typing|::typed_syntax_side_table_release(move typed);
+            |machines|::parameter_page_release(move parameters);
+            |machines|::machine_page_release(move page);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
     query.operation = |ops|::BUILD_OP_PARAMETER_DESCRIPTION;
     query.occurrence = 1;
     query.result_type = 77;
@@ -536,9 +545,11 @@ machine check_formal_verify(
                 }
             },
         _ -> {
+            |companion_names|::companion_names_release(move names);
             crash Trap;
         }
     };
+    |companion_names|::companion_names_release(move names);
     check(!|signatures|::prepare(
         @file,
         pool,

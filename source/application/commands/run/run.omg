@@ -1339,11 +1339,21 @@ machine run_build_with_library_bytes(
                         @mutable scratch.bound,
                         @mutable build_buffers
                     );
-                    |project|::release_build_buffers(move build_buffers);
                     transition test_outcome in |project|::TestGroupOutcome::Failed {
-                        true -> |run_policy|::compile_failure_exit_status(true, false),
+                        true -> {
+                            |project|::release_build_buffers(move build_buffers);
+                            |run_policy|::compile_failure_exit_status(true, false)
+                        },
                         false -> {
-                            |project|::report_test_notes(test_outcome, @scratch.execution.runtime.dependencies.groups, target, false, "");
+                            |project|::report_test_notes(
+                                test_outcome,
+                                @scratch.execution.runtime.dependencies.groups,
+                                @build_buffers.root_session.group_names,
+                                target,
+                                false,
+                                ""
+                            );
+                            |project|::release_build_buffers(move build_buffers);
                             blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
                         }
                     }

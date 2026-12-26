@@ -29,6 +29,7 @@ use {pm_bundled_build_store}/member.omg;
 use {build_entry}/activation/returned_product.omg as returned;
 use {build_entry}/activation/receiver_inputs.omg as initial;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -148,6 +149,7 @@ public machine resolve_retained_product(
     build_pool: @[u8],
     build_roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
+    policy_names: @|retained_inputs|::CompanionNames,
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
     additional_bindings: @mutable [|resolver|::ResolvedPage],
@@ -169,7 +171,16 @@ public machine resolve_retained_product(
                 resolved
             );
             let previous: u64 = extras.rows.length;
-            let collected: bool8 = |providers|::collect_missing_root_providers(build, build_pool, build_roots, planning, inputs, @product_pool[..], extras);
+            let collected: bool8 = |providers|::collect_missing_root_providers(
+                build,
+                build_pool,
+                build_roots,
+                planning,
+                policy_names,
+                inputs,
+                @product_pool[..],
+                extras
+            );
             transition prepare_providers(result, previous, collected, retained_children, inputs, @additional_bindings[..], product_pool, resolved, extras) {
                 ProviderStep::Stop { pass } -> pass,
                 ProviderStep::Ready ->
@@ -178,6 +189,7 @@ public machine resolve_retained_product(
                             build_pool,
                             build_roots,
                             planning,
+                            policy_names,
                             inputs,
                             @additional_bindings[..],
                             product_pool,
@@ -917,6 +929,7 @@ machine evaluate_stage(
                                     @product_pool[..],
                                     frontend_workspace,
                                     publication,
+                                    @mutable session_buffers.published_names,
                                     artifact
                                 ) {
                                 BuildCompilation::Refused { reason } -> reason,
@@ -1017,15 +1030,17 @@ machine prepare_selected(
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    companion_names: @mutable |frontend|::CompanionNamePools,
     artifact: @mutable [u8]
 ) -> BuildCompilation
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition entry.status != |execution|::ADMIT_OK {
         true -> BuildCompilation::Refused { reason: BuildInputResult::Selection { entry: entry } },
         false -> {
             transition lower_batch(inputs, additional, additional_bindings, typed_pages, prepared_pages, scratch, product_pool, frontend_workspace) {
-                BatchStep::Ready -> check_selected(host, entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact),
+                BatchStep::Ready -> check_selected(host, entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, companion_names, artifact),
                 BatchStep::Failed { reason } -> BuildCompilation::Refused { reason: reason }
             }
         }
@@ -1184,11 +1199,13 @@ machine check_selected(
     entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    companion_names: @mutable |frontend|::CompanionNamePools,
     artifact: @mutable [u8]
 ) -> BuildCompilation
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, artifact);
+    let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, companion_names, artifact);
     selected_compilation_result(workspace, result)
 }
 
@@ -1653,6 +1670,7 @@ public machine check_snapshot(
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     bound_pool: @[u8],
     plan_buffers: @|planner|::DynamicPlanBuffers,
     checked: @mutable |frontend|::Stage06Workspace
@@ -1677,6 +1695,7 @@ public machine check_snapshot(
         pages,
         children,
         product,
+        policy_names,
         bound_pool,
         checked
     );
@@ -1718,6 +1737,7 @@ machine prepare_snapshot(
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
@@ -1754,6 +1774,7 @@ machine prepare_snapshot(
                                 body,
                                 used,
                                 product,
+                                policy_names,
                                 bound_pool,
                                 checked,
                                 pages,
@@ -1786,6 +1807,7 @@ machine prepare_snapshot(
                                         body,
                                         used,
                                         product,
+                                        policy_names,
                                         bound_pool,
                                         checked
                                     )
@@ -1809,6 +1831,7 @@ machine resolve_snapshot(
     body: |custody|::TextSpan,
     used: u64,
     product: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace,
     pages: @mutable |build_sources|::Workspace,
@@ -1850,6 +1873,7 @@ machine resolve_snapshot(
             inputs_pool,
             roots,
             @product.planning,
+            policy_names,
             pages,
             additional,
             additional_bindings,
@@ -1879,6 +1903,7 @@ machine resolve_snapshot(
                         body,
                         used,
                         product,
+                        policy_names,
                         bound_pool,
                         checked,
                         pages,
@@ -1971,6 +1996,7 @@ machine check_bound_member(
     body: |custody|::TextSpan,
     used: u64,
     product: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation {
@@ -1996,6 +2022,7 @@ machine check_bound_member(
                         additional_bindings,
                         product_pool,
                         @product.planning,
+                        policy_names,
                         checked
                     );
                     bound_member_preparation(check_product_verdict(loaded, source, checked))
@@ -2015,6 +2042,7 @@ public machine bind_bound_member(
     additional_bindings: @[|resolver|::ResolvedPage],
     product_pool: @[u8],
     planning: @|local|::Planning,
+    policy_names: @|retained_inputs|::CompanionNames,
     checked: @mutable |frontend|::Stage06Workspace
 ) {
     match loaded in SourceCheck::Pending && (!|providers|::bind(
@@ -2022,6 +2050,7 @@ public machine bind_bound_member(
             inputs_pool,
             roots,
             planning,
+            policy_names,
             pages,
             additional_bindings,
             product_pool,

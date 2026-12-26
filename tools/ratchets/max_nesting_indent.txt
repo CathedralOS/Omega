@@ -16,10 +16,9 @@
 56 source/application/commands/run/run.omg
 88 source/application/execution/observation_and_cases.omg
 80 source/application/inspection/diagnostics/diagnostic_output.omg
-52 source/application/project_build/entry/host/native/native_frontier.omg
 52 source/application/project_build/entry/host/successor/successor_pages.omg
 52 source/application/project_build/native/native_inputs.omg
-88 source/application/project_build/planning/child_selections.omg
+84 source/application/project_build/planning/child_selections.omg
 56 source/application/project_build/project_build.omg
 56 source/application/project_build/queries/standalone_suppliers.omg
 68 source/foundation/arena/handles/handle_set.omg

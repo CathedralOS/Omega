@@ -1,11 +1,13 @@
 use activation/group_catalog.omg as catalog;
 use activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {compiler_foundation}/test-selection/selection.omg;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
+use {compiler_foundation}/test-selection/selection.omg;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 
 public trait GroupCatalogTests {
     machine run()
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -24,70 +26,93 @@ machine check(
 
 public machine test_selectors_use_requirement_names_and_interleaved_execution_tags()
     satisfies GroupCatalogTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable events: |returned|::Executed;
-    events.count = 3;
-    events.rows[0].request.subject.name = |companion_names|::intern_name(@mutable events.names, "|suite|::Tests::alpha");
-    events.rows[1].request.subject.name = |companion_names|::intern_name(@mutable events.names, "Tests::beta");
-    events.rows[2].request.subject.name = |companion_names|::intern_name(@mutable events.names, "|other|::Tests::gamma");
-    events.rows[2].disabled = true;
-    events.tags.count = 3;
-    events.tags.used = 3;
-    events.tags.bytes[0] = 97;
-    events.tags.bytes[1] = 98;
-    events.tags.bytes[2] = 99;
-    events.tags.rows[0] = |tickets|::GroupTag { registration: 0, start: 0, length: 1 };
-    events.tags.rows[1] = |tickets|::GroupTag { registration: 1, start: 1, length: 1 };
-    events.tags.rows[2] = |tickets|::GroupTag { registration: 0, start: 2, length: 1 };
-    mutable table: |catalog|::Catalog;
-    check(|catalog|::prepare(@events, "Tests::alphacbTests::gamma", @mutable table));
-    check(table.count == 3 && table.tag_count == 3 && table.used <= table.text.length);
-    check(table.groups[0].first_tag == 0 && table.groups[0].tag_end == 2);
-    check(table.groups[1].first_tag == 2 && table.groups[1].tag_end == 3);
-    check(table.groups[2].first_tag == 3 && table.groups[2].tag_end == 3);
-    check(table.tags[0].start < table.tags[1].start && table.tags[1].start > table.tags[2].start);
-    let filters: [|selection|::Selector; 4] = [
-        |selection|::Selector::GroupName { value: |selection|::Text { start: 0, end: 12 } },
-        |selection|::Selector::Tag { value: |selection|::Text { start: 12, end: 13 } },
-        |selection|::Selector::ExcludeTag { value: |selection|::Text { start: 13, end: 14 } },
-        |selection|::Selector::GroupName { value: |selection|::Text { start: 14, end: 26 } }
-    ];
-    let text: @[u8] = @table.text[..table.used];
-    check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[..], 0) in |selection|::Selection::Selected);
-    check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[..], 1) in |selection|::Selection::Skipped);
-    check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[3..], 2) in |selection|::Selection::Selected);
+    transition |companion_names|::companion_names_create() {
+        |companion_names|::CompanionNamesOutcome::Failed -> {
+            crash Trap;
+        },
+        |companion_names|::CompanionNamesOutcome::Ok { names as owned_names } -> {
+            mutable group_names: |companion_names|::CompanionNames = move owned_names;
+            mutable events: |returned|::Executed;
+            events.count = 3;
+            events.rows[0].request.subject.name = |companion_names|::intern_name(@mutable group_names, "|suite|::Tests::alpha");
+            events.rows[1].request.subject.name = |companion_names|::intern_name(@mutable group_names, "Tests::beta");
+            events.rows[2].request.subject.name = |companion_names|::intern_name(@mutable group_names, "|other|::Tests::gamma");
+            events.rows[2].disabled = true;
+            events.tags.count = 3;
+            events.tags.used = 3;
+            events.tags.bytes[0] = 97;
+            events.tags.bytes[1] = 98;
+            events.tags.bytes[2] = 99;
+            events.tags.rows[0] = |tickets|::GroupTag { registration: 0, start: 0, length: 1 };
+            events.tags.rows[1] = |tickets|::GroupTag { registration: 1, start: 1, length: 1 };
+            events.tags.rows[2] = |tickets|::GroupTag { registration: 0, start: 2, length: 1 };
+            mutable table: |catalog|::Catalog;
+            let ok: bool8 = |catalog|::prepare(@events, @group_names, "Tests::alphacbTests::gamma", @mutable table);
+            |companion_names|::companion_names_release(move group_names);
+            check(ok);
+            check(table.count == 3 && table.tag_count == 3 && table.used <= table.text.length);
+            check(table.groups[0].first_tag == 0 && table.groups[0].tag_end == 2);
+            check(table.groups[1].first_tag == 2 && table.groups[1].tag_end == 3);
+            check(table.groups[2].first_tag == 3 && table.groups[2].tag_end == 3);
+            check(table.tags[0].start < table.tags[1].start && table.tags[1].start > table.tags[2].start);
+            let filters: [|selection|::Selector; 4] = [
+                |selection|::Selector::GroupName { value: |selection|::Text { start: 0, end: 12 } },
+                |selection|::Selector::Tag { value: |selection|::Text { start: 12, end: 13 } },
+                |selection|::Selector::ExcludeTag { value: |selection|::Text { start: 13, end: 14 } },
+                |selection|::Selector::GroupName { value: |selection|::Text { start: 14, end: 26 } }
+            ];
+            let text: @[u8] = @table.text[..table.used];
+            check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[..], 0) in |selection|::Selection::Selected);
+            check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[..], 1) in |selection|::Selection::Skipped);
+            check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[3..], 2) in |selection|::Selection::Selected);
+        }
+    }
 }
 
 public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_live_result()
     satisfies GroupCatalogTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable events: |returned|::Executed;
-    mutable table: |catalog|::Catalog;
-    check(|catalog|::prepare(@events, "x", @mutable table));
-    check(table.used == 1 && table.count == 0 && table.tag_count == 0);
-    events.count = 1;
-    check(!|catalog|::prepare(@events, "x", @mutable table));
-    events.rows[0].request.subject.name = |companion_names|::intern_name(@mutable events.names, "Tests::");
-    check(!|catalog|::prepare(@events, "x", @mutable table));
-    events.rows[0].request.subject.name = |companion_names|::intern_name(@mutable events.names, "Tests::alpha");
-    events.tags.count = 1;
-    events.tags.used = 1;
-    events.tags.bytes[0] = 120;
-    events.tags.rows[0] = |tickets|::GroupTag { registration: 0, start: 0, length: 1 };
-    check(|catalog|::prepare(@events, "x", @mutable table));
-    events.tags.rows[0].registration = 1;
-    check(!|catalog|::prepare(@events, "x", @mutable table));
-    check(table.count == 0 && table.tag_count == 0 && table.used == 0);
-    events.tags.rows[0].registration = 0;
-    events.tags.rows[0].start = 1;
-    check(!|catalog|::prepare(@events, "x", @mutable table));
-    events.tags.rows[0].start = 0;
-    events.count = 513;
-    check(!|catalog|::prepare(@events, "x", @mutable table));
+    transition |companion_names|::companion_names_create() {
+        |companion_names|::CompanionNamesOutcome::Failed -> {
+            crash Trap;
+        },
+        |companion_names|::CompanionNamesOutcome::Ok { names as owned_names } -> {
+            mutable group_names: |companion_names|::CompanionNames = move owned_names;
+            mutable events: |returned|::Executed;
+            mutable table: |catalog|::Catalog;
+            let ok0: bool8 = |catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let ok0_vals: bool8 = table.used == 1 && table.count == 0 && table.tag_count == 0;
+            events.count = 1;
+            let ok1: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            events.rows[0].request.subject.name = |companion_names|::intern_name(@mutable group_names, "Tests::");
+            let ok2: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            events.rows[0].request.subject.name = |companion_names|::intern_name(@mutable group_names, "Tests::alpha");
+            events.tags.count = 1;
+            events.tags.used = 1;
+            events.tags.bytes[0] = 120;
+            events.tags.rows[0] = |tickets|::GroupTag { registration: 0, start: 0, length: 1 };
+            let ok3: bool8 = |catalog|::prepare(@events, @group_names, "x", @mutable table);
+            events.tags.rows[0].registration = 1;
+            let ok4: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            let ok4_vals: bool8 = table.count == 0 && table.tag_count == 0 && table.used == 0;
+            events.tags.rows[0].registration = 0;
+            events.tags.rows[0].start = 1;
+            let ok5: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            events.tags.rows[0].start = 0;
+            events.count = 513;
+            let ok6: bool8 = !|catalog|::prepare(@events, @group_names, "x", @mutable table);
+            |companion_names|::companion_names_release(move group_names);
+            check(ok0 && ok0_vals && ok1 && ok2 && ok3 && ok4 && ok4_vals && ok5 && ok6);
+        }
+    }
 }
 
 public machine test_selection_preserves_ordinals_and_validates_before_writing()
     satisfies GroupCatalogTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let text: @[u8] = "A::runB::runfastslowmissing";
     let groups: [|selection|::Group; 2] = [

@@ -299,8 +299,7 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     crashes? Trap {
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     buffers.companion.refused = false;
-    buffers.companion.providers.names.count = 0;
-    buffers.companion.providers.names.byte_len = 0;
+    |roots|::companion_names_clear(@mutable buffers.session_buffers.published_names.providers);
     row.request.source_span.source_id = 9;
     row.request.source_span.span.start = 1;
     row.request.source_span.span.end = 5;
@@ -309,8 +308,8 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     row.request.subject.applied = true;
     row.request.provider.written.start = 23;
     row.request.provider.written.end = 36;
-    row.request.subject.name = |roots|::intern_name(@mutable buffers.companion.providers.names, "|api|::Clock");
-    row.request.provider.name = |roots|::intern_name(@mutable buffers.companion.providers.names, "|os|::Clock");
+    row.request.subject.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|api|::Clock");
+    row.request.provider.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|os|::Clock");
     buffers.companion.providers.rows[0] = row;
     buffers.companion.providers.count = 1;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 8, fingerprint: buffers.companion.fingerprint };
@@ -325,29 +324,93 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, select, |tickets|::Arguments::Target { ticket: 0, code: 4 }) in |tickets|::Result::Unit);
     check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, prepare, args) in |tickets|::Result::Ticket);
     check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, select, |tickets|::Arguments::Target { ticket: 1, code: 1 }) in |tickets|::Result::Unit);
-    check(!|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
+    check(!|returned|::retain(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
+        @host,
+        8,
+        2,
+        7,
+        @mutable buffers.session.providers,
+        @mutable buffers.session_buffers.provider_names
+    ));
     check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
-    check(!|returned|::retain(@buffers.companion, @host, 8, 3, 7, @mutable buffers.session.providers));
-    check(!|returned|::retain(@buffers.companion, @host, 9, 2, 7, @mutable buffers.session.providers));
-    check(|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
+    check(!|returned|::retain(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
+        @host,
+        8,
+        3,
+        7,
+        @mutable buffers.session.providers,
+        @mutable buffers.session_buffers.provider_names
+    ));
+    check(!|returned|::retain(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
+        @host,
+        9,
+        2,
+        7,
+        @mutable buffers.session.providers,
+        @mutable buffers.session_buffers.provider_names
+    ));
+    check(|returned|::retain(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
+        @host,
+        8,
+        2,
+        7,
+        @mutable buffers.session.providers,
+        @mutable buffers.session_buffers.provider_names
+    ));
     check(buffers.session.providers.count == 2 && buffers.session.providers.owner.invocation == 8);
     let first: |returned|::Selection = buffers.session.providers.rows[0];
     let second: |returned|::Selection = buffers.session.providers.rows[1];
     check(first.target == 4 && second.target == 1 && second.mode == 0);
     check(first.request.source_span.source_id == 9 && first.request.subject.applied && second.request.provider.written.start == 23);
-    buffers.companion.providers.names.bytes[0] = 0;
-    check(|roots|::matches_text(@buffers.session.providers.names, first.request.subject.name, "|api|::Clock") == true);
-    check(|roots|::matches_text(@buffers.session.providers.names, second.request.provider.name, "|os|::Clock") == true);
-    buffers.companion.providers.names.bytes[0] = 124;
+    |roots|::companion_names_clear(@mutable buffers.session_buffers.published_names.providers);
+    check(|roots|::matches_text(@buffers.session_buffers.provider_names, first.request.subject.name, "|api|::Clock"));
+    check(|roots|::matches_text(@buffers.session_buffers.provider_names, second.request.provider.name, "|os|::Clock"));
+    _ = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|api|::Clock");
+    _ = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|os|::Clock");
     host.providers[1].index = 1;
-    check(!|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
-    check(buffers.session.providers.count == 0 && buffers.session.providers.names.count == 0);
+    check(!|returned|::retain(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
+        @host,
+        8,
+        2,
+        7,
+        @mutable buffers.session.providers,
+        @mutable buffers.session_buffers.provider_names
+    ));
+    check(buffers.session.providers.count == 0 && buffers.session_buffers.provider_names.count == 0);
     host.providers[1].index = 0;
     buffers.companion.providers.rows[0].request.provider.name = 3;
-    check(!|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
-    check(buffers.session.providers.count == 0 && buffers.session.providers.names.byte_len == 0);
+    check(!|returned|::retain(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
+        @host,
+        8,
+        2,
+        7,
+        @mutable buffers.session.providers,
+        @mutable buffers.session_buffers.provider_names
+    ));
+    check(buffers.session.providers.count == 0 && buffers.session_buffers.provider_names.byte_len == 0);
     buffers.companion.providers.rows[0] = row;
-    check(|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
+    check(|returned|::retain(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
+        @host,
+        8,
+        2,
+        7,
+        @mutable buffers.session.providers,
+        @mutable buffers.session_buffers.provider_names
+    ));
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     check(buffers.session.providers.count == 0 && buffers.session.providers.owner.invocation == 0);
 }
@@ -369,18 +432,22 @@ machine choose(
 }
 
 machine linux(
-    buffers: @|fixtures|::Buffers,
+    buffers: @mutable |fixtures|::Buffers,
     original: |tickets|::Receiver,
     output: @mutable |returned|::Targeted
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     |returned|::for_target(
         @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
         @buffers.session.host,
         buffers.session.last_activation,
         original,
         @buffers.session.providers,
+        @buffers.session_buffers.provider_names,
         |catalog|::TARGET_LINUX_X86_64,
-        output
+        output,
+        @mutable buffers.session_buffers.targeted_provider_names
     )
 }
 
@@ -396,8 +463,7 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     buffers.companion.refused = false;
     buffers.companion.fingerprint[0] = 17;
-    buffers.companion.providers.names.count = 0;
-    buffers.companion.providers.names.byte_len = 0;
+    |roots|::companion_names_clear(@mutable buffers.session_buffers.published_names.providers);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, fingerprint: buffers.companion.fingerprint };
     let original: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 7 };
     buffers.session.last_activation = owner.invocation;
@@ -412,8 +478,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     row.request.subject.written.end = 46;
     row.request.provider.written.start = 48;
     row.request.provider.written.end = 92;
-    row.request.subject.name = |roots|::intern_name(@mutable buffers.companion.providers.names, "|time_host|::TimeHost");
-    row.request.provider.name = |roots|::intern_name(@mutable buffers.companion.providers.names, "|linux_x86_64_time_host|::LinuxX8664TimeHost");
+    row.request.subject.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|time_host|::TimeHost");
+    row.request.provider.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|linux_x86_64_time_host|::LinuxX8664TimeHost");
     buffers.companion.providers.rows[0] = row;
     check(|adapter|::install(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, 0, @row));
     row.prepare.operation_id = 10;
@@ -425,7 +491,7 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     row.request.subject.written.end = 166;
     row.request.provider.written.start = 168;
     row.request.provider.written.end = 211;
-    row.request.provider.name = |roots|::intern_name(@mutable buffers.companion.providers.names, "|windows_x86_64_time_host|::WindowsTimeHost");
+    row.request.provider.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|windows_x86_64_time_host|::WindowsTimeHost");
     buffers.companion.providers.rows[1] = row;
     check(|adapter|::install(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, 1, @row));
     row.prepare.operation_id = 12;
@@ -437,8 +503,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     row.request.provider.written.start = 280;
     row.request.provider.written.end = 297;
     row.option.target = false;
-    row.request.subject.name = |roots|::intern_name(@mutable buffers.companion.providers.names, "|io|::Console");
-    row.request.provider.name = |roots|::intern_name(@mutable buffers.companion.providers.names, "|common|::Console");
+    row.request.subject.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|io|::Console");
+    row.request.provider.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|common|::Console");
     buffers.companion.providers.rows[2] = row;
     buffers.companion.providers.count = 4;
     check(|adapter|::install(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, 2, @row));
@@ -492,7 +558,16 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         |tickets|::Arguments::TargetedGroup { ticket: 4, code: 1, settings_root: 5 }
     );
     check(|tickets|::finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(@buffers.companion, @buffers.session.host.roots, 9, 2, 7, @mutable buffers.session.providers));
+    check(|returned|::retain(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.providers,
+        @buffers.session.host.roots,
+        9,
+        2,
+        7,
+        @mutable buffers.session.providers,
+        @mutable buffers.session_buffers.provider_names
+    ));
     check(buffers.session.providers.count == 4);
     match buffers.session.providers.rows[3].scope {
         |tickets|::ProviderScope::Group { registration } -> check(registration == 0),
@@ -509,8 +584,12 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     check(common.site == 2 && common.execution == 0 && common.target == |catalog|::TARGET_NONE && common.mode == |catalog|::COMP_MODE_INDEPENDENT);
     check(selected.site == 0 && selected.execution == 2 && selected.target == |catalog|::TARGET_LINUX_X86_64 && selected.mode == |catalog|::COMP_MODE_FUSED);
     check(selected.request.source_span.source_id == 3 && selected.request.provider.written.start == 48);
-    check(|roots|::matches_text(@output.requests.names, selected.request.subject.name, "|time_host|::TimeHost") == true);
-    check(|roots|::matches_text(@output.requests.names, selected.request.provider.name, "|linux_x86_64_time_host|::LinuxX8664TimeHost") == true);
+    check(|roots|::matches_text(@buffers.session_buffers.targeted_provider_names, selected.request.subject.name, "|time_host|::TimeHost"));
+    check(|roots|::matches_text(
+        @buffers.session_buffers.targeted_provider_names,
+        selected.request.provider.name,
+        "|linux_x86_64_time_host|::LinuxX8664TimeHost"
+    ));
 
     buffers.session.providers.rows[3].scope = |tickets|::ProviderScope::Product;
     check(!linux(buffers, original, @mutable output));
@@ -520,7 +599,7 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     let skipped: |returned|::Selection = buffers.session.providers.rows[1];
     buffers.session.providers.rows[1].request.provider.written.end = 1;
     check(!linux(buffers, original, @mutable output));
-    check(output.requests.count == 0 && output.requests.names.byte_len == 0 && output.target == |catalog|::TARGET_NONE);
+    check(output.requests.count == 0 && buffers.session_buffers.targeted_provider_names.byte_len == 0 && output.target == |catalog|::TARGET_NONE);
     buffers.session.providers.rows[1] = skipped;
     buffers.session.providers.rows[1].site = 0;
     check(!linux(buffers, original, @mutable output));
@@ -535,9 +614,10 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     check(!linux(buffers, original, @mutable output));
     buffers.session.providers.rows[1] = skipped;
     buffers.session.host.roots.providers[1].target = skipped.target;
-    buffers.session.providers.names.bytes[0] = 0;
+    let saved_count: u32 = buffers.session_buffers.provider_names.count;
+    buffers.session_buffers.provider_names.count = 0;
     check(!linux(buffers, original, @mutable output));
-    buffers.session.providers.names.bytes[0] = 124;
+    buffers.session_buffers.provider_names.count = saved_count;
     buffers.session.last_activation = 10;
     check(!linux(buffers, original, @mutable output));
     buffers.session.last_activation = 9;
@@ -546,9 +626,9 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     buffers.companion.fingerprint[0] = 17;
     check(!linux(buffers, |tickets|::Receiver { root: 3, record_type: 7 }, @mutable output));
     check(linux(buffers, original, @mutable output));
+    |roots|::companion_names_clear(@mutable buffers.session_buffers.published_names.providers);
+    check(|roots|::matches_text(@buffers.session_buffers.targeted_provider_names, selected.request.subject.name, "|time_host|::TimeHost"));
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
-    buffers.companion.providers.names.bytes[0] = 0;
-    check(|roots|::matches_text(@output.requests.names, selected.request.subject.name, "|time_host|::TimeHost") == true);
     check(!linux(buffers, original, @mutable output));
     check(output.requests.owner.invocation == 0 && output.requests.count == 0);
 }

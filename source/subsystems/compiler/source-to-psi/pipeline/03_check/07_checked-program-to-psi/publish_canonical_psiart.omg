@@ -14,6 +14,7 @@ use production/publication/translation_arenas.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use production/machines/machine_order.omg;
 use production/boundary_calls.omg;
+use production/build_requests.omg;
 use production/providers/provider_candidates.omg;
 use production/providers/selected_providers.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -739,17 +740,19 @@ public machine publish_build_entry(
     machine_symbol: u32,
     build_plan_symbol: u32,
     workspace: @mutable CanonicalPsiPublishWorkspace,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
     let resolved: @|resolved_table|::Publication = @program.types.publication;
     let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
+    |build_requests|::companion_name_pools_clear(companion_names);
     let record: u32 = |build_entry|::receiver_type(resolved, typed, program, machine_id, machine_symbol, build_plan_symbol);
     transition record == |typed_table|::TYPE_NONE {
         true -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         false -> {
-            let published: CanonicalPsiCustodyPublishResult = publish_selected(
+            let published: CanonicalPsiCustodyPublishResult = publish_selected_with_names(
                 resolved,
                 typed,
                 program,
@@ -759,6 +762,7 @@ public machine publish_build_entry(
                 record,
                 CallablePurpose::Application,
                 workspace,
+                companion_names,
                 output
             );
             match published.result.ok {
@@ -859,29 +863,44 @@ public machine append_checked_callable(
                     RetainedCallable::Refused { status: CANONICAL_PUB_CAPACITY }
                 },
                 |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } -> {
-                    mutable active_arenas: |translation_arenas|::Stage07TranslationArenas = move arenas;
-                    let translated: u8 = |machines|::translate_program(
-                        resolved,
-                        typed,
-                        verdict,
-                        program,
-                        custody,
-                        machine_id as u64,
-                        |machine_order|::Numbering { base: base, .. },
-                        workspace,
-                        @mutable active_arenas
-                    );
-                    |translation_arenas|::release(move active_arenas);
-                    transition translated == CANONICAL_PUB_OK {
-                        true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
-                        false -> {
-                            // The caller still owns the original sealed bytes. Never
-                            // expose a partially translated program for publication.
+                    match |build_requests|::companion_name_pools_create() {
+                        |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+                            |translation_arenas|::release(move arenas);
                             workspace.diagnostic_step = 14u8;
-                            workspace.diagnostic_code = refusal_status(translated, workspace.input.exhausted);
+                            workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                             workspace.application_target = 0;
-                            RetainedCallable::Refused { status: translated }
+                            RetainedCallable::Refused { status: CANONICAL_PUB_CAPACITY }
+                        },
+                        |build_requests|::CompanionNamePoolsOutcome::Ok { pools as scratch_names } -> {
+                            mutable active_arenas: |translation_arenas|::Stage07TranslationArenas = move arenas;
+                            mutable active_names: |build_requests|::CompanionNamePools = move scratch_names;
+                            let translated: u8 = |machines|::translate_program(
+                                resolved,
+                                typed,
+                                verdict,
+                                program,
+                                custody,
+                                machine_id as u64,
+                                |machine_order|::Numbering { base: base, .. },
+                                workspace,
+                                @mutable active_arenas,
+                                @mutable active_names
+                            );
+                            |build_requests|::companion_name_pools_release(move active_names);
+                            |translation_arenas|::release(move active_arenas);
+                            transition translated == CANONICAL_PUB_OK {
+                                true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
+                                false -> {
+                                    // The caller still owns the original sealed bytes. Never
+                                    // expose a partially translated program for publication.
+                                    workspace.diagnostic_step = 14u8;
+                                    workspace.diagnostic_code = refusal_status(translated, workspace.input.exhausted);
+                                    |canonical_publish|::reset_publish_input(@mutable workspace.input);
+                                    workspace.application_target = 0;
+                                    RetainedCallable::Refused { status: translated }
+                                }
+                            }
                         }
                     }
                 }
@@ -915,7 +934,8 @@ machine translate_with_arenas(
     receiver_type: u32,
     numbering: |machine_order|::Numbering,
     workspace: @mutable CanonicalPsiPublishWorkspace,
-    arenas: |translation_arenas|::Stage07TranslationArenas
+    arenas: |translation_arenas|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> StageTranslationOutcome {
     mutable active_arenas: |translation_arenas|::Stage07TranslationArenas = move arenas;
     let translate_error: u8 = |machines|::translate_program(
@@ -927,7 +947,8 @@ machine translate_with_arenas(
         checked_entry,
         numbering,
         workspace,
-        @mutable active_arenas
+        @mutable active_arenas,
+        companion_names
     );
     let receiver_matches: bool8 = match receiver_type != |typed_table|::TYPE_NONE && translate_error == CANONICAL_PUB_OK {
         true -> |build_entry|::matches_parameter(@workspace.input, @active_arenas.storage_types, entry_id, receiver_type),
@@ -950,6 +971,44 @@ machine stage_selected(
     receiver_type: u32,
     purpose: CallablePurpose,
     workspace: @mutable CanonicalPsiPublishWorkspace
+) -> CanonicalPsiPublishResult {
+    match |build_requests|::companion_name_pools_create() {
+        |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+            workspace.diagnostic_step = 1u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
+            failed_publish_result(CANONICAL_PUB_CAPACITY, 0u64, 0u64)
+        },
+        |build_requests|::CompanionNamePoolsOutcome::Ok { pools as scratch_names } -> {
+            mutable active_names: |build_requests|::CompanionNamePools = move scratch_names;
+            let result: CanonicalPsiPublishResult = stage_selected_with_names(
+                resolved,
+                typed,
+                program,
+                verdict,
+                custody,
+                checked_entry,
+                receiver_type,
+                purpose,
+                workspace,
+                @mutable active_names
+            );
+            |build_requests|::companion_name_pools_release(move active_names);
+            result
+        }
+    }
+}
+
+machine stage_selected_with_names(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64,
+    receiver_type: u32,
+    purpose: CallablePurpose,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> CanonicalPsiPublishResult {
     let first: u64 = match purpose {
         CallablePurpose::Inspection -> checked_entry,
@@ -1013,7 +1072,20 @@ machine stage_selected(
                 |translation_arenas|::TranslationArenasCreateOutcome::Failed ->
                     StageTranslationOutcome { error_code: CANONICAL_PUB_CAPACITY, receiver_matches: false },
                 |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } ->
-                    translate_with_arenas(resolved, typed, verdict, program, custody, checked_entry, entry_id, receiver_type, numbering, workspace, move arenas)
+                    translate_with_arenas(
+                        resolved,
+                        typed,
+                        verdict,
+                        program,
+                        custody,
+                        checked_entry,
+                        entry_id,
+                        receiver_type,
+                        numbering,
+                        workspace,
+                        move arenas,
+                        companion_names
+                    )
             };
             let translate_error: u8 = outcome.error_code;
             let receiver_matches: bool8 = outcome.receiver_matches;
@@ -1092,6 +1164,46 @@ machine publish_selected(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    match |build_requests|::companion_name_pools_create() {
+        |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+            workspace.diagnostic_step = 1u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
+            failed_custody_result(CANONICAL_PUB_CAPACITY, 0u64, 0u64)
+        },
+        |build_requests|::CompanionNamePoolsOutcome::Ok { pools as scratch_names } -> {
+            mutable active_names: |build_requests|::CompanionNamePools = move scratch_names;
+            let result: CanonicalPsiCustodyPublishResult = publish_selected_with_names(
+                resolved,
+                typed,
+                program,
+                verdict,
+                custody,
+                checked_entry,
+                receiver_type,
+                purpose,
+                workspace,
+                @mutable active_names,
+                output
+            );
+            |build_requests|::companion_name_pools_release(move active_names);
+            result
+        }
+    }
+}
+
+machine publish_selected_with_names(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64,
+    receiver_type: u32,
+    purpose: CallablePurpose,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
     let machine_count: u64 = program.machine_count as u64;
     transition {
         !|checked_verdict|::is_admitted(verdict) -> {
@@ -1121,7 +1233,18 @@ machine publish_selected(
             failed_custody_result(CANONICAL_PUB_BUFFER_TOO_SMALL, 0u64, machine_count)
         },
         _ -> {
-            let staged: CanonicalPsiPublishResult = stage_selected(resolved, typed, program, verdict, custody, checked_entry, receiver_type, purpose, workspace);
+            let staged: CanonicalPsiPublishResult = stage_selected_with_names(
+                resolved,
+                typed,
+                program,
+                verdict,
+                custody,
+                checked_entry,
+                receiver_type,
+                purpose,
+                workspace,
+                companion_names
+            );
             transition staged.ok {
                 false -> failed_custody_result(staged.error_code, staged.entry_machine_id, staged.machine_count),
                 true -> {

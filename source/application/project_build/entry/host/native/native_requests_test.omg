@@ -285,10 +285,12 @@ public machine test_native_syscall_requires_the_original_suspension_and_owned_lo
 
 machine publish(
     companion: @mutable |source|::Companions,
+    native_names: @mutable |companion_names|::CompanionNames,
     occurrence: u32,
     preparation: u64,
     width: u64
-) {
+)
+    reaches |os_vm|::OsPageMemory {
     mutable author: |published|::Origin;
     author.source_id = 2;
     author.span.start = 4;
@@ -299,7 +301,7 @@ machine publish(
     operand.source_span.span.end = 29;
     operand.subject.written.start = 32;
     operand.subject.written.end = 42;
-    operand.subject.name = |companion_names|::intern_name(@mutable companion.native_names, "|io|::Read");
+    operand.subject.name = |companion_names|::intern_name(native_names, "|io|::Read");
     companion.count = 3;
     companion.calls[0] = |source|::Call {
         machine_id: 1,
@@ -361,38 +363,90 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
     let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
     |tickets|::begin(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, original);
-    publish(@mutable buffers.companion, 6, 1, 0);
-    check(!|sites|::install(@mutable bindings, @mutable field_value.host, @mutable buffers.session_buffers.activation, @buffers.companion));
-    publish(@mutable buffers.companion, 5, 2, 0);
-    check(!|sites|::install(@mutable bindings, @mutable field_value.host, @mutable buffers.session_buffers.activation, @buffers.companion));
-    publish(@mutable buffers.companion, 5, 1, 0);
+    publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 6, 1, 0);
+    check(!|sites|::install(
+        @mutable bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable field_value.host,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
+    ));
+    publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 2, 0);
+    check(!|sites|::install(
+        @mutable bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable field_value.host,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
+    ));
+    publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 1, 0);
     buffers.companion.count = 2;
-    check(!|sites|::install(@mutable bindings, @mutable field_value.host, @mutable buffers.session_buffers.activation, @buffers.companion));
+    check(!|sites|::install(
+        @mutable bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable field_value.host,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
+    ));
     buffers.companion.count = 3;
     buffers.companion.fingerprint[0] = 1;
-    check(!|sites|::install(@mutable bindings, @mutable field_value.host, @mutable buffers.session_buffers.activation, @buffers.companion));
+    check(!|sites|::install(
+        @mutable bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable field_value.host,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
+    ));
     buffers.companion.fingerprint[0] = 0;
     buffers.companion.refused = true;
-    check(!|sites|::install(@mutable bindings, @mutable field_value.host, @mutable buffers.session_buffers.activation, @buffers.companion));
+    check(!|sites|::install(
+        @mutable bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable field_value.host,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
+    ));
     buffers.companion.refused = false;
     buffers.companion.calls[3] = buffers.companion.calls[0];
     buffers.companion.count = 4;
-    check(!|sites|::install(@mutable bindings, @mutable field_value.host, @mutable buffers.session_buffers.activation, @buffers.companion));
+    check(!|sites|::install(
+        @mutable bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable field_value.host,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
+    ));
     check(field_value.host.count == 0 && field_value.host.native_sites == 0 && bindings.count == 0);
-    check(bindings.names.count == 0 && bindings.names.byte_len == 0);
+    check(buffers.session_buffers.native_site_names.count == 0 && buffers.session_buffers.native_site_names.byte_len == 0);
     buffers.companion.count = 3;
-    check(|sites|::install(@mutable bindings, @mutable field_value.host, @mutable buffers.session_buffers.activation, @buffers.companion));
+    check(|sites|::install(
+        @mutable bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable field_value.host,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
+    ));
     check(bindings.count == 1 && bindings.selections[0].preparation == 1);
     // Reusing the compiler scratch space cannot redirect an installed call.
-    buffers.companion.native_names.count = 0;
-    buffers.companion.native_names.byte_len = 0;
-    _ = |companion_names|::intern_name(@mutable buffers.companion.native_names, "|io|::Send");
+    |companion_names|::companion_names_clear(@mutable buffers.session_buffers.published_names.natives);
+    _ = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.natives, "|io|::Send");
     buffers.companion.calls[0] = buffers.companion.calls[1];
     let saved: |sites|::Declaration = bindings.selections[0].declaration;
     check(saved.occurrence == 5 && saved.selecting_machine.source_id == 2 && saved.selecting_machine.span.start == 4);
     check(saved.operand.source_span.span.start == 18 && saved.operand.subject.written.start == 32);
-    check(saved.operand.subject.name != 0 && |companion_names|::lookup_name_id(@bindings.names, "|io|::Read") == saved.operand.subject.name);
-    check(|companion_names|::lookup_name_id(@bindings.names, "|io|::Send") == 0);
+    check(saved.operand.subject.name != 0 && |companion_names|::matches_text(
+        @buffers.session_buffers.native_site_names,
+        saved.operand.subject.name,
+        "|io|::Read"
+    ));
+    check(!|companion_names|::matches_text(@buffers.session_buffers.native_site_names, saved.operand.subject.name, "|io|::Send"));
     check(|tickets|::dispatch(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, prepare, args) in |tickets|::Result::Ticket);
     buffers.vm.waiting.call.site.operation_id = 8;
     check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @buffers.vm) in |sites|::Outcome::Other);
@@ -416,8 +470,15 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     // The checked widths belong to this publication, even when a previous
     // activation used the same home and operation with a valid locator.
     |tickets|::begin(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, original);
-    publish(@mutable buffers.companion, 5, 1, 8);
-    check(|sites|::install(@mutable bindings, @mutable field_value.host, @mutable buffers.session_buffers.activation, @buffers.companion));
+    publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 1, 8);
+    check(|sites|::install(
+        @mutable bindings,
+        @mutable buffers.session_buffers.native_site_names,
+        @mutable field_value.host,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
+    ));
     check(|tickets|::dispatch(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, prepare, args) in |tickets|::Result::Ticket);
     check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @buffers.vm) in |sites|::Outcome::Refused);
     check(field_value.host.native_count == 0);
@@ -436,7 +497,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     store(@mutable buffers.vm, |values|::u64_val(257));
     let locator: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
     let pending: |requests|::Pending = buffers.vm.waiting.call;
-    publish(@mutable buffers.companion, 5, 1, 0);
+    publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 1, 0);
     buffers.companion.entry_id = 1;
     buffers.companion.fingerprint[7] = 27;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
@@ -475,7 +536,9 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
     check(|selected|::start(
         @buffers.companion,
+        @buffers.session_buffers.published_names,
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session_buffers.activation,
         first,
         @buffers.vm.waiting.summary,
@@ -511,12 +574,12 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     check(imported(buffers.session.host.native_bindings.locators[0]).syscall_number == 257);
     let declaration: |sites|::Declaration = buffers.session.host.native_bindings.selections[0].declaration;
     check(declaration.occurrence == 5 && declaration.selecting_machine.source_id == 2);
-    check(|companion_names|::lookup_name_id(@buffers.session.host.native_bindings.names, "|io|::Read") == declaration.operand.subject.name);
+    check(|companion_names|::matches_text(@buffers.session_buffers.native_site_names, declaration.operand.subject.name, "|io|::Read"));
     check(buffers.session.host.registrations.count == 0);
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     check(buffers.session.host.native_bindings.count == 0 && buffers.session.host.roots.native_count == 0);
-    check(buffers.session.host.native_bindings.names.count == 0 && buffers.session.host.native_bindings.owner.invocation == 0);
-    check(buffers.session.host.native_bindings.names.byte_len == 0 && buffers.session.host.native_bindings.pool.used == 0);
+    check(buffers.session_buffers.native_site_names.count == 0 && buffers.session.host.native_bindings.owner.invocation == 0);
+    check(buffers.session_buffers.native_site_names.byte_len == 0 && buffers.session.host.native_bindings.pool.used == 0);
 
     machine answer(
         buffers: @mutable |fixtures|::Buffers,

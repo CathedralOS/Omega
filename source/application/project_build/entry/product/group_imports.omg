@@ -2,6 +2,7 @@
 // deferred local import for one role at a time, before Product admission.
 use activation/returned_groups.omg as returned;
 use host/bindings/installed_requests.omg as installed;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use product/product_imports.omg as deferred;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -60,6 +61,7 @@ machine current(
 
 public machine select(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     index: u64,
     role: Role,
     file: @|custody|::SourceFile,
@@ -72,7 +74,7 @@ public machine select(
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {
     |authored|::reset(output);
-    transition append(session, index, role, file, pool, resolved, scope, generation, items, members, output) {
+    transition append(session, group_names, index, role, file, pool, resolved, scope, generation, items, members, output) {
         true -> |deferred|::Selection::Local { ordinal: output.edges[0].ordinal },
         false -> {
             |authored|::reset(output);
@@ -85,6 +87,7 @@ public machine select(
 // A bad registration invalidates the entire selection before any reads.
 public machine select_requirements(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     file: @|custody|::SourceFile,
     pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -95,7 +98,7 @@ public machine select_requirements(
     output: @mutable |authored|::EntryImports
 ) -> bool8 {
     |authored|::reset(output);
-    transition session.groups.count > 0 && collect(session, file, pool, resolved, scope, generation, items, members, output, 0) {
+    transition session.groups.count > 0 && collect(session, group_names, file, pool, resolved, scope, generation, items, members, output, 0) {
         true -> true,
         false -> {
             |authored|::reset(output);
@@ -106,6 +109,7 @@ public machine select_requirements(
 
 machine collect(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     file: @|custody|::SourceFile,
     pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -120,13 +124,14 @@ machine collect(
     terminates by session.groups.count - index {
     transition {
         index == session.groups.count -> true,
-        !append(session, index, Role::Requirement, file, pool, resolved, scope, generation, items, members, output) -> false,
-        _ -> collect(session, file, pool, resolved, scope, generation, items, members, output, index + 1)
+        !append(session, group_names, index, Role::Requirement, file, pool, resolved, scope, generation, items, members, output) -> false,
+        _ -> collect(session, group_names, file, pool, resolved, scope, generation, items, members, output, index + 1)
     }
 }
 
 machine append(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     index: u64,
     role: Role,
     file: @|custody|::SourceFile,
@@ -152,8 +157,8 @@ machine append(
             let call: |syntax|::SyntaxSourceSpan = row.request.source_span;
             let subject: |types|::ProductOperand = row.request.subject;
             let fixture: |types|::ProductOperand = row.request.provider;
-            let requirement: @[u8] = |deferred|::text(source, |deferred|::spelling(source, subject, @session.groups.names));
-            let adapter: @[u8] = |deferred|::text(source, |deferred|::spelling(source, fixture, @session.groups.names));
+            let requirement: @[u8] = |deferred|::text(source, |deferred|::spelling(source, subject, group_names));
+            let adapter: @[u8] = |deferred|::text(source, |deferred|::spelling(source, fixture, group_names));
             transition {
                 file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start -> false,
                 !|deferred|::owns_call(resolved, scope, source, author) || call.span.start >= call.span.end || call.span.end >= subject.written.start -> false,

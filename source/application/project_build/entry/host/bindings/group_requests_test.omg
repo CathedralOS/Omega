@@ -314,12 +314,13 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             b.companion.fingerprint = published.fingerprint;
             b.companion.groups.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
             b.companion.groups.rows[0].registration = |roots|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
-            b.companion.groups.rows[0].request.subject.name = |roots|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+            b.companion.groups.rows[0].request.subject.name = |roots|::intern_name(@mutable b.session_buffers.published_names.groups, "|suite|::Tests::run");
             b.companion.groups.count = 1;
             check(!|adapter|::install(
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -331,6 +332,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -345,6 +347,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -359,6 +362,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -374,6 +378,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -386,6 +391,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -398,6 +404,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -412,6 +419,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -425,6 +433,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -437,17 +446,19 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
                 |storage|::catalog_structural_types_prefix(@b.session_buffers.catalog_bufs, 5),
                 declared
             ));
-            b.companion.groups.rows[1].request.provider.name = |roots|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
+            b.companion.groups.rows[1].request.provider.name = |roots|::intern_name(@mutable b.session_buffers.published_names.groups, "|suite|::setup");
             check(|adapter|::install(
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -476,6 +487,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 @mutable host,
                 @mutable b.session_buffers.activation,
                 @b.companion,
+                b.session_buffers.published_names.groups.count,
                 @summary,
                 semantic,
                 names,
@@ -628,12 +640,14 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(|tickets|::finish(@mutable host, @mutable b.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
             check(|returned|::retain(
                 @b.companion,
+                @b.session_buffers.published_names.groups,
                 @host,
                 @b.session_buffers.activation.streams,
                 owner.invocation,
                 41,
                 2,
                 @mutable b.session.groups,
+                @mutable b.session_buffers.group_names,
                 @mutable b.session_buffers.groups_streams
             ));
             check(b.session.groups.count == 1 && b.session.groups.rows[0].request.provider.name == 0);
@@ -649,27 +663,31 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(!|streams|::matches(@b.session_buffers.groups_streams, 0, |streams|::STDERR, @binary[..]));
             check(!|returned|::retain(
                 @b.companion,
+                @b.session_buffers.published_names.groups,
                 @host,
                 @b.session_buffers.activation.streams,
                 10,
                 41,
                 2,
                 @mutable b.session.groups,
+                @mutable b.session_buffers.group_names,
                 @mutable b.session_buffers.groups_streams
             ));
-            check(b.session.groups.count == 0 && b.session.groups.names.count == 0 && b.session.groups.tags.count == 0);
+            check(b.session.groups.count == 0 && b.session_buffers.group_names.count == 0 && b.session.groups.tags.count == 0);
             host.groups[0].index = 2;
             check(!|returned|::retain(
                 @b.companion,
+                @b.session_buffers.published_names.groups,
                 @host,
                 @b.session_buffers.activation.streams,
                 owner.invocation,
                 41,
                 2,
                 @mutable b.session.groups,
+                @mutable b.session_buffers.group_names,
                 @mutable b.session_buffers.groups_streams
             ));
-            check(b.session.groups.count == 0 && b.session.groups.names.count == 0);
+            check(b.session.groups.count == 0 && b.session_buffers.group_names.count == 0);
         },
         _ -> {
             crash Trap;
@@ -1130,7 +1148,7 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_registration(b);
     b.companion.groups.count = 1;
-    b.companion.groups.rows[0].request.subject.name = |roots|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+    b.companion.groups.rows[0].request.subject.name = |roots|::intern_name(@mutable b.session_buffers.published_names.groups, "|suite|::Tests::run");
     b.companion.groups.rows[0].selecting_machine.source_id = 1;
     b.companion.groups.rows[0].selecting_machine.span.start = 8;
     b.companion.groups.rows[0].selecting_machine.span.end = 13;
@@ -1140,7 +1158,7 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     b.companion.groups.rows[0].request.subject.applied = true;
     b.companion.groups.rows[0].request.subject.written.start = 32;
     b.companion.groups.rows[0].request.subject.written.end = 56;
-    b.companion.groups.rows[0].request.provider.name = |roots|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
+    b.companion.groups.rows[0].request.provider.name = |roots|::intern_name(@mutable b.session_buffers.published_names.groups, "|suite|::setup");
     b.companion.groups.rows[0].request.provider.written.start = 58;
     b.companion.groups.rows[0].request.provider.written.end = 72;
     b.companion.groups.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
@@ -1159,23 +1177,22 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     // Reuse the publication for another name. The returned requirement
     // still owns its fixture and the applied source range.
     b.companion.groups.rows[0].selecting_machine.source_id = 2;
-    b.companion.groups.names.count = 0;
-    b.companion.groups.names.byte_len = 0;
-    b.companion.groups.rows[0].request.subject.name = |roots|::intern_name(@mutable b.companion.groups.names, "|other|::Tests::run");
-    b.companion.groups.rows[0].request.provider.name = |roots|::intern_name(@mutable b.companion.groups.names, "|other|::setup");
+    |roots|::companion_names_clear(@mutable b.session_buffers.published_names.groups);
+    b.companion.groups.rows[0].request.subject.name = |roots|::intern_name(@mutable b.session_buffers.published_names.groups, "|other|::Tests::run");
+    b.companion.groups.rows[0].request.provider.name = |roots|::intern_name(@mutable b.session_buffers.published_names.groups, "|other|::setup");
     check(b.session.groups.count == 1 && b.session.groups.owner.invocation == b.session.last_activation);
     let row: |returned|::Registration = b.session.groups.rows[0];
     check(row.selecting_machine.source_id == 1 && row.selecting_machine.span.start == 8 && row.selecting_machine.span.end == 13);
     check(!row.disabled && !row.private_filesystem && row.request.source_span.source_id == 1);
     check(row.request.subject.applied && row.request.subject.written.start == 32 && row.request.subject.written.end == 56);
     check(row.request.provider.written.start == 58 && row.request.provider.written.end == 72);
-    check(|roots|::matches_text(@b.session.groups.names, row.request.subject.name, "|suite|::Tests::run") == true);
-    check(|roots|::matches_text(@b.session.groups.names, row.request.provider.name, "|suite|::setup") == true);
+    check(|roots|::matches_text(@b.session_buffers.group_names, row.request.subject.name, "|suite|::Tests::run"));
+    check(|roots|::matches_text(@b.session_buffers.group_names, row.request.provider.name, "|suite|::setup"));
     b.companion.groups.rows[0].selecting_machine.source_id = 1;
     b.companion.groups.rows[0].registration.operation_id = 14;
     check(!(invoke (b, published) in |receiver|::Invocation::Completed));
     check(!b.session.host.roots.returned && b.session.host.roots.group_count == 0);
-    check(b.session.groups.count == 0 && b.session.groups.names.count == 0 && b.session.groups.owner.invocation == 0);
+    check(b.session.groups.count == 0 && b.session_buffers.group_names.count == 0 && b.session.groups.owner.invocation == 0);
 }
 
 machine span(
@@ -1199,17 +1216,17 @@ public machine test_executed_group_selects_the_issuing_pages_requirement_and_fix
     b.companion.groups.count = 1;
     b.companion.groups.rows[0].selecting_machine = span(56, 61);
     b.companion.groups.rows[0].request.source_span = span(95, 100);
-    b.companion.groups.rows[0].request.subject.name = |roots|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+    b.companion.groups.rows[0].request.subject.name = |roots|::intern_name(@mutable b.session_buffers.published_names.groups, "|suite|::Tests::run");
     b.companion.groups.rows[0].request.subject.written = |published|::Range { start: 103, end: 122 };
-    b.companion.groups.rows[0].request.provider.name = |roots|::intern_name(@mutable b.companion.groups.names, "|fx|::setup");
+    b.companion.groups.rows[0].request.provider.name = |roots|::intern_name(@mutable b.session_buffers.published_names.groups, "|fx|::setup");
     b.companion.groups.rows[0].request.provider.written = |published|::Range { start: 124, end: 135 };
     b.companion.groups.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
     b.companion.groups.rows[0].registration = |roots|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
     check(invoke (b, published) in |receiver|::Invocation::Completed);
-    b.companion.groups.names.count = 0;
+    |roots|::companion_names_clear(@mutable b.session_buffers.published_names.groups);
     b.companion.groups.count = 0;
 
-    |selection|::verify(@mutable b.session)
+    |selection|::verify(@mutable b.session, @mutable b.session_buffers.group_names)
 }
 
 public trait SuspendedStorageTests {

@@ -30,11 +30,8 @@ use production/boundary_identity.omg as identities;
 public data Catalog {
     package_key: [u8; 32];
     collect_requests: bool8;
+    has_pending: bool8;
     requests: |requests|::Companions;
-    pending_roots: |roots|::Pending;
-    pending_providers: |roots|::Pending;
-    pending_groups: |roots|::Pending;
-    pending_native: |roots|::Pending;
     applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
     owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
     owner_receivers: [u32; |codec|::CANONICAL_MAX_SERVICES];
@@ -49,28 +46,15 @@ public machine reset(
 ) {
     catalog.package_key = package_key;
     catalog.collect_requests = collect_requests;
+    catalog.has_pending = false;
     catalog.requests.entry_id = 0;
     mutable zero_fp: [u8; 32];
     catalog.requests.fingerprint = zero_fp;
     catalog.requests.roots.count = 0;
-    catalog.requests.roots.names.count = 0;
-    catalog.requests.roots.names.byte_len = 0;
     catalog.requests.providers.count = 0;
-    catalog.requests.providers.names.count = 0;
-    catalog.requests.providers.names.byte_len = 0;
     catalog.requests.groups.count = 0;
-    catalog.requests.groups.names.count = 0;
-    catalog.requests.groups.names.byte_len = 0;
-    catalog.requests.service_names.count = 0;
-    catalog.requests.service_names.byte_len = 0;
-    catalog.requests.native_names.count = 0;
-    catalog.requests.native_names.byte_len = 0;
     catalog.requests.count = 0;
     catalog.requests.refused = false;
-    |roots|::reset(@mutable catalog.pending_roots);
-    |roots|::reset(@mutable catalog.pending_providers);
-    |roots|::reset(@mutable catalog.pending_groups);
-    |roots|::reset(@mutable catalog.pending_native);
 }
 
 machine find(
@@ -404,6 +388,7 @@ public machine selection_request(
     occurrence: u32,
     application: u32,
     catalog: @mutable Catalog,
+    service_names: @mutable |roots|::CompanionNames,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> |requests|::Request {
     let key: u64 = (occurrence as u64) -| 1;
@@ -413,13 +398,11 @@ public machine selection_request(
             let prepare: bool8 = application == |types|::selection_at(typed, key).prepare;
             transition |requests|::selected_requirement(resolved, typed, occurrence, application) {
                 |requests|::Requirement::Invalid -> |requests|::Request::Unsupported,
-                |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, @mutable catalog.requests.service_names),
-                |requests|::Requirement::BoundaryAcceptance ->
-                    |requests|::boundary_acceptance(typed, occurrence, prepare, @mutable catalog.requests.service_names),
-                |requests|::Requirement::RepresentationSelection ->
-                    |requests|::representation_selection(typed, occurrence, prepare, @mutable catalog.requests.service_names),
-                |requests|::Requirement::ServiceAudit -> |requests|::service_audit(typed, occurrence, prepare, @mutable catalog.requests.service_names),
-                |requests|::Requirement::ServiceExclusion -> |requests|::service_exclusion(typed, occurrence, prepare, @mutable catalog.requests.service_names),
+                |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, service_names),
+                |requests|::Requirement::BoundaryAcceptance -> |requests|::boundary_acceptance(typed, occurrence, prepare, service_names),
+                |requests|::Requirement::RepresentationSelection -> |requests|::representation_selection(typed, occurrence, prepare, service_names),
+                |requests|::Requirement::ServiceAudit -> |requests|::service_audit(typed, occurrence, prepare, service_names),
+                |requests|::Requirement::ServiceExclusion -> |requests|::service_exclusion(typed, occurrence, prepare, service_names),
                 |requests|::Requirement::UnsafeAtom { atom } ->
                     match prepare {
                         true -> |requests|::Request::PrepareUnsafe { occurrence: occurrence, atom: atom },
@@ -450,7 +433,9 @@ machine native_request(
     action: |native|::Action,
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
-    catalog: @mutable Catalog
+    catalog: @mutable Catalog,
+    pending_native: @mutable |roots|::Pending,
+    native_names: @mutable |roots|::CompanionNames
 ) -> |requests|::Request {
     let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
     let id: u64 = inst.selection as u64;
@@ -473,8 +458,8 @@ machine native_request(
                         saved.source_span.span.start >= saved.source_span.span.end || saved.source_span.span.end >= saved.subject.written.start -> absent,
                         saved.subject.written.start >= saved.subject.written.end || saved.provider.name != 0 -> absent,
                         _ -> {
-                            saved.subject.name = |roots|::keep(@typed.selection_names, saved.subject.name, @mutable catalog.requests.native_names);
-                            transition saved.subject.name != 0 && |roots|::remember(slot, catalog.requests.count, @mutable catalog.pending_native) {
+                            saved.subject.name = |roots|::keep(@typed.selection_names, saved.subject.name, native_names);
+                            transition saved.subject.name != 0 && |roots|::remember(slot, catalog.requests.count, pending_native) {
                                 false -> absent,
                                 true -> |requests|::Request::PrepareNative {
                                         occurrence: inst.selection,
@@ -487,12 +472,12 @@ machine native_request(
                 },
                 |native|::Action::Commit { ty, locator } -> {
                     let activation: u64 = |ir|::args_at(program, first) as u64;
-                    let at: u64 = |roots|::lookup(program, activation, inst.selection, row.prepare, @catalog.pending_native);
+                    let at: u64 = |roots|::lookup(program, activation, inst.selection, row.prepare, pending_native);
                     let storage_id: u64 = |native|::declared_storage(input, boundary, map, ty, locator);
                     transition {
                         at == 0 || at > catalog.requests.count || at > catalog.requests.calls.length || storage_id == 0 -> absent,
                         catalog.requests.calls[at - 1].machine_id != machine_id -> absent,
-                        !|roots|::consume(activation, @mutable catalog.pending_native) -> absent,
+                        !|roots|::consume(activation, pending_native) -> absent,
                         _ -> |requests|::Request::CommitNative {
                                 occurrence: inst.selection,
                                 preparation: at,
@@ -602,6 +587,8 @@ public machine emit(
     map: @|storage|::TypeMap,
     moves: @|checked_verdict|::SparseU32MoveTable,
     catalog: @mutable Catalog,
+    pending: @mutable |roots|::PendingTables,
+    companion_names: @mutable |requests|::CompanionNamePools,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> |args|::Emitted {
     let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
@@ -651,7 +638,7 @@ public machine emit(
                         inst,
                         machine_id,
                         shape.storage,
-                        @mutable catalog.requests.service_names
+                        @mutable companion_names.services
                     );
                     match query.occurrence != 0 {
                         true -> |requests|::Request::ProductQuery { query: query },
@@ -659,7 +646,7 @@ public machine emit(
                     }
                 },
                 binding || selecting || grouping || recording -> |requests|::Request::Unsupported,
-                selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, input),
+                selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, @mutable companion_names.services, input),
                 catalog.collect_requests && row.symbol > 0 ->
                     |requests|::classify(resolved, typed, |types|::declaration_at(@program.types, (row.symbol - 1) as u64).request, row.symbol, signature),
                 catalog.collect_requests -> |requests|::Request::Unsupported,
@@ -722,8 +709,26 @@ public machine emit(
                             };
                             let kept: bool8 = match {
                                 grouping ->
-                                    |groups|::retain(resolved, typed, program, slot, site, @mutable catalog.pending_groups, @mutable catalog.requests.groups),
-                                binding -> |roots|::retain(typed, program, slot, site, @mutable catalog.pending_roots, @mutable catalog.requests.roots),
+                                    |groups|::retain(
+                                        resolved,
+                                        typed,
+                                        program,
+                                        slot,
+                                        site,
+                                        @mutable pending.groups,
+                                        @mutable companion_names.groups,
+                                        @mutable catalog.requests.groups
+                                    ),
+                                binding ->
+                                    |roots|::retain(
+                                        typed,
+                                        program,
+                                        slot,
+                                        site,
+                                        @mutable pending.roots,
+                                        @mutable companion_names.roots,
+                                        @mutable catalog.requests.roots
+                                    ),
                                 _ ->
                                     |providers|::retain(
                                         typed,
@@ -733,7 +738,8 @@ public machine emit(
                                         provider,
                                         map,
                                         input,
-                                        @mutable catalog.pending_providers,
+                                        @mutable pending.providers,
+                                        @mutable companion_names.providers,
                                         @mutable catalog.requests.providers
                                     )
                             };
@@ -745,7 +751,20 @@ public machine emit(
                             }
                         },
                         recording -> {
-                            let captured: |requests|::Request = native_request(resolved, typed, program, slot, machine_id, id, locator, map, input, catalog);
+                            let captured: |requests|::Request = native_request(
+                                resolved,
+                                typed,
+                                program,
+                                slot,
+                                machine_id,
+                                id,
+                                locator,
+                                map,
+                                input,
+                                catalog,
+                                @mutable pending.native,
+                                @mutable companion_names.natives
+                            );
                             |requests|::retain(
                                 @mutable catalog.requests,
                                 |requests|::Call {

@@ -18,6 +18,7 @@ public data Catalog {
 
 public machine prepare(
     registrations: @|returned|::Executed,
+    registration_names: @|companion_names|::CompanionNames,
     operands: @[u8],
     output: @mutable Catalog
 ) -> bool8 {
@@ -26,12 +27,12 @@ public machine prepare(
     output.tag_count = 0;
     let count: u64 = registrations.count;
     let tags: u64 = registrations.tags.count;
-    let names: u64 = registrations.names.byte_len as u64;
+    let names: u64 = registration_names.byte_len as u64;
+    let name_bytes: @[u8] = |companion_names|::raw_bytes(registration_names);
     let bytes: u64 = registrations.tags.used;
     transition {
         operands.length > 196607 || operands.length > output.text.length || count > registrations.rows.length || count > output.groups.length -> false,
-        names > registrations.names.bytes.length || names > output.text.length - operands.length || (registrations.names.count as u64) > |companion_names|::COMPANION_NAME_CAPACITY ->
-            false,
+        !|companion_names|::bounded(registration_names) || names > name_bytes.length || names > output.text.length - operands.length -> false,
         tags > registrations.tags.rows.length || tags > output.tags.length || bytes > registrations.tags.bytes.length || bytes > output.text.length - (operands.length + names) ->
             false,
         _ -> {
@@ -40,10 +41,10 @@ public machine prepare(
             let rows: @[|tickets|::GroupTag] = @registrations.tags.rows[..tags];
             transition {
                 !count_tags(rows, @mutable sizes[..count], 0) -> false,
-                !index_groups(registrations, @sizes[..count], operands.length, @mutable output.groups[..count], 0, 0) -> false,
+                !index_groups(registrations, registration_names, @sizes[..count], operands.length, names, @mutable output.groups[..count], 0, 0) -> false,
                 !index_tags(rows, base, bytes, @mutable output.groups[..count], @mutable output.tags[..tags], 0) -> false,
                 !copy_text(operands, @mutable output.text[..operands.length]) -> false,
-                !copy_text(@registrations.names.bytes[..names], @mutable output.text[operands.length..base]) -> false,
+                !copy_text(@name_bytes[..names], @mutable output.text[operands.length..base]) -> false,
                 !copy_text(@registrations.tags.bytes[..bytes], @mutable output.text[base..]) -> false,
                 _ -> {
                     output.used = base + bytes;
@@ -85,8 +86,10 @@ machine count_tags(
 
 machine index_groups(
     registrations: @|returned|::Executed,
+    registration_names: @|companion_names|::CompanionNames,
     sizes: @[u64],
     base: u64,
+    name_limit: u64,
     groups: @mutable [|selection|::Group],
     index: u64,
     first: u64
@@ -95,12 +98,12 @@ machine index_groups(
     terminates by groups.length - index {
     transition {
         index == groups.length -> first == registrations.tags.count,
-        index >= sizes.length || index >= registrations.rows.length || base > 196607 -> false,
+        index >= sizes.length || index >= registrations.rows.length || base > 196607 || name_limit > 327678 - base -> false,
         first > registrations.tags.count || sizes[index] > registrations.tags.count - first -> false,
         _ -> {
             let row: |returned|::Registration = registrations.rows[index];
-            let name: |selection|::Text = requirement(@registrations.names, row.request.subject.name);
-            transition row.request.subject.applied || name.start >= name.end || name.end > |companion_names|::COMPANION_NAME_BYTES {
+            let name: |selection|::Text = requirement(registration_names, row.request.subject.name);
+            transition row.request.subject.applied || name.start >= name.end || name.end > name_limit {
                 true -> false,
                 false -> {
                     groups[index] = |selection|::Group {
@@ -108,7 +111,7 @@ machine index_groups(
                         first_tag: first,
                         tag_end: first
                     };
-                    index_groups(registrations, sizes, base, groups, index + 1, first + sizes[index])
+                    index_groups(registrations, registration_names, sizes, base, name_limit, groups, index + 1, first + sizes[index])
                 }
             }
         }
@@ -120,15 +123,18 @@ public machine requirement(
     names: @|companion_names|::CompanionNames,
     id: u32
 ) -> |selection|::Text {
+    let raw: @[u8] = |companion_names|::raw_bytes(names);
+    let starts: @[u32] = |companion_names|::raw_starts(names);
+    let lengths: @[u16] = |companion_names|::raw_lengths(names);
     let slot: u64 = (id as u64) -| 1;
     transition {
-        id == 0 || id > names.count || slot >= names.starts.length || slot >= names.lengths.length -> |selection|::Text { .. },
+        id == 0 || id > names.count || slot >= starts.length || slot >= lengths.length -> |selection|::Text { .. },
         _ -> {
-            let start: u64 = names.starts[slot] as u64;
-            let end: u64 = start + (names.lengths[slot] as u64);
-            transition start >= end || end >(names.byte_len as u64) || end > names.bytes.length {
+            let start: u64 = starts[slot] as u64;
+            let end: u64 = start + (lengths[slot] as u64);
+            transition start >= end || end >(names.byte_len as u64) || end > raw.length {
                 true -> |selection|::Text { .. },
-                false -> components(@names.bytes[..], end, start, start, start)
+                false -> components(raw, end, start, start, start)
             }
         }
     }

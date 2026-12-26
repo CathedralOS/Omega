@@ -8,8 +8,8 @@ use host/bindings/installed_requests.omg as installed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_native_bindings}/locator_decoder.omg as decoder;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
-use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 
 public trait ReturnedNativeTests {
     machine run(
@@ -39,7 +39,7 @@ machine begin(
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    |requests|::publish(@mutable buffers.companion, 5, 1, width);
+    |requests|::publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 1, width);
     buffers.companion.entry_id = 1;
     buffers.companion.fingerprint[7] = 27;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
@@ -51,9 +51,11 @@ machine begin(
     |tickets|::begin(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, owner, |tickets|::Receiver { root: 2, record_type: 7 });
     check(|sites|::install(
         @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session.host.roots,
         @mutable buffers.session_buffers.activation,
-        @buffers.companion
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
     ));
 }
 
@@ -99,16 +101,19 @@ machine retain(
     buffers: @mutable |fixtures|::Buffers,
     root: u64,
     receiver: u64
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     |returned|::retain(
         @buffers.companion,
         @buffers.session.host.roots,
         @buffers.session_buffers.activation,
         @buffers.session.host.native_bindings,
+        @buffers.session_buffers.native_site_names,
         buffers.session.last_activation,
         root,
         receiver,
-        @mutable buffers.session.native
+        @mutable buffers.session.native,
+        @mutable buffers.session_buffers.native_names
     )
 }
 
@@ -147,13 +152,13 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
     terminates?
     crashes? Trap {
     imports(buffers);
-    buffers.companion.native_names.count = 0;
+    buffers.session_buffers.published_names.natives.count = 0;
     buffers.companion.calls[0] = buffers.companion.calls[1];
     check(retain(buffers, 2, 7));
-    |sites|::clear(@mutable buffers.session.host.native_bindings);
+    |sites|::clear(@mutable buffers.session.host.native_bindings, @mutable buffers.session_buffers.native_site_names);
     buffers.session.host.native_bindings.pool.bytes[1] = 0;
     check(buffers.session.native.count == 2 && buffers.session.native.owner.invocation == buffers.session.last_activation);
-    check(buffers.session.native.owner.fingerprint[7] == 27 && buffers.session.native.names.count == 1);
+    check(buffers.session.native.owner.fingerprint[7] == 27 && buffers.session_buffers.native_names.count == 1);
     let first: |returned|::Binding = buffers.session.native.rows[0];
     let second: |returned|::Binding = buffers.session.native.rows[1];
     check(buffers.session.native.formation_count == 1 && first.formation == 0 && second.formation == 0);
@@ -163,11 +168,11 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
     check(buffers.session.native.pool.used == 2 && buffers.session.native.pool.bytes[1] == 66);
     check(first.declaration.occurrence == 5 && first.declaration.selecting_machine.source_id == 2);
     check(second.declaration.operand.source_span.span.start == 18 && second.declaration.operand.subject.written.start == 32);
-    let name: u32 = |companion_names|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
-    check(name != 0 && first.declaration.operand.subject.name == name && second.declaration.operand.subject.name == name);
+    check(|companion_names|::matches_text(@buffers.session_buffers.native_names, first.declaration.operand.subject.name, "|io|::Read"));
+    check(first.declaration.operand.subject.name == second.declaration.operand.subject.name);
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     check(buffers.session.native.formation_count == 0 && buffers.session.native.count == 0 && buffers.session.native.owner.invocation == 0);
-    check(buffers.session.native.names.count == 0 && buffers.session.native.names.byte_len == 0 && buffers.session.native.pool.used == 0);
+    check(buffers.session_buffers.native_names.count == 0 && buffers.session_buffers.native_names.byte_len == 0 && buffers.session.native.pool.used == 0);
 }
 
 public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to_the_original_receiver(
@@ -183,7 +188,7 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
     check(buffers.session.native.formation_count == 1 && buffers.session.native.owner.invocation == buffers.session.last_activation);
     check(!retain(buffers, 2, 8) && buffers.session.native.formation_count == 0);
     buffers.session.host.native_bindings.selections[0].site.operation_id = 11;
-    check(!retain(buffers, 2, 7) && buffers.session.native.formation_count == 0 && buffers.session.native.names.count == 0);
+    check(!retain(buffers, 2, 7) && buffers.session.native.formation_count == 0 && buffers.session_buffers.native_names.count == 0);
     begin(buffers, 0);
     execute(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, |catalog|::TARGET_LINUX_X86_64, 1);
     buffers.session.host.native_bindings.locators[0] = |adapter|::Locator::Import {
@@ -198,7 +203,7 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
     check(retain(buffers, 2, 7));
     check(buffers.session.native.count == 1 && |requests|::imported(buffers.session.native.rows[0].locator).syscall_number == 257);
     check(!retain(buffers, 1, 7) && !retain(buffers, 2, 8));
-    check(buffers.session.native.count == 0 && buffers.session.native.names.count == 0);
+    check(buffers.session.native.count == 0 && buffers.session_buffers.native_names.count == 0);
     buffers.session.host.native_bindings.owner.fingerprint[7] = 28;
     check(!retain(buffers, 2, 7));
     buffers.session.host.native_bindings.owner.fingerprint[7] = 27;
@@ -232,11 +237,11 @@ public machine test_invalid_second_import_discards_the_entire_result(
     second.ordinal = 0;
     buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
     check(!retain(buffers, 2, 7));
-    check(buffers.session.native.count == 0 && buffers.session.native.names.count == 0 && buffers.session.native.pool.used == 0);
+    check(buffers.session.native.count == 0 && buffers.session_buffers.native_names.count == 0 && buffers.session.native.pool.used == 0);
     second.ordinal = 53;
     buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
     check(retain(buffers, 2, 7));
-    buffers.session.host.native_bindings.names.count = 0;
+    buffers.session_buffers.native_site_names.count = 0;
     check(!retain(buffers, 2, 7) && buffers.session.native.owner.invocation == 0);
 
     machine set_native_locator(
@@ -281,7 +286,7 @@ public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    |requests|::publish(@mutable buffers.companion, 5, 1, 1);
+    |requests|::publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 1, 1);
     buffers.companion.entry_id = 1;
     buffers.companion.fingerprint[7] = 27;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
@@ -289,9 +294,11 @@ public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
     let owner: u64 = buffers.session.last_activation;
     check(|sites|::dormant(
         @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session.host.roots,
         @mutable buffers.session_buffers.activation,
         @buffers.companion,
+        @buffers.session_buffers.published_names.natives,
         owner,
         2,
         7
@@ -299,11 +306,14 @@ public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
     check(!retain(buffers, 2, 7));
     finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     check(retain(buffers, 2, 7));
-    |sites|::clear(@mutable buffers.session.host.native_bindings);
+    |sites|::clear(@mutable buffers.session.host.native_bindings, @mutable buffers.session_buffers.native_site_names);
     check(buffers.session.native.count == 0 && buffers.session.native.formation_count == 1);
     check(buffers.session.native.owner.invocation == owner && buffers.session.host.roots.issued == 0);
-    let name: u32 = |companion_names|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
-    check(name != 0 && buffers.session.native.formations[0].declaration.operand.subject.name == name);
+    check(|companion_names|::matches_text(
+        @buffers.session_buffers.native_names,
+        buffers.session.native.formations[0].declaration.operand.subject.name,
+        "|io|::Read"
+    ));
     check(buffers.session.native.formations[0].preparation == 1 && buffers.session.native.formations[0].site.operation_id == 9);
 }
 
@@ -314,7 +324,7 @@ public machine test_ba1_10_foreign_export_table_validation(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    |returned|::clear(@mutable buffers.session.native);
+    |returned|::clear(@mutable buffers.session.native, @mutable buffers.session_buffers.native_names);
     let pool_bytes: @[u8] = "init_fn";
     buffers.session.native.pool.bytes[0] = pool_bytes[0];
     buffers.session.native.pool.bytes[1] = pool_bytes[1];

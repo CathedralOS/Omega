@@ -25,29 +25,31 @@ public const MAX_SELECTIONS: u64 = 512;
 
 public data Executed {
     owner: |tickets|::Owner;
-    names: |companion_names|::CompanionNames;
     rows: [Selection; MAX_SELECTIONS];
     count: u64;
 }
 
 public machine clear(
-    output: @mutable Executed
-) {
+    output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames
+)
+    reaches none {
     output.owner = |tickets|::Owner { .. };
     output.count = 0;
-    output.names.count = 0;
-    output.names.byte_len = 0;
+    |companion_names|::companion_names_clear(output_names);
 }
 
 public machine retain(
     companion: @|source|::Companions,
+    publication_names: @|companion_names|::CompanionNames,
     host: @|tickets|::Activation,
     invocation: u64,
     root: u64,
     receiver: u64,
-    output: @mutable Executed
+    output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames
 ) -> bool8 {
-    clear(output);
+    clear(output, output_names);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.provider_count;
     transition {
@@ -56,8 +58,8 @@ public machine retain(
         host.original.root != root || host.original.record_type != receiver -> false,
         host.provider_sites != companion.providers.count || host.provider_sites > companion.providers.rows.length -> false,
         count > host.providers.length || count > output.rows.length -> false,
-        !collect(@companion.providers, @host.providers[..count], output, 0) -> {
-            clear(output);
+        !collect(@companion.providers, publication_names, @host.providers[..count], output, output_names, 0) -> {
+            clear(output, output_names);
             false
         },
         _ -> {
@@ -69,8 +71,10 @@ public machine retain(
 
 machine collect(
     publication: @|providers|::Bindings,
+    publication_names: @|companion_names|::CompanionNames,
     executed: @[|tickets|::Provider],
     output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames,
     cursor: u64
 ) -> bool8
     requires cursor <= executed.length
@@ -94,9 +98,9 @@ machine collect(
                         mode: row.mode
                     };
                     transition {
-                        !valid_event(@binding, row) || !append(|companion_names|::path(@publication.names, selected.request.subject.name), |companion_names|::path(@publication.names, selected.request.provider.name), selected, output) ->
+                        !valid_event(@binding, row) || !append(|companion_names|::path(publication_names, selected.request.subject.name), |companion_names|::path(publication_names, selected.request.provider.name), selected, output, output_names) ->
                             false,
-                        _ -> collect(publication, executed, output, cursor + 1)
+                        _ -> collect(publication, publication_names, executed, output, output_names, cursor + 1)
                     }
                 }
             }
@@ -108,17 +112,18 @@ machine append(
     subject: @[u8],
     provider: @[u8],
     selected: Selection,
-    output: @mutable Executed
+    output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames
 ) -> bool8 {
     let at: u64 = output.count;
     mutable row: Selection = selected;
     row.request.subject.name = match subject.length == 0 {
         true -> 0,
-        false -> |companion_names|::intern_name(@mutable output.names, subject)
+        false -> |companion_names|::intern_name(output_names, subject)
     };
     row.request.provider.name = match provider.length == 0 {
         true -> 0,
-        false -> |companion_names|::intern_name(@mutable output.names, provider)
+        false -> |companion_names|::intern_name(output_names, provider)
     };
     transition {
         at >= output.rows.length || row.request.subject.name == 0 || row.request.provider.name == 0 -> false,
@@ -164,16 +169,19 @@ public data Targeted {
 // row for another platform must not disappear behind a target filter.
 public machine for_target(
     companion: @|source|::Companions,
+    publication_names: @|companion_names|::CompanionNames,
     host: @|dependencies|::Host,
     invocation: u64,
     original: |tickets|::Receiver,
     retained: @Executed,
+    retained_names: @|companion_names|::CompanionNames,
     target: u8,
-    output: @mutable Targeted
+    output: @mutable Targeted,
+    output_names: @mutable |companion_names|::CompanionNames
 ) -> bool8 {
     output.target = |catalog|::TARGET_NONE;
     output.original = |tickets|::Receiver { .. };
-    clear(@mutable output.requests);
+    clear(@mutable output.requests, output_names);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = retained.count;
     transition {
@@ -182,13 +190,13 @@ public machine for_target(
         host.roots.original.root != original.root || host.roots.original.record_type != original.record_type || !|tickets|::returned_to(@host.roots, owner) ->
             false,
         host.roots.provider_sites != companion.providers.count || companion.providers.count > companion.providers.rows.length -> false,
-        !|companion_names|::bounded(@companion.providers.names) || !bounded(@retained.names) -> false,
+        !|companion_names|::bounded(publication_names) || !bounded(retained_names) -> false,
         count != host.roots.provider_count || count > host.roots.providers.length || count > retained.rows.length -> false,
-        count == 0 && (retained.owner.invocation != 0 || retained.names.count != 0 || retained.names.byte_len != 0) -> false,
+        count == 0 && (retained.owner.invocation != 0 || retained_names.count != 0 || retained_names.byte_len != 0) -> false,
         count != 0 && !|tickets|::returned_to(@host.roots, retained.owner) -> false,
-        !matches(@companion.providers, @host.roots.providers[..count], retained, 0) -> false,
-        !retain_product(retained, @mutable output.requests, 0) -> {
-            clear(@mutable output.requests);
+        !matches(@companion.providers, publication_names, @host.roots.providers[..count], retained, retained_names, 0) -> false,
+        !retain_product(retained, retained_names, @mutable output.requests, output_names, 0) -> {
+            clear(@mutable output.requests, output_names);
             false
         },
         _ -> {
@@ -233,8 +241,10 @@ machine same_scope(
 
 machine matches(
     publication: @|providers|::Bindings,
+    publication_names: @|companion_names|::CompanionNames,
     events: @[|tickets|::Provider],
     retained: @Executed,
+    retained_names: @|companion_names|::CompanionNames,
     cursor: u64
 ) -> bool8
     requires cursor <= events.length
@@ -254,9 +264,9 @@ machine matches(
                     let issued: |types|::ProductOperands = |retained_inputs|::operands(publication.rows[index].request);
                     transition {
                         !|syntax|::same_source_span(issued.source_span, saved.request.source_span) -> false,
-                        !same_operand(issued.subject, @publication.names, saved.request.subject, @retained.names) -> false,
-                        !same_operand(issued.provider, @publication.names, saved.request.provider, @retained.names) -> false,
-                        _ -> matches(publication, events, retained, cursor + 1)
+                        !same_operand(issued.subject, publication_names, saved.request.subject, retained_names) -> false,
+                        !same_operand(issued.provider, publication_names, saved.request.provider, retained_names) -> false,
+                        _ -> matches(publication, publication_names, events, retained, retained_names, cursor + 1)
                     }
                 }
             }
@@ -275,7 +285,9 @@ public machine applies(
 
 machine retain_product(
     input: @Executed,
+    input_names: @|companion_names|::CompanionNames,
     output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames,
     cursor: u64
 ) -> bool8
     requires cursor <= input.count
@@ -287,9 +299,9 @@ machine retain_product(
             let row: Selection = input.rows[cursor];
             transition {
                 // A test-only provider cannot enter the Product roster.
-                (row.scope in |tickets|::ProviderScope::Product) && !append(|companion_names|::path(@input.names, row.request.subject.name), |companion_names|::path(@input.names, row.request.provider.name), row, output) ->
+                (row.scope in |tickets|::ProviderScope::Product) && !append(|companion_names|::path(input_names, row.request.subject.name), |companion_names|::path(input_names, row.request.provider.name), row, output, output_names) ->
                     false,
-                _ -> retain_product(input, output, cursor + 1)
+                _ -> retain_product(input, input_names, output, output_names, cursor + 1)
             }
         }
     }

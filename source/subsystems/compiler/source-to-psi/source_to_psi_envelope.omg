@@ -43,6 +43,8 @@ use {compiler_compile_time_fixed_layouts_validation}/record_plans.omg;
 use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validation;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 
+public data CompanionNamePools = |build_requests|::CompanionNamePools;
+
 public data ParseAndResolveResult [copy] {
     case Complete;
     case ParseFailed(result: |syntax|::ParseResult);
@@ -3581,6 +3583,7 @@ public machine publish_selected_build(
     host: u8,
     workspace: @mutable Stage06Workspace,
     publication: @mutable ApplicationPublicationWorkspace,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
     crashes? Trap {
@@ -3596,7 +3599,7 @@ public machine publish_selected_build(
                 id == |lpir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
                 (|lpir|::machines_at(@workspace.lowered, (id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
                 !check_workspace_lowered(workspace) -> BuildPublication::VerificationFailed,
-                _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, output)
+                _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, companion_names, output)
             }
         }
     }
@@ -3609,6 +3612,7 @@ public machine publish_selected_build_in(
     workspace: @mutable Stage06Workspace,
     scratch: @mutable Stage06Scratch,
     publication: @mutable ApplicationPublicationWorkspace,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
     crashes? Trap {
@@ -3624,7 +3628,7 @@ public machine publish_selected_build_in(
                 id == |lpir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
                 (|lpir|::machines_at(@workspace.lowered, (id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
                 !check_lowered_in(@workspace.lowered, @workspace.typed, scratch, @mutable workspace.verdict) -> BuildPublication::VerificationFailed,
-                _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, output)
+                _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, companion_names, output)
             }
         }
     }
@@ -3637,6 +3641,7 @@ machine publish_admitted_build(
     host: u8,
     workspace: @Stage06Workspace,
     publication: @mutable ApplicationPublicationWorkspace,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
     crashes? Trap {
@@ -3646,7 +3651,7 @@ machine publish_admitted_build(
         |build_receiver|::Admission::Admitted { build_symbol } ->
             match build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) && host != 0 {
                 false -> BuildPublication::InvalidSelection,
-                true -> publish_checked_build(machine_id, symbol, build_symbol as u32, host, workspace, publication, output)
+                true -> publish_checked_build(machine_id, symbol, build_symbol as u32, host, workspace, publication, companion_names, output)
             }
     }
 }
@@ -3658,6 +3663,7 @@ machine publish_checked_build(
     host: u8,
     workspace: @Stage06Workspace,
     publish_workspace: @mutable ApplicationPublicationWorkspace,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
     crashes? Trap {
@@ -3672,6 +3678,7 @@ machine publish_checked_build(
         machine_symbol,
         build_plan_symbol,
         @mutable publish_workspace.publication,
+        companion_names,
         output
     );
     transition {

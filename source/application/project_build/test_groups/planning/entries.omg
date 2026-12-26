@@ -21,6 +21,7 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_facade}/publication/test_discovery.omg;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
@@ -68,6 +69,7 @@ machine collect_candidates_in<'a>(
     target: u8,
     route: |preflight|::Route,
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -90,6 +92,7 @@ machine collect_candidates_in<'a>(
     roster.count = 0;
     let accepted: |policy|::DeclarationAdmission = |admission|::admit_pages(
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -144,6 +147,7 @@ machine collect_candidates_small<'a>(
     target: u8,
     route: |preflight|::Route,
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -166,6 +170,7 @@ machine collect_candidates_small<'a>(
         target,
         route,
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -189,6 +194,7 @@ machine collect_candidates_medium<'a>(
     target: u8,
     route: |preflight|::Route,
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -211,6 +217,7 @@ machine collect_candidates_medium<'a>(
         target,
         route,
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -234,6 +241,7 @@ machine collect_candidates_large<'a>(
     target: u8,
     route: |preflight|::Route,
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -256,6 +264,7 @@ machine collect_candidates_large<'a>(
         target,
         route,
         session,
+        group_names,
         build_pool,
         build,
         roots,
@@ -281,6 +290,7 @@ public machine collect_candidates<'a>(
     target: u8,
     route: |preflight|::Route,
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -305,6 +315,7 @@ public machine collect_candidates<'a>(
                 target,
                 route,
                 session,
+                group_names,
                 build_pool,
                 build,
                 roots,
@@ -326,6 +337,7 @@ public machine collect_candidates<'a>(
                 target,
                 route,
                 session,
+                group_names,
                 build_pool,
                 build,
                 roots,
@@ -347,6 +359,7 @@ public machine collect_candidates<'a>(
                 target,
                 route,
                 session,
+                group_names,
                 build_pool,
                 build,
                 roots,

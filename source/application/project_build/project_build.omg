@@ -16,6 +16,7 @@ use {application_test_groups}/planning/roster.omg;
 use {application_test_groups}/planning/preflight.omg;
 use {application_test_groups}/reporting/counts.omg;
 use {build_entry}/activation/returned_groups.omg as registrations;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use project_build/testing/test_notes.omg;
 use project_build/testing/test_report.omg;
 use {application_test_groups}/reporting/results.omg as outcomes;
@@ -1280,7 +1281,8 @@ data RootProviders<'build> [copy] {
         build: @'build |build_sources|::Workspace,
         build_pool: @'build [u8],
         roots: @'build |parser|::ParsedRootItems,
-        planning: @'build |local|::Planning
+        planning: @'build |local|::Planning,
+        policy_names: @'build |retained_inputs|::CompanionNames
     );
 }
 
@@ -1322,7 +1324,7 @@ machine resolve_product_pass<'children, 'build>(
                         resolved,
                         extras
                     ),
-                RootProviders::Active { build, build_pool, roots, planning } ->
+                RootProviders::Active { build, build_pool, roots, planning, policy_names } ->
                     |plan_core|::resolve_retained_product(
                         captured,
                         @parsed.roots,
@@ -1331,6 +1333,7 @@ machine resolve_product_pass<'children, 'build>(
                         build_pool,
                         roots,
                         planning,
+                        policy_names,
                         inputs,
                         @slabs.additional,
                         |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
@@ -2919,6 +2922,7 @@ machine finish_stage_in_scratch(
                     product_pool,
                     frontend_workspace,
                     publication,
+                    @mutable session_buffers.published_names,
                     artifact
                 ) {
                 |plan_core|::BuildCompilation::Refused { reason } -> reason,
@@ -2958,6 +2962,7 @@ machine prepare_selected_in_scratch(
     product_pool: @[u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    companion_names: @mutable |frontend|::CompanionNamePools,
     artifact: @mutable [u8]
 ) -> |plan_core|::BuildCompilation
     reaches |vm|::OsPageMemory
@@ -2970,7 +2975,8 @@ machine prepare_selected_in_scratch(
             },
         false -> {
             transition |plan_core|::lower_batch(inputs, additional, additional_bindings, typed_pages, prepared_pages, scratch, product_pool, frontend_workspace) {
-                |plan_core|::BatchStep::Ready -> check_selected_in_scratch(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact),
+                |plan_core|::BatchStep::Ready ->
+                    check_selected_in_scratch(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, companion_names, artifact),
                 |plan_core|::BatchStep::Failed { reason } -> |plan_core|::BuildCompilation::Refused { reason: reason }
             }
         }
@@ -2982,6 +2988,7 @@ machine check_selected_in_scratch(
     entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    companion_names: @mutable |frontend|::CompanionNamePools,
     artifact: @mutable [u8]
 ) -> |plan_core|::BuildCompilation
     reaches |vm|::OsPageMemory
@@ -3000,6 +3007,7 @@ machine check_selected_in_scratch(
                 workspace,
                 @mutable scratch,
                 publication,
+                companion_names,
                 artifact
             );
             |page_slabs|::release_check_scratch(move scratch);
@@ -4941,6 +4949,7 @@ machine capture_child_selections_for(
     parsed: @mutable |syntax|::ParsedText,
     roots: @|parser|::ParsedRootItems,
     dependencies: @|installed|::Session,
+    session_buffers: @|installed|::SessionBuffers,
     selections: @mutable |child_selections|::Retained
 ) -> bool8
     reaches |vm|::OsPageMemory {
@@ -4955,7 +4964,9 @@ machine capture_child_selections_for(
                 parsed,
                 roots,
                 @dependencies.providers,
+                @session_buffers.provider_names,
                 @dependencies.native,
+                @session_buffers.native_names,
                 selections
             ),
         false ->
@@ -4968,7 +4979,9 @@ machine capture_child_selections_for(
                 parsed,
                 roots,
                 @dependencies.providers,
+                @session_buffers.provider_names,
                 @dependencies.native,
+                @session_buffers.native_names,
                 selections
             )
     }
@@ -5035,6 +5048,7 @@ machine accept_child(
                                     @mutable query_slabs.scratch.parsed,
                                     @child_workspace.parsed.roots,
                                     @child.execution.dependencies,
+                                    @buffers.child_session,
                                     @mutable buffers.child_selections
                                 ) {
                                 true ->
@@ -5820,7 +5834,7 @@ public machine prepare_application(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let admission: |local|::Admission = admit_application(request, outcome, execution, publication, target, product);
+    let admission: |local|::Admission = admit_application(request, outcome, execution, @mutable buffers.root_session, publication, target, product);
     blocks? prepare_after_admission(
         command,
         root_display,
@@ -5859,10 +5873,12 @@ machine admit_application(
     request: |planner|::BuildPlanRequest,
     outcome: |plan_core|::BuildInputResult,
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @mutable |installed|::SessionBuffers,
     publication: @|frontend|::ApplicationPublicationWorkspace,
     target: u8,
     product: @mutable |bound|::Workspace
-) -> |local|::Admission {
+) -> |local|::Admission
+    reaches |vm|::OsPageMemory {
     product.machine_id = 0;
     match outcome {
         |plan_core|::BuildInputResult::Activation { result,.. } ->
@@ -5872,6 +5888,7 @@ machine admit_application(
                     |local|::admit(
                         result,
                         @execution.dependencies,
+                        session_buffers,
                         @execution.product_text[..],
                         |build_publication|::sites(publication),
                         target,
@@ -6065,6 +6082,7 @@ machine prepare_after_admission(
                         @mutable child_slabs.scratch.parsed,
                         @parsed.roots,
                         @execution.dependencies.native,
+                        @buffers.root_session.native_names,
                         @mutable buffers.child_selections
                     );
                     let buffers_view: @BuildBuffers = buffers;
@@ -6330,6 +6348,7 @@ machine lower_bound_member<'stage, 'library>(
     body: |custody|::TextSpan,
     used: u64,
     product: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     bound_pool: @[u8],
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> |plan_core|::SourceCheck
@@ -6365,7 +6384,8 @@ machine lower_bound_member<'stage, 'library>(
                     build: build_inputs,
                     build_pool: inputs_pool,
                     roots: build_roots,
-                    planning: @product.planning
+                    planning: @product.planning,
+                    policy_names: policy_names
                 },
                 pages,
                 page_slabs,
@@ -6387,6 +6407,7 @@ machine finish_bound_member(
     body: |custody|::TextSpan,
     used: u64,
     product: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     bound_pool: @[u8],
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
@@ -6405,6 +6426,7 @@ machine finish_bound_member(
         body,
         used,
         product,
+        policy_names,
         bound_pool,
         product_checked
     );
@@ -6431,6 +6453,7 @@ machine check_bound_member_in_scratch(
     body: |custody|::TextSpan,
     used: u64,
     product: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     bound_pool: @[u8],
     product_checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
@@ -6459,6 +6482,7 @@ machine check_bound_member_in_scratch(
                         |page_slabs|::slice_resolved(@page_slabs.additional_bindings),
                         |page_slabs|::slice_bytes(@page_slabs.product_pool),
                         @product.planning,
+                        policy_names,
                         product_checked
                     );
                     let raw_terms: u64 = |local|::proof_index_expansion_terms(@product.planning);
@@ -6520,6 +6544,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
         body,
         used,
         product,
+        @buffers.root_session.targeted_provider_names,
         bound_pool,
         product_checked
     );
@@ -6557,6 +6582,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 body,
                 used,
                 product,
+                @buffers.root_session.targeted_provider_names,
                 bound_pool,
                 product_checked
             );
@@ -6630,6 +6656,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                         body,
                         used,
                         product,
+                        @buffers.root_session.targeted_provider_names,
                         bound_pool,
                         product_checked
                     );
@@ -6721,6 +6748,7 @@ machine finish_select_and_report_bound_member(
         body,
         used,
         product,
+        @buffers.root_session.targeted_provider_names,
         bound_pool,
         product_checked
     );
@@ -7032,7 +7060,7 @@ machine prepare_test_sources<'a>(
     };
     let registered: bool8 = package && !frozen && |installed|::pending(@execution.dependencies) != 0;
     transition {
-        !select_registered_imports(inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), file, build_workspace, execution, product) ->
+        !select_registered_imports(inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), file, build_workspace, execution, @buffers.root_session.group_names, product) ->
             fail_child(build.command, build.display_path, "registered test group requires a local Product import"),
         registered && execution.dependencies.query_serial != 0 ->
             fail_child(build.command, build.display_path, "cannot reopen package dependencies after a Build query"),
@@ -7159,6 +7187,7 @@ machine select_registered_imports(
     author: |custody|::SourceFile,
     build_workspace: @|frontend|::Stage06Workspace,
     execution: @|activation|::InterpreterWorkspace,
+    group_names: @|retained_inputs|::CompanionNames,
     product: @mutable |bound|::Workspace
 ) -> bool8 {
     let roots: @|parser|::ParsedRootItems = @build_workspace.parsed.roots;
@@ -7167,6 +7196,7 @@ machine select_registered_imports(
     inputs.source_length != 0 && inputs.source_length <= inputs_pool.length && imports <= roots.imports.length && members <= roots.members.length
         && |group_imports|::select_requirements(
         @execution.dependencies,
+        group_names,
         @author,
         inputs_pool,
         @build_workspace.resolved,
@@ -7309,12 +7339,13 @@ public data TestGroupOutcome = |test_report|::Outcome;
 public machine report_test_notes(
     outcome: TestGroupOutcome,
     groups: @|registrations|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     target: u8,
     compare: bool8,
     prefix: @[u8]
 )
     reaches |process|::StandardError {
-    |test_report|::notes(outcome, groups, target, compare, prefix);
+    |test_report|::notes(outcome, groups, group_names, target, compare, prefix);
 }
 
 // Only Ready exposes a complete test roster.
@@ -7353,6 +7384,7 @@ machine prepare_test_run<'a>(
                     let selection: |filters|::Outcome = |filters|::plan(
                         @inventory.test_selection,
                         @execution.dependencies.groups,
+                        @buffers.root_session.group_names,
                         @mutable execution.test_catalog,
                         @mutable selected[..]
                     );
@@ -7403,7 +7435,7 @@ machine prepare_test_run<'a>(
     };
     transition start {
         TestStart::Complete { result } -> {
-            report_test_notes(result, @execution.dependencies.groups, build.target, compare, "test plan: ");
+            report_test_notes(result, @execution.dependencies.groups, @buffers.root_session.group_names, build.target, compare, "test plan: ");
             start
         },
         TestStart::Ready -> {
@@ -7435,6 +7467,7 @@ machine prepare_test_run<'a>(
                                 build.target,
                                 @selected[..],
                                 execution,
+                                @buffers.root_session.group_names,
                                 inputs,
                                 |page_slabs|::slice_bytes(@slabs.root.product_pool),
                                 file,
@@ -7453,14 +7486,21 @@ machine prepare_test_run<'a>(
                                 !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
                                 !prepare_adapters(roster, @mutable child.query.inputs, @mutable slabs.query, product, @mutable slabs.bound_checked, parsed_scratch) ->
                                     |test_entries|::DiscoveryOutcome::AdapterRefused,
-                                _ -> |registered_plan|::report(roster, route, build.target, execution, @slabs.bound_checked)
+                                _ -> |registered_plan|::report(roster, route, build.target, execution, @buffers.root_session.group_names, @slabs.bound_checked)
                             };
                             match ready in |test_entries|::DiscoveryOutcome::Ready {
                                 true -> TestStart::Ready,
                                 false -> {
                                     roster.count = 0;
                                     roster.group_count = 0;
-                                    |test_report|::discovery_failure(ready, build.command, build.display_path, @execution.dependencies.groups, build.target);
+                                    |test_report|::discovery_failure(
+                                        ready,
+                                        build.command,
+                                        build.display_path,
+                                        @execution.dependencies.groups,
+                                        @buffers.root_session.group_names,
+                                        build.target
+                                    );
                                     TestStart::Complete { result: TestGroupOutcome::Failed }
                                 }
                             }
@@ -7639,7 +7679,16 @@ machine run_registered_test_groups_with_scratch<'a>(
                 execution,
                 @buffers.root_session.groups_streams
             );
-            |test_report|::finish(@report, build.command, build.display_path, @execution.dependencies.groups, @slabs.bound_checked, build.target, result_run)
+            |test_report|::finish(
+                @report,
+                build.command,
+                build.display_path,
+                @execution.dependencies.groups,
+                @buffers.root_session.group_names,
+                @slabs.bound_checked,
+                build.target,
+                result_run
+            )
         }
     }
 }
@@ -7762,7 +7811,16 @@ machine build_registered_test_groups_with_scratch<'a>(
                 execution,
                 @buffers.root_session.groups_streams
             );
-            |test_report|::finish(@report, build.command, build.display_path, @execution.dependencies.groups, @slabs.bound_checked, build.target, suite)
+            |test_report|::finish(
+                @report,
+                build.command,
+                build.display_path,
+                @execution.dependencies.groups,
+                @buffers.root_session.group_names,
+                @slabs.bound_checked,
+                build.target,
+                suite
+            )
         }
     }
 }
@@ -8181,6 +8239,7 @@ machine build_returned_product(
                 app_request,
                 outcome,
                 @project.execution,
+                @mutable buffers.root_session,
                 @emission.publication,
                 directory.target,
                 @mutable project.bound
@@ -8221,7 +8280,14 @@ machine build_returned_product(
             transition {
                 test_outcome in TestGroupOutcome::Failed -> false,
                 testing && project.execution.dependencies.host.roots.committed == 0 -> {
-                    report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
+                    report_test_notes(
+                        test_outcome,
+                        @project.execution.dependencies.groups,
+                        @buffers.root_session.group_names,
+                        directory.target,
+                        request.compare_tests,
+                        ""
+                    );
                     true
                 },
                 _ -> {
@@ -8378,7 +8444,15 @@ machine build_returned_product(
                                 false -> {}
                             };
                             match testing && published {
-                                true -> report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, ""),
+                                true ->
+                                    report_test_notes(
+                                        test_outcome,
+                                        @project.execution.dependencies.groups,
+                                        @buffers.root_session.group_names,
+                                        directory.target,
+                                        request.compare_tests,
+                                        ""
+                                    ),
                                 false -> {}
                             };
                             published

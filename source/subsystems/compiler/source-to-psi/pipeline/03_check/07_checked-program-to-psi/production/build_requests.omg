@@ -6,6 +6,7 @@ use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/publication_facts.omg as syntax;
 use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use production/stored_views.omg as views;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
@@ -70,13 +71,106 @@ public data Companions {
     roots: |roots|::Bindings;
     providers: |providers|::Bindings;
     groups: |groups|::Bindings;
-    service_names: |roots|::CompanionNames;
-    native_names: |roots|::CompanionNames;
     count: u64;
     // Each call consumes a published operation. Only registrations
     // also need a descriptor in the host's dependency table.
     calls: [Call; |codec|::BUILD_MAX_CALL_SITES];
     refused: bool8;
+}
+
+public data CompanionNamePools [linear] {
+    roots: |roots|::CompanionNames;
+    providers: |roots|::CompanionNames;
+    groups: |roots|::CompanionNames;
+    services: |roots|::CompanionNames;
+    natives: |roots|::CompanionNames;
+}
+
+public data CompanionNamePoolsOutcome {
+    case Ok(pools: CompanionNamePools);
+    case Failed;
+}
+
+public machine companion_name_pools_create(
+) -> CompanionNamePoolsOutcome
+    reaches |vm|::OsPageMemory {
+    transition |roots|::companion_names_create() {
+        |roots|::CompanionNamesOutcome::Failed -> CompanionNamePoolsOutcome::Failed,
+        |roots|::CompanionNamesOutcome::Ok { names as roots_pool } ->
+            match |roots|::companion_names_create() {
+                |roots|::CompanionNamesOutcome::Failed -> {
+                    |roots|::companion_names_release(move roots_pool);
+                    CompanionNamePoolsOutcome::Failed
+                },
+                |roots|::CompanionNamesOutcome::Ok { names as providers_pool } -> companion_name_pools_create_tail(move roots_pool, move providers_pool)
+            }
+    }
+}
+
+machine companion_name_pools_create_tail(
+    roots_pool: |roots|::CompanionNames,
+    providers_pool: |roots|::CompanionNames
+) -> CompanionNamePoolsOutcome
+    reaches |vm|::OsPageMemory {
+    transition |roots|::companion_names_create() {
+        |roots|::CompanionNamesOutcome::Failed -> {
+            |roots|::companion_names_release(move providers_pool);
+            |roots|::companion_names_release(move roots_pool);
+            CompanionNamePoolsOutcome::Failed
+        },
+        |roots|::CompanionNamesOutcome::Ok { names as groups_pool } ->
+            match |roots|::companion_names_create() {
+                |roots|::CompanionNamesOutcome::Failed -> {
+                    |roots|::companion_names_release(move groups_pool);
+                    |roots|::companion_names_release(move providers_pool);
+                    |roots|::companion_names_release(move roots_pool);
+                    CompanionNamePoolsOutcome::Failed
+                },
+                |roots|::CompanionNamesOutcome::Ok { names as services_pool } ->
+                    match |roots|::companion_names_create() {
+                        |roots|::CompanionNamesOutcome::Failed -> {
+                            |roots|::companion_names_release(move services_pool);
+                            |roots|::companion_names_release(move groups_pool);
+                            |roots|::companion_names_release(move providers_pool);
+                            |roots|::companion_names_release(move roots_pool);
+                            CompanionNamePoolsOutcome::Failed
+                        },
+                        |roots|::CompanionNamesOutcome::Ok { names as natives_pool } ->
+                            CompanionNamePoolsOutcome::Ok {
+                                pools: CompanionNamePools {
+                                    roots: move roots_pool,
+                                    providers: move providers_pool,
+                                    groups: move groups_pool,
+                                    services: move services_pool,
+                                    natives: move natives_pool
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine companion_name_pools_release(
+    pools: CompanionNamePools
+)
+    reaches |vm|::OsPageMemory {
+    let { roots, providers, groups, services, natives } = move pools;
+    |roots|::companion_names_release(move natives);
+    |roots|::companion_names_release(move services);
+    |roots|::companion_names_release(move groups);
+    |roots|::companion_names_release(move providers);
+    |roots|::companion_names_release(move roots);
+}
+
+public machine companion_name_pools_clear(
+    pools: @mutable CompanionNamePools
+)
+    reaches none {
+    |roots|::companion_names_clear(@mutable pools.roots);
+    |roots|::companion_names_clear(@mutable pools.providers);
+    |roots|::companion_names_clear(@mutable pools.groups);
+    |roots|::companion_names_clear(@mutable pools.services);
+    |roots|::companion_names_clear(@mutable pools.natives);
 }
 
 machine has_build_role(

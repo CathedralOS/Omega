@@ -6,7 +6,6 @@ use host/queries/query_requests.omg as queries;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {source_admission}/custody.omg;
 use product/product_imports.omg as deferred;
-use {checked_program_to_psi}/production/build_requests.omg as source;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_facade}/source/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -30,7 +29,7 @@ public machine author(
 
 public machine project(
     call: |queries|::Selection,
-    publication: @|source|::Companions,
+    service_names: @|companion_names|::CompanionNames,
     text: @[u8],
     file: @|custody|::SourceFile,
     generation: u32,
@@ -48,7 +47,7 @@ public machine project(
                 items,
                 members,
                 |retained_inputs|::operands(query.operand),
-                |companion_names|::path(@publication.service_names, query.operand.subject.name),
+                |companion_names|::path(service_names, query.operand.subject.name),
                 output
             )
     }

@@ -301,6 +301,7 @@ machine resume_local_query(
         artifact,
         entry,
         publication,
+        |installed|::published_service_names(session_buffers),
         @build,
         author,
         @member,
@@ -367,6 +368,7 @@ machine drive_step(
     let selection: |inputs|::Request = |inputs|::request(
         entry,
         publication,
+        |installed|::published_service_names(session_buffers),
         execution,
         vm,
         roots,

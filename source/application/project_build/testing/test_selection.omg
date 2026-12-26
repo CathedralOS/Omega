@@ -2,6 +2,7 @@
 // the Product. Both runners consume the same mask in registration order.
 use {build_entry}/activation/group_catalog.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {cli_options}/test_selection.omg as options;
 use {compiler_foundation}/test-selection/selection.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -17,6 +18,7 @@ public data Outcome [copy] {
 public machine plan(
     request: @|options|::Request,
     registrations: @|returned|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     catalog: @mutable |group_catalog|::Catalog,
     selected: @mutable [bool8]
 ) -> Outcome
@@ -27,7 +29,7 @@ public machine plan(
     transition {
         count > selected.length || operands > request.selectors.length || used > request.text.length -> invalid(),
         operands == 0 -> include_all(@mutable selected[..count], 0),
-        !|group_catalog|::prepare(registrations, @request.text[..used], catalog) -> invalid(),
+        !|group_catalog|::prepare(registrations, group_names, @request.text[..used], catalog) -> invalid(),
         catalog.count != count || count > catalog.groups.length || catalog.used > catalog.text.length || catalog.tag_count > catalog.tags.length -> invalid(),
         _ -> {
             let text: @[u8] = @catalog.text[..catalog.used];

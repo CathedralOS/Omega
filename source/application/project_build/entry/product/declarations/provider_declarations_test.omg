@@ -22,8 +22,25 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
     satisfies ProviderDeclarationTests::run
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
+    transition |companion_names|::companion_names_create() {
+        |companion_names|::CompanionNamesOutcome::Failed -> {
+            crash Trap;
+        },
+        |companion_names|::CompanionNamesOutcome::Ok { names as owned_names } -> {
+            mutable names: |companion_names|::CompanionNames = move owned_names;
+            run_provider_selection_checks(product, @mutable names);
+            |companion_names|::companion_names_release(move names);
+        }
+    }
+}
+
+machine run_provider_selection_checks(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    names: @mutable |companion_names|::CompanionNames
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
     let build: @[u8] = "select::<|app|::Provider, |app|::Actual>";
-    mutable names: |companion_names|::CompanionNames;
     mutable request: |types|::ProductOperands;
     request.source_span.source_id = 7;
     request.source_span.span.end = 6;
@@ -31,8 +48,8 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
     request.subject.written.end = 24;
     request.provider.written.start = 26;
     request.provider.written.end = 39;
-    request.subject.name = |companion_names|::intern_name(@mutable names, "|app|::Provider");
-    request.provider.name = |companion_names|::intern_name(@mutable names, "|app|::Actual");
+    request.subject.name = |companion_names|::intern_name(names, "|app|::Provider");
+    request.provider.name = |companion_names|::intern_name(names, "|app|::Actual");
     product.has_file_selection = true;
     let alias: u32 = |symbols|::intern_name(@mutable product.names, "Actual");
     let label: u32 = |symbols|::intern_name(@mutable product.names, "Provider");
@@ -43,42 +60,44 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
     mutable roots: [u32; 2] = [subject, provider];
     |symbols|::symbol_is_boundary_trait_set(product, (subject - 1) as u64, true);
     |symbols|::implementation_heads_set(product, slot, |symbols|::ImplementationHead { source_id: 3, name: label,.. });
-    match |declarations|::resolve(build, 7, "app", request, @names, product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) {
+    match |declarations|::resolve(build, 7, "app", request, @($names), product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) {
         |declarations|::Resolution::Selected { subject as owner, provider as actual } -> |fixture|::check(owner == subject && actual == provider),
         _ -> |fixture|::check(false)
     };
-    |fixture|::check(|declarations|::resolve(build, 6, "app", request, @names, product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidSubject);
-    |fixture|::check(|declarations|::resolve(build, 7, "api", request, @names, product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidSubject);
-    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @names, product, 4, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidProvider);
+    |fixture|::check(|declarations|::resolve(build, 6, "app", request, @($names), product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidSubject);
+    |fixture|::check(|declarations|::resolve(build, 7, "api", request, @($names), product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidSubject);
+    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @($names), product, 4, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidProvider);
     let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, 0, 0, false, 0, 0, 0);
     |fixture|::check(scope > 0 && (scope as u64) <= |symbols|::MAX_SYMBOLS);
-    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @names, product, 3, scope, @roots[..]) in |declarations|::Resolution::InvalidSubject);
+    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @($names), product, 3, scope, @roots[..]) in |declarations|::Resolution::InvalidSubject);
     let imported: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_TRAIT, scope, label, false, 0, 15, 23);
     let actual: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_CONFORMANCE, scope, alias, false, 1, 90, 96);
     |fixture|::check(imported > 0 && actual > 0 && (actual as u64) <= |symbols|::MAX_SYMBOLS && (imported as u64) <= |symbols|::MAX_SYMBOLS);
     |symbols|::symbol_is_boundary_trait_set(product, (imported - 1) as u64, true);
     |symbols|::implementation_heads_set(product, (actual - 1) as u64, |symbols|::ImplementationHead { source_id: 4, name: label,.. });
     let siblings: [u32; 2] = [imported, actual];
-    match |declarations|::resolve(build, 7, "app", request, @names, product, 4, scope, @siblings[..]) {
+    match |declarations|::resolve(build, 7, "app", request, @($names), product, 4, scope, @siblings[..]) {
         |declarations|::Resolution::Selected { subject as owner, provider as implementation } -> |fixture|::check(owner == imported && implementation == actual),
         _ -> |fixture|::check(false)
     };
     |symbols|::module_in_build_scope_set(product, (scope - 1) as u64, true);
-    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @names, product, 4, scope, @siblings[..]) in |declarations|::Resolution::InvalidSubject);
+    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @($names), product, 4, scope, @siblings[..]) in |declarations|::Resolution::InvalidSubject);
     roots[1] = subject;
-    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @names, product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidProvider);
+    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @($names), product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidProvider);
     roots[1] = provider;
     mutable head: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(product, slot);
     head.name = alias;
     |symbols|::implementation_heads_set(product, slot, head);
-    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @names, product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::Mismatch);
+    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @($names), product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::Mismatch);
     head.name = label;
     |symbols|::implementation_heads_set(product, slot, head);
     request.provider.applied = true;
-    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @names, product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidProvider);
+    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @($names), product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidProvider);
     request.provider.applied = false;
-    names.bytes[0] = 1;
-    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @names, product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidSubject);
+    |companion_names|::companion_names_clear(names);
+    _ = |companion_names|::intern_name(names, "bad::Provider");
+    _ = |companion_names|::intern_name(names, "|app|::Actual");
+    |fixture|::check(|declarations|::resolve(build, 7, "app", request, @($names), product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidSubject);
 }
 
 public machine test_only_matching_fused_providers_contribute_a_unique_choice(

@@ -34,7 +34,6 @@ public data CheckedPackage [copy] {
 public data Executed {
     package: CheckedPackage;
     owner: |tickets|::Owner;
-    names: |companion_names|::CompanionNames;
     rows: [Registration; 512];
     tags: |tickets|::GroupTags;
     count: u64;
@@ -42,6 +41,7 @@ public data Executed {
 
 public machine clear(
     output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames,
     streams: @mutable |group_streams|::Expectations
 )
     reaches none {
@@ -51,22 +51,23 @@ public machine clear(
     output.tags.count = 0;
     output.tags.used = 0;
     |group_streams|::clear(streams);
-    output.names.count = 0;
-    output.names.byte_len = 0;
+    |companion_names|::companion_names_clear(output_names);
 }
 
 public machine retain(
     companion: @|source|::Companions,
+    publication_names: @|companion_names|::CompanionNames,
     host: @|tickets|::Activation,
     host_streams: @|group_streams|::Expectations,
     invocation: u64,
     root: u64,
     receiver: u64,
     output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames,
     output_streams: @mutable |group_streams|::Expectations
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
-    clear(output, output_streams);
+    clear(output, output_names, output_streams);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.group_count;
     transition {
@@ -77,12 +78,12 @@ public machine retain(
         host.original.root != root || host.original.record_type != receiver -> false,
         host.group_sites != companion.groups.count || host.group_sites > companion.groups.rows.length -> false,
         count > host.groups.length || count > output.rows.length -> false,
-        !collect(@companion.groups, @host.groups[..count], output, 0) -> {
-            clear(output, output_streams);
+        !collect(@companion.groups, publication_names, @host.groups[..count], output, output_names, 0) -> {
+            clear(output, output_names, output_streams);
             false
         },
         !|group_streams|::copy_into(host_streams, output_streams) -> {
-            clear(output, output_streams);
+            clear(output, output_names, output_streams);
             false
         },
         _ -> {
@@ -96,11 +97,14 @@ public machine retain(
 
 machine collect(
     publication: @|groups|::Bindings,
+    publication_names: @|companion_names|::CompanionNames,
     executed: @[|tickets|::Group],
     output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames,
     cursor: u64
 ) -> bool8
     requires cursor <= executed.length
+    reaches |os_vm|::OsPageMemory
     terminates by executed.length - cursor {
     transition {
         cursor == executed.length -> true,
@@ -113,10 +117,10 @@ machine collect(
                 _ -> {
                     mutable saved: |types|::ProductOperands = |retained_inputs|::operands(publication.rows[index].request);
                     let fixture: u32 = saved.provider.name;
-                    saved.subject.name = |retained_inputs|::keep(@publication.names, saved.subject.name, @mutable output.names);
+                    saved.subject.name = |retained_inputs|::keep(publication_names, saved.subject.name, output_names);
                     match fixture != 0 {
                         true -> {
-                            saved.provider.name = |retained_inputs|::keep(@publication.names, fixture, @mutable output.names);
+                            saved.provider.name = |retained_inputs|::keep(publication_names, fixture, output_names);
                         },
                         false -> {}
                     };
@@ -130,7 +134,7 @@ machine collect(
                                 disabled: group.disabled,
                                 private_filesystem: group.private_filesystem
                             };
-                            collect(publication, executed, output, cursor + 1)
+                            collect(publication, publication_names, executed, output, output_names, cursor + 1)
                         }
                     }
                 }

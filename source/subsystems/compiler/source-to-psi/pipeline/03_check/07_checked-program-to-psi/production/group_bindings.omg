@@ -16,7 +16,6 @@ public data Binding [copy] {
 }
 
 public data Bindings {
-    names: |roots|::CompanionNames;
     rows: [Binding; |codec|::CANONICAL_MAX_STRUCT_OPS];
     count: u64;
 }
@@ -126,6 +125,7 @@ public machine retain(
     slot: u64,
     site: |roots|::Site,
     pending: @mutable |roots|::Pending,
+    names: @mutable |roots|::CompanionNames,
     bindings: @mutable Bindings
 ) -> bool8 {
     let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
@@ -154,7 +154,7 @@ public machine retain(
                     valid && tests_field(resolved, typed, program, loan, value) && field_count(program, tests) == 1 && |types|::is_boolean_type(
                         @typed.pool,
                         field_type(resolved, program, tests, 0, |types|::ROLE_DISABLED)
-                    ) && prepare(typed, author, row.operands, slot, site, pending, bindings)
+                    ) && prepare(typed, author, row.operands, slot, site, pending, names, bindings)
                 },
                 inst.arg_a != row.commit -> false,
                 _ -> {
@@ -180,6 +180,7 @@ machine prepare(
     slot: u64,
     site: |roots|::Site,
     pending: @mutable |roots|::Pending,
+    names: @mutable |roots|::CompanionNames,
     bindings: @mutable Bindings
 ) -> bool8 {
     let at: u64 = bindings.count;
@@ -188,10 +189,10 @@ machine prepare(
         author.source_id != request.source_span.source_id || author.span.start >= author.span.end || author.span.end > request.source_span.span.start -> false,
         _ -> {
             mutable saved: |types|::ProductOperands = request;
-            saved.subject.name = |roots|::keep(@typed.selection_names, request.subject.name, @mutable bindings.names);
+            saved.subject.name = |roots|::keep(@typed.selection_names, request.subject.name, names);
             match request.provider.name != 0 {
                 true -> {
-                    saved.provider.name = |roots|::keep(@typed.selection_names, request.provider.name, @mutable bindings.names);
+                    saved.provider.name = |roots|::keep(@typed.selection_names, request.provider.name, names);
                 },
                 false -> {}
             };

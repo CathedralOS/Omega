@@ -192,7 +192,7 @@ machine stage(
     declaration(field_value, 0, @locator[..]);
     declaration(field_value, 1, @table[..]);
     declaration(field_value, 2, @field[..]);
-    |imports|::publish(@mutable buffers.companion, 5, 1, 0);
+    |imports|::publish(@mutable buffers.companion, @mutable buffers.session_buffers.published_names.natives, 5, 1, 0);
     buffers.companion.entry_id = 1;
     buffers.companion.calls[2].request = |source|::Request::CommitNative {
         occurrence: 5,
@@ -209,9 +209,11 @@ machine stage(
     |tickets|::begin(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, owner, |tickets|::Receiver { root: 2, record_type: 7 });
     |imports|::check(|sites|::install(
         @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session.host.roots,
         @mutable buffers.session_buffers.activation,
-        @buffers.companion
+        @buffers.companion,
+        @buffers.session_buffers.published_names.natives
     ));
     prepare(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     pause(@mutable buffers.vm);

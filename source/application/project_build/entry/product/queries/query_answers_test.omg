@@ -33,11 +33,39 @@ machine check(
 
 // Offsets are relative to the selected file. The local identifier table
 // stores the path, independent of the Product symbol table.
-data Files {
+data Files [linear] {
     build: |custody|::SourceFile;
     page: |custody|::SourceFile;
     names: |companion_names|::CompanionNames;
     rows: [|answers|::Declaration; 7];
+}
+
+machine files_create(
+) -> Files
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    transition |companion_names|::companion_names_create() {
+        |companion_names|::CompanionNamesOutcome::Failed -> {
+            crash Trap;
+        },
+        |companion_names|::CompanionNamesOutcome::Ok { names as owned_names } -> {
+            mutable empty_rows: [|answers|::Declaration; 7];
+            Files {
+                build: |custody|::SourceFile { .. },
+                page: |custody|::SourceFile { .. },
+                names: move owned_names,
+                rows: empty_rows
+            }
+        }
+    }
+}
+
+machine files_release(
+    files: Files
+)
+    reaches |os_vm|::OsPageMemory {
+    let { names, .. } = move files;
+    |companion_names|::companion_names_release(move names);
 }
 
 machine span(
@@ -114,7 +142,8 @@ machine query(
     start: u64,
     written: u64,
     path: @[u8]
-) -> |queries|::Query {
+) -> |queries|::Query
+    reaches |os_vm|::OsPageMemory {
     mutable selected: |queries|::Query;
     selected.operation = operation;
     selected.occurrence = 1;
@@ -154,12 +183,23 @@ public machine test_parameter_answer_uses_the_selected_signature_and_live_formal
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable files: Files;
+    mutable files: Files = files_create();
+    run_parameter_answer_checks(product, @mutable files);
+    files_release(move files);
+}
+
+machine run_parameter_answer_checks(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    files: @mutable Files
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
     mutable payload: [u8; 512];
-    prepare(product, @mutable files);
-    let selected: |queries|::Query = query(@mutable files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 54, 64, "|h|::Ops::run::this");
-    match answer(@selected, @files, product, @mutable payload[..]) {
+    prepare(product, files);
+    let selected: |queries|::Query = query(files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 54, 64, "|h|::Ops::run::this");
+    match answer(@selected, @($files), product, @mutable payload[..]) {
         |answers|::Answer::Described { record, written } -> {
             check(written > 0 && written <= payload.length);
             match record {
@@ -182,22 +222,33 @@ public machine test_parameter_answer_uses_the_selected_signature_and_live_formal
         }
     };
     files.rows[2].is_erased = true;
-    check(answer(@selected, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    check(answer(@selected, @($files), product, @mutable payload[..]) in |answers|::Answer::Refused);
     files.rows[2].is_erased = false;
     files.rows[1].application.len = 0;
-    check(answer(@selected, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    check(answer(@selected, @($files), product, @mutable payload[..]) in |answers|::Answer::Refused);
 }
 
 public machine test_field_and_case_answers_preserve_their_own_member(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable files: Files;
+    mutable files: Files = files_create();
+    run_field_and_case_checks(product, @mutable files);
+    files_release(move files);
+}
+
+machine run_field_and_case_checks(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    files: @mutable Files
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
     mutable payload: [u8; 512];
-    prepare(product, @mutable files);
-    let field: |queries|::Query = query(@mutable files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
-    match answer(@field, @files, product, @mutable payload[..]) {
+    prepare(product, files);
+    let field: |queries|::Query = query(files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
+    match answer(@field, @($files), product, @mutable payload[..]) {
         |answers|::Answer::Described { record, written } ->
             match record {
                 |contents|::Description::Field { record as item } -> {
@@ -213,8 +264,8 @@ public machine test_field_and_case_answers_preserve_their_own_member(
             crash Trap;
         }
     };
-    let variant: |queries|::Query = query(@mutable files, |ops|::BUILD_OP_CASE_DESCRIPTION, 140, 148, "|h|::Choice::Some");
-    match answer(@variant, @files, product, @mutable payload[..]) {
+    let variant: |queries|::Query = query(files, |ops|::BUILD_OP_CASE_DESCRIPTION, 140, 148, "|h|::Choice::Some");
+    match answer(@variant, @($files), product, @mutable payload[..]) {
         |answers|::Answer::Described { record, written } ->
             match record {
                 |contents|::Description::Case { record as item } -> {
@@ -236,21 +287,32 @@ public machine test_stale_or_ambiguous_source_cannot_supply_a_member(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable files: Files;
+    mutable files: Files = files_create();
+    run_stale_source_checks(product, @mutable files);
+    files_release(move files);
+}
+
+machine run_stale_source_checks(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    files: @mutable Files
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
     mutable payload: [u8; 512];
-    prepare(product, @mutable files);
-    mutable field: |queries|::Query = query(@mutable files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
-    check(answer(@field, @files, product, @mutable payload[..8]) in |answers|::Answer::Refused);
+    prepare(product, files);
+    mutable field: |queries|::Query = query(files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
+    check(answer(@field, @($files), product, @mutable payload[..8]) in |answers|::Answer::Refused);
     field.operation = |ops|::BUILD_OP_CASE_DESCRIPTION;
-    check(answer(@field, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    check(answer(@field, @($files), product, @mutable payload[..]) in |answers|::Answer::Refused);
     field.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
     files.page.package_identity.digest[0] = 2;
-    check(answer(@field, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    check(answer(@field, @($files), product, @mutable payload[..]) in |answers|::Answer::Refused);
     files.page.package_identity.digest[0] = 1;
     files.rows[4].name.source_id = 3;
-    check(answer(@field, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    check(answer(@field, @($files), product, @mutable payload[..]) in |answers|::Answer::Refused);
     files.rows[4].name.source_id = 4;
     files.rows[5] = files.rows[4];
-    check(answer(@field, @files, product, @mutable payload[..]) in |answers|::Answer::Refused);
+    check(answer(@field, @($files), product, @mutable payload[..]) in |answers|::Answer::Refused);
 }
