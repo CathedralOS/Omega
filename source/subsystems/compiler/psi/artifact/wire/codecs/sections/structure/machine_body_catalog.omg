@@ -51,6 +51,7 @@ public data DescriptorSpan [copy] {
 public data MachineSyncSummary [copy] {
     rows: u64;
     obligations: u64;
+    atomic_rows: u64;
     boundary_calls: u64;
     boundary_exits: u64;
     call_machine_count: u64;
@@ -67,7 +68,8 @@ public machine record_sync_op_tag(
     sync.rows = sync.rows +| 1u64;
     let is_boundary_call: bool8 = op_tag == 35u8;
     let is_call_machine: bool8 = op_tag == 139u8;
-    let is_other_sync_op: bool8 = op_tag == 93u8 || op_tag == 131u8 || op_tag == 119u8 || op_tag == 127u8 || op_tag == 128u8 || op_tag == 129u8
+    let atomic: bool8 = op_tag == 93u8 || op_tag == 131u8 || op_tag == 119u8;
+    let is_other_sync_op: bool8 = atomic || op_tag == 127u8 || op_tag == 128u8 || op_tag == 129u8
         || op_tag == 130u8 || op_tag == 36u8 || op_tag == 121u8 || op_tag == 126u8 || op_tag == 133u8 || op_tag == 134u8 || op_tag == 135u8 || op_tag == 136u8
         || op_tag == 137u8 || op_tag == 154u8 || op_tag == 145u8 || op_tag == 158u8 || op_tag == 146u8;
     match is_boundary_call {
@@ -90,6 +92,10 @@ public machine record_sync_op_tag(
                         false -> {}
                     }
             }
+    };
+    match atomic {
+        true -> { sync.atomic_rows = sync.atomic_rows +| 1u64; },
+        false -> {}
     };
     match cross_present {
         true -> {
@@ -675,6 +681,7 @@ public data MachineSyncScanState [copy] {
     term_pass: SyncTerminatorPass;
     rows: u64;
     obligations: u64;
+    atomic_rows: u64;
     catalog_calls: u64;
     may_block_rows: u64;
     // Ordinary boundary calls can enter an installed local body. Exits
@@ -697,6 +704,7 @@ public machine zero_machine_sync_scan_state(
         term_pass: SyncTerminatorPass::Layout,
         rows: 0u64,
         obligations: 0u64,
+        atomic_rows: 0u64,
         catalog_calls: 0u64,
         may_block_rows: 0u64,
         boundary_calls: 0u64,
@@ -871,6 +879,10 @@ public machine sync_observe_row(
                                 },
                                 true -> {
                                     state.obligations = state.obligations + 1u64;
+                                    match tag >= 71u8 && tag <= 76u8 {
+                                        true -> { state.atomic_rows = state.atomic_rows +| 1u64; },
+                                        false -> {}
+                                    };
                                     match state.first_row == 0u64 {
                                         true -> {
                                             state.first_row = state.rows;
