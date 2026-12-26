@@ -359,7 +359,8 @@ machine read_block_fast_params(
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                     };
                     let q2_empty: bool8 = q2_st == |codec|::CODEC_OK && (r.offset -| q2_start) == 4u64;
-                    match q2_empty {
+                    // The compact jump cannot consume an owned argument.
+                    match q2_empty && (sp_acc.value != |tags|::ACCESS_OWNED || sp_mult.value == |tags|::MULTIPLICITY_UNRESTRICTED) {
                         false -> slow,
                         true ->
                             BlockFastParams {
@@ -1226,7 +1227,8 @@ machine decode_fast_op(
                     }
             }
         },
-        (tag == 69u8 || tag == 124u8) && site.place != 0u64 -> {
+        // MoveStructuralValue must vacate its source, even for an empty path.
+        tag == 69u8 && site.place != 0u64 -> {
             let arg: SimpleStructArg = read_simple_struct_arg(@mutable r, semantic);
             match arg.ok && (arg.access & 128u8) == 0u8 && r.offset <= site.payload_end {
                 false -> none,
@@ -1239,10 +1241,7 @@ machine decode_fast_op(
                         site_id: site.identity,
                         a: site.place,
                         b: arg.place_id,
-                        c: match tag == 69u8 {
-                            true -> site.structural_type,
-                            false -> 0
-                        },
+                        c: site.structural_type,
                         ..
                     }
             }

@@ -268,9 +268,9 @@ machine bind_struct_param_rows_loop(
                     };
                     let add_ok: bool8 = |domains|::covers(semantic, input, add_start, add_end, true);
                     let fresh_param_id: bool8 = !call || !|st|::frame_get_place_slot(vm, place_id.value).found;
-                    let arg_binding: |st|::PlaceBinding = tmp_pl[index];
-                    let access_ok: bool8 = match arg_binding.descriptor_multiplicity != 0 {
-                        true -> accumulator.value == |tags|::ACCESS_OWNED && arg_binding.descriptor_multiplicity == mult.value,
+                    mutable arg_binding: |st|::PlaceBinding = tmp_pl[index];
+                    let access_ok: bool8 = match arg_binding.owned_multiplicity != 0 {
+                        true -> accumulator.value == |tags|::ACCESS_OWNED && arg_binding.owned_multiplicity == mult.value,
                         false -> arg_binding.access == accumulator.value
                     };
                     let matches: bool8 = (position.value as u64) == index && access_ok && |paths|::binding_matches_type(
@@ -280,6 +280,10 @@ machine bind_struct_param_rows_loop(
                         @arg_binding,
                         ty_id.value
                     ) && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK && memberships && add_ok && fresh_param_id;
+                    match accumulator.value == |tags|::ACCESS_OWNED {
+                        true -> { arg_binding.owned_multiplicity = mult.value; },
+                        false -> {}
+                    };
                     let bound: bool8 = match !matches {
                         true -> false,
                         false ->
@@ -917,7 +921,7 @@ machine launch_entry(
                 false -> 1
             };
             let home: |st|::PlaceBinding = |st|::PlaceBinding {
-                descriptor_multiplicity: 0,
+                owned_multiplicity: 0,
                 access: match owned {
                     true -> |tags|::ACCESS_OWNED,
                     false -> |tags|::ACCESS_MUTABLE_BORROW

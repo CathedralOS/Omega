@@ -69,7 +69,7 @@ machine exec_subslice_op(
                                 requested_access,
                                 pres_ty
                             );
-                            sliced_bytes.binding.descriptor_multiplicity = multiplicity;
+                            sliced_bytes.binding.owned_multiplicity = multiplicity;
                             match sliced_bytes.found && |st|::frame_set_place(vm, pres_id, sliced_bytes.binding) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 73u8 })
@@ -107,7 +107,7 @@ machine exec_subslice_op(
                                     let next_len: u64 = |elem_views|::element_view_len(sliced.view);
                                     mutable updated: |st|::PlaceBinding = sa.binding;
                                     let writable: bool8 = sliced.view.access == |elem_views|::ACCESS_MUTABLE_BORROW;
-                                    updated.descriptor_multiplicity = multiplicity;
+                                    updated.owned_multiplicity = multiplicity;
                                     updated.access = match writable {
                                         true -> |tags|::ACCESS_MUTABLE_BORROW,
                                         false -> |tags|::ACCESS_SHARED_BORROW
@@ -218,7 +218,7 @@ machine exec_byte_sequence_concat(
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 176u8 }),
                         true -> {
                             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
-                                descriptor_multiplicity: 0,
+                                owned_multiplicity: 0,
                                 access: |tags|::ACCESS_OWNED,
                                 kind: |st|::PLACE_BYTES_ARENA,
                                 layout: |st|::plain_layout(),
@@ -398,7 +398,7 @@ machine exec_struct_byte_field_store(
                 true -> {
                     let field_path: |st|::PathKey = field.path;
                     let field_binding: |st|::PlaceBinding = |st|::PlaceBinding {
-                        descriptor_multiplicity: 0,
+                        owned_multiplicity: 0,
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_BYTES_ARENA,
                         layout: |st|::plain_layout(),
@@ -1027,7 +1027,7 @@ machine exec_establish_elem_view(
                 false -> |st|::PLACE_ELEM_VIEW
             };
             mutable whole: |st|::PlaceBinding = |paths|::whole_collection_view(stypes, vm, sa.binding, view_kind, elem_ty.value);
-            whole.descriptor_multiplicity = multiplicity;
+            whole.owned_multiplicity = multiplicity;
             match rtag.value {
                 0u8 -> {
                     match |st|::frame_set_place(vm, pres_id, whole) {

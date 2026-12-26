@@ -200,7 +200,7 @@ machine bind_semantic_slice_place(
     length: u64
 ) -> bool8 {
     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
-        descriptor_multiplicity: 0,
+        owned_multiplicity: 0,
         access: |tags|::ACCESS_SHARED_BORROW,
         kind: |st|::PLACE_BYTES_SEMANTIC,
         layout: |st|::plain_layout(),

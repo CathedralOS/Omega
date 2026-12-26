@@ -311,17 +311,24 @@ machine exec_move_struct_value(
         status != |codec|::CODEC_OK || !has_result || result == 0 || |st|::frame_get_place(vm, result).found -> invalid,
         multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR -> invalid,
         value.kind == |st|::PLACE_HOME && value.type_id != ty -> invalid,
-        source.path_length == 0 ->
-            match |st|::frame_release_place(vm, source.place) && |st|::frame_set_place(vm, result, value) {
-                true -> |eng|::cont_op(),
-                false -> invalid
-            },
+        source.path_length == 0 -> {
+            transition {
+                value.owned_multiplicity != 0 && value.owned_multiplicity != multiplicity -> invalid,
+                _ -> {
+                    value.owned_multiplicity = multiplicity;
+                    match |st|::frame_release_place(vm, source.place) && |st|::frame_set_place(vm, result, value) {
+                        true -> |eng|::cont_op(),
+                        false -> invalid
+                    }
+                }
+            }
+        },
         _ -> {
             let owner: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source.place);
             transition {
                 !owner.found || owner.binding.kind != |st|::PLACE_HOME || value.kind != |st|::PLACE_HOME -> invalid,
                 owner.binding.root_id != value.root_id || value.path.len <= owner.binding.path.len -> invalid,
-                _ -> move_selected(vm, value.root_id, value.path, result, ty)
+                _ -> move_selected(vm, value.root_id, value.path, result, ty, multiplicity)
             }
         }
     }
@@ -334,7 +341,8 @@ machine exec_move_struct_field(
     vm: @mutable |st|::InterpreterState,
     has_pres: bool8,
     pres_id: u64,
-    pres_ty: u64
+    pres_ty: u64,
+    multiplicity: u8
 ) -> |eng|::OpOutcome {
     let src_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
@@ -358,7 +366,7 @@ machine exec_move_struct_field(
                 true -> prefix_path,
                 false -> |st|::path_append(prefix_path, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, field_id.value))
             };
-            move_selected(vm, src_lookup.binding.root_id, source_path, pres_id, pres_ty)
+            move_selected(vm, src_lookup.binding.root_id, source_path, pres_id, pres_ty, multiplicity)
         }
     }
 }
@@ -368,7 +376,8 @@ machine move_selected(
     root: u64,
     path: |st|::PathKey,
     result: u64,
-    ty: u64
+    ty: u64,
+    multiplicity: u8
 ) -> |eng|::OpOutcome {
     let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 208 });
     transition {
@@ -400,6 +409,7 @@ machine move_selected(
                     };
                 }
             };
+            moved.owned_multiplicity = multiplicity;
             // Copy the complete payload first, including nested case and
             // descriptor rows. Only then vacate the selected subtree.
             transition {
@@ -499,7 +509,7 @@ machine exec_establish_struct_array(
                 total
             );
             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
-                descriptor_multiplicity: 0,
+                owned_multiplicity: 0,
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
@@ -786,7 +796,7 @@ machine establish_stored_reference(
                             loan.kind = |st|::PLACE_SCALAR_REFERENCE;
                             loan.type_id = reference;
                             loan.layout = target;
-                            loan.descriptor_multiplicity = multiplicity;
+                            loan.owned_multiplicity = multiplicity;
                             match |st|::frame_set_place(vm, result, loan) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 87 })
@@ -952,10 +962,10 @@ machine store_descriptor(
     value: |st|::PlaceBinding
 ) -> bool8 {
     transition {
-        value.descriptor_multiplicity == 0 -> |st|::frame_set_place(vm, destination, value),
+        value.owned_multiplicity == 0 -> |st|::frame_set_place(vm, destination, value),
         source == destination || local.access != |tags|::ACCESS_OWNED -> false,
         !|paths|::binding_matches_type(semantic, vm, stypes, @value, local.type_id) -> false,
-        value.descriptor_multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !|st|::frame_release_place(vm, source) -> false,
+        value.owned_multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !|st|::frame_release_place(vm, source) -> false,
         _ -> |st|::frame_set_place(vm, destination, value)
     }
 }
@@ -1073,7 +1083,7 @@ machine exec_struct_leaf_copy(
                                 false -> pl.binding.len
                             };
                             let right: |st|::PlaceBinding = |st|::PlaceBinding {
-                                descriptor_multiplicity: 0,
+                                owned_multiplicity: 0,
                                 access: |tags|::ACCESS_OWNED,
                                 kind: |st|::PLACE_HOME,
                                 layout: |st|::plain_layout(),
