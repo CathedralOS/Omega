@@ -61,29 +61,6 @@ machine sym(
     |val|::SymbolKey { arena_index: index, generation: gen_num }
 }
 
-machine empty_extras(
-) -> [|val|::SymbolKey; 16] {
-    let third_value: |val|::SymbolKey = sym(0u32, 0u32);
-    [
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value
-    ]
-}
-
 machine empty_recipes(
 ) -> [|val|::DeferredRecipeContext; 16] {
     let range_value: |val|::DeferredRecipeContext = |val|::DeferredRecipeContext {
@@ -137,9 +114,10 @@ public machine test_entry_application_and_prepared_snapshot()
 
     let entries: [|ps|::EntryBinding; 1] = [|ps|::EntryBinding { application: e_app, machine_symbol: sym(12u32, 1u32) }];
     let schemas: [|ps|::DomainSchema; 1] = [|ps|::DomainSchema { declaration: sym(3u32, 1u32), ok: true, semantic_domain_id: 9u32 }];
-    let dummy_vals: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 999u64, value_kind: |val|::VAL_CONSTANT, constant_symbol: sym(1u32, 1u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
+    let dummy_vals: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 999u64, value_kind: |val|::VAL_CONSTANT, constant_symbol: sym(1u32, 1u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_const_start: 0u64 }];
     let dummy_decls: [|val|::ConstDeclEntry; 1] = [|val|::ConstDeclEntry { handle: 1u32, symbol: sym(1u32, 1u32) }];
 
+    let extras: [|val|::SymbolKey; 0] = [];
     mutable wanted_scratch: [|val|::SymbolKey; 4];
     mutable found_scratch: [bool8; 4];
     mutable out_constants: [u32; 4];
@@ -152,6 +130,7 @@ public machine test_entry_application_and_prepared_snapshot()
     let st_ok: u8 = |ps|::prepared_new_into(
         @view,
         @dummy_vals[0u64..0u64],
+        @extras[..],
         @dummy_decls[0u64..0u64],
         @entries[..],
         @schemas[..],
@@ -171,6 +150,7 @@ public machine test_entry_application_and_prepared_snapshot()
     let st_foreign: u8 = |ps|::prepared_new_into(
         @view,
         @dummy_vals[..],
+        @extras[..],
         @dummy_decls[..],
         @entries[0u64..0u64],
         @schemas[0u64..0u64],
@@ -184,10 +164,11 @@ public machine test_entry_application_and_prepared_snapshot()
     require_ok(st_foreign == |val|::PREP_ERR_FOREIGN_VALUE_INPUTS);
 
     // Invalid static argument is refused.
-    let bad_static: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 42u64, value_kind: |val|::VAL_STATIC_ARGUMENT, constant_symbol: sym(0u32, 0u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
+    let bad_static: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 42u64, value_kind: |val|::VAL_STATIC_ARGUMENT, constant_symbol: sym(0u32, 0u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_const_start: 0u64 }];
     require_ok(|val|::resolve_constant_inputs_into(
         @view,
         @bad_static[..],
+        @extras[..],
         @dummy_decls[0u64..0u64],
         @mutable wanted_scratch[..],
         @mutable found_scratch[..],
@@ -205,10 +186,11 @@ public machine test_entry_application_and_prepared_snapshot()
         result_type: 6u32,
         evaluation_expression: 9u32
     };
-    let good_deferred: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 42u64, value_kind: |val|::VAL_STATIC_ARGUMENT, constant_symbol: sym(0u32, 0u32), owner: sym(8u32, 1u32), site: 4u32, expression: 9u32, carrier: 6u32, targets: |val|::TARGET_DEFERRED, extra_const_count: 0u64, extra_consts: empty_extras() }];
+    let good_deferred: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 42u64, value_kind: |val|::VAL_STATIC_ARGUMENT, constant_symbol: sym(0u32, 0u32), owner: sym(8u32, 1u32), site: 4u32, expression: 9u32, carrier: 6u32, targets: |val|::TARGET_DEFERRED, extra_const_count: 0u64, extra_const_start: 0u64 }];
     require_ok(|val|::resolve_constant_inputs_into(
         @view_def,
         @good_deferred[..],
+        @extras[..],
         @dummy_decls[0u64..0u64],
         @mutable wanted_scratch[..],
         @mutable found_scratch[..],
@@ -219,6 +201,7 @@ public machine test_entry_application_and_prepared_snapshot()
     require_ok(|val|::resolve_constant_inputs_into(
         @view_def,
         @good_deferred[..],
+        @extras[..],
         @dummy_decls[0u64..0u64],
         @mutable wanted_scratch[..],
         @mutable found_scratch[..],
@@ -237,7 +220,7 @@ public machine test_constant_inputs_streaming_dedup_and_order()
         |val|::ConstDeclEntry { handle: 30u32, symbol: sym(30u32, 1u32) },
         |val|::ConstDeclEntry { handle: 20u32, symbol: sym(20u32, 1u32) }
     ];
-    mutable extras: [|val|::SymbolKey; 16] = empty_extras();
+    mutable extras: [|val|::SymbolKey; 2];
     extras[0u64] = sym(10u32, 1u32);
     extras[1u64] = sym(30u32, 1u32);
 
@@ -252,7 +235,7 @@ public machine test_constant_inputs_streaming_dedup_and_order()
             carrier: 0u32,
             targets: |val|::TARGET_NONE,
             extra_const_count: 2u64,
-            extra_consts: extras
+            extra_const_start: 0u64
         },
         |val|::ValueInputs {
             source_identity: 77u64,
@@ -264,7 +247,7 @@ public machine test_constant_inputs_streaming_dedup_and_order()
             carrier: 0u32,
             targets: |val|::TARGET_NONE,
             extra_const_count: 0u64,
-            extra_consts: empty_extras()
+            extra_const_start: 0u64
         }
     ];
     mutable wanted_scratch: [|val|::SymbolKey; 8];
@@ -275,6 +258,7 @@ public machine test_constant_inputs_streaming_dedup_and_order()
     let st: u8 = |val|::resolve_constant_inputs_into(
         @view,
         @vals[..],
+        @extras[..],
         @decls[..],
         @mutable wanted_scratch[..],
         @mutable found_scratch[..],
@@ -287,10 +271,11 @@ public machine test_constant_inputs_streaming_dedup_and_order()
     require_ok(out_handles[0u64] == 10u32 && out_handles[1u64] == 30u32);
 
     // Missing demanded constant fails closed.
-    let missing_vals: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 77u64, value_kind: |val|::VAL_CONSTANT, constant_symbol: sym(99u32, 1u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
+    let missing_vals: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 77u64, value_kind: |val|::VAL_CONSTANT, constant_symbol: sym(99u32, 1u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_const_start: 0u64 }];
     require_ok(|val|::resolve_constant_inputs_into(
         @view,
         @missing_vals[..],
+        @extras[..],
         @decls[..],
         @mutable wanted_scratch[..],
         @mutable found_scratch[..],
@@ -673,16 +658,16 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
-    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.specs.mono_buckets, 1024u64));
-    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.specs.app_buckets, 1024u64));
-    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.closed_call_buckets, 1024u64));
-    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.open_call_first, 16u64));
-    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.open_call_last, 16u64));
-    let last_spec: u64 = |dyn|::len::<u32>(@bufs.side_table.specs.mono_buckets) - 1;
-    let last_call: u64 = |dyn|::len::<u32>(@bufs.side_table.closed_call_buckets) - 1;
-    let last_caller: u64 = |dyn|::len::<u32>(@bufs.side_table.open_call_first) - 1;
-    let stale: u32 = 4294967295u32;
-    let mb: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.specs.mono_buckets);
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.side_table.specs.mono_buckets, 1024u64));
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.side_table.specs.app_buckets, 1024u64));
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.side_table.closed_call_buckets, 1024u64));
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.side_table.open_call_first, 16u64));
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.side_table.open_call_last, 16u64));
+    let last_spec: u64 = |dyn|::len::<u64>(@bufs.side_table.specs.mono_buckets) - 1;
+    let last_call: u64 = |dyn|::len::<u64>(@bufs.side_table.closed_call_buckets) - 1;
+    let last_caller: u64 = |dyn|::len::<u64>(@bufs.side_table.open_call_first) - 1;
+    let stale: u64 = 4294967295u64;
+    let mb: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.side_table.specs.mono_buckets);
     match last_spec < mb.length {
         true -> {
             mb[0] = stale;
@@ -692,7 +677,7 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
             crash Trap;
         }
     };
-    let ab: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.specs.app_buckets);
+    let ab: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.side_table.specs.app_buckets);
     match last_spec < ab.length {
         true -> {
             ab[0] = stale;
@@ -702,7 +687,7 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
             crash Trap;
         }
     };
-    let cb: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.closed_call_buckets);
+    let cb: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.side_table.closed_call_buckets);
     match last_call < cb.length {
         true -> {
             cb[0] = stale;
@@ -712,7 +697,7 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
             crash Trap;
         }
     };
-    let ocf: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.open_call_first);
+    let ocf: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.side_table.open_call_first);
     match last_caller < ocf.length {
         true -> {
             ocf[0] = stale;
@@ -722,7 +707,7 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
             crash Trap;
         }
     };
-    let ocl: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.open_call_last);
+    let ocl: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.side_table.open_call_last);
     match last_caller < ocl.length {
         true -> {
             ocl[0] = stale;
@@ -738,11 +723,11 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
 
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(bufs.side_table.specs.index_epoch == 1 && bufs.side_table.closed_call_epoch == 1 && bufs.side_table.open_call_epoch == 1);
-    let mb2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.specs.mono_buckets);
-    let ab2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.specs.app_buckets);
-    let cb2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.closed_call_buckets);
-    let ocf2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.open_call_first);
-    let ocl2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.open_call_last);
+    let mb2: @[u64] = |dyn|::as_slice::<u64>(@bufs.side_table.specs.mono_buckets);
+    let ab2: @[u64] = |dyn|::as_slice::<u64>(@bufs.side_table.specs.app_buckets);
+    let cb2: @[u64] = |dyn|::as_slice::<u64>(@bufs.side_table.closed_call_buckets);
+    let ocf2: @[u64] = |dyn|::as_slice::<u64>(@bufs.side_table.open_call_first);
+    let ocl2: @[u64] = |dyn|::as_slice::<u64>(@bufs.side_table.open_call_last);
     let cleared_ok: bool8 = mb2[0] == 0 && mb2[last_spec] == 0 && ab2[0] == 0 && ab2[last_spec] == 0 && cb2[0] == 0 && cb2[last_call] == 0 && ocf2[0] == 0
         && ocf2[last_caller] == 0 && ocl2[0] == 0 && ocl2[last_caller] == 0;
     require_ok(cleared_ok);
@@ -962,7 +947,7 @@ machine fill_reverse_const_inputs(
                 carrier: 0u32,
                 targets: |val|::TARGET_NONE,
                 extra_const_count: 0u64,
-                extra_consts: empty_extras()
+                extra_const_start: 0u64
             };
             const_decls[item_index] = |val|::ConstDeclEntry { handle: handle_value, symbol: sym(symbol_index, 1u32) };
             fill_reverse_const_inputs(values, const_decls, item_index + 1u64, item_count, source_id)
@@ -1032,6 +1017,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     mutable schemas: [|ps|::DomainSchema; 40];
     fill_entries_and_schemas(@mutable entries[..], @mutable schemas[..], 0u64, 40u64, 88u64);
 
+    let extras: [|val|::SymbolKey; 0] = [];
     mutable wanted_scratch: [|val|::SymbolKey; 72];
     mutable found_scratch: [bool8; 72];
     mutable out_constants: [u32; 72];
@@ -1044,6 +1030,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     require_ok(|val|::resolve_constant_inputs_into(
         @view,
         @values[..],
+        @extras[..],
         @const_decls[..],
         @mutable wanted_scratch[0u64..71u64],
         @mutable found_scratch[..],
@@ -1053,6 +1040,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     require_ok(|ps|::prepared_new_into(
         @view,
         @values[..],
+        @extras[..],
         @const_decls[..],
         @entries[..],
         @schemas[..],
@@ -1066,6 +1054,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     require_ok(|ps|::prepared_new_into(
         @view,
         @values[..],
+        @extras[..],
         @const_decls[..],
         @entries[..],
         @schemas[..],
@@ -1081,6 +1070,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     let resolve_status: u8 = |val|::resolve_constant_inputs_into(
         @view,
         @values[..],
+        @extras[..],
         @const_decls[..],
         @mutable wanted_scratch[..],
         @mutable found_scratch[..],
@@ -1094,6 +1084,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     let prepared_status: u8 = |ps|::prepared_new_into(
         @view,
         @values[..],
+        @extras[..],
         @const_decls[..],
         @entries[..],
         @schemas[..],
@@ -1121,6 +1112,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     require_ok(|val|::resolve_constant_inputs_into(
         @view,
         @values[..],
+        @extras[..],
         @const_decls[0u64..71u64],
         @mutable wanted_scratch[..],
         @mutable found_scratch[..],
@@ -1390,5 +1382,113 @@ public machine test_prepared_reset_clears_the_active_page(
         let ec: @[|pst|::ConstValue] = |dyn|::as_slice::<|pst|::ConstValue>(@prepared.expr_const);
         let cl: @[|pst|::PreparedCall] = |dyn|::as_slice::<|pst|::PreparedCall>(@prepared.calls);
         slot < ec.length && slot < cl.length && ec[slot].kind == |pst|::CONST_NONE && ec[slot].u64_val == 0 && cl[slot].value_count == 0
+    }
+}
+
+public machine test_specialization_ids_and_spans_cross_u16(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    register_rows(@mutable bufs.side_table, 1u32);
+    let actual: [u32; 2] = [14u32, 19u32];
+    let last: u32 = |pst|::register_parameterized_spec(@mutable bufs.side_table, 1u32, 1u32, false, 101u64, @actual[..]);
+    require_ok(last == 65536u32);
+    require_ok(|pst|::register_parameterized_spec(@mutable bufs.side_table, 1u32, 1u32, false, 101u64, @actual[..]) == last);
+    require_ok(|pst|::spec_type_args_get(@bufs.side_table.specs, 65536u64) == 19u32);
+    require_ok(|pst|::spec_type_args_get(@bufs.side_table.specs, 65537u64) == 0u32);
+    require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 1u32) == 1u32);
+    bufs.side_table.specs.type_args_count = 4294967294u32;
+    require_ok(|pst|::register_parameterized_spec(@mutable bufs.side_table, 1u32, 1u32, false, 102u64, @actual[..]) == |pst|::SPEC_NONE);
+    require_ok(bufs.side_table.specs.count == last && bufs.side_table.specs.type_args_count == 4294967294u32);
+
+    machine register_rows(
+        prepared: @mutable |pst|::PreparedSyntaxSideTable,
+        symbol: u32
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        requires symbol <= 65536u32
+        terminates by 65536u32 - symbol {
+        transition symbol < 65536u32 {
+            true -> {
+                require_ok(|pst|::register_monomorphic_spec(prepared, symbol, symbol, false) == symbol);
+                register_rows(prepared, symbol + 1u32)
+            },
+            false -> {
+                require_ok(|pst|::ensure_spec_args_len(@mutable prepared.specs, 65535u64));
+                prepared.specs.type_args_count = 65535u32;
+            }
+        }
+    }
+}
+
+public machine test_value_inputs_accept_large_constant_spans(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |dyn|::allocate::<|val|::SymbolKey>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable extras: |dyn|::DynamicBuffer<|val|::SymbolKey> = move buffer;
+            let view: |val|::ProgramValidationView = make_view(88u64);
+            mutable values: [|val|::ValueInputs; 72];
+            mutable decls: [|val|::ConstDeclEntry; 72];
+            fill_reverse_const_inputs(@mutable values[..], @mutable decls[..], 0u64, 72u64, 88u64);
+            append_constants(@mutable extras, @values[..], 1u64);
+            values[0].extra_const_count = 71u64;
+            mutable wanted: [|val|::SymbolKey; 72];
+            mutable found: [bool8; 72];
+            mutable handles: [u32; 72];
+            mutable summary: |val|::ResolvedConstantsSummary;
+            let symbols: @[|val|::SymbolKey] = |dyn|::as_slice::<|val|::SymbolKey>(@extras);
+            require_ok(|val|::resolve_constant_inputs_into(
+                @view,
+                @values[..1],
+                symbols,
+                @decls[..],
+                @mutable wanted[..],
+                @mutable found[..],
+                @mutable handles[..],
+                @mutable summary
+            ) == |val|::PREP_OK);
+            require_ok(summary.count == 72u64);
+            values[0].extra_const_start = 1u64;
+            require_ok(|val|::resolve_constant_inputs_into(
+                @view,
+                @values[..1],
+                symbols,
+                @decls[..],
+                @mutable wanted[..],
+                @mutable found[..],
+                @mutable handles[..],
+                @mutable summary
+            ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
+            |dyn|::release::<|val|::SymbolKey>(move extras);
+        }
+    }
+
+    machine append_constants(
+        extras: @mutable |dyn|::DynamicBuffer<|val|::SymbolKey>,
+        values: @[|val|::ValueInputs],
+        index: u64
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        requires index <= values.length
+        terminates by values.length - index {
+        transition index < values.length {
+            false -> {},
+            true -> {
+                require_ok(|dyn|::push_in_place::<|val|::SymbolKey>(extras, values[index].constant_symbol));
+                append_constants(extras, values, index + 1u64)
+            }
+        }
     }
 }

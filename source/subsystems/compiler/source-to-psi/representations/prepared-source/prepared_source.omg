@@ -73,6 +73,7 @@ public machine entry_application_eq(
 public machine prepared_new_into(
     view: @|val|::ProgramValidationView,
     values: @[|val|::ValueInputs],
+    extra_consts: @[|val|::SymbolKey],
     const_decls: @[|val|::ConstDeclEntry],
     entries: @[EntryBinding],
     domain_schemas: @[DomainSchema],
@@ -90,6 +91,7 @@ public machine prepared_new_into(
             let status: u8 = |val|::resolve_constant_inputs_into(
                 view,
                 values,
+                extra_consts,
                 const_decls,
                 wanted_scratch,
                 found_scratch,

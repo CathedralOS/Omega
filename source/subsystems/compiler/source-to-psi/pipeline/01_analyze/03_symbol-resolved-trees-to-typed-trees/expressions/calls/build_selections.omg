@@ -93,7 +93,8 @@ machine type_build_selection(
             let argument_end: u64 = (at -| 1) + (args.count as u64);
             transition {
                 !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
-                index >= |tside|::MAX_BUILD_SELECTIONS || slot >= typed.selection_ids.length -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+                index >= 4294967295u64 || !|tside|::reserve_selection(typed, index) || slot >= typed.selection_ids.length ->
+                    refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                 !values(expressions, args.start.arena_index, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
                 arity == 0 || (!facet && arity > args.count) || argument_end > 4294967295 ->
                     refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
@@ -206,7 +207,7 @@ machine type_build_selection(
         transition {
             site.arguments.count != 1 || site.machine_arguments.count != 0 || site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 ->
                 refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 1, site.arguments.count),
-            slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.selection_ids.length || index >= |tside|::MAX_BUILD_SELECTIONS ->
+            slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.selection_ids.length || index >= 4294967295u64 || !|tside|::reserve_selection(typed, index) ->
                 refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
             _ -> {
                 let declaration: u32 = |rside|::expr_syms_get(resolved, slot);

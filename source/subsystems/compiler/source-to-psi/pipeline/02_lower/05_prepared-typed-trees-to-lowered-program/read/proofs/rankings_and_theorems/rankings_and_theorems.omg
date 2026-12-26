@@ -37,18 +37,14 @@ public machine substitute_measure_slot(
     root_id: u64,
     subject_id: u64,
     out: @mutable [|rk|::RankExprNode],
-    frame_node: @mutable [u64],
-    frame_phase: @mutable [u64],
-    frame_child0: @mutable [u64],
+    frames: @mutable [|rk|::RankingFrame],
     val_stack: @mutable [u64]
 ) -> |rk|::SubstResult
     requires source.length > 0u64
     requires out.length > 0u64
-    requires frame_node.length > 0u64
-    requires frame_node.length == frame_phase.length
-    requires frame_node.length == frame_child0.length
+    requires frames.length > 0u64
     requires val_stack.length > 0u64 {
-    |rk|::substitute_measure_slot(source, root_id, subject_id, out, frame_node, frame_phase, frame_child0, val_stack)
+    |rk|::substitute_measure_slot(source, root_id, subject_id, out, frames, val_stack)
 }
 
 // theorems.omg
