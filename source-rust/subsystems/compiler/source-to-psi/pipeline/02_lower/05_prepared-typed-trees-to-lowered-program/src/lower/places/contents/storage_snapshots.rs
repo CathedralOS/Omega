@@ -709,6 +709,6 @@ pub(crate) fn append_resolved_storage_contents(
         rebuilt.push(row);
     }
     tables.values = rebuilt;
-    compact_projection_storage(&mut tables.places);
+    tables.compact_storage();
     Ok(())
 }

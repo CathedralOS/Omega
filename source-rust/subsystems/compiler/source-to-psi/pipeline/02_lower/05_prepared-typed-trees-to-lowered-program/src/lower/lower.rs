@@ -251,7 +251,8 @@ pub(crate) fn machine_with_read_only_qualifications(
         type_tree_has_requires,
         default_observations,
     )?;
-    terminal_check_tables::bindings::compact_projection_storage(&mut lowered.tables.places);
+    // Trim while these rows are still unique, before loop entries can share them.
+    lowered.tables.compact_storage();
     Ok(lowered)
 }
 
